@@ -51,6 +51,18 @@ run([
 ])
 
 run([
+  'src/agent/index.ts',
+  '--bundle',
+  '--format=esm',
+  '--platform=node',
+  '--target=node22',
+  '--minify',
+  '--legal-comments=none',
+  '--outfile=lib/agent.js',
+  ...HOST_EXTERNALS.flatMap((name) => [`--external:${name}`]),
+])
+
+run([
   'src/client/index.ts',
   '--bundle',
   '--format=esm',

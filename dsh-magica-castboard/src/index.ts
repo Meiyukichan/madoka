@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Host-side entry point for the castboard plugin. All writes are gated by a single
  * storage lease, so the assembly order is fixed: paths, lease, ledgers, services,
  * routes. Owner-only services (scheduler, dispatcher, inbox, sync, router, portrait)
@@ -16,7 +16,6 @@ import { basename, join, resolve } from 'node:path'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ToolDefinition as HostToolDefinition } from '@deepseek-ai/dsh-tools'
-import type { InteractionChangedEvent } from '@meiyukichan/dsh-magica-spellbook'
 
 import {
   BOARD_PROMPT_ORDER_OFFSET,
@@ -34,16 +33,19 @@ import {
 } from './host/context/index.ts'
 import { DispatcherService } from './host/dispatch/dispatcher.ts'
 import { SchedulerService } from './host/dispatch/scheduler.ts'
+import { ensureAgentExecutors } from '@meiyukichan/dsh-magica-spellbook/agent'
+
 import { AcceptanceRunner } from './host/exec/acceptance-runner.ts'
 import { ExecutionService, type SessionsFace } from './host/exec/engine.ts'
+import { createAgentInteractionFace } from './host/exec/agent-interactions.ts'
+import { createAgentSessions } from './host/exec/agent-sessions.ts'
 import { InteractionCoordinator } from './host/exec/interaction-coordinator.ts'
 import { InteractionBridge } from './host/exec/interaction-bridge.ts'
 import { InteractionProjection } from './host/exec/interaction-projection.ts'
 import { InteractionReporter } from './host/exec/interaction-reporter.ts'
 import { InteractionService, type InteractionFace, type InteractionOutcome, type PendingInteraction } from './host/exec/interactions.ts'
-import { createSpellbookSessions } from './host/exec/spellbook-sessions.ts'
 import { backfillTaskSources } from './host/exec/source-backfill.ts'
-import { createRouter, type Route } from './host/http/router.ts'
+import { createRouter, type ConnectionGuard, type Route } from './host/http/router.ts'
 import { createRoutes } from './host/http/routes/index.ts'
 import { AcceptanceStrategyStore } from './host/ledger/config-stores.ts'
 import { CommentStore } from './host/ledger/comment-store.ts'
@@ -239,6 +241,7 @@ interface WorkspaceRegistryLike {
 
 interface InjectedScope extends ClientLike {
   webServer?: WebServerFace
+  connection?: ConnectionGuard
   tools?: ToolsFace
   systemPrompt?: SystemPromptFace
   workspaceRegistry?: WorkspaceRegistryLike
@@ -571,7 +574,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   ])
 
   if (lease.isOwner()) {
-    // Issues live only in the shared library now; no task→local-issue migration.
+    // Issues live only in the shared library now; no task鈫抣ocal-issue migration.
     // Backfill card sources first, so cards with an unknown source are not counted as occupying slots.
     await backfillTaskSources({ store: tasks, issueSourceOf: id => issues.summary(id)?.source })
       .catch(error => note('warn', 'source-backfill-failed', errorText(error)))
@@ -723,7 +726,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   const interactions = new InteractionService({
     now: clock,
     taskIdOfSession: sessionId => tasks.taskIdOfSession(sessionId),
-    face: createInteractionFace(options.ctx),
+    face: createRuntimeInteractionFace(options.ctx),
   })
 
   // Interaction reporter: event-driven wake + safety tick from the coordinator below.
@@ -995,7 +998,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
       cursor: publishCursor,
       publishComment: async pending => {
         const face = options.faces?.comments
-        if (face === undefined) throw new Error('共享库评论通道不可用')
+        if (face === undefined) throw new Error('共享库鉴权通道不可用')
         await face.publish({
           issueId: pending.anchorId,
           commentId: pending.commentId,
@@ -1366,8 +1369,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
         }],
         ...(portraitModel === undefined ? {} : { model: portraitModel }),
         ttlMs: workSessionTtlMs('DSH_CASTBOARD_PORTRAIT_TTL_MS'),
-        contextPlugin: PLUGIN_NAME,
         quiescence: { timeoutMs: 1_800_000 },
+        contextPlugin: PLUGIN_NAME,
         ...(onCompacted === undefined ? {} : { onCompacted }),
       }),
       isOwner: () => lease.isOwner(),
@@ -1717,51 +1720,15 @@ async function attachArtifact(
   }])
 }
 
-interface SpellbookInteractionBridge {
-  collectPendingInteractions?: (
-    host: unknown,
-    options?: { sessionId?: string; maxArgsChars?: number },
-  ) => readonly {
-    kind: 'approval' | 'question'
-    id: string
-    sessionId: string
-    since: number
-    toolName?: string
-    reason?: string
-    displayReason?: string
-    args?: string
-    callId?: string
-    questions?: readonly {
-      id?: string
-      header?: string
-      question?: string
-      options?: readonly { label: string; description?: string }[]
-      multiSelect?: boolean
-      /** The raw dsh tool payload uses `multi_select`; older hosts may expose it as-is. */
-      multi_select?: boolean
-    }[]
-  }[]
-  answerApproval?: (sessionId: string, approvalId: string, outcome: string) => string
-  answerQuestion?: (sessionId: string, questionId: string, answer: unknown) => string
-  cancelQuestion?: (sessionId: string, questionId: string) => string
-}
-
-let spellbookBridge: SpellbookInteractionBridge | null | undefined
-
-/** Load the spellbook bridge lazily; null means the package is missing and the UI stays read-only. */
-async function loadSpellbookBridge(): Promise<SpellbookInteractionBridge | null> {
-  if (spellbookBridge !== undefined) return spellbookBridge
-  try {
-    spellbookBridge = (await import('@meiyukichan/dsh-magica-spellbook')) as SpellbookInteractionBridge
-  } catch (error) {
-    note('warn', 'interaction-bridge-unavailable', errorText(error))
-    spellbookBridge = null
-  }
-  return spellbookBridge
+/** Shape of spellbook's `magica/interaction-changed` payload (kept structural). */
+interface InteractionChangedEvent {
+  action: string
+  item: { id: string; kind: 'approval' | 'question' }
+  outcome?: string
 }
 
 /**
- * Map spellbook's raw removal reason to the protocol outcome.
+ * Map the raw removal reason to the protocol outcome.
  *
  * Approval values are `ApprovalOutcome`; question values are the event suffix
  * (`answered` / `cancelled` / `aborted`).
@@ -1780,128 +1747,57 @@ function outcomeOfInteractionChange(change: InteractionChangedEvent): Interactio
 }
 
 /**
- * Forward board actions to spellbook's per-session index. The host agent owns the
- * pending list; this layer only relays approve/answer/cancel.
+ * Sessions come from the agent registry only. Keeping a second, legacy spellbook
+ * session implementation next to it means two in-memory pending tables: an
+ * approval registered in one is invisible to the other, and the board waits forever.
  */
-function createInteractionFace(host?: unknown): InteractionFace {
-  const bridgeOf = async (missing: string): Promise<SpellbookInteractionBridge> => {
-    const bridge = await loadSpellbookBridge()
-    if (bridge === null) throw new Error(missing)
-    return bridge
+interface RuntimeSessionsOptions {
+  ctx?: unknown
+  resolveWorkspacePath?: (workspaceId: string) => string | undefined
+}
+
+function createRuntimeSessions(options: RuntimeSessionsOptions): SessionsFace | undefined {
+  if (options.ctx === undefined) return undefined
+  try {
+    return createAgentSessions({
+      ctx: options.ctx,
+      ...(options.resolveWorkspacePath === undefined
+        ? {}
+        : { resolveWorkspacePath: options.resolveWorkspacePath }),
+    })
+  } catch (error) {
+    note('warn', 'agent-sessions-unavailable', errorText(error))
+    return undefined
   }
-  const pending = async (kind: 'approval' | 'question'): Promise<readonly PendingInteraction[]> => {
-    const bridge = await loadSpellbookBridge()
-    if (bridge?.collectPendingInteractions === undefined) return []
-    return bridge.collectPendingInteractions(host, { maxArgsChars: 4000 })
-      .filter(item => item.kind === kind)
-      .map(item => {
-        const first = item.questions?.[0]
-        const raw: PendingInteractionRecord | undefined = kind === 'question'
-          ? {
-              kind: 'question',
-              id: item.id,
-              sessionId: item.sessionId,
-              since: item.since,
-              // Pass spellbook's question objects through untouched. This is the
-              // authoritative shape for `multiSelect`, option descriptions, etc.
-              questions: (item.questions ?? []).map(question => ({
-                id: question.id ?? item.id,
-                question: question.question ?? '',
-                ...(question.header === undefined ? {} : { header: question.header }),
-                ...(question.options === undefined ? {} : { options: question.options }),
-                ...(question.multiSelect === true || question.multi_select === true ? { multiSelect: true } : {}),
-              })),
-            }
-          : {
-              kind: 'approval',
-              id: item.id,
-              sessionId: item.sessionId,
-              since: item.since,
-              toolName: item.toolName ?? '审批',
-              ...(item.reason === undefined ? {} : { reason: item.reason }),
-              ...(item.args === undefined ? {} : { args: item.args }),
-              ...(item.callId === undefined ? {} : { callId: item.callId }),
-              ...(item.displayReason === undefined
-                ? {}
-                : { displayReason: { zh: item.displayReason, en: item.displayReason } }),
-            }
-        return {
-          id: item.id,
-          kind,
-          sessionId: item.sessionId,
-          createdAt: item.since,
-          title: kind === 'approval' ? (item.toolName ?? '审批') : (first?.header ?? '提问'),
-          body: kind === 'approval'
-            ? (item.displayReason ?? item.reason ?? '等待审批')
-            : (first?.question ?? '等待回答'),
-          ...(first?.options === undefined || first.options.length === 0
-            ? {}
-            : {
-                options: first.options.map(option => option.label),
-                optionDetails: first.options.map(option => ({
-                  label: option.label,
-                  ...(option.description === undefined ? {} : { description: option.description }),
-                })),
-              }),
-          ...(first?.multiSelect === true || first?.multi_select === true ? { multiSelect: true } : {}),
-          ...(raw === undefined ? {} : { raw }),
-        }
-      })
+}
+
+/**
+ * The board reads pending approvals/questions from the registered executors.
+ * There is no second (legacy) source anymore, so a stale copy cannot hide an item.
+ */
+function createRuntimeInteractionFace(host?: unknown): InteractionFace {
+  if (host !== undefined) {
+    try {
+      const installed = ensureAgentExecutors(host).list()
+      const detail = installed.length === 0
+        ? 'agent (no executors)'
+        : 'agent (' + installed.map(entry => entry.id).join(', ') + ')'
+      note('info', 'interaction-face', detail)
+      return createAgentInteractionFace(host)
+    } catch (error) {
+      note('warn', 'interaction-face-failed', errorText(error))
+    }
+  }
+  const unavailable = (): never => {
+    throw new Error('no agent executor is registered; approvals and questions cannot be answered')
   }
   return {
-    listPendingApprovals: () => pending('approval'),
-    listPendingQuestions: () => pending('question'),
-    answerApproval: async input => {
-      const bridge = await bridgeOf('交互应答不可用（缺 spellbook）')
-      const result = bridge.answerApproval?.(input.sessionId, input.id, input.approved ? 'allowed-once' : 'rejected')
-      if (result === undefined) throw new Error('spellbook 未提供 answerApproval')
-      if (result !== 'answered') throw new Error(`审批应答失败：${result}`)
-    },
-    answerQuestion: async input => {
-      const bridge = await bridgeOf('交互应答不可用（缺 spellbook）')
-      // The answer envelope is keyed by **question id**, not by the pending-request id.
-      // Re-read the pending record so a single free-text/selected value can be shaped
-      // into spellbook's `{ answers: [{ id, selected, custom }] }`.
-      const record = bridge.collectPendingInteractions?.(host, { maxArgsChars: 4000 })
-        .find(item => item.id === input.id && item.kind === 'question')
-      const questions = record?.questions ?? []
-      if (questions.length === 0 || questions.some(question => question.id === undefined)) {
-        throw new Error('提问已失效：找不到对应的问题 id')
-      }
-      const answers = questions.map(question => {
-        const id = question.id ?? ''
-        const picked = new Set(input.selected ?? [])
-        const selected = (question.options ?? [])
-          .map(option => option.label)
-          .filter(label => picked.has(label) || (picked.size === 0 && label === input.answer))
-        const custom = input.answer.trim()
-        return {
-          id,
-          selected,
-          ...(custom === '' || selected.includes(custom) ? {} : { custom }),
-        }
-      })
-      const result = bridge.answerQuestion?.(input.sessionId, input.id, { answers })
-      if (result === undefined) throw new Error('spellbook 未提供 answerQuestion')
-      if (result !== 'answered') throw new Error(`提问应答失败：${result}`)
-    },
-    answerQuestionFull: async input => {
-      const bridge = await bridgeOf('交互应答不可用（缺 spellbook）')
-      const answers = input.answers.map(item => ({
-        id: item.questionId,
-        selected: [...(item.selected ?? [])],
-        ...(item.custom === undefined || item.custom === '' ? {} : { custom: item.custom }),
-      }))
-      const result = bridge.answerQuestion?.(input.sessionId, input.id, { answers })
-      if (result === undefined) throw new Error('spellbook 未提供 answerQuestion')
-      if (result !== 'answered') throw new Error(`提问应答失败：${result}`)
-    },
-    cancelQuestion: async input => {
-      const bridge = await bridgeOf('交互应答不可用（缺 spellbook）')
-      const result = bridge.cancelQuestion?.(input.sessionId, input.id)
-      if (result === undefined) throw new Error('spellbook 未提供 cancelQuestion')
-      if (result !== 'cancelled') throw new Error(`取消失败：${result}`)
-    },
+    listPendingApprovals: async () => [],
+    listPendingQuestions: async () => [],
+    answerApproval: async () => unavailable(),
+    answerQuestion: async () => unavailable(),
+    answerQuestionFull: async () => unavailable(),
+    cancelQuestion: async () => unavailable(),
   }
 }
 
@@ -1938,7 +1834,7 @@ function unsafeConfiguredDomain(configPath: string): string | undefined {
       ? authority.slice(0, authority.indexOf(']') + 1)
       : authority.replace(/:\d+$/, '')
     if (['0.0.0.0', '::', '[::]'].includes(host.toLowerCase())) {
-      return `config.json 的 domain 不能是 ${host}：禁止使用不安全的本地 host；请写 127.0.0.1:端口，或线上域名（不带端口）`
+      return `config.json 的 domain 不能是 ${host}：禁止使用不安全的本地 host；请用 127.0.0.1:端口，或线上域名（不带端口）`
     }
     return undefined
   } catch {
@@ -2021,7 +1917,7 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
     // Probe/start the shared library before SDK faces: the faces resolve their base URL
     // once, so a later autostart would leave them pointing at a dead service.
     const dataPlaneIssue = await ensureDataPlane()
-    const sessions = await createSpellbookSessions({
+    const sessions = await createRuntimeSessions({
       ctx,
       resolveWorkspacePath: id => workspaceRegistry?.get?.(id)?.path,
     })
@@ -2090,9 +1986,12 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
 
   installPromptSection(ctx)
 
-  ctx.inject(['webServer'], scope => {
+  ctx.inject(['webServer', 'connection'], scope => {
     const webServer = scope.webServer
-    if (webServer === undefined) return
+    const connection = scope.connection
+    if (webServer === undefined || connection === undefined) return
+    // DSH's Connection service owns Host/Origin checks and browser-session auth.
+    // Injection waits for it; without it there is no authenticated Web surface.
     try {
       const dispose = webServer.register({
         kind: 'prefix',
@@ -2103,6 +2002,7 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
           awaitReady: async () => { await ready },
           isWritable: () => runtime?.lease.isOwner() ?? false,
           ownerHint: () => 'another dsh web owns the storage lease',
+          connection,
           onRead: async () => {
             if (runtime === undefined) return
             await runtime.reload()

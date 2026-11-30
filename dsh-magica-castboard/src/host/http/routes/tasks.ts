@@ -244,6 +244,14 @@ function applyTaskUpdate(deps: TaskRoutesDeps, task: TaskRecord, body: UpdateTas
       task.presetId = presetId
     }
   }
+  if ('agent' in body) {
+    if (body.agent === null) delete task.agent
+    else if (body.agent !== undefined) {
+      const agent = trimmed(str(body, 'agent') ?? undefined)
+      if (agent === undefined) throw fail('invalid_input', 'agent 不能为空串', 400)
+      task.agent = agent
+    }
+  }
   if ('permission' in body) {
     if (body.permission === null) delete task.permission
     else if (body.permission !== undefined) {
@@ -504,6 +512,7 @@ export function tasksRoutes(deps: TaskRoutesDeps): readonly Route[] {
           : readExecution(body.execution)
         const model = body.model === undefined || body.model === null ? undefined : readModel(body.model)
         const presetId = trimmed(optionalString(body, 'presetId', 200))
+        const agent = trimmed(optionalString(body, 'agent', 200))
         const checklist = readChecklist(body.checklist)
         const strategyIds = readStrategyIds(body.acceptanceStrategyIds)
         const inlineStrategies = readInlineStrategies(body.acceptanceStrategies)
@@ -540,6 +549,7 @@ export function tasksRoutes(deps: TaskRoutesDeps): readonly Route[] {
           execution,
           ...(model === undefined ? {} : { model }),
           ...(presetId === undefined ? {} : { presetId }),
+          ...(agent === undefined ? {} : { agent }),
           permission,
           ...(checklist === undefined ? {} : { checklist }),
           ...(strategyIds === undefined ? {} : { acceptanceStrategyIds: strategyIds }),

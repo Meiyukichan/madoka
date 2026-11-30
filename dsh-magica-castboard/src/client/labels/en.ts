@@ -317,6 +317,7 @@ const en: Record<MessageKey, string> = {
   'detail.stopTitle': 'Stop execution session {id} (the task returns to todo)',
   'detail.stopExec': 'Stop execution',
   'detail.chipNextRun': '{cron} · next {time}',
+  'detail.chipAgent': 'Agent: {agent}',
   'detail.chipChecklist': 'Checklist {done}/{total}',
   'detail.chipHolder': 'Held by ',
   'detail.chipHolderSuffix': ' (open)',

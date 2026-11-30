@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Assembly seam between pending issues and task cards: turns an issue into card-creation input and plugs the resident
  * router session into {@link IssueRouterService}'s `openSession`.
  *
@@ -115,8 +115,8 @@ export function createRouterSessionOpener(options: RouterRunnerOptions): RouterS
       ...(sections.length > 0 ? { sections } : {}),
       ...(options.model !== undefined ? { model: options.model } : {}),
       ttlMs,
-      contextPlugin,
       quiescence: { timeoutMs: 600_000 },
+      contextPlugin,
       ...(onCompacted !== undefined ? { onCompacted } : {}),
     })
     log?.('info', 'router-session-handoff', `${session.id}（${session.resumed ? '续跑' : '新建'}）已交给 router`)

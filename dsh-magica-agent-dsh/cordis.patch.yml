@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-magica-agent-dsh
+      name: '@meiyukichan/dsh-magica-agent-dsh'

@@ -81,10 +81,6 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
-    optionalDependencies:
-      '@primno/dpapi':
-        specifier: ^1.0.0
-        version: 1.1.2
 
 packages:
 
@@ -630,10 +626,6 @@ packages:
     resolution: {integrity: sha512-R76UKbvsqI68DJJVTVyqFKqU98CN4+B+acxNfEA2IFarSzP0SjtKf/3+fFiXzTyv5Fj3PxLkGHe2wnVWWMxobQ==}
     engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
 
-  '@primno/dpapi@1.1.2':
-    resolution: {integrity: sha512-lwvw4RtkngRxMkHT+jZ6b2PDF2xiXJgddLq/RAb0nzE2mqTvLg2pbeS6I+mbKZTs+JTdZKx4fi0whVqti2mpDw==}
-    engines: {node: '>=14'}
-
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
@@ -735,10 +727,6 @@ packages:
   node-addon-require-builtin@0.1.9:
     resolution: {integrity: sha512-BCxXCMZDs/VLLh64SwKNw/me7Qx1I7Be4qxWwYVRRm8tJoOB8fL7qg6CmXhSXeUqsKt72t8RaKCX4EN+5nocVg==}
     engines: {node: '>=20'}
-
-  node-gyp-build@4.8.4:
-    resolution: {integrity: sha512-LA4ZjwlnUblHVgq0oBF3Jl/6h/Nvs5fzBLwdEF4nuxnFdsfajde4WfxtJr3CaiH+F6ewcIB/q4jQ4UzPyid+CQ==}
-    hasBin: true
 
   react@19.3.1:
     resolution: {integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==}
@@ -1262,11 +1250,6 @@ snapshots:
 
   '@eslint-community/regexpp@4.12.3': {}
 
-  '@primno/dpapi@1.1.2':
-    dependencies:
-      node-gyp-build: 4.8.4
-    optional: true
-
   '@standard-schema/spec@1.1.0': {}
 
   '@types/node@22.20.5':
@@ -1387,9 +1370,6 @@ snapshots:
       node-addon-require-builtin-win32-arm64-msvc: 0.1.9
       node-addon-require-builtin-win32-ia32-msvc: 0.1.9
       node-addon-require-builtin-win32-x64-msvc: 0.1.9
-
-  node-gyp-build@4.8.4:
-    optional: true
 
   react@19.3.1: {}
 

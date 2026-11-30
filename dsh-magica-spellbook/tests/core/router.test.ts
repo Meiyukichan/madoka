@@ -6,6 +6,7 @@ import {
   isTrustedInbound,
   queryOf,
   sendResponse,
+  type JsonRouterConnection,
   type JsonRouterRoute,
 } from '../../src/core/router.ts'
 import { fakeRequest, fakeResponse } from '../helpers/fake.ts'
@@ -49,6 +50,83 @@ describe('createJsonRouter', () => {
     )
     assert.equal(response.status, 405)
     assert.equal(response.headers['allow'], 'GET, POST')
+  })
+
+  it('DSH connection 的 401/403 直接拒绝，不进入业务 handler', async () => {
+    for (const status of [401, 403] as const) {
+      let calls = 0
+      const connection: JsonRouterConnection = {
+        requestRejection: () => status,
+      }
+      const response = fakeResponse()
+      await createJsonRouter({
+        prefix: '/api',
+        connection,
+        routes: [{
+          method: 'GET',
+          path: '/items',
+          handler: ({ response: res }) => {
+            calls += 1
+            res.end('{}')
+          },
+        }],
+      })(fakeRequest({ method: 'GET', url: '/api/items' }), response)
+      assert.equal(response.status, status)
+      assert.equal(calls, 0)
+    }
+  })
+
+  it('DSH connection 放行后不再重复 standalone Host/Origin 围栏', async () => {
+    let calls = 0
+    const connection: JsonRouterConnection = {
+      requestRejection: () => undefined,
+    }
+    const response = fakeResponse()
+    await createJsonRouter({
+      prefix: '/api',
+      connection,
+      routes: [{
+        method: 'GET',
+        path: '/items',
+        handler: ({ response: res }) => {
+          calls += 1
+          res.end('{}')
+        },
+      }],
+    })(
+      // Host 不是回环、也没有 Origin；若还走本地 trust 会被拒绝。
+      fakeRequest({ method: 'GET', url: '/api/items', headers: { host: 'dsh.example:3080' } }),
+      response,
+    )
+    assert.equal(calls, 1)
+    assert.equal(response.body, '{}')
+  })
+
+  it('connection 存在时认证先于方法门', async () => {
+    const connection: JsonRouterConnection = {
+      requestRejection: () => 401,
+    }
+    const response = fakeResponse()
+    await createJsonRouter({
+      prefix: '/api',
+      connection,
+      routes: routes([]),
+    })(fakeRequest({ method: 'DELETE', url: '/api/items' }), response)
+    assert.equal(response.status, 401)
+  })
+
+  it('方法门可被 onMethodNotAllowed 接管', async () => {
+    const response = fakeResponse()
+    await createJsonRouter({
+      prefix: '/api',
+      routes: routes([]),
+      onMethodNotAllowed: (res, allow) => {
+        res.writeHead(405, { allow })
+        res.end('custom')
+      },
+    })(fakeRequest({ method: 'DELETE', url: '/api/items' }), response)
+    assert.equal(response.status, 405)
+    assert.equal(response.body, 'custom')
   })
 
   it('未命中的 POST 仍然先过围栏（跨站 → 403 而不是 404）', async () => {

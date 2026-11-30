@@ -331,6 +331,7 @@ export const zh = {
   'detail.stopTitle': '停止执行会话 {id}（任务回到待办）',
   'detail.stopExec': '停止执行',
   'detail.chipNextRun': '{cron} · 下次 {time}',
+  'detail.chipAgent': '执行者：{agent}',
   'detail.chipChecklist': '清单 {done}/{total}',
   'detail.chipHolder': '由 ',
   'detail.chipHolderSuffix': ' 持有',

@@ -337,7 +337,26 @@ export function planAcceptance(input: {
 
 export type AcceptanceOutcome = 'done' | 'back-to-todo' | 'spawn-issues'
 
-/** Pure: landing the state is the caller's job. */
+/**
+ * Pure settlement rule: given a plan and the checklist progress, decide the fate
+ * of the card.
+ *
+ * **Currently unwired.** The live acceptance path is
+ * `POST /tasks/:id/acceptance` → `AcceptanceRunner.run()`, and the acceptance
+ * session's agent lands the state itself (ticking the checklist, moving the card,
+ * splitting issues via tools). Nothing calls this function in `src/` today; only
+ * `tests/acceptance.test.ts` does. It is kept as the written-down rule so a future
+ * wiring has an explicit target — do not assume it is applied at runtime.
+ *
+ * Semantics worth keeping if it is ever wired:
+ * - `issue` strategies win when anything was spawned (`spawn-issues`);
+ * - no `close` strategy means the card goes back (`back-to-todo`);
+ * - an **empty checklist counts as complete** — there is nothing left to tick, so
+ *   the strategies are the only gate. (Requiring `total > 0` used to make
+ *   "close strategy without checklist" bounce forever.)
+ *
+ * Pure: landing the state is the caller's job.
+ */
 export function settleAcceptance(input: {
   plan: AcceptancePlan
   checklist: { done: number; total: number }
@@ -345,7 +364,9 @@ export function settleAcceptance(input: {
 }): AcceptanceOutcome {
   if (input.plan.issueStrategies.length > 0 && input.spawnedIssues > 0) return 'spawn-issues'
   if (input.plan.closeStrategies.length === 0) return 'back-to-todo'
-  const complete = input.checklist.total > 0 && input.checklist.done === input.checklist.total
+  // An empty checklist has nothing left to tick: the strategies themselves are
+  // the gate. Requiring total > 0 made "close without checklist" bounce forever.
+  const complete = input.checklist.done >= input.checklist.total
   return complete ? 'done' : 'back-to-todo'
 }
 

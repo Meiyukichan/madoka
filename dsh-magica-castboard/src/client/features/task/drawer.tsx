@@ -170,6 +170,7 @@ export function Inspector({ detail, store, t, tasks, lang, onAlert }: {
             <Chip icon={<IconFolderOpenOutlineRegular size={12} />}>{state.workspaces.find(workspace => workspace.id === task.workspaceId)?.title ?? task.workspaceId}</Chip>
           )}
           {task.model !== undefined && <Chip icon={<IconSparkleRegular size={12} />} title={t('card.model', { model: task.model })}>{task.model}</Chip>}
+          {task.agent !== undefined && <Chip icon={<IconAgentPresetOutlineRegular size={12} />} title={t('detail.chipAgent', { agent: task.agent })}>{task.agent}</Chip>}
           {task.presetId !== undefined && <Chip icon={<IconAgentPresetOutlineRegular size={12} />}>{task.presetId}</Chip>}
           {task.execution?.mode === 'scheduled' && <Chip icon={<IconAlarmClockOutlineRegular size={12} />}>{t('detail.chipNextRun', { cron: task.execution.cron ?? '', time: stampTime(task.nextRunAt === undefined ? undefined : Date.parse(task.nextRunAt)) })}</Chip>}
           {task.blocked === true && <Chip icon={<IconWarningOutlineRegular size={12} />} tone="urgent">{t('common.blocked')}</Chip>}

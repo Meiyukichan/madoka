@@ -1,18 +1,39 @@
 /**
- * 会话台账：`$DSH_HOME/storages/magica/sessions/<sessionId>.json`。
+ * 会话台账：`$DSH_HOME/storages/spellbook/sessions/<sessionId>.json`。
  *
- * 台账是「可续跑」的**唯一凭证** —— dsh 的会话日志只记模型看到的东西，不记「谁用什么参数建起来的」。
+ * 这是 AgentExecutor 的持久化原语，不依赖 DSH session 实现：
+ * - agent-dsh 用它保存 DSH session id；
+ * - Claude / Codex 可以用同一套记录保存各自的 ACP session id。
  *
  * 两条铁律：
  * - `put`：先写盘（tmp + rename）成功，再更新内存缓存；
  * - `remove`：先删盘、成功后再删缓存（反过来会留下「内存没了、磁盘还在」→ 续跑变新建、丢上下文）。
  *
- * @module dsh-magica-spellbook/sessions/store
+ * @module dsh-magica-spellbook/agent/store
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { serviceOf, type DshHomePath } from '../shared/dsh.ts'
+
+type DshHomePath = (...segments: string[]) => string
+
+function serviceOf<T>(ctx: unknown, name: string): T | undefined {
+  const scope = ctx as { get?: (key: string) => unknown; [key: string]: unknown }
+  if (typeof scope.get === 'function') {
+    try {
+      const value = scope.get(name)
+      if (value !== undefined && value !== null) return value as T
+    } catch {
+      // fall through to property access
+    }
+  }
+  try {
+    const value = scope[name]
+    return value === undefined || value === null ? undefined : value as T
+  } catch {
+    return undefined
+  }
+}
 
 /** 台账版本（只拒 `>`）。 */
 export const STORE_VERSION = 1
@@ -116,11 +137,18 @@ function asRecord(value: unknown): SessionRecord | null {
 export function resolveStoreDir(ctx: unknown, override?: string): string {
   if (override !== undefined && override !== '') return override
   const home = serviceOf<DshHomePath>(ctx, 'dshHomePath')
-  if (typeof home === 'function') return join(home('storages', 'magica'), STORE_SUBDIR)
+  if (typeof home === 'function') return join(home('storages', 'spellbook'), STORE_SUBDIR)
   throw new Error(
     'session store needs ctx.dshHomePath (provided by dsh-app-boot); '
       + 'pass `storeDir` explicitly when running outside a full dsh composition',
   )
+}
+
+/** Old location, read once for resumable sessions created before the rename. */
+export function resolveLegacyStoreDir(ctx: unknown): string | null {
+  const home = serviceOf<DshHomePath>(ctx, 'dshHomePath')
+  if (typeof home !== 'function') return null
+  return join(home('storages', 'magica'), STORE_SUBDIR)
 }
 
 /** 会话 id → 文件名（字符集不合规直接抛）。 */
@@ -137,14 +165,16 @@ export function recordFileName(sessionId: string): string {
 /** 一个目录下的台账（进程内按目录单例）。 */
 export class SessionRecordStore {
   readonly sessionsDir: string
+  private readonly legacyDirs: readonly string[]
   private readonly records = new Map<string, SessionRecord>()
   private readonly errors: SessionRecordLoadError[] = []
   private readonly errorPaths = new Set<string>()
   private loaded = false
   private dirReady = false
 
-  constructor(dir: string) {
+  constructor(dir: string, legacyDirs: readonly string[] = []) {
     this.sessionsDir = dir
+    this.legacyDirs = legacyDirs.filter(candidate => candidate !== dir)
   }
 
   /** 载入过程中遇到的损坏记录（诊断入口；会触发一次全量扫描）。 */
@@ -207,6 +237,28 @@ export class SessionRecordStore {
         // 目录扫描期间文件可能被删：跳过
       }
     }
+    // Copy old `storages/magica` records forward on first use. The old directory
+    // stays untouched; the canonical copy is `storages/spellbook`.
+    for (const legacyDir of this.legacyDirs) {
+      let legacyNames: string[]
+      try {
+        legacyNames = readdirSync(legacyDir)
+      } catch {
+        continue
+      }
+      for (const name of legacyNames) {
+        if (!name.endsWith('.json')) continue
+        const path = join(legacyDir, name)
+        try {
+          const record = this.parseOne(path, readFileSync(path, 'utf8'))
+          if (record === null || this.records.has(record.sessionId)) continue
+          this.records.set(record.sessionId, record)
+          this.put(record)
+        } catch {
+          // A concurrently removed legacy file is harmless.
+        }
+      }
+    }
   }
 
   /** 单文件直读（不扫目录：这是续跑热路径）。 */
@@ -225,8 +277,25 @@ export class SessionRecordStore {
       text = readFileSync(path, 'utf8')
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT') {
+        for (const legacyDir of this.legacyDirs) {
+          const legacyPath = join(legacyDir, name)
+          try {
+            const legacyText = readFileSync(legacyPath, 'utf8')
+            const legacyRecord = this.parseOne(legacyPath, legacyText)
+            if (legacyRecord === null) return null
+            this.records.set(legacyRecord.sessionId, legacyRecord)
+            // Best-effort canonical copy; a read-only home must not break resume.
+            try { this.put(legacyRecord) } catch { /* keep the legacy read */ }
+            return legacyRecord
+          } catch {
+            // Try the next legacy dir.
+          }
+        }
+        return null
+      }
       // 只有 ENOENT 等价于「台账里没有」
-      if (code !== 'ENOENT') this.recordError(path, `read failed (${code ?? 'unknown'}): ${String(error)}`)
+      this.recordError(path, `read failed (${code ?? 'unknown'}): ${String(error)}`)
       return null
     }
     const record = this.parseOne(path, text)
@@ -303,7 +372,8 @@ export function getSessionStore(ctx: unknown, override?: string): SessionRecordS
   }
   let store = stores.get(dir)
   if (store === undefined) {
-    store = new SessionRecordStore(dir)
+    const legacy = override === undefined ? resolveLegacyStoreDir(ctx) : null
+    store = new SessionRecordStore(dir, legacy === null ? [] : [legacy])
     stores.set(dir, store)
   }
   return store

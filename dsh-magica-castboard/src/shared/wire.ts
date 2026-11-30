@@ -111,6 +111,8 @@ export interface TaskSummary {
   workspaceId?: string
   projectId?: number
   model?: string
+  /** Canonical AgentExecutor id; omitted = deployment default. */
+  agent?: string
   permission?: Permission
   blocked?: boolean
   issueId?: string

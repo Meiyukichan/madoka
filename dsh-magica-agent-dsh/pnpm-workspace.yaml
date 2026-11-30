@@ -1,0 +1,18 @@
+# dsh-magica-agent-dsh is a single-package workspace: '.' must be listed or pnpm
+# does not treat the package as a workspace member.
+packages:
+  - '.'
+
+# The DSH baseline packages are declared in both peerDependencies and
+# devDependencies; disabling auto-install-peers avoids a second 0.2.x type tree.
+autoInstallPeers: false
+
+# Build-script allowlist. Both stay false: the sandbox forbids pnpm spawning
+# child processes (EPERM), and esbuild's platform binary comes from the optional
+# @esbuild/win32-x64 dependency, so no postinstall is required.
+allowBuilds:
+  esbuild: false
+  '@primno/dpapi': false
+
+minimumReleaseAgeExclude:
+  - '@meiyukichan/dsh-magica-spellbook@0.2.0-alpha.7'

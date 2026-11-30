@@ -183,6 +183,16 @@ export function jsonRoute(
 /** 表驱动路由器支持的方法。 */
 export type JsonRouterMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS'
 
+/**
+ * DSH 的浏览器鉴权面（结构类型，避免 SDK 反向依赖宿主包）。
+ *
+ * `ctx.connection.requestRejection(req)` 是 DSH 对 Web 路由的标准入口：
+ * 它同时处理 Host / Origin 校验和浏览器会话认证，返回 `401` / `403` 表示拒绝。
+ */
+export interface JsonRouterConnection {
+  requestRejection(request: { readonly headers: IncomingMessage['headers'] }): 401 | 403 | undefined
+}
+
 /** 信任档位。 */
 export type JsonRouterTrust = 'strict' | 'browser'
 
@@ -239,8 +249,14 @@ export interface JsonRouterOptions {
   readonly requireJsonContentType?: boolean
   readonly allow?: string
   readonly trustedHosts?: readonly string[]
+  /**
+   * DSH Connection 门面。传了它就以 `requestRejection` 为准（标准 Host/Origin +
+   * 浏览器认证）；不传时才退回 `trust` / `trustedHosts` 的 standalone 校验。
+   */
+  readonly connection?: JsonRouterConnection
   onError?(response: ServerResponse, error: unknown): void
   onNotFound?(response: ServerResponse): void
+  onMethodNotAllowed?(response: ServerResponse, allow: string): void
 }
 
 const METHOD_ORDER: readonly JsonRouterMethod[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
@@ -379,25 +395,37 @@ export function createJsonRouter(
 
   return async (request, response) => {
     try {
+      // 1. DSH 标准鉴权：Connection 同时负责 Host / Origin 校验和浏览器会话认证。
+      //    没接 Connection 的 standalone 用法才退回下面的本地 trust 判定。
+      if (options.connection !== undefined) {
+        const rejection = options.connection.requestRejection(request)
+        if (rejection !== undefined) {
+          sendResponse(response, rejection, '')
+          return
+        }
+      }
+      // 2. 方法门（表级：不泄漏路径是否存在）
       const method = (request.method ?? 'GET').toUpperCase()
-      // 1. 方法门（表级：不泄漏路径是否存在）
       if (!compiled.some((entry) => entry.method === method)) {
-        sendMethodNotAllowed(response, allow)
+        if (options.onMethodNotAllowed !== undefined) options.onMethodNotAllowed(response, allow)
+        else sendMethodNotAllowed(response, allow)
         return
       }
-      // 2. 信任围栏：Host 默认必须是回环（挡 DNS rebinding），再判 Origin / Sec-Fetch-Site
-      if (!isTrustedHost(request.headers.host, options.trustedHosts)) {
-        throw new HttpRouteError(403, 'forbidden', 'untrusted host')
+      // 3. standalone 信任围栏：Host 默认必须是回环（挡 DNS rebinding），再判 Origin / Sec-Fetch-Site
+      if (options.connection === undefined) {
+        if (!isTrustedHost(request.headers.host, options.trustedHosts)) {
+          throw new HttpRouteError(403, 'forbidden', 'untrusted host')
+        }
+        if (!isTrustedInbound(request, trust)) {
+          throw new HttpRouteError(403, 'forbidden', 'cross-origin request rejected')
+        }
       }
-      if (!isTrustedInbound(request, trust)) {
-        throw new HttpRouteError(403, 'forbidden', 'cross-origin request rejected')
-      }
-      // 3. 读体闸门
+      // 4. 读体闸门
       let body: Record<string, unknown> = {}
       if (BODY_METHODS.has(method)) {
         body = await readMutationBody(request, maxBytes, requireJsonContentType)
       }
-      // 4. 匹配（只按 pathname：query/hash 不参与路径段）
+      // 5. 匹配（只按 pathname：query/hash 不参与路径段）
       const rest = segmentsAfterPrefix(pathnameOf(request.url ?? ''), options.prefix)
       const matched = rest === undefined ? undefined : matchRoute(compiled, method, rest)
       if (matched === undefined) {
@@ -408,7 +436,7 @@ export function createJsonRouter(
         sendResponse(response, 404, '')
         return
       }
-      // 5. 业务
+      // 6. 业务
       await matched.route.handler({
         request,
         response,
@@ -417,7 +445,7 @@ export function createJsonRouter(
         body,
       })
     } catch (error) {
-      // 6. 兜底
+      // 7. 兜底
       onError(response, error)
     }
   }

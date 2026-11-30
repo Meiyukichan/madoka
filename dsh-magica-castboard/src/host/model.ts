@@ -195,6 +195,11 @@ export type ChecklistItem = {
 export type ExecutionRecord = {
   id: string
   sessionId?: string
+  /** Requested executor id. */
+  agent?: string
+  /** Executor actually used after fallback. */
+  requestedAgent?: string
+  agentFallback?: boolean
   trigger: 'manual' | 'scheduled' | 'dispatch' | 'followup' | 'issue-dispatch' | 'acceptance' | 'issue-comment'
   assist?: boolean
   transient?: boolean
@@ -250,6 +255,8 @@ export type TaskRecord = {
   tags?: string[]
   model?: TaskModel
   presetId?: string
+  /** Canonical AgentExecutor id; omitted = deployment default. */
+  agent?: string
   permission?: PermissionMode
   checklist?: ChecklistItem[]
   /** Object form; array order is priority. */
@@ -320,6 +327,7 @@ export type TaskSummary = {
   /** Only for `scheduled`; the next fire time is derived, not stored. */
   cron?: string
   model?: TaskModel
+  agent?: string
   permission?: PermissionMode
   claimOwner?: string
   claimedAt?: number
@@ -852,6 +860,8 @@ export type CreateTaskBody = {
   execution?: { mode?: string; cron?: string }
   model?: TaskModel
   presetId?: string
+  /** Canonical AgentExecutor id; omitted = deployment default. */
+  agent?: string
   permission?: PermissionMode
   /** Texts only; the host mints ids, all unchecked. */
   checklist?: string[]
@@ -937,6 +947,7 @@ export type UpdateTaskBody = {
   execution?: { mode?: string; cron?: string }
   model?: TaskModel | null
   presetId?: string | null
+  agent?: string | null
   permission?: PermissionMode | null
   checklist?: ChecklistDraftItem[] | null
   acceptanceStrategyIds?: string[] | null

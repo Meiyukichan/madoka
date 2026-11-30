@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "allowImportingTsExtensions": true,
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "paths": {
+      "@meiyukichan/dsh-magica-spellbook/agent": ["../dsh-magica-spellbook/lib/types/agent/index.d.ts"],
+      "@meiyukichan/dsh-magica-spellbook": ["../dsh-magica-spellbook/lib/types/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}

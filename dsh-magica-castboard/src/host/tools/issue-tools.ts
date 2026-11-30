@@ -808,15 +808,12 @@ export function buildIssueDispatchTools(deps: ToolDeps): Array<ReturnType<typeof
             requiredFields: [...REQUIRED_FIELDS],
             optionalFields: [...OPTIONAL_FIELDS],
             note: injected
-              ? `指导已注入上下文 "${ISSUE_DELEGATION_SECTION}"（下一步生效）。按它的 5 步走`
-                + '（项目组 → 项目成员 → 成员实例 → 该实例 Index → cwd）；**必填 5 个**'
-                + '（requiredFields：projectId / title / detail / assignee / assigneeInstance），其余可选 ——'
-                + ' cwd 不传就是「让对方自己判断在哪个目录做」，不要为了凑字段编一个目录。'
-                + '多条 issue 一起建时先判断依赖：给被依赖方起一个 ref，把 ref 填进依赖方的 dependsOn；'
-                + '不要自己写 issueId（它不是你能传的字段，传了整批会被参数校验拒掉）。'
-              : '没能把指导注入具名上下文（调用方不是 agent 会话，或宿主没有注入面），正文随本回执的 '
-                + 'guidance 字段下发。**必填 5 个**（requiredFields），其余可选'
-                + '（cwd 不传 = 让对方自己判断目录）；多条 issue 有先后依赖时用 ref + dependsOn 串起来。',
+              ? `Guidance injected as "${ISSUE_DELEGATION_SECTION}" and active from the next step.`
+                + ' Only `requiredFields` are mandatory; omit cwd to let the assignee pick the directory.'
+                + ' For ordered issues use `ref` + `dependsOn`, never `issueId`.'
+              : 'Not injectable here (no agent session or no injection surface); the full text is in `guidance`.'
+                + ' Only `requiredFields` are mandatory; omit cwd to let the assignee pick the directory.'
+                + ' For ordered issues use `ref` + `dependsOn`.',
             ...(injected ? {} : { guidance }),
           })
         } catch (error) {

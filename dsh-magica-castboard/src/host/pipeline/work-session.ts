@@ -32,14 +32,18 @@
 import { eventLog } from '../shared/event-log.ts'
 import { mkdir } from 'node:fs/promises'
 
-import type {
-  EphemeralSessionHandle,
-  SessionPermission,
-  SessionQuiescenceOptions,
-  TurnSettlement,
-} from '@meiyukichan/dsh-magica-spellbook'
+import {
+  type AgentQuiescenceOptions,
+  type AgentSessionHandle,
+  type AgentStartOptions,
+  type AgentTurnSettlement,
+} from '@meiyukichan/dsh-magica-spellbook/agent'
 
 import type { ResolvedModel } from '../shared/default-model.ts'
+import { DEFAULT_AGENT, resolveAgentExecutor } from '../exec/agent-sessions.ts'
+
+/** Session permission accepted by the board; identical string union to the agent contract. */
+export type SessionPermission = 'read-only' | 'workspace-write' | 'danger-full-access'
 
 export interface WorkContext {
   readonly name: string
@@ -108,8 +112,8 @@ export interface WorkSessionOptions {
   readonly model?: ResolvedModel
   readonly contextPlugin: string
   readonly ttlMs?: number
-  /** Quiescence window after each turn; omitted = spellbook defaults (10 min, 5 s poll). */
-  readonly quiescence?: SessionQuiescenceOptions
+  /** Quiescence window after each turn; omitted = agent defaults. */
+  readonly quiescence?: AgentQuiescenceOptions
   /**
    * Callback for when this session compacts its context -- the caller uses it to replace the session (dispose the current one, create anew next time).
    *
@@ -150,8 +154,6 @@ function isSectionAlreadyRegistered(error: unknown): boolean {
  * probe whether a section survived a system-prompt re-injection. Keeping this check at
  * the start of every resident turn means a router/portrait session that is re-injected
  * without being compacted or recreated gets its `castboard-*` section back.
- *
- * @returns Number of sections actually mounted on this call.
  */
 function ensureWorkSections(
   prompt: SystemPromptLike | undefined,
@@ -179,26 +181,39 @@ interface SpawnOptions {
   sandbox: SessionPermission
   title?: string
   prompt?: string
-  contextPlugin: string
   ttlMs: number
   model?: ResolvedModel
   context?: readonly WorkContext[]
-  setup: (agentCtx: unknown) => Promise<undefined>
+  contextPlugin?: string
+  setup?: (agentCtx: unknown) => void | Promise<void>
 }
 
 /**
- * Get the host session facade and create a session.
+ * Create the resident session through the agent registry.
  *
- * The module is loaded at call time: without a host session SDK the plugin still starts and only session creation
- * fails (the caller applies its own backoff), instead of the entire plugin failing to load.
+ * The board no longer carries its own copy of the session facade: the executor
+ * owns session creation, and `setup` hands the caller the agent scope exactly
+ * like the host session facade does.
  */
-async function spawnSession(ctx: unknown, options: SpawnOptions): Promise<EphemeralSessionHandle> {
-  const module = await import('@meiyukichan/dsh-magica-spellbook')
-  const spawn = module.runEphemeralSession as unknown as
-    | ((context: unknown, input: SpawnOptions) => EphemeralSessionHandle)
-    | undefined
-  if (typeof spawn !== 'function') throw new Error('宿主会话门面不可用：缺少临时会话入口')
-  return spawn(ctx, options)
+async function spawnSession(ctx: unknown, options: SpawnOptions): Promise<AgentSessionHandle> {
+  // Router / portrait are board-owned sessions: they always run on the DSH agent,
+  // never on the task's pinned agent. A misconfigured install fails loudly here.
+  const executor = resolveAgentExecutor(ctx, DEFAULT_AGENT).executor
+  const input: AgentStartOptions = {
+    ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+    cwd: options.cwd,
+    permission: options.sandbox,
+    ...(options.title === undefined ? {} : { title: options.title }),
+    ttlMs: options.ttlMs,
+    ...(options.model === undefined ? {} : { model: options.model }),
+    ...(options.prompt === undefined ? {} : { prompt: options.prompt }),
+    ...(options.context === undefined || options.context.length === 0
+      ? {}
+      : { context: options.context }),
+    ...(options.contextPlugin === undefined ? {} : { contextPlugin: options.contextPlugin }),
+    ...(options.setup === undefined ? {} : { setup: options.setup }),
+  }
+  return await executor.start(input)
 }
 
 export async function openWorkSession(ctx: unknown, options: WorkSessionOptions): Promise<WorkSessionFace> {
@@ -225,22 +240,18 @@ export async function openWorkSession(ctx: unknown, options: WorkSessionOptions)
   /** Kept so each turn can re-check that the static section survived a prompt reinjection. */
   let promptService: SystemPromptLike | undefined
 
-  const handle: EphemeralSessionHandle = await spawnSession(ctx, {
+  // The idle prompt starts the first turn; the static sections travel as named context.
+  const handle = await spawnSession(ctx, {
     ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
     cwd: options.cwd,
     sandbox: options.sandbox,
     ...(options.title !== undefined ? { title: options.title } : {}),
-    contextPlugin: options.contextPlugin,
     ttlMs: options.ttlMs ?? DEFAULT_WORK_TTL_MS,
-    // The model is mandatory: the session facade does not fill in a default, and without it the system prompt's
-    // model interpolation throws and the agent cannot be created at all.
     ...(model !== undefined ? { model } : {}),
-    // The idle prompt starts the first turn; the static sections travel as named context and
-    // installContextDelivery appends them to that same pre-step (no per-context followup loop).
     prompt: options.idlePrompt,
     ...(staticContexts.length > 0 ? { context: staticContexts } : {}),
-    // Second leg of static guidance: agent-scoped system prompt section (survives a post-compaction rebuild).
-    setup: async (agentCtx): Promise<undefined> => {
+    contextPlugin: options.contextPlugin,
+    setup: async (agentCtx): Promise<void> => {
       const scope = agentCtx as unknown as AgentScopeLike
       try {
         const prompt = scope.get?.('systemPrompt') as SystemPromptLike | undefined
@@ -255,7 +266,6 @@ export async function openWorkSession(ctx: unknown, options: WorkSessionOptions)
           }
         }
       } catch (error) {
-        // A failed registration must not block the session: it can run without guidance instead of dispatching nothing.
         logWork('warn', `${label}-section-failed`, `注册静态指导失败（会话照常跑）：${errorText(error)}`)
       }
       if (options.onCompacted !== undefined) {
@@ -267,7 +277,6 @@ export async function openWorkSession(ctx: unknown, options: WorkSessionOptions)
               'agent scope 不支持 on()，压缩后不会自动换会话（长跑可能累积内存）')
           } else {
             const off = scope.on('session/event', (_session, event) => {
-              // Use only the "compaction ended" point: swapping sessions during start/summary would interrupt compaction.
               if ((event as { type?: unknown } | undefined)?.type !== 'compaction/end') return
               logWork('info', `${label}-compaction-detected`, '本会话的上下文压缩已完成，通知调用方换会话')
               options.onCompacted?.()
@@ -283,20 +292,18 @@ export async function openWorkSession(ctx: unknown, options: WorkSessionOptions)
           logWork('warn', `${label}-compaction-watch-failed`, `装压缩监听失败（会话照常跑）：${errorText(error)}`)
         }
       }
-      // Return nothing: the host setup contract is `void | commit`, and there is nothing to commit here.
-      return undefined
     },
   })
 
   // Warm-up turn: only brings the session up. Failure is not fatal -- the real failure will surface in the dispatch
   // turn, which carries this turn's target and therefore more useful information.
-  const first: TurnSettlement = await handle.firstTurn
+  const first: AgentTurnSettlement = await handle.firstTurn
+  const state = handle.getState?.() as { errorCode?: string; error?: string } | undefined
   if (!first.completed) {
-    const state = handle.getState()
     logWork('warn', `${label}-warmup-incomplete`,
-      `reason=${JSON.stringify(first.reason ?? null).slice(0, 400)}`
-      + `，errorCode=${state.errorCode ?? 'none'}，error=${state.error ?? 'none'}`)
-    if (state.errorCode === 'SESSION_LIVE') {
+      `kind=${first.kind ?? 'none'}，timedOut=${first.timedOut === true ? 'yes' : 'no'}`
+      + `，errorCode=${state?.errorCode ?? 'none'}，error=${state?.error ?? 'none'}`)
+    if (state?.errorCode === 'SESSION_LIVE') {
       // A live session cannot be taken over by this process; the caller drops the
       // saved id and creates a fresh session on the next tick.
       await handle.dispose().catch(() => { /* best-effort */ })
@@ -316,9 +323,6 @@ export async function openWorkSession(ctx: unknown, options: WorkSessionOptions)
         logWork('info', `${label}-section-remounted`,
           `静态指导缺失，已重新挂载 ${sections.map(section => section.name).join('、')}`)
       }
-      // Combine the router instruction and its references into one named-context wake,
-      // the same shape as a task acceptance round: one "收到执行请求" event, no separate
-      // user bubble plus injected context.
       const entries = [
         { name: options.turnSection, text: instruction },
         ...(contexts ?? []).map(entry => ({ name: entry.name, text: entry.text })),
@@ -330,21 +334,19 @@ export async function openWorkSession(ctx: unknown, options: WorkSessionOptions)
         text: entries.map(entry => entry.text).join('\n\n'),
       }
       const settlement = await handle.followupNamedContext([combined])
-      if (settlement.completed && typeof handle.waitForQuiescence === 'function') {
+      if (settlement.completed && handle.waitForQuiescence !== undefined) {
         // The parent turn may settle while a reading subagent is still running.
-        // Wait for the whole descendant tree to go quiet before the caller injects
-        // the next project/issue into this same session.
         const quiet = await handle.waitForQuiescence(options.quiescence)
         if (!quiet) {
           logWork('warn', `${label}-quiescence-timeout`, '主 turn 已结束，但子代理在超时内仍未全部静默')
         }
       }
       if (!settlement.completed) {
-        const state = handle.getState()
+        const latest = handle.getState?.() as { error?: string } | undefined
         return {
           ok: false as const,
-          error: `本轮未正常结束：reason=${JSON.stringify(settlement.reason ?? null).slice(0, 400)}`
-            + `，error=${state.error ?? 'none'}`,
+          error: `本轮未正常结束：kind=${settlement.kind ?? 'none'}`
+            + `，error=${latest?.error ?? 'none'}`,
         }
       }
       return { ok: true as const }

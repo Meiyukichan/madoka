@@ -2,10 +2,9 @@
  * Execution engine: the full path of one execution from trigger to settlement.
  *
  * This module imports no session implementation: session capability is injected as
- * `SessionsFace` (in production, the regular / ephemeral session facade wrapped by
- * `spellbook-sessions.ts`), so the execution state machine can be covered exhaustively
- * by unit tests and the constraint "sessions go through spellbook" lives in the
- * interface.
+ * `SessionsFace` (in production, the agent-registry adapter in `agent-sessions.ts`), so
+ * the execution state machine can be covered exhaustively by unit tests and the
+ * constraint "sessions go through the agent executor" lives in the interface.
  *
  * Four invariants:
  *
@@ -97,6 +96,8 @@ export interface SessionStateLike {
 
 export interface SessionHandle {
   id: string
+  /** Actual executor id selected by the registry, including a fallback. */
+  agent?: string
   firstTurn: Promise<TurnSettlementLike>
   followUp: (text: string) => Promise<TurnSettlementLike>
   /** Wake one turn with named plugin contexts only; resolves with that turn's settlement. */
@@ -858,6 +859,7 @@ export class ExecutionService {
           trigger,
           startedAt: this.deps.now(),
           outcome: 'running',
+          ...(target.agent === undefined ? {} : { requestedAgent: target.agent }),
           hostInstanceId: this.deps.hostInstanceId,
           ...(this.deps.hostPid !== undefined ? { hostPid: this.deps.hostPid } : {}),
           ...(assist ? { assist: true } : {}),
@@ -1064,6 +1066,14 @@ export class ExecutionService {
         // startup".
         if (execution.assist !== true && target.status !== 'in_progress') return undefined
         execution.sessionId = sessionId
+        if (handle.agent !== undefined) {
+          execution.agent = handle.agent
+          if (execution.requestedAgent !== undefined && execution.requestedAgent !== handle.agent) {
+            execution.agentFallback = true
+          }
+        } else if (target.agent !== undefined) {
+          execution.agent = target.agent
+        }
         // Auxiliary turns do not claim: they did not flip the card, and writing a claimer
         // would display the wrong status.
         if (execution.assist !== true) {

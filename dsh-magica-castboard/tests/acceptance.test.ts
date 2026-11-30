@@ -137,7 +137,8 @@ test('验收结算：issue 策略优先拆条，close 策略要求清单全勾',
     ],
   })
   assert.equal(settleAcceptance({ plan, checklist: { done: 0, total: 0 }, spawnedIssues: 2 }), 'spawn-issues')
-  assert.equal(settleAcceptance({ plan, checklist: { done: 0, total: 0 }, spawnedIssues: 0 }), 'back-to-todo')
+  // Nothing to tick and nothing to spawn: the strategies are the only gate.
+  assert.equal(settleAcceptance({ plan, checklist: { done: 0, total: 0 }, spawnedIssues: 0 }), 'done')
   assert.equal(settleAcceptance({ plan, checklist: { done: 1, total: 1 }, spawnedIssues: 0 }), 'done')
   assert.equal(settleAcceptance({ plan, checklist: { done: 0, total: 1 }, spawnedIssues: 0 }), 'back-to-todo')
 
@@ -146,7 +147,7 @@ test('验收结算：issue 策略优先拆条，close 策略要求清单全勾',
     strategies: [STRATEGY],
   })
   assert.equal(settleAcceptance({ plan: closeOnly, checklist: { done: 1, total: 1 }, spawnedIssues: 0 }), 'done')
-  assert.equal(settleAcceptance({ plan: closeOnly, checklist: { done: 0, total: 0 }, spawnedIssues: 0 }), 'back-to-todo')
+  assert.equal(settleAcceptance({ plan: closeOnly, checklist: { done: 0, total: 0 }, spawnedIssues: 0 }), 'done')
 })
 
 test('模板：出厂模板可列出，用户同 id 遮蔽、删除后恢复', async (t) => {

@@ -1,17 +1,44 @@
 /**
- * HTTP plumbing for `/castboard`: request gates, result envelopes, error mapping, and a
- * small linear router. Gate order matters. Untrusted Hosts and cross-origin requests
- * are rejected first, then writes without the lease, then read-only views are refreshed
- * before they are served.
+ * HTTP plumbing for `/castboard`: request gates, result envelopes, error mapping, and
+ * the adapter from Castboard's route table to spellbook's JSON router.
+ *
+ * DSH's Connection service is the authentication authority: `requestRejection` owns
+ * Host/Origin checks and browser-session authentication. The standalone spellbook
+ * router stays usable without a Connection, but a DSH Web registration must pass one.
  *
  * @module dsh-magica-castboard/host/http
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
+import {
+  createJsonRouter,
+  type JsonRouterOptions,
+  type JsonRouterRoute,
+} from '@meiyukichan/dsh-magica-spellbook'
+
 import type { CastboardErrorCode, Result } from '../../shared/wire.ts'
 import { eventLog } from '../shared/event-log.ts'
 
 export const MAX_BODY_BYTES = 5 * 1024 * 1024
+
+/**
+ * DSH Connection 的结构面。Castboard 不把宿主类型带进 SDK：只要对象有
+ * `requestRejection`，就是 DSH 的标准 Web 鉴权入口。
+ */
+export interface ConnectionGuard {
+  requestRejection(request: { readonly headers: IncomingMessage['headers'] }): 401 | 403 | undefined
+}
+
+/** Newer spellbook options; kept structural so the published alpha.6 types still compile. */
+type SpellbookRouterOptions = JsonRouterOptions & {
+  connection?: ConnectionGuard
+  onMethodNotAllowed?(response: ServerResponse, allow: string): void
+}
+
+const createSpellbookRouter = createJsonRouter as unknown as (
+  options: SpellbookRouterOptions,
+) => (req: IncomingMessage, res: ServerResponse) => Promise<void>
+
 
 export class HttpFailure extends Error {
   readonly code: CastboardErrorCode
@@ -59,19 +86,6 @@ export function toFailure(error: unknown): { code: CastboardErrorCode; status: n
   return { code: 'invalid_input', status: 400, message: error instanceof Error ? error.message : String(error) }
 }
 
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
-
-export function isTrustedHost(host: string | undefined): boolean {
-  if (host === undefined || host === '') return false
-  const bare = host.replace(/:\d+$/, '')
-  if (LOOPBACK.has(bare)) return true
-  const trusted = (process.env.DSH_CASTBOARD_TRUSTED_HOSTS ?? '')
-    .split(',')
-    .map(entry => entry.trim())
-    .filter(entry => entry !== '')
-  return trusted.some(entry => entry === bare || entry === host)
-}
-
 export interface RouteContext {
   req: IncomingMessage
   res: ServerResponse
@@ -96,87 +110,8 @@ export interface RouterOptions {
   awaitReady?: () => Promise<void>
   // The table uses prefix-relative paths; strip the mount prefix before matching.
   stripPrefix?: string
-}
-
-export function createRouter(options: RouterOptions): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  return async (req, res) => {
-    try {
-      if (!isTrustedHost(req.headers.host)) {
-        sendFail(res, 'forbidden', 'untrusted Host header', 403)
-        return
-      }
-      // A browser-supplied Origin must match Host. A malicious page posting directly
-      // still sends the real target in Host, so Origin is the only cross-site signal.
-      const origin = req.headers.origin
-      if (typeof origin === 'string' && origin !== '') {
-        // A sandboxed iframe sends Origin: null; treat it as cross-site.
-        if (origin === 'null') {
-          sendFail(res, 'forbidden', 'cross-origin request rejected', 403)
-          return
-        }
-        const host = (req.headers.host ?? '').toLowerCase()
-        let originHost = ''
-        try {
-          originHost = new URL(origin).host.toLowerCase()
-        } catch {
-          originHost = ''
-        }
-        if (originHost === '' || originHost !== host) {
-          sendFail(res, 'forbidden', 'cross-origin request rejected', 403)
-          return
-        }
-      }
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`)
-      const isRead = req.method === 'GET' || req.method === 'HEAD'
-      if (!isRead && !options.isWritable()) {
-        sendFail(res, 'forbidden', `read-only: ${options.ownerHint()}`, 403)
-        return
-      }
-      if (isRead) {
-        try {
-          await options.onRead?.()
-        } catch (error) {
-          eventLog('warn', 'readonly-sync-failed', error instanceof Error ? error.message : String(error))
-        }
-      }
-
-      await options.awaitReady?.()
-      const table = typeof options.routes === 'function' ? options.routes() : options.routes
-      const prefix = options.stripPrefix ?? ''
-      const relative = prefix !== '' && url.pathname.startsWith(prefix)
-        ? (url.pathname.slice(prefix.length) || '/')
-        : url.pathname
-      const matched = matchRoute(table, req.method ?? 'GET', relative)
-      if (matched === undefined) {
-
-        const allowed = table.filter(route => matchPath(route.path, relative) !== undefined)
-        if (allowed.length > 0) {
-          res.setHeader('allow', [...new Set(allowed.map(route => route.method))].join(', '))
-          sendFail(res, 'invalid_input', 'method not allowed', 405)
-          return
-        }
-        res.writeHead(404).end()
-        return
-      }
-
-      const body = isRead ? undefined : await readJsonBody(req)
-      const value = await matched.route.handler({
-        req,
-        res,
-        params: matched.params,
-        query: url.searchParams,
-        body,
-        url,
-      })
-      if (value === undefined || res.writableEnded) return
-      if (isRouteResult(value)) sendOk(res, value.value, value.status)
-      else sendOk(res, value)
-    } catch (error) {
-      const failure = toFailure(error)
-      if (!res.headersSent) sendFail(res, failure.code, failure.message, failure.status)
-      else res.end()
-    }
-  }
+  /** DSH Connection guard; required for Web registrations, optional in unit tests. */
+  connection?: ConnectionGuard
 }
 
 export interface RouteResult {
@@ -188,30 +123,90 @@ function isRouteResult(value: unknown): value is RouteResult {
   return typeof value === 'object' && value !== null && 'status' in value && 'value' in value
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
-  const contentType = String(req.headers['content-type'] ?? '')
-  const declaredLength = Number(req.headers['content-length'] ?? '0')
-  const hasBody = Number.isFinite(declaredLength) && declaredLength > 0
-  // 415 only applies when a body was sent with the wrong type. Bodyless writes such as
-  // `POST /mark-read` must pass: curl -X POST sends no content-type by default.
-  if (contentType === '' && !hasBody) return undefined
-  if (!contentType.includes('application/json')) {
-    throw new HttpFailure('invalid_input', 'content-type must be application/json', 415)
+function urlOf(req: IncomingMessage): URL {
+  return new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`)
+}
+
+function isRead(req: IncomingMessage): boolean {
+  return req.method === 'GET' || req.method === 'HEAD'
+}
+
+/**
+ * Adapt one Castboard route to spellbook's route contract. Authentication, body parsing,
+ * path matching and error fallback all stay inside `createJsonRouter`; this adapter only
+ * adds Castboard's lease/read hooks and `{ok,value}` envelope.
+ */
+function adaptRoute(route: Route, options: RouterOptions): JsonRouterRoute {
+  return {
+    method: route.method,
+    path: route.path,
+    handler: async context => {
+      await options.awaitReady?.()
+
+      if (isRead(context.request)) {
+        try {
+          await options.onRead?.()
+        } catch (error) {
+          eventLog('warn', 'readonly-sync-failed', error instanceof Error ? error.message : String(error))
+        }
+      } else if (!options.isWritable()) {
+        throw new HttpFailure('forbidden', `read-only: ${options.ownerHint()}`, 403)
+      }
+
+      const url = urlOf(context.request)
+      const value = await route.handler({
+        req: context.request,
+        res: context.response,
+        params: context.params,
+        query: url.searchParams,
+        body: context.body,
+        url,
+      })
+      if (value === undefined || context.response.writableEnded) return
+      if (isRouteResult(value)) sendOk(context.response, value.value, value.status)
+      else sendOk(context.response, value)
+    },
   }
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of req) {
-    const buffer = chunk as Buffer
-    size += buffer.byteLength
-    if (size > MAX_BODY_BYTES) throw new HttpFailure('invalid_input', 'request body too large', 413)
-    chunks.push(buffer)
-  }
-  const text = Buffer.concat(chunks).toString('utf8')
-  if (text.trim() === '') return undefined
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    throw new HttpFailure('invalid_input', 'invalid JSON body', 400)
+}
+
+export function createRouter(options: RouterOptions): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return (req, res) => {
+    // Defense in depth: enforce DSH's canonical gate here even if an older
+    // spellbook build does not know the `connection` option yet.
+    const rejection = options.connection?.requestRejection(req)
+    if (rejection !== undefined) {
+      res.statusCode = rejection
+      res.end()
+      return Promise.resolve()
+    }
+
+    // The table is a getter because routes are assembled after the runtime is ready.
+    // Rebuild the thin spellbook router per request so a late table is visible; route
+    // compilation itself stays in the SDK.
+    const table = typeof options.routes === 'function' ? options.routes() : options.routes
+    const trustedHosts = (process.env.DSH_CASTBOARD_TRUSTED_HOSTS ?? '')
+      .split(',')
+      .map(entry => entry.trim())
+      .filter(entry => entry !== '')
+    const handler = createSpellbookRouter({
+      prefix: options.stripPrefix ?? '',
+      trust: 'browser',
+      ...(trustedHosts.length > 0 ? { trustedHosts } : {}),
+      maxBytes: MAX_BODY_BYTES,
+      requireJsonContentType: false,
+      ...(options.connection !== undefined ? { connection: options.connection } : {}),
+      routes: table.map(route => adaptRoute(route, options)),
+      onNotFound: response => sendFail(response, 'not_found', 'no such endpoint', 404),
+      onMethodNotAllowed: (response, allow) => {
+        response.setHeader('allow', allow)
+        sendFail(response, 'invalid_input', 'method not allowed', 405)
+      },
+      onError: (response, error) => {
+        const failure = toFailure(error)
+        sendFail(response, failure.code, failure.message, failure.status)
+      },
+    })
+    return handler(req, res)
   }
 }
 
@@ -228,17 +223,4 @@ export function matchPath(pattern: string, pathname: string): Record<string, str
     else if (expected !== actual) return undefined
   }
   return params
-}
-
-function matchRoute(
-  routes: readonly Route[],
-  method: string,
-  pathname: string,
-): { route: Route; params: Record<string, string> } | undefined {
-  for (const route of routes) {
-    if (route.method !== method) continue
-    const params = matchPath(route.path, pathname)
-    if (params !== undefined) return { route, params }
-  }
-  return undefined
 }

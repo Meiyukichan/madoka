@@ -67,6 +67,7 @@ function collectOptionalFields(
   // The dispatcher and execution gate rely on this to decide concurrency slots.
   if (task.source !== undefined) extras.source = task.source
   if (task.model !== undefined) extras.model = task.model
+  if (task.agent !== undefined) extras.agent = task.agent
   if (task.permission !== undefined) extras.permission = task.permission
 
   if (derived.claimOwner !== undefined) {

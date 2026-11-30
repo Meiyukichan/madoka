@@ -368,7 +368,9 @@ castboard_comment
 - 前缀：`/api/castboard`；
 - 任务、issue、评论、状态、设置、诊断、导入导出、附件；
 - 只读实例也必须能读；
-- 写路由先经过租约 owner gate；
+- **鉴权**：路由注册时注入 DSH `ctx.connection`，每个请求先经过 `requestRejection`（Host / Origin 校验 + 浏览器会话认证）；返回 `401/403` 直接结束，不进入业务 handler；
+- **路由实现**：Castboard 不再维护自己的匹配器，统一委托 spellbook `createJsonRouter`；鉴权、读体、路径匹配、404/405 由 SDK 负责；
+- 写路由在鉴权之后还要经过租约 owner gate；
 - 云端 issue 的评论有独立 `/issues/:id/cloud-comments` 读取面。
 
 ## 8. 配置与开关
@@ -397,6 +399,7 @@ castboard_comment
 ## 9. 安全边界
 
 - 单写者租约避免同一台账被多进程写坏；
+- HTTP 路由先过 DSH Connection 的 `requestRejection`；没有认证的 Web 面不注册；
 - 原子写 + 索引隔离，坏文件可恢复；
 - 共享库服务默认只监听回环；
 - runtime 有 cwd / permission / sandbox 三道闸门；

@@ -10,3 +10,8 @@
 - insert:
     - id: '@meiyukichan/dsh-magica-castboard'
       name: '@meiyukichan/dsh-magica-castboard'
+    # Installed through castboard's dependency graph and hoisted to the profile's
+    # node_modules by pnpm (nodeLinker: hoisted), so the bare package name resolves.
+    # This is still agent-dsh's own plugin row, not a castboard subpath.
+    - id: dsh-magica-agent-dsh
+      name: '@meiyukichan/dsh-magica-agent-dsh'

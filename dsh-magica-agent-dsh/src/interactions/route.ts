@@ -11,6 +11,7 @@ import type { ServerResponse } from 'node:http'
 import {
   createJsonRouter,
   HttpRouteError,
+  type JsonRouterConnection,
   type JsonRouterRoute,
 } from '../core/router.ts'
 import { answerApproval } from '../sessions/approval.ts'
@@ -46,6 +47,8 @@ export interface InteractionHandlerOptions {
    * 部署在域名/反代后面时把对外 Host 加进来即可。
    */
   trustedHosts?: readonly string[]
+  /** DSH Connection 鉴权面；传了它就以 `requestRejection` 为准。 */
+  connection?: JsonRouterConnection
 }
 
 interface RouterContextLike {
@@ -282,6 +285,7 @@ export function createInteractionHandler(
       fail(response, 404, 'not_found', 'no such interaction endpoint')
     },
     ...(options.trustedHosts !== undefined ? { trustedHosts: options.trustedHosts } : {}),
+    ...(options.connection !== undefined ? { connection: options.connection } : {}),
     routes: interactionRoutes(host, options),
   }) as unknown as (request: never, response: ServerResponse) => Promise<void>
 }
