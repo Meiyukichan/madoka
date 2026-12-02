@@ -1,0 +1,112 @@
+/**
+ * imp 的 host 服务：配置、日志、注册表。
+ *
+ * 后续阶段往这里挂 TrackRegistry / 消息路由 / 交互桥 / 馆长。
+ *
+ * @module dsh-magica-imp/host/service
+ */
+import type { EventLogger } from '@meiyukichan/dsh-magica-spellbook'
+
+import type { ResolvedConfig } from './config.ts'
+import { AppRegistry } from './apps/registry.ts'
+import { ChannelRegistry, type ImpDistillChannel, type ImpPersonaBlock } from './channels/registry.ts'
+import { IssueProjection } from './issues/projection.ts'
+import { MessageRouter } from './messages/router.ts'
+import type { MessageGateway } from './messages/types.ts'
+import { TemplateRegistry } from './templates/registry.ts'
+import { TrackRegistry } from './tracks/registry.ts'
+
+export interface ImpStatus {
+  readonly ready: boolean
+  readonly root: string
+  readonly templates: number
+  readonly apps: number
+  readonly tracks: number
+  readonly queued: number
+}
+
+export class ImpService {
+  readonly config: ResolvedConfig
+  readonly templates: TemplateRegistry
+  readonly apps: AppRegistry
+  readonly tracks: TrackRegistry
+  readonly messages: MessageRouter
+  readonly channels: ChannelRegistry
+  /** 共享库客户端接上后才有投影。 */
+  projection: IssueProjection | undefined
+  private ready = false
+  private readonly log: EventLogger
+
+  constructor(config: ResolvedConfig, log: EventLogger) {
+    this.config = config
+    this.log = log
+    const write = (level: 'info' | 'warn', event: string, detail: string): void => {
+      log.logEvent(level, event, detail)
+    }
+    this.templates = new TemplateRegistry({ root: config.root, log: write })
+    this.apps = new AppRegistry({ root: config.root, templates: this.templates, log: write })
+    this.tracks = new TrackRegistry({
+      root: config.root,
+      apps: this.apps,
+      device: () => this.config.device,
+      log: write,
+    })
+    this.messages = new MessageRouter({
+      apps: this.apps,
+      tracks: this.tracks,
+      maxAttachments: config.maxAttachments,
+      log: write,
+    })
+    this.channels = new ChannelRegistry()
+  }
+
+  /** 接入插件注册自定义通道；返回注销函数（失败抛错，让插件启动即发现问题）。 */
+  readonly distillChannels = {
+    register: (channel: ImpDistillChannel): (() => void) => {
+      const result = this.channels.registerChannel(channel)
+      if (!result.ok) throw new Error(`${result.error}${result.detail === undefined ? '' : `: ${result.detail}`}`)
+      return result.dispose
+    },
+    list: () => this.channels.all(),
+  }
+
+  /** 接入插件注册 persona 扩展块。 */
+  readonly personaBlocks = {
+    register: (block: ImpPersonaBlock): (() => void) => {
+      const result = this.channels.registerPersonaBlock(block)
+      if (!result.ok) throw new Error(`${result.error}`)
+      return result.dispose
+    },
+  }
+
+  /** 装配共享库客户端：issue 提交 / 评论 / 附件，一次设置三处。 */
+  useGateway(gateway: MessageGateway): void {
+    this.tracks.setGateway(gateway)
+    this.messages.setGateway(gateway)
+    this.projection = new IssueProjection({
+      root: this.config.root,
+      apps: this.apps,
+      tracks: this.tracks,
+      gateway,
+      log: (level, event, detail) => { this.log.logEvent(level, event, detail) },
+    })
+  }
+
+  markReady(): void {
+    this.ready = true
+    this.log.logEvent('info', 'imp-ready', `root=${this.config.root}`)
+  }
+
+  status(): ImpStatus {
+    const apps = this.apps.list()
+    const tracks = apps.reduce((sum, app) => sum + this.tracks.tracksOf(app.appId).length, 0)
+    return {
+      ready: this.ready,
+      root: this.config.root,
+      templates: this.templates.list().length,
+      apps: apps.length,
+      tracks,
+      queued: 0,
+    }
+  }
+}

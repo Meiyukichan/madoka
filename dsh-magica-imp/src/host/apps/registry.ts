@@ -1,0 +1,282 @@
+/**
+ * 助手注册表：整表一个文件 + 短锁 + 原子写；创建走"staging → rename"事务。
+ *
+ * 创建顺序（docs §4.6）：
+ * ```
+ * ① 校验名字 / 标签 / 模板
+ * ② 在 partner/.staging/<appId>-<rand>/ 里组装库（复制骨架 + 写 person.md）
+ * ③ rename 到 partner/<appId>/           ← 目标目录一次成形，不留半套库
+ * ④ 锁内写 imp-apps.json；写失败就删掉 ③ 的目录（回滚）
+ * ```
+ *
+ * @module dsh-magica-imp/host/apps/registry
+ */
+import { existsSync, renameSync, rmSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+
+import { backupCorrupt, ensureDir, readJson, writeFileAtomic, writeJsonAtomic } from '../storage/atomic.ts'
+import { withDirLock } from '../storage/lock.ts'
+import { appDir, appsFile, partnerRoot, scaffoldDir } from '../storage/paths.ts'
+import { copyScaffoldContent } from '../scaffold.ts'
+import type { TemplateRegistry } from '../templates/registry.ts'
+import {
+  APPS_VERSION,
+  nameKey,
+  validLabel,
+  validName,
+  type AppsFile,
+  type CreateAppInput,
+  type CreateAppResult,
+  type ImpApp,
+  type ImpAppView,
+} from './schema.ts'
+
+export interface AppRegistryOptions {
+  readonly root: string
+  readonly templates: TemplateRegistry
+  readonly now?: () => number
+  readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
+}
+
+export interface RemoveAppResult {
+  readonly ok: boolean
+  readonly removed?: boolean
+  readonly error?: 'app-not-found'
+}
+
+export class AppRegistry {
+  private readonly root: string
+  private readonly templates: TemplateRegistry
+  private readonly now: () => number
+  private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
+  private apps = new Map<string, ImpApp>()
+  private loaded = false
+
+  constructor(options: AppRegistryOptions) {
+    this.root = options.root
+    this.templates = options.templates
+    this.now = options.now ?? (() => Date.now())
+    this.log = options.log ?? (() => undefined)
+    this.templates.setUsageResolver(templateId =>
+      [...this.apps.values()].filter(app => app.templateId === templateId).map(app => app.appId),
+    )
+  }
+
+  /** 首次读盘（坏文件备份后空表）。之后的读走内存。 */
+  ready(): void {
+    if (this.loaded) return
+    this.loaded = true
+    this.apps = this.load()
+  }
+
+  list(): readonly ImpAppView[] {
+    this.ready()
+    return [...this.apps.values()]
+      .map(app => this.viewOf(app))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  get(appId: string): ImpAppView | undefined {
+    this.ready()
+    const app = this.apps.get(appId)
+    return app === undefined ? undefined : this.viewOf(app)
+  }
+
+  byName(name: string): ImpAppView | undefined {
+    this.ready()
+    const key = nameKey(name)
+    for (const app of this.apps.values()) if (nameKey(app.name) === key) return this.viewOf(app)
+    return undefined
+  }
+
+  async create(input: CreateAppInput): Promise<CreateAppResult> {
+    this.ready()
+    const name = typeof input.name === 'string' ? input.name.trim() : ''
+    if (!validName(name)) return { ok: false, error: 'invalid-name' }
+
+    const template = this.templates.get(input.templateId)
+    if (template === undefined) return { ok: false, error: 'template-not-found' }
+
+    const label = input.label === undefined ? template.name.zh : input.label.trim()
+    if (!validLabel(label)) return { ok: false, error: 'invalid-label' }
+
+    const existing = this.byName(name)
+    if (existing !== undefined) return { ok: true, created: false, app: existing }
+
+    const appId = input.appId ?? randomUUID()
+    const now = this.now()
+    const app: ImpApp = {
+      appId,
+      name,
+      label,
+      plugin: template.plugin,
+      templateId: input.templateId,
+      account: input.account,
+      createdAt: now,
+      updatedAt: now,
+    }
+
+    const staged = join(partnerRoot(this.root), '.staging', `${appId}-${randomUUID()}`)
+    let copied: readonly string[]
+    try {
+      ensureDir(staged)
+      copied = copyScaffoldContent(scaffoldDir(this.root), staged)
+    } catch (error) {
+      rmSync(staged, { recursive: true, force: true })
+      return { ok: false, error: 'staging-failed', detail: errorText(error) }
+    }
+
+    const persona = input.persona ?? template.persona
+    let personaWritten = false
+    if (persona !== undefined && persona.trim() !== '') {
+      ensureDir(join(staged, 'persona'))
+      writeFileAtomic(join(staged, 'persona', 'person.md'), `${persona.trim()}\n`)
+      personaWritten = true
+    }
+
+    try {
+      renameSync(staged, appDir(this.root, appId))
+    } catch (error) {
+      rmSync(staged, { recursive: true, force: true })
+      return { ok: false, error: 'staging-failed', detail: errorText(error) }
+    }
+
+    try {
+      await withDirLock(join(this.root, '.imp-apps.lock'), () => {
+        const fresh = this.load()
+        if ([...fresh.values()].some(item => nameKey(item.name) === nameKey(name))) {
+          throw new NameTakenError()
+        }
+        fresh.set(appId, app)
+        this.saveLocked(fresh)
+        this.apps = fresh
+        this.loaded = true
+      })
+    } catch (error) {
+      rmSync(appDir(this.root, appId), { recursive: true, force: true })
+      if (error instanceof NameTakenError) {
+        const winner = this.byName(name)
+        if (winner !== undefined) return { ok: true, created: false, app: winner }
+        return { ok: false, error: 'name-taken' }
+      }
+      return { ok: false, error: 'staging-failed', detail: errorText(error) }
+    }
+
+    this.log('info', 'app-created', `${appId} ${name}`)
+    return { ok: true, created: true, app: this.viewOf(app), report: { copied, personaWritten } }
+  }
+
+  async rename(appId: string, name: string): Promise<CreateAppResult | { ok: false; error: 'app-not-found' }> {
+    this.ready()
+    const app = this.apps.get(appId)
+    if (app === undefined) return { ok: false, error: 'app-not-found' }
+    const trimmed = name.trim()
+    if (!validName(trimmed)) return { ok: false, error: 'invalid-name' }
+    const holder = this.byName(trimmed)
+    if (holder !== undefined && holder.appId !== appId) return { ok: false, error: 'name-taken' }
+
+    const updated: ImpApp = { ...app, name: trimmed, updatedAt: this.now() }
+    await withDirLock(join(this.root, '.imp-apps.lock'), () => {
+      const fresh = this.load()
+      fresh.set(appId, updated)
+      this.saveLocked(fresh)
+      this.apps = fresh
+    })
+    this.log('info', 'app-renamed', `${appId} → ${trimmed}`)
+    return { ok: true, created: false, app: this.viewOf(updated) }
+  }
+
+  /** 换模板：只改 templateId，不动库；库的升级走 reinitialize。 */
+  async retemplate(appId: string, templateId: string): Promise<ImpAppView | undefined> {
+    this.ready()
+    const app = this.apps.get(appId)
+    if (app === undefined || this.templates.get(templateId) === undefined) return undefined
+    const updated: ImpApp = { ...app, templateId, updatedAt: this.now() }
+    await withDirLock(join(this.root, '.imp-apps.lock'), () => {
+      const fresh = this.load()
+      fresh.set(appId, updated)
+      this.saveLocked(fresh)
+      this.apps = fresh
+    })
+    return this.viewOf(updated)
+  }
+
+  /** 显式重装：只补缺失的骨架文件，绝不覆盖已有内容。 */
+  reinitialize(appId: string): readonly string[] {
+    this.ready()
+    if (!this.apps.has(appId)) return []
+    const copied = copyScaffoldContent(scaffoldDir(this.root), appDir(this.root, appId))
+    if (copied.length > 0) this.log('info', 'library-scaffolded', `${appId}: ${copied.join(', ')}`)
+    return copied
+  }
+
+  /** 删除助手：记录 + 库目录（`keepLibrary` 只删记录）。 */
+  async remove(appId: string, options: { keepLibrary?: boolean } = {}): Promise<RemoveAppResult> {
+    this.ready()
+    if (!this.apps.has(appId)) return { ok: false, error: 'app-not-found' }
+
+    await withDirLock(join(this.root, '.imp-apps.lock'), () => {
+      const fresh = this.load()
+      fresh.delete(appId)
+      this.saveLocked(fresh)
+      this.apps = fresh
+    })
+
+    if (options.keepLibrary !== true) {
+      rmSync(appDir(this.root, appId), { recursive: true, force: true })
+    }
+    this.log('info', 'app-removed', `${appId} keepLibrary=${String(options.keepLibrary === true)}`)
+    return { ok: true, removed: true }
+  }
+
+  private viewOf(app: ImpApp): ImpAppView {
+    return { ...app, libraryDir: appDir(this.root, app.appId) }
+  }
+
+  private load(): Map<string, ImpApp> {
+    const file = appsFile(this.root)
+    const result = readJson<AppsFile>(file)
+    if (!result.ok) {
+      if (result.reason === 'invalid') {
+        const backup = backupCorrupt(file, this.now())
+        this.log('warn', 'apps-corrupt', `${file}${backup === undefined ? '' : ` → ${backup}`}`)
+      }
+      return new Map()
+    }
+    const map = new Map<string, ImpApp>()
+    for (const app of Object.values(result.value.apps ?? {})) {
+      if (typeof app?.appId !== 'string' || !validName(app.name)) {
+        this.log('warn', 'app-invalid', String(app?.appId ?? '?'))
+        continue
+      }
+      map.set(app.appId, app as ImpApp)
+    }
+    return map
+  }
+
+  private saveLocked(apps: Map<string, ImpApp>): void {
+    const file: AppsFile = {
+      version: APPS_VERSION,
+      updatedAt: this.now(),
+      apps: Object.fromEntries(apps),
+    }
+    writeJsonAtomic(appsFile(this.root), file)
+  }
+}
+
+class NameTakenError extends Error {
+  constructor() {
+    super('name-taken')
+    this.name = 'NameTakenError'
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** 目录是否存在（给排障/测试用）。 */
+export function appDirExists(root: string, appId: string): boolean {
+  return existsSync(appDir(root, appId))
+}

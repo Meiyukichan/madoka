@@ -1,0 +1,204 @@
+/**
+ * 上下文投递：把 persona / protocol 作为**具名上下文**注入助手会话。
+ *
+ * 为什么不是 systemPrompt.section：助手会话由 castboard 拉起，imp 拿不到它的 agent scope；
+ * `AssembleContext.scope` 是不透明对象，映射不回 sessionId（详见 docs §6.2）。
+ *
+ * 所以走宿主级事件（0.2 公开面）：
+ * - `agent/created`  → 会话一建立就注入，早于第一轮；
+ * - `session/event`  → 命中我们的会话且 `compaction/end` 时重推；
+ * - `agent/status`   → 进入 running 时兜底补一次（带节流）。
+ *
+ * 宿主级监听是“每个会话的每条事件”，**必须先查白名单**再做事。
+ *
+ * @module dsh-magica-imp/host/context/delivery
+ */
+import { randomUUID } from 'node:crypto'
+
+/** 一条具名上下文（name 就是 GUI 上下文行显示的名字）。 */
+export interface ImpContextMessage {
+  readonly name: string
+  readonly text: string
+  readonly form?: 'snapshot' | 'instructions' | 'notice'
+  readonly summary?: string
+}
+
+export interface ImpAgentFace {
+  readonly id: string
+  readonly status?: string
+  inject?: (message: unknown) => void
+}
+
+export interface ImpAgentsRegistry {
+  get?: (id: string) => ImpAgentFace | undefined
+}
+
+export interface ContextDeliveryOptions {
+  readonly ctx: unknown
+  /** 只处理这些会话（我们自己的助手会话）。 */
+  readonly isOurs: (sessionId: string) => boolean
+  /** 生成要注入的上下文；返回空数组 = 这次不注入。 */
+  readonly build: (sessionId: string) => readonly ImpContextMessage[] | undefined
+  readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
+  /** `agent/status` 这条兜底路的节流（毫秒），默认 60s。 */
+  readonly statusThrottleMs?: number
+  readonly now?: () => number
+}
+
+export interface ContextDeliveryHandle {
+  /** 主动给某个会话补一次（测试与手动恢复用）。 */
+  deliver(sessionId: string): boolean
+  dispose(): void
+}
+
+const DEFAULT_STATUS_THROTTLE_MS = 60_000
+
+/** 造一条具名上下文消息（0.2 的 v4 源格式：kind + form + snapshot.sections）。 */
+export function buildContextMessage(message: ImpContextMessage): unknown {
+  const kind = message.name
+  const form = message.form ?? 'snapshot'
+  if (form === 'notice') {
+    const summary = message.summary?.trim()
+    if (summary === undefined || summary === '') {
+      throw new Error(`context '${kind}' uses form 'notice' but has no summary`)
+    }
+    return {
+      id: `msg-${randomUUID()}`,
+      role: 'user',
+      content: [{ type: 'text', text: message.text }],
+      source: { kind, form, summary },
+    }
+  }
+  if (form === 'instructions') {
+    return {
+      id: `msg-${randomUUID()}`,
+      role: 'user',
+      content: [{ type: 'text', text: message.text }],
+      source: { kind, form },
+    }
+  }
+  return {
+    id: `msg-${randomUUID()}`,
+    role: 'user',
+    content: [{ type: 'text', text: message.text }],
+    source: { kind, form: 'snapshot', sections: [{ name: kind, text: message.text }] },
+  }
+}
+
+/**
+ * 装好三条宿主级监听，返回句柄。
+ *
+ * 监听器**绝不 throw**：`agent/created` 是 serial 监听器，throw 会让 agent 创建失败。
+ */
+export function installContextDelivery(options: ContextDeliveryOptions): ContextDeliveryHandle {
+  const now = options.now ?? (() => Date.now())
+  const throttleMs = options.statusThrottleMs ?? DEFAULT_STATUS_THROTTLE_MS
+  const lastInjected = new Map<string, number>()
+  const offs: Array<() => void> = []
+  let disposed = false
+
+  const log = (level: 'info' | 'warn', event: string, detail: string): void => {
+    options.log?.(level, event, detail)
+  }
+
+  const registryOf = (): ImpAgentsRegistry | undefined => {
+    const face = options.ctx as { get?: (name: string) => unknown }
+    if (typeof face.get !== 'function') return undefined
+    try {
+      return face.get('agents') as ImpAgentsRegistry | undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  const deliver = (sessionId: string): boolean => {
+    if (disposed) return false
+    if (!options.isOurs(sessionId)) return false
+    let messages: readonly ImpContextMessage[] | undefined
+    try {
+      messages = options.build(sessionId)
+    } catch (error) {
+      log('warn', 'context-render-failed', `${sessionId}: ${errorText(error)}`)
+      return false
+    }
+    if (messages === undefined || messages.length === 0) return false
+
+    const agent = registryOf()?.get?.(sessionId)
+    if (agent === undefined || typeof agent.inject !== 'function') {
+      log('warn', 'persona-inject-skipped', `${sessionId}: 会话不在线`)
+      return false
+    }
+    try {
+      for (const message of messages) agent.inject(buildContextMessage(message))
+      lastInjected.set(sessionId, now())
+      log('info', 'context-injected', `${sessionId}: ${messages.map(m => m.name).join(', ')}`)
+      return true
+    } catch (error) {
+      log('warn', 'context-inject-failed', `${sessionId}: ${errorText(error)}`)
+      return false
+    }
+  }
+
+  const on = (name: string, listener: (...args: unknown[]) => void): void => {
+    const face = options.ctx as { on?: (event: string, handler: (...args: unknown[]) => void) => unknown }
+    if (typeof face.on !== 'function') return
+    try {
+      const off = face.on(name, (...args: unknown[]) => {
+        try {
+          listener(...args)
+        } catch (error) {
+          log('warn', 'context-listener-failed', `${name}: ${errorText(error)}`)
+        }
+      })
+      if (typeof off === 'function') offs.push(off as () => void)
+    } catch {
+      // 宿主不支持该事件：退化为只能手动 deliver
+    }
+  }
+
+  on('agent/created', (...args) => {
+    const payload = args[0] as { agent?: { id?: unknown } } | undefined
+    const sessionId = payload?.agent?.id
+    if (typeof sessionId === 'string') deliver(sessionId)
+  })
+
+  on('session/event', (...args) => {
+    const event = args.find(item => typeof item === 'object' && item !== null && 'type' in item) as
+      | { type?: unknown }
+      | undefined
+    if (event?.type !== 'compaction/end') return
+    const session = args[0] as { id?: unknown } | undefined
+    const sessionId = typeof session?.id === 'string' ? session.id : undefined
+    if (sessionId !== undefined) deliver(sessionId)
+  })
+
+  on('agent/status', (...args) => {
+    const payload = args[0] as { agent?: { id?: unknown }; status?: unknown } | undefined
+    if (payload?.status !== 'running') return
+    const sessionId = payload.agent?.id
+    if (typeof sessionId !== 'string') return
+    const last = lastInjected.get(sessionId) ?? 0
+    if (now() - last < throttleMs) return
+    deliver(sessionId)
+  })
+
+  return {
+    deliver,
+    dispose() {
+      if (disposed) return
+      disposed = true
+      for (const off of offs.splice(0)) {
+        try {
+          off()
+        } catch {
+          // 已经拆掉了
+        }
+      }
+      lastInjected.clear()
+    },
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}

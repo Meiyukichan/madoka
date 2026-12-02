@@ -1,0 +1,218 @@
+/**
+ * 消息协议的单测：入向只管写评论、出向按 label 投递、工具参数与渲染。
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { MessageRouter, composeBody, formatClock } from '../../src/host/messages/router.ts'
+import type { MessageGateway } from '../../src/host/messages/types.ts'
+import { TrackRegistry } from '../../src/host/tracks/registry.ts'
+import { buildImpResponseSpec, sessionIdOf } from '../../src/host/tools/imp-response.ts'
+
+let root: string
+let tracks: TrackRegistry
+let router: MessageRouter
+let comments: Array<{ issueId: string; body: string; role: string; authorType: string }> = []
+let uploads: Array<{ issueId: string; commentId: string; path: string }> = []
+let failComment = false
+
+const app = {
+  appId: 'app-1',
+  name: '知识管家',
+  label: '主',
+  libraryDir: 'D:\\lib\\app-1',
+  account: { bot: 'bot', owner: 'r1' },
+  plugin: '@acme/plugin',
+  templateId: 'qq-butler',
+  createdAt: 0,
+  updatedAt: 0,
+}
+
+const gateway: MessageGateway = {
+  async submit() {
+    return { ok: true, issueId: 'issue-1' }
+  },
+  async status() {
+    return { status: 'running' }
+  },
+  async addComment(input) {
+    if (failComment) return { ok: false, error: 'boom' }
+    comments.push({ ...input })
+    return { ok: true, commentId: `comment-${String(comments.length)}` }
+  },
+  async uploadAttachment(input) {
+    uploads.push({ ...input })
+    return { ok: true }
+  },
+}
+
+function make(): { router: MessageRouter; trackId: string } {
+  const tracks = new TrackRegistry({
+    root,
+    apps: { get: id => (id === 'app-1' ? app : undefined) },
+    device: () => '127.0.0.1:3939',
+  })
+  tracks.setGateway(gateway)
+  const trackId = tracks.createTrack('app-1', { label: '测试群' }).trackId
+  const router = new MessageRouter({ apps: { get: id => (id === 'app-1' ? app : undefined) }, tracks, maxAttachments: 3 })
+  router.setGateway(gateway)
+  return { router, trackId }
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'imp-messages-'))
+  comments = []
+  uploads = []
+  failComment = false
+})
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true })
+})
+
+const inbound = (trackId: string, extra: Record<string, unknown> = {}) => ({
+  appId: 'app-1',
+  trackId,
+  author: { account: 'r1', displayName: '老板' },
+  text: '在吗',
+  at: Date.UTC(2026, 11, 2, 2, 20),
+  ...extra,
+})
+
+describe('send', () => {
+  it('writes one assigner comment and records the turn', async () => {
+    const { router, trackId } = make()
+    const result = await router.send(inbound(trackId))
+    assert.equal(result.ok, true)
+    if (!result.ok) return
+    assert.equal(result.issueId, 'issue-1')
+    assert.equal(comments.length, 1)
+    assert.equal(comments[0]?.role, 'assigner')
+    assert.equal(comments[0]?.authorType, 'user')
+    assert.ok(comments[0]?.body.startsWith('[老板 '))
+  })
+
+  it('dedupes by msgId', async () => {
+    const { router, trackId } = make()
+    const first = await router.send(inbound(trackId, { msgId: '100' }))
+    const second = await router.send(inbound(trackId, { msgId: '100' }))
+    assert.equal(first.ok, true)
+    assert.equal(second.duplicate, true)
+    assert.equal(comments.length, 1)
+  })
+
+  it('uploads attachments after the comment and collects failures', async () => {
+    const { router, trackId } = make()
+    const result = await router.send(inbound(trackId, {
+      text: '',
+      attachments: [
+        { kind: 'image', name: 'a.png', path: 'C:\\tmp\\a.png' },
+        { kind: 'link', url: 'https://example.com' },
+      ],
+    }))
+    assert.equal(result.ok, true)
+    assert.equal(uploads.length, 1)
+    assert.equal(uploads[0]?.commentId, 'comment-1')
+    assert.match(comments[0]?.body ?? '', /sent 1 image\(s\), 1 link\(s\)/)
+  })
+
+  it('rejects unknown track / too many attachments / missing gateway', async () => {
+    const { router, trackId } = make()
+    assert.deepEqual(await router.send(inbound('nope')), { ok: false, error: 'track-not-found' })
+
+    const many = Array.from({ length: 4 }, () => ({ kind: 'file' as const, path: 'C:\\x' }))
+    assert.deepEqual(await router.send(inbound(trackId, { attachments: many })), { ok: false, error: 'attachment-limited' })
+
+    const bare = make().router
+    bare.setGateway(undefined as unknown as MessageGateway)
+    const result = await bare.send(inbound(trackId))
+    assert.deepEqual(result, { ok: false, error: 'gateway-unavailable' })
+  })
+
+  it('reports comment failures', async () => {
+    const { router, trackId } = make()
+    failComment = true
+    const result = await router.send(inbound(trackId))
+    assert.equal(result.ok, false)
+    if (result.ok) return
+    assert.equal(result.error, 'comment-failed')
+  })
+})
+
+describe('onResponse', () => {
+  it('delivers by label and reports missing handlers', async () => {
+    const { router } = make()
+    const delivered: string[] = []
+    const off = router.onResponse('qq', message => {
+      delivered.push(message.text)
+      return { ok: true, deliveredTo: 'm1' }
+    })
+
+    assert.deepEqual(await router.deliverTo('qq', { text: 'hi' }), { ok: true, deliveredTo: 'm1' })
+    assert.deepEqual(delivered, ['hi'])
+    assert.deepEqual(await router.deliverTo('wecom', { text: 'hi' }), { ok: false, error: 'no-handler' })
+    assert.deepEqual(await router.deliverTo('qq', { text: 'hi', silent: true }), { ok: true })
+
+    off()
+    assert.deepEqual(await router.deliverTo('qq', { text: 'hi' }), { ok: false, error: 'no-handler' })
+  })
+
+  it('refuses duplicate registration for one label', () => {
+    const { router } = make()
+    router.onResponse('qq', () => ({ ok: true }))
+    assert.throws(() => router.onResponse('qq', () => ({ ok: true })))
+  })
+})
+
+describe('body helpers', () => {
+  it('formats the speaker and clock', () => {
+    const body = composeBody({
+      appId: 'a',
+      trackId: 't',
+      author: { account: 'r1', displayName: '老板' },
+      text: '你好',
+      at: new Date(2026, 11, 2, 9, 5).getTime(),
+    }, 0)
+    assert.equal(body, '[老板 09:05] 你好')
+    assert.equal(formatClock(new Date(2026, 0, 1, 7, 3).getTime()), '07:03')
+  })
+})
+
+describe('imp_response tool', () => {
+  it('exposes name, parameters and output render', () => {
+    const tool = buildImpResponseSpec({ respond: async () => ({ ok: true }) })
+    assert.equal(tool.name, 'imp_response')
+    assert.ok(tool.description.includes('IMP conversation'))
+    assert.equal((tool.parameters.text as { type: string }).type, 'string')
+  })
+
+  it('validates and forwards to the responder', async () => {
+    const seen: string[] = []
+    const tool = buildImpResponseSpec({
+      respond: async (sessionId, message) => {
+        seen.push(`${sessionId}:${message.text}`)
+        return { ok: true, deliveredTo: 'm1' }
+      },
+    })
+    assert.deepEqual(await tool.execute({ text: 'hi' }, { sessionId: 's1' }), { ok: true, deliveredTo: 'm1' })
+    assert.deepEqual(seen, ['s1:hi'])
+
+    const tooMany = Array.from({ length: 11 }, () => 'C:\\x')
+    assert.deepEqual(await tool.execute({ text: 'hi', attachments: tooMany }, { sessionId: 's1' }), { ok: false, error: 'attachment-limited' })
+  })
+
+  it('renders receipts and failures', () => {
+    const tool = buildImpResponseSpec({ respond: async () => ({ ok: true }) })
+    assert.equal(tool.output.render({}, { ok: true, deliveredTo: 'm1' })[0]?.text, 'Sent to the user (receipt m1).')
+    assert.equal(tool.output.render({}, { ok: false, error: 'no-handler' })[0]?.text, 'Send failed: no-handler')
+  })
+
+  it('extracts the session id from exec', () => {
+    assert.equal(sessionIdOf({ sessionId: 's1' }), 's1')
+    assert.equal(sessionIdOf({ agent: { session: { id: 's2' } } }), 's2')
+    assert.equal(sessionIdOf({}), undefined)
+  })
+})

@@ -1,0 +1,272 @@
+/**
+ * 助手频道账本：`imp-tracks.json`。
+ *
+ * 只做三件事：
+ * - 建频道（`createTrack`，trackId 由 imp 生成）；
+ * - 保证频道的主 issue（`ensureIssue`：复用优先，404 / 终态 / 会话报错才换代）；
+ * - 记消息去重游标与最后活跃时间。
+ *
+ * 会话不在这张表里：`sessionId` 由 castboard 关系表按 issue 反查（docs §5）。
+ *
+ * @module dsh-magica-imp/host/tracks/registry
+ */
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+
+import { backupCorrupt, readJson, writeJsonAtomic } from '../storage/atomic.ts'
+import { withDirLockSync } from '../storage/lock.ts'
+import { tracksFile } from '../storage/paths.ts'
+import type { AppRegistry } from '../apps/registry.ts'
+import {
+  MAX_PREVIOUS_ISSUES,
+  MAX_RECENT_MSG_IDS,
+  TRACKS_VERSION,
+  compareMsgIds,
+  isTerminal,
+  type CreateTrackResult,
+  type EnsureIssueOutcome,
+  type ImpTrack,
+  type IssueGateway,
+  type TracksFile,
+} from './schema.ts'
+
+export interface TrackRegistryOptions {
+  readonly root: string
+  readonly apps: Pick<AppRegistry, 'get'>
+  /** 本机设备标识（`ip:port`），作为 issue 的 `assigneeInstance`。 */
+  readonly device: () => string
+  readonly now?: () => number
+  readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
+}
+
+export class TrackRegistry {
+  private readonly root: string
+  private readonly apps: Pick<AppRegistry, 'get'>
+  private readonly device: () => string
+  private readonly now: () => number
+  private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
+  private gateway: IssueGateway | undefined
+  private tracks = new Map<string, Map<string, ImpTrack>>()
+  private loaded = false
+
+  constructor(options: TrackRegistryOptions) {
+    this.root = options.root
+    this.apps = options.apps
+    this.device = options.device
+    this.now = options.now ?? (() => Date.now())
+    this.log = options.log ?? (() => undefined)
+  }
+
+  /** 接入插件装配时注入共享库客户端；没有它时 `ensureIssue` 明确报错。 */
+  setGateway(gateway: IssueGateway): void {
+    this.gateway = gateway
+  }
+
+  ready(): void {
+    if (this.loaded) return
+    this.loaded = true
+    this.tracks = this.load()
+  }
+
+  /** 新建一条频道；同一个 (app, 外部会话) 不要建两次——那是接入插件的责任。 */
+  createTrack(appId: string, input: { label?: string } = {}): CreateTrackResult {
+    this.ready()
+    const trackId = randomUUID()
+    const now = this.now()
+    const track: ImpTrack = {
+      trackId,
+      label: input.label?.trim() === undefined || input.label.trim() === '' ? 'default' : input.label.trim(),
+      previousIssueIds: [],
+      recentMsgIds: [],
+      createdAt: now,
+      updatedAt: now,
+    }
+    const byApp = this.tracks.get(appId) ?? new Map<string, ImpTrack>()
+    byApp.set(trackId, track)
+    this.tracks.set(appId, byApp)
+    this.save()
+    this.log('info', 'track-created', `${appId}/${trackId}`)
+    return { appId, trackId, label: track.label, createdAt: now }
+  }
+
+  getTrack(appId: string, trackId: string): ImpTrack | undefined {
+    this.ready()
+    return this.tracks.get(appId)?.get(trackId)
+  }
+
+  tracksOf(appId: string): readonly ImpTrack[] {
+    this.ready()
+    return [...(this.tracks.get(appId)?.values() ?? [])]
+  }
+
+  /** issue → 频道（一个 issue 只属于一个频道）。 */
+  trackOfIssue(issueId: string): { appId: string; track: ImpTrack } | undefined {
+    this.ready()
+    for (const [appId, byApp] of this.tracks) {
+      for (const track of byApp.values()) {
+        if (track.issueId === issueId) return { appId, track }
+        if (track.previousIssueIds.includes(issueId)) return { appId, track }
+      }
+    }
+    return undefined
+  }
+
+  /** 列出全部 issueId（当前 + 历史），给会话发现与 `issues.json` 投影用。 */
+  allIssueIds(): readonly string[] {
+    this.ready()
+    const out: string[] = []
+    for (const byApp of this.tracks.values()) {
+      for (const track of byApp.values()) {
+        if (track.issueId !== undefined) out.push(track.issueId)
+        out.push(...track.previousIssueIds)
+      }
+    }
+    return out
+  }
+
+  /**
+   * 频道的主 issue：复用优先。
+   * - 没有 → 新建；
+   * - 有且状态可复用（查不到瞬时错误也算复用）→ 直接返回；
+   * - 404 / 终态 → 新建一条，旧的压进 `previousIssueIds`（≤5）。
+   */
+  async ensureIssue(appId: string, trackId: string): Promise<EnsureIssueOutcome> {
+    this.ready()
+    const app = this.apps.get(appId)
+    if (app === undefined) return { ok: false, error: 'app-not-found' }
+    const track = this.tracks.get(appId)?.get(trackId)
+    if (track === undefined) return { ok: false, error: 'track-not-found' }
+    const gateway = this.gateway
+    if (gateway === undefined) return { ok: false, error: 'gateway-unavailable' }
+
+    if (track.issueId !== undefined) {
+      let reusable = true
+      try {
+        const status = await gateway.status(track.issueId)
+        reusable = status !== null && !isTerminal(status.status)
+      } catch (error) {
+        // 查询瞬时失败：复用当前 issue，避免因一次网络抖动换代
+        this.log('warn', 'issue-status-failed', `${track.issueId}: ${errorText(error)}`)
+      }
+      if (reusable) {
+        return { ok: true, result: { issueId: track.issueId, created: false, previousIssueIds: track.previousIssueIds } }
+      }
+    }
+
+    const title = `${app.name} - ${track.label}`
+    const submitted = await gateway.submit({
+      title,
+      detail: `IM 助手「${app.name}」与频道「${track.label}」的主对话线。`,
+      assignee: app.account.owner,
+      assigneeInstance: this.device(),
+      source: 'im',
+      urgency: 'direct',
+      permission: 'workspace-write',
+      cwd: app.libraryDir,
+    })
+    if (!submitted.ok) return { ok: false, error: 'issue-failed', detail: submitted.error }
+
+    const previous = track.issueId === undefined
+      ? track.previousIssueIds
+      : [track.issueId, ...track.previousIssueIds].slice(0, MAX_PREVIOUS_ISSUES)
+    const updated: ImpTrack = {
+      ...track,
+      issueId: submitted.issueId,
+      previousIssueIds: previous,
+      updatedAt: this.now(),
+    }
+    this.writeTrack(appId, updated)
+    this.log('info', track.issueId === undefined ? 'issue-created' : 'issue-rotated',
+      `${appId}/${trackId} → ${submitted.issueId}`)
+    return { ok: true, result: { issueId: submitted.issueId, created: true, previousIssueIds: previous } }
+  }
+
+  /**
+   * 记一条入向消息：命中 `lastMsgId` 之前或最近集合 → 返回 false（重复）。
+   * 新消息推进游标并更新 `lastMsgId`。
+   */
+  markSeen(appId: string, trackId: string, msgId: string): boolean {
+    this.ready()
+    const track = this.tracks.get(appId)?.get(trackId)
+    if (track === undefined) return true
+    if (track.lastMsgId !== undefined && compareMsgIds(msgId, track.lastMsgId) <= 0) return false
+    if (track.recentMsgIds.includes(msgId)) return false
+
+    const recent = [...track.recentMsgIds, msgId].slice(-MAX_RECENT_MSG_IDS)
+    this.writeTrack(appId, { ...track, lastMsgId: msgId, recentMsgIds: recent, updatedAt: this.now() })
+    return true
+  }
+
+  /** `send()` 成功写完评论后调用。 */
+  touchTurn(appId: string, trackId: string): void {
+    this.ready()
+    const track = this.tracks.get(appId)?.get(trackId)
+    if (track === undefined) return
+    this.writeTrack(appId, { ...track, lastTurnAt: this.now() })
+  }
+
+  /** 只改可读标签（不碰 issue、不碰标题）。 */
+  relabel(appId: string, trackId: string, label: string): void {
+    this.ready()
+    const track = this.tracks.get(appId)?.get(trackId)
+    if (track === undefined) return
+    this.writeTrack(appId, { ...track, label: label.trim(), updatedAt: this.now() })
+  }
+
+  /** 删除某个助手的全部频道（删助手时调用）。 */
+  removeApp(appId: string): void {
+    this.ready()
+    if (!this.tracks.delete(appId)) return
+    this.save()
+  }
+
+  private writeTrack(appId: string, track: ImpTrack): void {
+    const byApp = this.tracks.get(appId) ?? new Map<string, ImpTrack>()
+    byApp.set(track.trackId, track)
+    this.tracks.set(appId, byApp)
+    this.save()
+  }
+
+  private save(): void {
+    const file: TracksFile = {
+      version: TRACKS_VERSION,
+      updatedAt: this.now(),
+      tracks: Object.fromEntries(
+        [...this.tracks.entries()].map(([appId, byApp]) => [appId, Object.fromEntries(byApp)]),
+      ),
+    }
+    // 短锁 + 原子写：账本写频率低，同步更简单
+    withDirLockSync(join(this.root, '.imp-tracks.lock'), () => {
+      writeJsonAtomic(tracksFile(this.root), file)
+    })
+  }
+
+  private load(): Map<string, Map<string, ImpTrack>> {
+    const file = tracksFile(this.root)
+    const result = readJson<TracksFile>(file)
+    const out = new Map<string, Map<string, ImpTrack>>()
+    if (!result.ok) {
+      if (result.reason === 'invalid') {
+        const backup = backupCorrupt(file, this.now())
+        this.log('warn', 'tracks-corrupt', `${file}${backup === undefined ? '' : ` → ${backup}`}`)
+      }
+      return out
+    }
+    for (const [appId, byApp] of Object.entries(result.value.tracks ?? {})) {
+      const map = new Map<string, ImpTrack>()
+      for (const [trackId, track] of Object.entries(byApp ?? {})) {
+        if (typeof track?.trackId !== 'string' || track.trackId !== trackId) {
+          this.log('warn', 'track-invalid', `${appId}/${trackId}`)
+          continue
+        }
+        map.set(trackId, { ...track, previousIssueIds: track.previousIssueIds ?? [], recentMsgIds: track.recentMsgIds ?? [] })
+      }
+      out.set(appId, map)
+    }
+    return out
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}

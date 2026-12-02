@@ -1,0 +1,137 @@
+/**
+ * 馆长会话的单测：一条具名上下文送每轮、压缩回调、失败不外抛。
+ */
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { buildCuratorContext, curatorInstruction, templatePathsOf } from '../../src/host/curator/context.ts'
+import { CuratorSessionRunner, type CuratorOpenOptions } from '../../src/host/curator/session-runner.ts'
+import type { CuratorTarget } from '../../src/host/curator/service.ts'
+
+const target: CuratorTarget = {
+  appId: 'app-1',
+  appName: 'Knowledge Butler',
+  channel: 'memory',
+  cwd: 'C:\\…\\partner\\app-1',
+  batchFile: 'C:\\…\\queue\\memory.batch-1.jsonl',
+  writes: ['memory', 'index.md'],
+  pending: 3,
+  guidance: 'Rebuild index.md last.',
+}
+
+function fakeHandle(settlement: { completed: boolean } = { completed: true }) {
+  const sent: string[] = []
+  return {
+    id: 'session-1',
+    resumed: false,
+    firstTurn: Promise.resolve({ completed: true, texts: [] as string[] }),
+    async followup() {
+      return { completed: true, texts: [] as string[] }
+    },
+    async followupNamedContext(entries: { name: string; text: string } | readonly { name: string; text: string }[]) {
+      const list = Array.isArray(entries) ? entries : [entries]
+      for (const entry of list) sent.push(`${entry.name}:${entry.text}`)
+      return { completed: settlement.completed, texts: [] as string[] }
+    },
+    cancel() {},
+    async dispose() {},
+    sent,
+  }
+}
+
+describe('buildCuratorContext', () => {
+  it('carries standard fields, templates and guidance', () => {
+    const xml = buildCuratorContext(target, 'C:\\data\\scaffold')
+    assert.ok(xml.includes('<app_id>app-1</app_id>'))
+    assert.ok(xml.includes('<channel>memory</channel>'))
+    assert.ok(xml.includes('<batch_file>C:\\…\\queue\\memory.batch-1.jsonl</batch_file>'))
+    assert.ok(xml.includes('<writes>memory, index.md</writes>'))
+    assert.ok(xml.includes('<index>C:\\data\\scaffold\\index.md</index>'))
+    assert.ok(xml.includes('<new_event>C:\\data\\scaffold\\memory\\events\\_template.md</new_event>'))
+    assert.ok(xml.includes('<channel_guidance>Rebuild index.md last.</channel_guidance>'))
+    assert.ok(xml.includes('<pending>3</pending>'))
+  })
+
+  it('escapes text', () => {
+    const xml = buildCuratorContext({ ...target, appName: 'A & B' }, '/s')
+    assert.ok(xml.includes('A &amp; B'))
+  })
+
+  it('maps channel templates', () => {
+    assert.ok('skills' in templatePathsOf('skill'))
+    assert.ok('new_relationship' in templatePathsOf('persona'))
+    assert.equal(curatorInstruction('memory').includes('index.md'), true)
+    assert.equal(curatorInstruction('skill').includes('skills.json'), true)
+  })
+})
+
+describe('CuratorSessionRunner', () => {
+  it('opens once and sends instruction + context per turn', async () => {
+    const opens: CuratorOpenOptions[] = []
+    const handle = fakeHandle()
+    const runner = new CuratorSessionRunner({
+      cwd: '/partner',
+      protocolText: 'PROTOCOL',
+      scaffoldDir: '/scaffold',
+      open: async options => {
+        opens.push(options)
+        return handle as never
+      },
+    })
+
+    const first = await runner.run(target)
+    const second = await runner.run({ ...target, channel: 'skill' })
+    assert.deepEqual(first, { completed: true })
+    assert.deepEqual(second, { completed: true })
+    assert.equal(opens.length, 1)
+    assert.equal(opens[0]?.sections[0]?.name, 'imp-curator-protocol')
+    assert.equal(opens[0]?.sections[0]?.text, 'PROTOCOL')
+    assert.deepEqual(opens[0]?.agentOptions, { permission: 'workspace-write' })
+    assert.equal(handle.sent.length, 2)
+    assert.ok(handle.sent[0]?.startsWith('imp-curator-context:'))
+    assert.ok(handle.sent[0]?.includes('Write the documents under memory/'))
+  })
+
+  it('reports incomplete turns and errors', async () => {
+    const handle = fakeHandle({ completed: false })
+    const runner = new CuratorSessionRunner({
+      cwd: '/p',
+      protocolText: 'P',
+      scaffoldDir: '/s',
+      open: async () => handle as never,
+    })
+    const result = await runner.run(target)
+    assert.equal(result.completed, false)
+    assert.ok(typeof result.error === 'string')
+  })
+
+  it('surfaces open failures instead of throwing', async () => {
+    const runner = new CuratorSessionRunner({
+      cwd: '/p',
+      protocolText: 'P',
+      scaffoldDir: '/s',
+      open: async () => {
+        throw new Error('no executor')
+      },
+    })
+    const result = await runner.run(target)
+    assert.deepEqual(result, { completed: false, error: 'no executor' })
+  })
+
+  it('drops the handle on dispose so the next turn reopens', async () => {
+    let opens = 0
+    const runner = new CuratorSessionRunner({
+      cwd: '/p',
+      protocolText: 'P',
+      scaffoldDir: '/s',
+      open: async () => {
+        opens += 1
+        return fakeHandle() as never
+      },
+    })
+    await runner.run(target)
+    await runner.drop()
+    await runner.run(target)
+    assert.equal(opens, 2)
+  })
+})

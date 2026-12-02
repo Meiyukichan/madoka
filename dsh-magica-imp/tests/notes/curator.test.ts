@@ -1,0 +1,180 @@
+/**
+ * 记事与馆长的单测：追加/游标/批次、成功判定、noop 重试、停车、去重与通道过滤。
+ */
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { Curator } from '../../src/host/curator/service.ts'
+import { defaultChannels, type CuratorChannel } from '../../src/host/curator/schema.ts'
+import { appendNote, lineCount, readSince } from '../../src/host/notes/queue.ts'
+import type { ImpNoteEntry } from '../../src/host/notes/schema.ts'
+import { buildImpNoteSpec } from '../../src/host/tools/imp-note.ts'
+import { appDir, queueFile } from '../../src/host/storage/paths.ts'
+
+let root: string
+let clock = 1_000
+
+function entry(overrides: Partial<ImpNoteEntry> = {}): ImpNoteEntry {
+  return {
+    at: '2026-12-02T10:20:00.000Z',
+    channel: 'memory',
+    kind: 'task',
+    appId: 'app-1',
+    what_done: 'did a thing',
+    ...overrides,
+  }
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'imp-notes-'))
+  clock = 1_000
+})
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true })
+})
+
+describe('queue', () => {
+  it('appends one JSON line and reads it back', () => {
+    assert.equal(appendNote(root, 'app-1', entry()).ok, true)
+    const file = queueFile(root, 'app-1', 'memory')
+    assert.equal(lineCount(file), 1)
+    assert.deepEqual(readSince(file, 0).length, 1)
+    assert.deepEqual(readSince(file, 1), [])
+  })
+
+  it('compacts empty fields and rejects oversized notes', () => {
+    appendNote(root, 'app-1', entry({ what_done: '', errors: '  ' }))
+    const line = readSince(queueFile(root, 'app-1', 'memory'), 0)[0] as string
+    assert.ok(!line.includes('what_done'))
+    assert.ok(!line.includes('errors'))
+
+    const huge = appendNote(root, 'app-1', entry({ what_done: 'x'.repeat(9000) }))
+    assert.equal(huge.ok, false)
+    if (!huge.ok) assert.equal(huge.error, 'note-too-large')
+  })
+})
+
+describe('imp_note tool', () => {
+  const deps = (overrides: Record<string, unknown> = {}) => ({
+    resolveSession: () => ({ appId: 'app-1', trackId: 't1', issueId: 'i1' }),
+    isChannelAllowed: (channel: string) => channel === 'memory' || channel === 'persona',
+    append: () => ({ ok: true }),
+    channelLines: () => ['- memory: what happened', '- docs: custom'],
+    now: () => 0,
+    ...overrides,
+  })
+
+  it('rejects unknown or disallowed channels', async () => {
+    const tool = buildImpNoteSpec(deps())
+    assert.deepEqual(await tool.execute({ channel: 'nope', kind: 'task' }, { sessionId: 's1' }), { ok: false, error: 'channel-not-for-template' })
+    assert.deepEqual(await tool.execute({ channel: 'memory', kind: 'nope' }, { sessionId: 's1' }), { ok: false, error: 'kind-invalid' })
+  })
+
+  it('writes a compacted entry', async () => {
+    const written: ImpNoteEntry[] = []
+    const tool = buildImpNoteSpec(deps({ append: (input: { entry: ImpNoteEntry }) => { written.push(input.entry); return { ok: true } } }))
+    const result = await tool.execute({
+      channel: 'memory',
+      kind: 'task',
+      outcome: 'done',
+      what_done: ' shipped the thing ',
+      errors: '',
+      skill: { action: 'update', id: 'web-search' },
+    }, { sessionId: 's1' })
+    assert.deepEqual(result, { ok: true, channel: 'memory' })
+    assert.equal(written[0]?.appId, 'app-1')
+    assert.equal(written[0]?.what_done, 'shipped the thing')
+    assert.equal(written[0]?.errors, undefined)
+    assert.deepEqual(written[0]?.skill, { action: 'update', id: 'web-search' })
+    assert.match(written[0]?.at ?? '', /^\d{4}-\d{2}-\d{2}T/)
+  })
+})
+
+describe('curator', () => {
+  function setup(run: (target: { channel: string; writes: readonly string[] }) => Promise<{ completed: boolean; error?: string }>) {
+    const channels = defaultChannels()
+    let calls = 0
+    const curator = new Curator({
+      root,
+      apps: {
+        list: () => [{
+          appId: 'app-1',
+          name: 'Butler',
+          label: '测试群',
+          plugin: '@acme/plugin',
+          templateId: 'qq-butler',
+          account: { bot: 'b', owner: 'r1' },
+          createdAt: 0,
+          updatedAt: 0,
+          libraryDir: appDir(root, 'app-1'),
+        }],
+      },
+      templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
+      channels,
+      runner: {
+        async run(target) {
+          calls += 1
+          return run(target)
+        },
+      },
+      now: () => clock,
+    })
+    return { curator, calls: () => calls }
+  }
+
+  it('advances the cursor only when the channel writes something', async () => {
+    appendNote(root, 'app-1', entry({ channel: 'memory' }))
+    appendNote(root, 'app-1', entry({ channel: 'persona' }))
+    appendNote(root, 'app-1', entry({ channel: 'skill' }))
+    const dir = appDir(root, 'app-1')
+    mkdirSync(dir, { recursive: true })
+
+    const { curator } = setup(async target => {
+      if (target.channel === 'memory') writeFileSync(join(dir, 'index.md'), 'fresh', 'utf8')
+      return { completed: true }
+    })
+    const summary = await curator.tick()
+    assert.equal(summary.turns, 3)
+    assert.equal(summary.succeeded, 1)
+    assert.equal(summary.failed, 2)
+    assert.equal(curator.status().queues['app-1']?.memory?.consumed, 1)
+    assert.equal(curator.status().queues['app-1']?.persona, undefined)
+  })
+
+  it('parks a batch after three consecutive failures and advances', async () => {
+    appendNote(root, 'app-1', entry({ channel: 'memory' }))
+    const dir = appDir(root, 'app-1')
+    mkdirSync(dir, { recursive: true })
+
+    const { curator } = setup(async () => ({ completed: false, error: 'boom' }))
+    await curator.tick()
+    await curator.tick()
+    const third = await curator.tick()
+    assert.equal(third.parked, 1)
+    assert.equal(curator.status().queues['app-1']?.memory?.consumed, 1)
+
+    const failed = readdirSync(join(dir, 'queue')).filter(name => name.includes('.failed-'))
+    assert.equal(failed.length, 1)
+  })
+
+  it('skips channels that do not apply to the label', async () => {
+    appendNote(root, 'app-1', entry())
+    const channels: CuratorChannel[] = [
+      { id: 'docs', writes: ['docs'], guidance: 'x', labels: ['wecom'] },
+    ]
+    const curator = new Curator({
+      root,
+      apps: { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] },
+      templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
+      channels,
+      runner: { async run() { return { completed: true } } },
+      now: () => clock,
+    })
+    const summary = await curator.tick()
+    assert.equal(summary.scanned, 0)
+  })
+})

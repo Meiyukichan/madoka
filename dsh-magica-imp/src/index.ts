@@ -1,0 +1,73 @@
+/**
+ * dsh-magica-imp host 入口：解析配置、落盘目录、装配服务。
+ *
+ * host-only：没有 `client` 半边，也没有 HTTP 管理面（设置由接入插件自己的页面负责）。
+ * 只有这里 import `@deepseek-ai/dsh-tools`：装配层只产出纯规格。
+ *
+ * @module dsh-magica-imp
+ */
+import { createEventLogger } from '@meiyukichan/dsh-magica-spellbook'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { DefineToolOptions, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { join } from 'node:path'
+
+import { assemble } from './host/assembly.ts'
+import type { ImpConfig } from './host/config.ts'
+import { resolveConfig } from './host/config.ts'
+import { syncScaffold } from './host/scaffold.ts'
+import { ensureDir } from './host/storage/atomic.ts'
+import { cleanStaleLocks } from './host/storage/lock.ts'
+import { partnerRoot, scaffoldDir, templatesDir } from './host/storage/paths.ts'
+
+export const name = 'dsh-magica-imp'
+
+export type { ImpConfig }
+
+/** 重导出 SDK 面（接入插件只 `import type` 与 `ctx.get('imp')`）。 */
+export * from './sdk/index.ts'
+
+export function apply(ctx: unknown, config: ImpConfig = {}): void {
+  const resolved = resolveConfig(config)
+  const log = createEventLogger('imp', resolved.root)
+
+  for (const dir of [resolved.root, partnerRoot(resolved.root), templatesDir(resolved.root), scaffoldDir(resolved.root)]) {
+    ensureDir(dir)
+  }
+
+  // 文档模板：随包发布、启动时落盘一次（内容相同就跳过）
+  try {
+    const packageScaffold = join(import.meta.dirname, '..', 'resources', 'scaffold')
+    const synced = syncScaffold(packageScaffold, resolved.root, scaffoldDir(resolved.root))
+    log.logEvent(synced.written > 0 ? 'info' : 'info',
+      synced.written > 0 ? 'scaffold-written' : 'scaffold-skipped',
+      `version=${synced.version}${synced.written > 0 ? ` files=${String(synced.written)}` : ''}`)
+  } catch (error) {
+    log.logEvent('warn', 'scaffold-failed', error instanceof Error ? error.message : String(error))
+  }
+
+  const stale = cleanStaleLocks(resolved.root, 10 * 60_000)
+  if (stale > 0) log.logEvent('info', 'locks-cleaned', `清掉 ${String(stale)} 个过期锁`)
+
+  const handle = assemble({
+    ctx,
+    config: resolved,
+    log,
+    wrapTool: spec => defineTool<ParameterSchemaSpec, ValueSchemaSpec>(
+      spec as unknown as DefineToolOptions<ParameterSchemaSpec, ValueSchemaSpec>,
+    ),
+  })
+
+  const face = ctx as {
+    provide?: (name: string, impl: unknown) => void
+    effect?: (callback: () => unknown, label?: string) => unknown
+  }
+  face.provide?.('imp', handle.service)
+  face.effect?.(() => () => {
+    handle.dispose()
+    log.logEvent('info', 'imp-stopped', '插件卸载')
+    log.dispose()
+  }, 'dsh-magica-imp: service')
+
+  handle.service.markReady()
+  handle.start()
+}
