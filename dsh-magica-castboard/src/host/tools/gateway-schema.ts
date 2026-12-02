@@ -235,6 +235,7 @@ export const CASTBOARD_ISSUE_SCHEMA = tool([
     cwd: string('Absolute project path on the target machine.'),
     urgency: { type: 'string', enum: URGENCIES, description: 'Omit to inherit the issue urgency.' },
     permission: { type: 'string', enum: PERMISSIONS, description: 'Omit to inherit the issue permission.' },
+    agent: string('Executor alias (dsh / claude / codex). Omit to inherit issue.assignerMeta.agent; unknown aliases fall back to dsh at execution time.'),
     reference: {
       type: 'object',
       additionalProperties: false,

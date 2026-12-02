@@ -339,6 +339,12 @@ export type TaskSummary = {
   lastExecutionOutcome?: ExecutionRecord['outcome']
   /** Lets the card jump to the session. */
   lastSessionId?: string
+  /** Requested executor alias of the latest execution (differs from `agent` on fallback). */
+  requestedAgent?: string
+  /** Executor actually used by the latest execution (canonical id). */
+  executedAgent?: string
+  /** The requested executor was missing and the registry fell back to the default. */
+  agentFallback?: boolean
   checklist?: { done: number; total: number }
   acceptanceStrategyCount?: number
   acceptanceFailed?: boolean
@@ -820,6 +826,33 @@ export type PendingInteractionRecord =
  * The full `GET /state` snapshot. The board polls and never opens a server stream; a
  * request carrying a matching `?since=` gets {@link StateUnchanged} instead.
  */
+/** One selectable executor, for the board's agent pickers. */
+export type AgentModelRow = {
+  id: string
+  provider: string
+  model: string
+  label?: string
+  description?: string
+}
+
+export type AgentWorkspaceRow = {
+  id: string
+  path: string
+  label?: string
+}
+
+export type AgentOptionRow = {
+  /** Canonical package id. */
+  id: string
+  label: string
+  /** Short names the caller may store on a task/issue. */
+  aliases: readonly string[]
+  /** Models this executor reported; empty = caller falls back to the host catalog. */
+  models: readonly AgentModelRow[]
+  /** Workspaces this executor reported; empty = caller falls back to its own registry. */
+  workspaces: readonly AgentWorkspaceRow[]
+}
+
 export type StateResponse = {
   schemaVersion: number
   revision: number
@@ -836,6 +869,8 @@ export type StateResponse = {
   /** Links that carry comments, for the unread badges. */
   issueLinks?: Record<string, { lastCommentAt: number; lastSeenAt?: number; hasUnread: boolean }>
   version?: string
+  /** Executors registered in this process; drives the agent pickers. */
+  agents?: AgentOptionRow[]
   capabilities?: { archiveSessions: boolean }
 }
 

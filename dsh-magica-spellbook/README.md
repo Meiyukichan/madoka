@@ -53,7 +53,7 @@ const { executor, actual, fellBack } = ensureAgentExecutor(ctx, task.agent, 'dsh
 const session = await actual.start({
   prompt: '把这个 issue 处理掉',
   workspace: { id, path },
-  permission: 'workspace-write',
+  agentOptions: { permission: 'workspace-write' },
   humanInteraction: true,          // 由本方回答审批/提问时才打开
   setup: agentCtx => { /* 挂系统提示段、装 session/event 监听 */ },
 })

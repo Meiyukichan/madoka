@@ -33,7 +33,7 @@ import {
 } from './host/context/index.ts'
 import { DispatcherService } from './host/dispatch/dispatcher.ts'
 import { SchedulerService } from './host/dispatch/scheduler.ts'
-import { ensureAgentExecutors } from '@meiyukichan/dsh-magica-spellbook/agent'
+import { ensureAgentExecutors, getAgentExecutor, listAgentExecutors } from '@meiyukichan/dsh-magica-spellbook/agent'
 
 import { AcceptanceRunner } from './host/exec/acceptance-runner.ts'
 import { ExecutionService, type SessionsFace } from './host/exec/engine.ts'
@@ -47,6 +47,7 @@ import { InteractionService, type InteractionFace, type InteractionOutcome, type
 import { backfillTaskSources } from './host/exec/source-backfill.ts'
 import { createRouter, type ConnectionGuard, type Route } from './host/http/router.ts'
 import { createRoutes } from './host/http/routes/index.ts'
+import type { AgentOptionRow } from './host/model.ts'
 import { AcceptanceStrategyStore } from './host/ledger/config-stores.ts'
 import { CommentStore } from './host/ledger/comment-store.ts'
 import { PullCursorStore, PublishCursorStore } from './host/ledger/cursors.ts'
@@ -862,6 +863,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     if (settingsSignature() !== before) coordinator.wake('settings')
   }
 
+  let agentsCache: { at: number; rows: AgentOptionRow[] } | undefined
   const routes = createRoutes({
     tasks,
     issues,
@@ -879,6 +881,29 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     ...(options.faces?.auth === undefined ? {} : { auth: options.faces.auth }),
     ...(options.faces?.projects === undefined ? {} : { projects: options.faces.projects }),
     ...(options.faces?.devices === undefined ? {} : { devices: options.faces.devices }),
+    agents: async () => {
+      // Catalogs can hit every LLM provider; /state is polled aggressively, so
+      // cache the projection instead of rebuilding it on every poll.
+      const cached = agentsCache
+      if (cached !== undefined && Date.now() - cached.at < 30_000) return cached.rows
+      const rows = []
+      for (const descriptor of listAgentsSafely(options.ctx)) {
+        const executor = getAgentExecutor(options.ctx, descriptor.id)
+        const [models, workspaces] = await Promise.all([
+          executor.listModels?.().catch(() => []) ?? Promise.resolve([]),
+          executor.listWorkspaces?.().catch(() => []) ?? Promise.resolve([]),
+        ])
+        rows.push({
+          id: descriptor.id,
+          label: descriptor.label,
+          aliases: [...(descriptor.aliases ?? [])],
+          models: [...models],
+          workspaces: [...workspaces],
+        })
+      }
+      agentsCache = { at: Date.now(), rows }
+      return rows
+    },
     instance: () => instanceId,
     deviceInstance: () => deviceInstance,
     now: clock,
@@ -1182,6 +1207,13 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
           tasksDir: paths.taskDir,
           workspaceIndex: portraitIndexFile,
           portraitDir,
+          ...(() => {
+            const aliases = listAgentsSafely(options.ctx)
+              .flatMap(descriptor => descriptor.aliases === undefined || descriptor.aliases.length === 0
+                ? [descriptor.id]
+                : [...descriptor.aliases])
+            return aliases.length === 0 ? {} : { agents: aliases, defaultAgent: aliases[0] }
+          })(),
         }))],
         ...(routerModel === undefined ? {} : { model: routerModel }),
         log: note,
@@ -1541,6 +1573,21 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
  * Tools hold stable references: owner services can be rebuilt on promotion, so the
  * publisher, uplink, and deliverer are fetched from the runtime at call time.
  */
+/** Registered executors; a bare context (tests, secondary path) has no registry root. */
+function listAgentsSafely(ctx: unknown): ReturnType<typeof listAgentExecutors> {
+  try {
+    return listAgentExecutors(ctx)
+  } catch {
+    return []
+  }
+}
+
+/** This instance's own executor alias: the first registered executor's short name. */
+function localAgentAlias(ctx: unknown): string | undefined {
+  const first = listAgentsSafely(ctx)[0]
+  return first === undefined ? undefined : first.aliases?.[0] ?? first.id
+}
+
 export function toolDepsFor(runtime: CastboardRuntime): CastboardToolDeps {
   const executionFace: ExecutionFace = {
     releaseTaskSessions: () => runtime.execution.sweepSessions(),
@@ -1965,7 +2012,10 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
     return runtime
   })()
 
-  installTools(ctx, async () => toolDepsFor(await ready))
+  installTools(ctx, async () => ({
+    ...toolDepsFor(await ready),
+    localAgent: () => localAgentAlias(ctx),
+  }))
 
   // Tear down routes before the runtime; the runtime releases services and the lease.
   ctx.effect(() => {

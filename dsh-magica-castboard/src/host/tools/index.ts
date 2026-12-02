@@ -86,6 +86,8 @@ export interface CastboardToolDeps {
   inject?: DispatchToolDeps['inject']
   /** Session → project; absent = no project boundary check. */
   workspaceOf?: DispatchToolDeps['workspaceOf']
+  /** This instance's own executor alias; used when a claim creates the card. */
+  localAgent?: () => string | undefined
 }
 
 /** Narrow the shared dependencies down to what the task tools need. */
@@ -112,6 +114,7 @@ function issueTaskToolDeps(deps: CastboardToolDeps): IssueTaskToolDeps {
     links: deps.links,
     ...(deps.issueRouted === undefined ? {} : { issueRouted: deps.issueRouted }),
     ...(deps.upstreamComments === undefined ? {} : { comments: deps.upstreamComments }),
+    ...(deps.localAgent === undefined ? {} : { localAgent: deps.localAgent }),
   }
 }
 

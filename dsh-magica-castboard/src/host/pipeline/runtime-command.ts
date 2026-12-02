@@ -256,8 +256,13 @@ export function createShellRuntimeExecutor(shell: RuntimeShell): RuntimeCommandE
         `permission ${request.permission} exceeds the instance sandbox maximum ${maximum}; refusing to execute`,
       )
     }
+    // Windows PowerShell 5.1 exits 0/1 for `-Command` instead of propagating the
+    // child's code, so a command exiting 7 shows up as 1. Force the native code out.
+    const command = process.platform === 'win32'
+      ? `${request.command}\n; exit $LASTEXITCODE`
+      : request.command
     const spec = shell.resolve({
-      command: request.command,
+      command,
       workdir: request.workdir,
       timeoutMs: request.timeoutMs,
       onExpiry: 'kill',

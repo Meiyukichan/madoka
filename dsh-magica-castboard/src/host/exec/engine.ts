@@ -98,6 +98,8 @@ export interface SessionHandle {
   id: string
   /** Actual executor id selected by the registry, including a fallback. */
   agent?: string
+  /** The registry fell back to the default executor because the requested one is missing. */
+  agentFallback?: boolean
   firstTurn: Promise<TurnSettlementLike>
   followUp: (text: string) => Promise<TurnSettlementLike>
   /** Wake one turn with named plugin contexts only; resolves with that turn's settlement. */
@@ -1068,9 +1070,9 @@ export class ExecutionService {
         execution.sessionId = sessionId
         if (handle.agent !== undefined) {
           execution.agent = handle.agent
-          if (execution.requestedAgent !== undefined && execution.requestedAgent !== handle.agent) {
-            execution.agentFallback = true
-          }
+          // The registry already decided this; comparing the requested alias with the
+          // canonical id here used to mark every alias-based run as a fallback.
+          if (handle.agentFallback === true) execution.agentFallback = true
         } else if (target.agent !== undefined) {
           execution.agent = target.agent
         }

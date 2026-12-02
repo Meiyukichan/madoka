@@ -125,6 +125,7 @@ export function stateRoutes(deps: RouteDeps): readonly Route[] {
           issues: [...deps.issues.pending()],
           issueLinks: unreadLinks(links),
           ...(deps.version === undefined ? {} : { version: deps.version }),
+          ...(deps.agents === undefined ? {} : { agents: [...await deps.agents()] }),
           capabilities: { archiveSessions: canArchiveSessions(deps.execution) },
         }
       },

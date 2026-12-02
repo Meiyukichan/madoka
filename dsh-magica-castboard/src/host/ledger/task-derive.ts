@@ -79,6 +79,9 @@ function collectOptionalFields(
   if (derived.latest?.outcome !== undefined) extras.lastExecutionOutcome = derived.latest.outcome
   if (task.releasedAt !== undefined) extras.releasedAt = task.releasedAt
   if (derived.latestSessionId !== undefined) extras.lastSessionId = derived.latestSessionId
+  if (derived.latest?.requestedAgent !== undefined) extras.requestedAgent = derived.latest.requestedAgent
+  if (derived.latest?.agent !== undefined) extras.executedAgent = derived.latest.agent
+  if (derived.latest?.agentFallback === true) extras.agentFallback = true
 
   if (task.checklist !== undefined && task.checklist.length > 0) {
     extras.checklist = checklistProgress(task)

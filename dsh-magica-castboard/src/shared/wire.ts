@@ -136,6 +136,12 @@ export interface TaskSummary {
   checklistProgress?: { done: number; total: number }
   /** 派生值：最近一次带会话的执行（卡片上的会话 chip 用）。 */
   lastSessionId?: string
+  /** 派生值：最近一次执行请求的别名（与 agent 不同即为回退）。 */
+  requestedAgent?: string
+  /** 派生值：最近一次执行实际使用的执行者（规范 id）。 */
+  executedAgent?: string
+  /** 派生值：请求的执行者未安装，已回退到默认执行者。 */
+  agentFallback?: boolean
   /** 派生值：正在跑的那一轮的触发方式（卡片上的「分发/验收中」胶囊用）。 */
   runningTrigger?: ExecutionRecord['trigger']
   /** 派生值：定时卡的下次触发（只进响应，不落盘）。 */

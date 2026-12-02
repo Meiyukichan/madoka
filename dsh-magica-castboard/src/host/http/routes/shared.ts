@@ -23,6 +23,7 @@ import type { AuthFace, DevicesFace, ProjectsFace } from '../../pipeline/sdk-fac
 import type { ThreadService } from '../../pipeline/thread.ts'
 import type {
   AcceptanceStrategy,
+  AgentOptionRow,
   ApiErrorCode,
   BoardSettings,
   PendingInteractionRecord,
@@ -84,6 +85,8 @@ export interface RouteDeps {
   deviceInstance?: () => string
   now: () => number
   isWritable: () => boolean
+  /** Registered executors, for /state.agents (undefined = no registry). */
+  agents?: () => Promise<readonly AgentOptionRow[]>
   interactions?: InteractionService
   acceptance: AcceptanceRunner
   query?: IssueQueryFace

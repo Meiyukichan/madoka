@@ -120,10 +120,14 @@ export interface AgentStartOptions {
   prompt?: string | readonly string[]
   cwd?: string
   workspace?: AgentWorkspaceRef
-  model?: AgentModelRef
-  permission?: AgentPermission
   context?: AgentContextEntry | readonly AgentContextEntry[]
   sections?: readonly AgentPromptSection[]
+  /**
+   * Agent-specific knobs the contract does not model (model route, sandbox
+   * permission, agent preset, future options). Every executor reads the fields
+   * it understands and ignores the rest, so the top level stays generic.
+   */
+  agentOptions?: Readonly<Record<string, unknown>>
   /**
    * Host-level setup hook, run once the agent scope exists.
    *
@@ -134,8 +138,6 @@ export interface AgentStartOptions {
   setup?: (agentCtx: unknown) => void | Promise<void>
   /** Attribution tag for injected contexts; defaults to the agent package id. */
   contextPlugin?: string
-  /** Agent preset pinned by the caller (workspace sessions only). */
-  agentPresetId?: string
   humanInteraction?: boolean
   ttlMs?: number
   storeDir?: string
@@ -287,6 +289,23 @@ export interface AgentSessionRuntimeApi {
   resolvePermission?(input?: AgentPermission): AgentPermission
 }
 
+/** One model the executor can run (value stored on a task is {@link AgentModelOption.id}). */
+export interface AgentModelOption {
+  /** Stable id, usually `provider/model`. */
+  id: string
+  provider: string
+  model: string
+  label?: string
+  description?: string
+}
+
+/** One workspace the executor can enter. */
+export interface AgentWorkspaceOption {
+  id: string
+  path: string
+  label?: string
+}
+
 export interface AgentExecutor {
   readonly descriptor: AgentDescriptor
   readonly sessionsApi: AgentSessionApi
@@ -306,6 +325,12 @@ export interface AgentExecutor {
   cancelInteraction?(input: { id: string; sessionId: string }): Promise<AgentInteractionResult>
   subscribe?(listener: (event: AgentEvent) => void): () => void
   dispose?(): Promise<void>
+
+  /** Models this executor can run. Unimplemented = the caller falls back to its own catalog. */
+  listModels?(): Promise<readonly AgentModelOption[]>
+
+  /** Workspaces this executor can enter. Unimplemented = the caller falls back to its own registry. */
+  listWorkspaces?(): Promise<readonly AgentWorkspaceOption[]>
 }
 
 export interface AgentRegistration {

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { describe, it } from 'node:test'
 
 import {
+  STORE_VERSION,
   SessionRecordStore,
   getSessionStore,
   resolveStoreDir,
@@ -32,7 +33,7 @@ describe('agent session store', () => {
     try {
       const store = new SessionRecordStore(dir)
       const record = {
-        version: 1,
+        version: STORE_VERSION,
         sessionId: 's-1',
         kind: 'workspace' as const,
         createdAt: 1,
@@ -41,6 +42,25 @@ describe('agent session store', () => {
       store.put(record)
       const fresh = new SessionRecordStore(dir)
       assert.deepEqual(fresh.get('s-1'), record)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads a v1 record without an agent field (legacy sessions belong to dsh)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spellbook-v1-'))
+    try {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'legacy-1.json'), JSON.stringify({
+        version: 1,
+        sessionId: 'legacy-1',
+        kind: 'workspace',
+        createdAt: 1,
+        updatedAt: 1,
+      }), 'utf8')
+      const record = new SessionRecordStore(dir).get('legacy-1')
+      assert.equal(record?.version, 1)
+      assert.equal(record?.agent, undefined)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

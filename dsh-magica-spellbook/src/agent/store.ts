@@ -35,8 +35,13 @@ function serviceOf<T>(ctx: unknown, name: string): T | undefined {
   }
 }
 
-/** 台账版本（只拒 `>`）。 */
-export const STORE_VERSION = 1
+/**
+ * 台账版本（只拒 `>`）。
+ *
+ * - v1：没有 agent 字段（历史会话，按 dsh 解释）；
+ * - v2：记录创建它的 agent（规范 id），以及发生回退时的原始别名。
+ */
+export const STORE_VERSION = 2
 
 /** 台账子目录名。 */
 export const STORE_SUBDIR = 'sessions'
@@ -55,7 +60,7 @@ export interface SessionRecordModel {
   reasoningEffort?: string
 }
 
-/** 一条台账记录（13 个字段）。 */
+/** 一条台账记录。 */
 export interface SessionRecord {
   version: number
   sessionId: string
@@ -76,6 +81,12 @@ export interface SessionRecord {
   title?: string
   /** 创建时用过自定义 `setup`（续跑必须重传）。 */
   customSetup?: boolean
+  /** 创建该会话的 agent（规范 id）。v1 记录没有这个字段，按 dsh 解释。 */
+  agent?: string
+  /** 调用方原始指定的别名（发生 agent 回退时才有）。 */
+  requestedAgent?: string
+  /** `requestedAgent` 没装、实际回退到了 `agent`。 */
+  agentFallback?: boolean
 }
 
 /** 单文件损坏记录（诊断用）。 */
@@ -91,6 +102,8 @@ const OPTIONAL_STRING_FIELDS = [
   'workspacePath',
   'agentPresetId',
   'title',
+  'agent',
+  'requestedAgent',
 ] as const
 
 type OptionalStringField = (typeof OPTIONAL_STRING_FIELDS)[number]
@@ -130,6 +143,7 @@ function asRecord(value: unknown): SessionRecord | null {
     if (typeof candidate === 'string' && candidate !== '') record[field] = candidate
   }
   if (raw['customSetup'] === true) record.customSetup = true
+  if (raw['agentFallback'] === true) record.agentFallback = true
   return record
 }
 
@@ -328,6 +342,9 @@ export class SessionRecordStore {
       ...(input.workspacePath !== undefined ? { workspacePath: input.workspacePath } : {}),
       ...(input.agentPresetId !== undefined ? { agentPresetId: input.agentPresetId } : {}),
       ...(input.customSetup !== undefined ? { customSetup: input.customSetup } : {}),
+      ...(input.agent !== undefined ? { agent: input.agent } : {}),
+      ...(input.requestedAgent !== undefined ? { requestedAgent: input.requestedAgent } : {}),
+      ...(input.agentFallback !== undefined ? { agentFallback: input.agentFallback } : {}),
     }
     const target = join(this.sessionsDir, recordFileName(stored.sessionId))
     const tmp = `${target}.tmp-${process.pid.toString(36)}-${Date.now().toString(36)}`

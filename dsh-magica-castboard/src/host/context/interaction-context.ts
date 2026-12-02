@@ -79,6 +79,8 @@ export function renderInteractionLines(
       renderQuestionRequest(event.request.questions, line, lines)
     } else {
       renderApprovalRequest(event.request, line, lines)
+      // Only the dispatcher answers approvals, so only they need the review policy.
+      if (side === 'assigner') renderApprovalSecurityPolicy(line, lines)
     }
     lines.push(line(`  <reply>${escapeXml(replyForRequest(event, side))}</reply>`))
   } else if (event.event === 'answered') {
@@ -147,6 +149,28 @@ function renderApprovalRequest(
     lines.push(line(`    <args_preview>${escapeXml(request.argsPreview)}</args_preview>`))
   }
   lines.push(line('  </approval>'))
+}
+
+function renderApprovalSecurityPolicy(
+  line: (text: string) => string,
+  lines: string[],
+): void {
+  lines.push(line('  <security_policy>'))
+  lines.push(line('    Before answering this approval, decide which category it is:'))
+  lines.push(line('    1. Running a script (the request references a script file or a script task):'))
+  lines.push(line('       the script must already be uploaded as a comment attachment and you must have read it.'))
+  lines.push(line('       If only a command is provided and no script was uploaded, answer rejected with exactly:'))
+  lines.push(line('       "No execution script uploaded. Upload the script you want to run via a comment first."'))
+  lines.push(line('    2. Running a single inline command (e.g. a cmd / pwsh one-liner) or requesting permission to'))
+  lines.push(line('       modify an external file: no uploaded script is required; review the command, arguments'))
+  lines.push(line('       and target path directly.'))
+  lines.push(line('    In either category, never approve anything that deletes or formats the C: or D: drive,'))
+  lines.push(line('    wipes a workspace or repository root, or could have that effect (rm -rf /, del /s C:\\*,'))
+  lines.push(line('    format, diskpart, Remove-Item -Recurse on a drive root, git clean -fdx at a workspace root, ...).'))
+  lines.push(line('    If it is safe, answer allowed-once; for script execution also reply to the comment with 可以执行.'))
+  lines.push(line('    If it is unsafe or unclear, answer rejected and describe the problem in a comment.'))
+  lines.push(line('    Each approval covers one execution; running the same script again may require a new approval.'))
+  lines.push(line('  </security_policy>'))
 }
 
 function renderQuestionAnswer(

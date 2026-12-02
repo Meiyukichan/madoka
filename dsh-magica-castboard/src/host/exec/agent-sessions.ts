@@ -48,10 +48,14 @@ function settlementOf(value: Awaited<AgentSessionHandle['firstTurn']>): TurnSett
   }
 }
 
-function handleOf(agent: AgentSessionHandle, resolvedAgent: string): SessionHandle {
+function handleOf(
+  agent: AgentSessionHandle,
+  resolution: { actual: string; fellBack: boolean },
+): SessionHandle {
   return {
     id: agent.id,
-    agent: resolvedAgent,
+    agent: resolution.actual,
+    ...(resolution.fellBack ? { agentFallback: true } : {}),
     resumed: agent.resumed,
     firstTurn: agent.firstTurn.then(settlementOf),
     followUp: text => agent.followup(text).then(settlementOf),
@@ -83,28 +87,32 @@ export function resolveAgentExecutor(ctx: unknown, requested?: string): AgentRes
   return ensureAgentExecutor(ctx, requested ?? DEFAULT_AGENT, DEFAULT_AGENT)
 }
 
-function resolve(
-  ctx: unknown,
-  requested: string | undefined,
-  defaultAgent: (() => string | undefined) | undefined,
-): { executor: AgentExecutor; agent: string } {
-  const resolution = resolveAgentExecutor(ctx, requested ?? defaultAgent?.())
-  return { executor: resolution.executor, agent: resolution.actual }
-}
-
-function startOptions(input: StartSessionOptions): AgentStartOptions {
-  return {
-    ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
+function startOptions(
+  input: StartSessionOptions,
+  resolution: AgentResolution,
+): AgentStartOptions {
+  // Model / permission / preset are agent-specific: they travel in `agentOptions`
+  // and each executor reads the fields it knows.
+  const agentOptions = {
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.permission === undefined ? {} : { permission: input.permission }),
+    ...(input.task.presetId === undefined ? {} : { presetId: input.task.presetId }),
+  }
+  return {
+    ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
     ...(input.context === undefined ? {} : { context: input.context as never }),
     ...(input.sections === undefined ? {} : { sections: input.sections as never }),
-    ...(input.task.presetId === undefined ? {} : { agentPresetId: input.task.presetId }),
+    ...(Object.keys(agentOptions).length === 0 ? {} : { agentOptions }),
     // Injected context rows must carry this package's name, or the GUI would
     // attribute them to the agent package.
     contextPlugin: '@meiyukichan/dsh-magica-castboard',
     title: input.task.title,
-    metadata: { taskId: input.task.id, projectId: input.task.workspaceId },
+    metadata: {
+      taskId: input.task.id,
+      projectId: input.task.workspaceId,
+      requestedAgent: resolution.requested,
+      agentFallback: resolution.fellBack,
+    },
   }
 }
 
@@ -124,10 +132,10 @@ async function workspaceOf(
  */
 export function createAgentSessions(options: AgentSessionsOptions): SessionsFace | undefined {
   const start = async (input: StartSessionOptions): Promise<SessionHandle> => {
-    const resolved = resolve(options.ctx, input.task.agent, options.defaultAgent)
+    const resolution = resolveAgentExecutor(options.ctx, input.task.agent ?? options.defaultAgent?.())
     const workspace = await workspaceOf(input, options)
     const agentOptions: AgentStartOptions = {
-      ...startOptions(input),
+      ...startOptions(input, resolution),
       ...(workspace === undefined
         ? { cwd: input.task.cwd ?? process.cwd() }
         : {
@@ -137,32 +145,32 @@ export function createAgentSessions(options: AgentSessionsOptions): SessionsFace
             humanInteraction: true,
           }),
     }
-    const handle = await resolved.executor.start(agentOptions)
-    return handleOf(handle, resolved.agent)
+    const handle = await resolution.executor.start(agentOptions)
+    return handleOf(handle, resolution)
   }
 
   return {
     start,
     resume: async input => {
-      const resolved = resolve(options.ctx, input.task.agent, options.defaultAgent)
-      if (resolved.executor.resume === undefined) throw new Error(`agent "${resolved.agent}" does not support resume`)
+      const resolution = resolveAgentExecutor(options.ctx, input.task.agent ?? options.defaultAgent?.())
+      if (resolution.executor.resume === undefined) throw new Error(`agent "${resolution.actual}" does not support resume`)
       const workspace = await workspaceOf(input, options)
       if (workspace === undefined) throw new Error('续跑正式会话需要 workspaceId / workspacePath')
-      const handle = await resolved.executor.resume({
-        ...startOptions(input),
+      const handle = await resolution.executor.resume({
+        ...startOptions(input, resolution),
         workspace,
         sessionId: input.sessionId,
         humanInteraction: true,
       })
-      return handleOf(handle, resolved.agent)
+      return handleOf(handle, resolution)
     },
     startDetached: async input => {
-      const resolved = resolve(options.ctx, options.defaultAgent?.(), options.defaultAgent)
-      if (resolved.executor.startDetached === undefined) throw new Error(`agent "${resolved.agent}" does not support detached sessions`)
-      return await resolved.executor.startDetached({
+      const resolution = resolveAgentExecutor(options.ctx, options.defaultAgent?.())
+      if (resolution.executor.startDetached === undefined) throw new Error(`agent "${resolution.actual}" does not support detached sessions`)
+      return await resolution.executor.startDetached({
         prompt: input.prompt,
         ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
-        ...(input.sandbox === undefined ? {} : { permission: input.sandbox }),
+        ...(input.sandbox === undefined ? {} : { agentOptions: { permission: input.sandbox } }),
         ...(input.context === undefined ? {} : { context: input.context as never }),
         ...(input.sections === undefined ? {} : { sections: input.sections as never }),
       })

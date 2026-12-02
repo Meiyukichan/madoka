@@ -273,10 +273,28 @@ export function Composer({ store, t, lang, task, prefill }: {
   const [detail, setDetail] = useState(task?.detail ?? prefill?.detail ?? '')
   const [workspaceId, setWorkspaceId] = useState(task?.workspaceId ?? prefill?.workspaceId ?? readLastWorkspace() ?? state.filters.workspaceId ?? state.workspaces[0]?.id ?? '')
   const [urgency, setUrgency] = useState<Urgency>(task?.urgency ?? (editing ? 'normal' : 'direct'))
-  const [mode, setMode] = useState<'queue' | 'scheduled'>(task?.execution?.mode === 'scheduled' || prefill?.execution?.mode === 'scheduled' ? 'scheduled' : 'queue')
-  const [cron, setCron] = useState(task?.execution?.cron ?? prefill?.execution?.cron ?? '0 9 * * *')
+  const [agent, setAgent] = useState<string>(task?.agent ?? 'dsh')
   const [model, setModel] = useState(() => serializeModel(task?.model ?? prefill?.model ?? (editing ? undefined : readLastModel())))
   const [catalog, setCatalog] = useState<ModelCatalogView>({ models: [] })
+  const agentRow = (state.agents ?? []).find(row => (row.aliases[0] ?? row.id) === agent)
+  // The executor owns its model and workspace lists; only fall back to the
+  // host catalog / board registry when it does not implement them.
+  const agentModels = agentRow?.models ?? []
+  const effectiveCatalog: ModelCatalogView = agentModels.length === 0
+    ? catalog
+    : {
+        models: agentModels.map(row => ({
+          provider: row.provider,
+          model: row.model,
+          name: row.label ?? `${row.provider}/${row.model}`,
+          groupName: row.provider,
+        })),
+      }
+  const effectiveWorkspaces = (agentRow?.workspaces?.length ?? 0) === 0
+    ? state.workspaces
+    : agentRow!.workspaces.map(row => ({ id: row.id, path: row.path, title: row.label ?? row.path }))
+  const [mode, setMode] = useState<'queue' | 'scheduled'>(task?.execution?.mode === 'scheduled' || prefill?.execution?.mode === 'scheduled' ? 'scheduled' : 'queue')
+  const [cron, setCron] = useState(task?.execution?.cron ?? prefill?.execution?.cron ?? '0 9 * * *')
   const [permission, setPermission] = useState<Permission>(() => {
     const current = store.permissionPreset()
     const live = current === 'read-only' || current === 'danger-full-access' || current === 'workspace-write'
@@ -441,6 +459,7 @@ export function Composer({ store, t, lang, task, prefill }: {
       ...(checklist.length === 0 ? {} : { checklist }),
       ...(acceptList.length === 0 ? {} : { acceptanceStrategies: acceptList }),
       ...(parsedModel === undefined ? {} : { model: parsedModel }),
+      agent,
     }
     return Object.keys(meta).length === 0 ? undefined : meta
   }
@@ -451,6 +470,7 @@ export function Composer({ store, t, lang, task, prefill }: {
       detail: detail.trim(),
       urgency,
       workspaceId,
+      agent,
       ...(pickedModel === undefined ? {} : { model: pickedModel }),
       permission,
       execution: mode === 'scheduled' ? { mode, cron: cron.trim() } as const : { mode } as const,
@@ -473,7 +493,7 @@ export function Composer({ store, t, lang, task, prefill }: {
         if (ok && runAfter) await store.run(task.id)
         return
       }
-      const cwd = state.workspaces.find(workspace => workspace.id === workspaceId)?.path
+      const cwd = effectiveWorkspaces.find(workspace => workspace.id === workspaceId)?.path
       const meta = issueMeta()
       const created = await store.createIssue({
         ...(projectId === '' ? {} : { projectId: Number(projectId) }),
@@ -539,7 +559,7 @@ export function Composer({ store, t, lang, task, prefill }: {
                 label={t('form.project')}
                 dataId="workspace"
                 value={workspaceId}
-                choices={state.workspaces.map(workspace => ({ value: workspace.id, label: workspace.title || workspace.path }))}
+                choices={effectiveWorkspaces.map(workspace => ({ value: workspace.id, label: workspace.title || workspace.path }))}
                 onChange={setWorkspaceId}
                 emptyLabel={t('form.projectEmpty')}
               />
@@ -551,7 +571,7 @@ export function Composer({ store, t, lang, task, prefill }: {
                     label={t('form.model')}
                     dataId="model"
                     value={model}
-                    choices={modelChoices(catalog, model, t)}
+                    choices={modelChoices(effectiveCatalog, model, t)}
                     onChange={setModel}
                     emptyLabel={modelEmpty}
                   />
@@ -661,6 +681,20 @@ export function Composer({ store, t, lang, task, prefill }: {
           </section>
           <section className="lt-form-card">
             <div className="lt-form-card-title">{t('form.executionSettings')}</div>
+            <Field label={t('form.agent')} full>
+              <Dropdown
+                label={t('form.agent')}
+                dataId="agent"
+                value={agent}
+                choices={(state.agents ?? []).length === 0
+                  ? [{ value: 'dsh', label: 'dsh' }]
+                  : (state.agents ?? []).map(row => ({
+                      value: row.aliases[0] ?? row.id,
+                      label: row.aliases[0] ?? row.id,
+                    }))}
+                onChange={setAgent}
+              />
+            </Field>
             <Field label={t('form.permission')} full>
               <Dropdown label={t('form.permission')} dataId="permission" value={permission} choices={permissionChoices(t)} onChange={value => { setPermission(value as Permission) }} />
             </Field>

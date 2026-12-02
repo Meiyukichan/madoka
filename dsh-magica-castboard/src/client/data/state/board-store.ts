@@ -267,6 +267,7 @@ export class BoardStore {
         issues: snapshot.issues,
         issueLinks: snapshot.issueLinks,
         ...(snapshot.version === undefined ? {} : { version: snapshot.version }),
+      agents: snapshot.agents ?? [],
         details,
         issueDetails,
         ...(settings === undefined ? {} : { settings }),

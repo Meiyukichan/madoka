@@ -37,6 +37,7 @@ import {
   type TurnSettlement,
 } from './core.ts'
 import { getSessionStore, type SessionRecord, type SessionRecordStore } from './store.ts'
+import { AGENT_ID } from '../identity.ts'
 import { installApprovalAnswerer, snapshotPendingApprovals, type PendingApproval } from './approval.ts'
 import { installQuestionAnswerer, snapshotPendingQuestions, type PendingQuestion } from './questions.ts'
 import { getWorkspaceRegistry, normalizeProjectPath, type EnsureWorkspaceOptions } from './ensure-workspace.ts'
@@ -83,6 +84,12 @@ export interface RunWorkspaceSessionOptions {
   /** ★ 看门狗：`whenIdle()` 不收敛时的兜底。 */
   idleTimeoutMs?: number
   storeDir?: string
+  /** 创建者身份（规范 id）；写入台账，续跑时校验。 */
+  agentId?: string
+  /** 调用方原始别名；发生回退时与 agentId 不同。 */
+  requestedAgent?: string
+  /** `requestedAgent` 未安装、实际回退到 `agentId`。 */
+  agentFallback?: boolean
 }
 
 /** 对外状态。 */
@@ -164,6 +171,17 @@ export function runWorkspaceSession(
   const sessionId = target.sessionId
   const record: SessionRecord | undefined = target.record
   const resumed = target.resumed
+  // No cross-agent resume. A legacy (v1) record carries no `agent`, and those
+  // sessions all belong to this DSH agent, so it counts as ours.
+  if (resumed && record !== undefined && options.agentId !== undefined) {
+    const owner = record.agent ?? AGENT_ID
+    if (owner !== options.agentId) {
+      throw new Error(
+        `agent-mismatch: session "${sessionId}" was created by ${owner}, `
+          + `${options.agentId} cannot resume it`,
+      )
+    }
+  }
   const workspacePath = normalizeProjectPath(options.workspacePath)
 
   const contextPlugin = options.contextPlugin ?? DEFAULT_CONTEXT_PLUGIN
@@ -368,6 +386,9 @@ function steerImpl(message: string | string[]): boolean {
             ? { title: record.title }
             : {}),
         ...(options.setup !== undefined ? { customSetup: true } : {}),
+        agent: options.agentId ?? AGENT_ID,
+        ...(options.requestedAgent === undefined ? {} : { requestedAgent: options.requestedAgent }),
+        ...(options.agentFallback === true ? { agentFallback: true } : {}),
       })
       noteMagicaSession(sessionId, options.storeDir)
     } catch (error) {

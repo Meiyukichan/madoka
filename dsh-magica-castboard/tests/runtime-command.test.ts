@@ -235,7 +235,11 @@ test('createShellRuntimeExecutor：传入 workdir / permission / stdout 上限�
   }
   const result = await createShellRuntimeExecutor(shell)(bashRequest({ timeoutMs: 30_000 }))
   assert.equal(calls.length, 1)
-  const request = calls[0] as { workdir: string; sandboxPolicy: { mode: string; workspaceRoot: string } }
+  const request = calls[0] as { command: string; workdir: string; sandboxPolicy: { mode: string; workspaceRoot: string } }
+  // Windows PowerShell 5.1 does not propagate native exit codes from -Command.
+  assert.equal(request.command, process.platform === 'win32'
+    ? 'pwd\n; exit $LASTEXITCODE'
+    : 'pwd')
   assert.equal(request.workdir, '/tmp/work')
   assert.deepEqual(request.sandboxPolicy, { mode: 'workspace-write', workspaceRoot: '/tmp/work' })
   assert.equal(result.stdout, 'hi\n')

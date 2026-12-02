@@ -44,6 +44,7 @@ import {
   type SessionRecord,
   type SessionRecordStore,
 } from './store.ts'
+import { AGENT_ID } from '../identity.ts'
 import { installFailFastAnswerer, snapshotPendingApprovals } from './approval.ts'
 import { effectOf, asReasoningEffortId, serviceOf } from '../shared/dsh.ts'
 import { installFailFastQuestionAnswerer, snapshotPendingQuestions } from './questions.ts'
@@ -99,6 +100,12 @@ export interface RunEphemeralSessionOptions {
   onText?: (text: string) => void
   onTurnEnd?: (reason: DshTurnEndReason, turn: number) => void
   ttlMs?: number
+  /** 创建者身份（规范 id）；写入台账，续跑时校验。 */
+  agentId?: string
+  /** 调用方原始别名；发生回退时与 agentId 不同。 */
+  requestedAgent?: string
+  /** `requestedAgent` 未安装、实际回退到 `agentId`。 */
+  agentFallback?: boolean
   /** ★ 看门狗：`whenIdle()` 不收敛时的兜底（0.1.6 有能力但门面没传）。 */
   idleTimeoutMs?: number
   noInteraction?: boolean
@@ -201,6 +208,17 @@ export function runEphemeralSession(ctx: unknown, options: RunEphemeralSessionOp
   const sessionId = target.sessionId
   const record: SessionRecord | undefined = target.record
   const resumed = target.resumed
+  // No cross-agent resume. A legacy (v1) record carries no `agent`, and those
+  // sessions all belong to this DSH agent, so it counts as ours.
+  if (resumed && record !== undefined && options.agentId !== undefined) {
+    const owner = record.agent ?? AGENT_ID
+    if (owner !== options.agentId) {
+      throw new Error(
+        `agent-mismatch: session "${sessionId}" was created by ${owner}, `
+          + `${options.agentId} cannot resume it`,
+      )
+    }
+  }
 
   const contextPlugin = options.contextPlugin ?? DEFAULT_CONTEXT_PLUGIN
   const sandbox = options.sandbox ?? (record?.permission as SessionPermission | undefined) ?? DEFAULT_SANDBOX
@@ -365,6 +383,9 @@ function steerImpl(message: string | string[]): boolean {
               ? { agentPresetId: record.agentPresetId }
               : {}),
         ...(options.setup !== undefined ? { customSetup: true } : {}),
+        agent: options.agentId ?? AGENT_ID,
+        ...(options.requestedAgent === undefined ? {} : { requestedAgent: options.requestedAgent }),
+        ...(options.agentFallback === true ? { agentFallback: true } : {}),
       })
       noteMagicaSession(sessionId, options.storeDir)
     } catch (error) {

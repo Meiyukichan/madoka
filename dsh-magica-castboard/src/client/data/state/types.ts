@@ -59,6 +59,7 @@ export interface BoardState {
   issues: readonly IssueSummary[]
   issueLinks?: Snapshot['issueLinks']
   version?: string
+  agents?: readonly import('../dto.ts').AgentRow[]
   details: ReadonlyMap<string, TaskDetailResponse>
   issueDetails: ReadonlyMap<string, IssueDetail>
   interactions: readonly InteractionView[]

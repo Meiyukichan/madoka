@@ -13,6 +13,31 @@ import type {
 } from '../../shared/wire.ts'
 
 /** 一次 `/state` 完整快照。 */
+/** One selectable executor, mirrored from /state.agents. */
+export interface AgentModelRow {
+  id: string
+  provider: string
+  model: string
+  label?: string
+  description?: string
+}
+
+export interface AgentWorkspaceRow {
+  id: string
+  path: string
+  label?: string
+}
+
+export interface AgentRow {
+  id: string
+  label: string
+  aliases: readonly string[]
+  /** Empty = use the host model catalog. */
+  models: readonly AgentModelRow[]
+  /** Empty = use the board's own workspace list. */
+  workspaces: readonly AgentWorkspaceRow[]
+}
+
 export interface Snapshot {
   schemaVersion?: number
   revision: number
@@ -23,6 +48,7 @@ export interface Snapshot {
   issueLinks?: Record<string, { hasUnread: boolean; lastCommentAt?: number }>
   settings?: BoardSettings
   version?: string
+  agents?: AgentRow[]
   interactions?: InteractionView[]
 }
 

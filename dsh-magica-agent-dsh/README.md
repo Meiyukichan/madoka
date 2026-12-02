@@ -24,7 +24,7 @@ const executor = createDshExecutor(ctx, { storeDir })
 const session = await executor.start({
   prompt: '...',
   workspace: { id, path },
-  permission: 'workspace-write',
+  agentOptions: { permission: 'workspace-write', model: { provider: 'deepseek', model: 'deepseek-chat' } },
   humanInteraction: true,   // 由本方回答审批/提问时才打开
 })
 ```

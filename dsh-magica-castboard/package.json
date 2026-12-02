@@ -66,9 +66,9 @@
     "lint:tokens": "node ./scripts/lint-tokens.mjs"
   },
   "dependencies": {
-    "@meiyukichan/dsh-magica-agent-dsh": "0.2.0-alpha.7",
-    "@meiyukichan/dsh-magica-spellbook": "0.2.0-alpha.7",
-    "@meiyukichan/dsh-magica-teamwork": "0.2.0-alpha.7",
+    "@meiyukichan/dsh-magica-agent-dsh": "link:../dsh-magica-agent-dsh",
+    "@meiyukichan/dsh-magica-spellbook": "link:../dsh-magica-spellbook",
+    "@meiyukichan/dsh-magica-teamwork": "link:../dsh-magica-teamwork",
     "ajv": "^8.20.0",
     "cron-schedule": "^5.0.4"
   },

@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
 import { createDshExecutor } from '../src/executor.ts'
+import { AGENT_ID } from '../src/identity.ts'
 import { getSessionStore, resetSessionStores } from '../src/sessions/store.ts'
 import { resetApprovals } from '../src/sessions/approval.ts'
 import { resetQuestions } from '../src/sessions/questions.ts'
@@ -86,11 +87,52 @@ describe('ephemeral session surface', () => {
       dshHomePath: (...segments: string[]) => join(dir, ...segments),
     })
     const executor = createDshExecutor(ctx)
-    const handle = await executor.start({ prompt: 'hi', cwd: dir })
+    const handle = await executor.start({
+      prompt: 'hi',
+      cwd: dir,
+      // Agent-specific knobs live in the bag; the executor must read them itself.
+      agentOptions: {
+        model: { provider: 'mock', model: 'mock-model' },
+        permission: 'read-only',
+      },
+      metadata: { requestedAgent: 'claude', agentFallback: true },
+    })
     await handle.firstTurn
     const store = getSessionStore(ctx)
     assert.ok(store !== null)
-    assert.equal(store?.get(handle.id)?.kind, 'ephemeral')
+    const record = store?.get(handle.id)
+    assert.equal(record?.kind, 'ephemeral')
+    assert.equal(record?.agent, AGENT_ID, 'ledger stores the canonical agent id')
+    assert.equal(record?.requestedAgent, 'claude', 'the alias the caller asked for is audited')
+    assert.equal(record?.agentFallback, true)
+    assert.equal(record?.permission, 'read-only', 'permission comes out of agentOptions')
+    assert.equal(record?.model?.model, 'mock-model', 'model comes out of agentOptions')
     await handle.dispose()
+  })
+
+  it('reports its own model and workspace catalogs', async () => {
+    const ctx = fakeCtx({
+      llm: {
+        listProviders: () => [{ id: 'mock', name: 'Mock' }],
+        listModels: async (provider: string) => provider === 'mock'
+          ? [{ id: 'mock-model', name: 'Mock Model' }]
+          : [],
+      },
+      workspaceRegistry: {
+        list: () => [{ id: 'w-1', path: 'C:/work/w', title: 'W' }],
+      },
+    })
+    const executor = createDshExecutor(ctx)
+    assert.deepEqual(await executor.listModels?.(), [{
+      id: 'mock/mock-model',
+      provider: 'mock',
+      model: 'mock-model',
+      label: 'Mock Model',
+    }])
+    assert.deepEqual(await executor.listWorkspaces?.(), [{
+      id: 'w-1',
+      path: 'C:/work/w',
+      label: 'W',
+    }])
   })
 })

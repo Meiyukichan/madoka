@@ -133,8 +133,10 @@ test('任务：建卡 → /state → 详情 → 移动，revision 递增', async
     checklist: ['通过'],
   })
   assert.equal(created.status, 201)
-  const task = created.value as { id: string; status: string }
+  const task = created.value as { id: string; status: string; agent?: string }
   assert.equal(task.status, 'todo')
+  // Task/issue agent defaults to dsh so a card is stable across default changes.
+  assert.equal(task.agent, 'dsh')
 
   const state = await call(runtime, 'GET', '/state')
   const board = state.value as {

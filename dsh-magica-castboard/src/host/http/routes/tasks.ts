@@ -512,7 +512,7 @@ export function tasksRoutes(deps: TaskRoutesDeps): readonly Route[] {
           : readExecution(body.execution)
         const model = body.model === undefined || body.model === null ? undefined : readModel(body.model)
         const presetId = trimmed(optionalString(body, 'presetId', 200))
-        const agent = trimmed(optionalString(body, 'agent', 200))
+        const agent = trimmed(optionalString(body, 'agent', 200)) ?? 'dsh'
         const checklist = readChecklist(body.checklist)
         const strategyIds = readStrategyIds(body.acceptanceStrategyIds)
         const inlineStrategies = readInlineStrategies(body.acceptanceStrategies)
@@ -549,7 +549,7 @@ export function tasksRoutes(deps: TaskRoutesDeps): readonly Route[] {
           execution,
           ...(model === undefined ? {} : { model }),
           ...(presetId === undefined ? {} : { presetId }),
-          ...(agent === undefined ? {} : { agent }),
+          agent,
           permission,
           ...(checklist === undefined ? {} : { checklist }),
           ...(strategyIds === undefined ? {} : { acceptanceStrategyIds: strategyIds }),

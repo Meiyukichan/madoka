@@ -198,22 +198,29 @@ interface SpawnOptions {
 async function spawnSession(ctx: unknown, options: SpawnOptions): Promise<AgentSessionHandle> {
   // Router / portrait are board-owned sessions: they always run on the DSH agent,
   // never on the task's pinned agent. A misconfigured install fails loudly here.
-  const executor = resolveAgentExecutor(ctx, DEFAULT_AGENT).executor
+  const resolution = resolveAgentExecutor(ctx, DEFAULT_AGENT)
+  const agentOptions = {
+    permission: options.sandbox,
+    ...(options.model === undefined ? {} : { model: options.model }),
+  }
   const input: AgentStartOptions = {
     ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
     cwd: options.cwd,
-    permission: options.sandbox,
+    agentOptions,
     ...(options.title === undefined ? {} : { title: options.title }),
     ttlMs: options.ttlMs,
-    ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.prompt === undefined ? {} : { prompt: options.prompt }),
     ...(options.context === undefined || options.context.length === 0
       ? {}
       : { context: options.context }),
     ...(options.contextPlugin === undefined ? {} : { contextPlugin: options.contextPlugin }),
     ...(options.setup === undefined ? {} : { setup: options.setup }),
+    metadata: {
+      requestedAgent: resolution.requested,
+      agentFallback: resolution.fellBack,
+    },
   }
-  return await executor.start(input)
+  return await resolution.executor.start(input)
 }
 
 export async function openWorkSession(ctx: unknown, options: WorkSessionOptions): Promise<WorkSessionFace> {

@@ -13,6 +13,8 @@ import { answerApproval } from './sessions/approval.ts'
 import { answerQuestion, cancelQuestion } from './sessions/questions.ts'
 import { runEphemeralSession, type EphemeralSessionHandle } from './sessions/ephemeral.ts'
 import { runWorkspaceSession, type WorkspaceSessionHandle } from './sessions/workspace.ts'
+import { getWorkspaceRegistry } from './sessions/ensure-workspace.ts'
+import { serviceOf } from './shared/dsh.ts'
 import type {
   AgentContextEntry,
   AgentDescriptor,
@@ -21,7 +23,9 @@ import type {
   AgentInteraction,
   AgentInteractionAnswer,
   AgentInteractionResult,
+  AgentModelOption,
   AgentQuiescenceOptions,
+  AgentWorkspaceOption,
   AgentSessionHandle,
   AgentSessionState,
   AgentStartOptions,
@@ -164,7 +168,55 @@ export function createDshExecutor(ctx: unknown, options: DshExecutorOptions = {}
   const listPending = async (): Promise<readonly AgentInteraction[]> =>
     collectPendingInteractions(ctx as never, pendingOptions).map(interactionOf)
 
+
+interface AgentKnobs {
+  model?: { provider: string; model: string; reasoningEffort?: string }
+  permission?: string
+  presetId?: string
+}
+
+/** Read this executor's own knobs out of the generic `agentOptions` bag. */
+function knobsOf(input: AgentStartOptions): AgentKnobs {
+  const bag = input.agentOptions ?? {}
+  const modelRaw = bag['model']
+  const model = typeof modelRaw === 'object' && modelRaw !== null
+    ? modelRaw as { provider?: unknown; model?: unknown; reasoningEffort?: unknown }
+    : undefined
+  const permissionRaw = bag['permission']
+  const presetRaw = bag['presetId'] ?? bag['agentPresetId']
+  return {
+    ...(typeof model?.provider === 'string' && typeof model.model === 'string'
+      ? {
+          model: {
+            provider: model.provider,
+            model: model.model,
+            ...(typeof model.reasoningEffort === 'string' ? { reasoningEffort: model.reasoningEffort } : {}),
+          },
+        }
+      : {}),
+    ...(typeof permissionRaw === 'string' ? { permission: permissionRaw } : {}),
+    ...(typeof presetRaw === 'string' ? { presetId: presetRaw } : {}),
+  }
+}
+
+/** Identity of this executor plus the caller's requested alias (fallback audit). */
+function identityOf(input: AgentStartOptions): {
+  agentId: string
+  requestedAgent?: string
+  agentFallback?: boolean
+} {
+  const meta = input.metadata ?? {}
+  const requested = meta['requestedAgent']
+  return {
+    agentId: AGENT_ID,
+    ...(typeof requested === 'string' && requested !== '' ? { requestedAgent: requested } : {}),
+    ...(meta['agentFallback'] === true ? { agentFallback: true } : {}),
+  }
+}
+
   const start = async (input: AgentStartOptions): Promise<AgentSessionHandle> => {
+    const knobs = knobsOf(input)
+    const identity = identityOf(input)
     const prompt = promptOf(input.prompt)
     if (input.workspace !== undefined) {
       const handle = runWorkspaceSession(ctx, {
@@ -175,10 +227,11 @@ export function createDshExecutor(ctx: unknown, options: DshExecutorOptions = {}
         ...(prompt === undefined ? {} : { prompt }),
         ...(input.title === undefined ? {} : { title: input.title }),
         contextPlugin: input.contextPlugin ?? 'dsh-magica-agent-dsh',
-        ...(input.agentPresetId === undefined ? {} : { agentPresetId: input.agentPresetId }),
+        ...(knobs.presetId === undefined ? {} : { agentPresetId: knobs.presetId }),
         ...(input.context === undefined ? {} : { context: entriesOf(input.context) as never }),
-        ...(input.model === undefined ? {} : { model: input.model }),
-        ...(input.permission === undefined ? {} : { permission: input.permission as never }),
+        ...(knobs.model === undefined ? {} : { model: knobs.model }),
+        ...(knobs.permission === undefined ? {} : { permission: knobs.permission as never }),
+        ...identity,
         ...(input.humanInteraction === true ? { humanInteraction: {} } : {}),
         ...(input.ttlMs === undefined ? {} : { ttlMs: input.ttlMs }),
         ...(input.storeDir === undefined ? {} : { storeDir: input.storeDir }),
@@ -194,8 +247,9 @@ export function createDshExecutor(ctx: unknown, options: DshExecutorOptions = {}
       cwd: input.cwd ?? process.cwd(),
       ...(input.title === undefined ? {} : { title: input.title }),
       contextPlugin: input.contextPlugin ?? 'dsh-magica-agent-dsh',
-      ...(input.model === undefined ? {} : { model: input.model }),
-      ...(input.permission === undefined ? {} : { sandbox: input.permission as never }),
+      ...(knobs.model === undefined ? {} : { model: knobs.model }),
+      ...(knobs.permission === undefined ? {} : { sandbox: knobs.permission as never }),
+      ...identity,
       ...(input.context === undefined ? {} : { context: entriesOf(input.context) as never }),
       ...(input.ttlMs === undefined ? {} : { ttlMs: input.ttlMs }),
       ...(input.storeDir === undefined ? {} : { storeDir: input.storeDir }),
@@ -205,6 +259,8 @@ export function createDshExecutor(ctx: unknown, options: DshExecutorOptions = {}
   }
 
   const resume = async (input: AgentStartOptions & { sessionId: string }): Promise<AgentSessionHandle> => {
+    const knobs = knobsOf(input)
+    const identity = identityOf(input)
     if (input.workspace === undefined) {
       throw new Error('dsh executor resume requires a workspace')
     }
@@ -217,9 +273,10 @@ export function createDshExecutor(ctx: unknown, options: DshExecutorOptions = {}
       ...(input.title === undefined ? {} : { title: input.title }),
       contextPlugin: input.contextPlugin ?? 'dsh-magica-agent-dsh',
       ...(input.context === undefined ? {} : { context: entriesOf(input.context) as never }),
-      ...(input.model === undefined ? {} : { model: input.model }),
-      ...(input.permission === undefined ? {} : { permission: input.permission as never }),
+      ...(knobs.model === undefined ? {} : { model: knobs.model }),
+      ...(knobs.permission === undefined ? {} : { permission: knobs.permission as never }),
       ...(input.humanInteraction === true ? { humanInteraction: {} } : {}),
+      ...identity,
       ...(input.ttlMs === undefined ? {} : { ttlMs: input.ttlMs }),
       ...(input.storeDir === undefined ? {} : { storeDir: input.storeDir }),
       ...(setupOf(input) === undefined ? {} : { setup: setupOf(input) }),
@@ -228,16 +285,19 @@ export function createDshExecutor(ctx: unknown, options: DshExecutorOptions = {}
   }
 
   const startDetached = async (input: AgentStartOptions): Promise<AgentDetachedResult> => {
+    const knobs = knobsOf(input)
+    const identity = identityOf(input)
     const prompt = promptOf(input.prompt)
     const handle = runEphemeralSession(ctx, {
       prompt: typeof prompt === 'string' ? prompt : (prompt ?? []).join('\n'),
       cwd: input.cwd ?? process.cwd(),
       ...(input.title === undefined ? {} : { title: input.title }),
-      ...(input.model === undefined ? {} : { model: input.model }),
-      ...(input.permission === undefined ? {} : { sandbox: input.permission as never }),
+      ...(knobs.model === undefined ? {} : { model: knobs.model }),
+      ...(knobs.permission === undefined ? {} : { sandbox: knobs.permission as never }),
       ...(input.context === undefined ? {} : { context: entriesOf(input.context) as never }),
       ...(input.ttlMs === undefined ? {} : { ttlMs: input.ttlMs }),
       ...(input.storeDir === undefined ? {} : { storeDir: input.storeDir }),
+      ...identity,
     })
     try {
       const settlement = await settlementOf(await handle.firstTurn)
@@ -266,6 +326,48 @@ export function createDshExecutor(ctx: unknown, options: DshExecutorOptions = {}
   const cancelInteraction = async (input: { id: string; sessionId: string }): Promise<AgentInteractionResult> => {
     const result = cancelQuestion(input.sessionId, input.id)
     return result === 'cancelled' ? 'cancelled' : result === 'not-found' ? 'not-found' : 'session-gone'
+  }
+
+  // ── Agent-specific option catalogs ─────────────────────────────────────
+  // The board renders its selectors from these, so each executor owns its own
+  // model and workspace lists instead of borrowing the host's.
+  const listModels = async (): Promise<readonly AgentModelOption[]> => {
+    const llm = serviceOf<{
+      listProviders: () => readonly { id: string; name?: string }[]
+      listModels: (provider: string) => Promise<readonly { id: string; name?: string; description?: string }[]>
+    }>(ctx, 'llm')
+    if (llm === undefined) return []
+    const out: AgentModelOption[] = []
+    for (const provider of llm.listProviders()) {
+      try {
+        for (const model of await llm.listModels(provider.id)) {
+          out.push({
+            id: `${provider.id}/${model.id}`,
+            provider: provider.id,
+            model: model.id,
+            ...(model.name === undefined ? {} : { label: model.name }),
+            ...(model.description === undefined ? {} : { description: model.description }),
+          })
+        }
+      } catch {
+        // An unreachable provider must not hide the others.
+      }
+    }
+    return out
+  }
+
+  const listWorkspaces = async (): Promise<readonly AgentWorkspaceOption[]> => {
+    const registry = getWorkspaceRegistry(ctx)
+    if (registry === undefined) return []
+    try {
+      return registry.list().map(workspace => ({
+        id: String(workspace.id),
+        path: workspace.path,
+        label: workspace.title,
+      }))
+    } catch {
+      return []
+    }
   }
 
   const descriptor: AgentDescriptor = {
@@ -333,6 +435,8 @@ export function createDshExecutor(ctx: unknown, options: DshExecutorOptions = {}
     start,
     resume,
     startDetached,
+    listModels,
+    listWorkspaces,
     listPendingInteractions: listPending,
     answerInteraction,
     cancelInteraction,

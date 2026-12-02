@@ -85,11 +85,13 @@ describe('runEphemeralSession', () => {
       cwd: string
       permission: string
       version: number
+      agent?: string
     }
     assert.equal(record.kind, 'ephemeral')
     assert.equal(record.cwd, 'D:/tmp/project')
     assert.equal(record.permission, 'read-only')
-    assert.equal(record.version, 1)
+    assert.equal(record.version, 2)
+    assert.equal(record.agent, '@meiyukichan/dsh-magica-agent-dsh')
 
     // 上下文投递器挂在 agent scope 上；交互接管挂在插件级 ctx 上
     assert.equal(bundle.agentCtx.listenerCount('agent/pre-step'), 1)

@@ -14,6 +14,10 @@ export interface IssueRouterFiles {
   readonly tasksDir: string
   readonly workspaceIndex: string
   readonly portraitDir: string
+  /** Registered executor aliases, e.g. ['dsh', 'claude']; omitted = ['dsh']. */
+  readonly agents?: readonly string[]
+  /** Alias used when convert omits agent. */
+  readonly defaultAgent?: string
 }
 
 /** Router identity. */
@@ -88,6 +92,16 @@ const ROUTER_STEP_4_XML = `<step n="4">
 checklist — provide it only when acceptance items are actually needed. Omit to inherit issue.assignerMeta.checklist; [] clears it.
 </step>`
 
+/** Executor choice: alias only, default first, unknown aliases fall back at runtime. */
+export function routerAgentXml(files: IssueRouterFiles): string {
+  const agents = files.agents === undefined || files.agents.length === 0 ? ['dsh'] : [...files.agents]
+  const fallback = files.defaultAgent ?? agents[0] ?? 'dsh'
+  return `<agent default="${fallback}" available="${agents.join(', ')}">
+convert 可选传 agent（执行者别名）：默认 ${fallback}，当前可用 ${agents.join(' / ')}。
+不填 = 默认；填了但本机没装会回退到 ${fallback}。只有确实要换执行者时才传。
+</agent>`
+}
+
 /** Ordered conversion steps. */
 export const ROUTER_STEPS_XML = `<steps>
 ${ROUTER_STEP_1_XML}
@@ -120,6 +134,7 @@ export function routerPromptBlocks(files: IssueRouterFiles): string[] {
     routerWorkspaceCatalogXml(files),
     ROUTER_REFERENCE_GUIDE_XML,
     routerPreparationXml(files),
+    routerAgentXml(files),
     ROUTER_STEPS_XML,
     ROUTER_DELEGATION_XML,
     ROUTER_HANDOFF_XML,

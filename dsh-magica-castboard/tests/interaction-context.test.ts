@@ -63,6 +63,32 @@ test('commentsXml：approval 渲染工具、原因与参数预览', () => {
   assert.ok(xml.includes('<args_preview>{"cmd":"x"}</args_preview>'))
 })
 
+test('commentsXml：只有分发者看到的 pending approval 带 security_policy', () => {
+  const assigner = commentsXml('issue-1', [controlComment(approval)], 'assigner')
+  assert.ok(assigner.includes('<security_policy>'))
+  assert.ok(assigner.includes('No execution script uploaded. Upload the script you want to run via a comment first.'))
+  assert.ok(assigner.includes('可以执行'))
+  // The executor must never receive the review instructions.
+  const assignee = commentsXml('issue-1', [controlComment(approval)], 'assignee')
+  assert.ok(!assignee.includes('<security_policy>'))
+  // Questions and already-answered approvals carry no policy either.
+  const question = commentsXml('issue-1', [controlComment(requested)], 'assigner')
+  assert.ok(!question.includes('<security_policy>'))
+  const answered = commentsXml('issue-1', [threadComment({
+    id: 'c-answered',
+    body: encodeInteraction({
+      ...approval,
+      event: 'answered',
+      by: { role: 'assigner' },
+      answer: { decision: 'allowed-once' },
+    }),
+    role: 'assigner',
+    authorType: 'system',
+    createdAt: approval.at,
+  })], 'assigner')
+  assert.ok(!answered.includes('<security_policy>'))
+})
+
 test('commentsXml：解析失败按普通文本注入，不抛', () => {
   const broken = threadComment({
     id: 'c-broken',

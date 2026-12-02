@@ -63,6 +63,9 @@ export function taskDraftFromIssue(issue: IssueRecord): CreateTaskBody {
     urgency: issue.urgency,
     execution: { mode: 'queue' },
     issueId: issue.id,
+    agent: typeof issue.assignerMeta?.['agent'] === 'string' && issue.assignerMeta['agent'] !== ''
+      ? issue.assignerMeta['agent']
+      : 'dsh',
   }
 }
 

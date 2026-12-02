@@ -66,6 +66,8 @@ export interface IssueTaskToolDeps {
   readonly comments?: (issueId: string) => Promise<readonly UpstreamIssueComment[] | undefined>
   /** Comment stream (not wired = no replay) and link table (not wired = no `assigneeTaskId`). */
   readonly thread?: ThreadService; readonly links?: LinkStore
+  /** This instance's own executor alias; used when a claim creates the card. */
+  readonly localAgent?: () => string | undefined
 }
 
 /** One issue comment on the shared library — only the facts needed to replay it locally. */
@@ -95,6 +97,8 @@ export interface IssueTaskInput {
   readonly cwd: string
   readonly urgency: Urgency
   readonly permission: PermissionMode
+  /** Executor alias (dsh / claude / codex); defaults to 'dsh'. */
+  readonly agent?: string
   /** Carried from issue.assignerMeta.model; absent = host default. */
   readonly model?: TaskModel
   readonly reference?: { dag?: string; proposal?: string }
@@ -104,6 +108,8 @@ export interface IssueTaskInput {
   readonly cron?: string
   /** Full snapshots carried onto the card; not ids resolved from the local catalog. */
   readonly acceptanceStrategies?: readonly AcceptanceStrategy[]
+  /** This instance's own executor alias (first registered alias); claim marks the task with it. */
+  readonly localAgent?: () => string | undefined
 }
 
 export interface IssueTaskConversion {
@@ -120,6 +126,7 @@ interface TaskSeed {
   readonly cwd: string
   readonly urgency: Urgency
   readonly permission: PermissionMode
+  readonly agent?: string
   readonly model?: TaskModel
   readonly execution?: ExecutionConfig
   readonly reference?: { dag?: string; proposal?: string }
@@ -136,6 +143,18 @@ function warn(event: string, detail: string): void {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+const AGENT_ALIAS = /^[a-z0-9][a-z0-9-]{0,31}$/
+
+/** Executor alias stored on the card: short, lowercase, stable (dsh / claude / codex). */
+function mustAgentAlias(raw: unknown): string {
+  if (typeof raw !== 'string') throw new Error('agent 必须是字符串')
+  const value = raw.trim()
+  if (!AGENT_ALIAS.test(value)) {
+    throw new Error('agent 必须是别名（小写字母 / 数字 / 连字符，1-32 位），例如 dsh / claude / codex')
+  }
+  return value
 }
 
 function mustText(value: unknown, field: string): string {
@@ -380,6 +399,7 @@ function buildTaskCard(seed: TaskSeed, stamp: number): TaskRecord {
     issueId: seed.issueId,
     execution: seed.execution ?? { mode: 'queue' },
     permission: seed.permission,
+    agent: seed.agent ?? 'dsh',
     ...(seed.model === undefined ? {} : { model: seed.model }),
     createdAt: stamp,
     updatedAt: stamp,
@@ -478,6 +498,11 @@ export async function convertIssueToTask(
     : input.cron.trim() === '' ? undefined : input.cron
   const acceptanceStrategies = input.acceptanceStrategies ?? planning.acceptanceStrategies
   const model = input.model ?? planning.model
+  const metaAgent = issue.assignerMeta?.['agent']
+  const agent = input.agent
+    ?? (typeof metaAgent === 'string' && metaAgent !== '' ? metaAgent : undefined)
+    ?? deps.localAgent?.()
+    ?? 'dsh'
   const execution: ExecutionConfig = cron === undefined
     ? { mode: 'queue' }
     : { mode: 'scheduled', cron }
@@ -497,6 +522,7 @@ export async function convertIssueToTask(
     urgency,
     permission,
     model,
+    agent,
     execution,
     reference,
     checklist,
@@ -622,6 +648,10 @@ export function issueTaskTools(deps: IssueTaskToolDeps): ToolDefinition[] {
         cwd: { type: 'string', required: true, description: 'Absolute project path the task should run in.' },
         urgency: { type: 'string', description: 'urgent | normal (default) | relaxed | direct | runtime.' },
         permission: { type: 'string', description: 'read-only | workspace-write (default) | danger-full-access.' },
+        agent: {
+          type: 'string',
+          description: 'Executor alias (dsh / claude / codex). Omit to inherit the issue; unknown aliases fall back to dsh.',
+        },
         reference: {
           type: 'object',
           description: 'Notes for the executor: { dag?: string, proposal?: string } (both optional).',
@@ -707,6 +737,7 @@ export function issueTaskTools(deps: IssueTaskToolDeps): ToolDefinition[] {
         assertAbsolutePath(cwd)
         const urgency = args.urgency === undefined ? 'normal' : asUrgency(args.urgency)
         const permission = args.permission === undefined ? 'workspace-write' : asPermission(args.permission)
+        const agent = args.agent === undefined ? undefined : mustAgentAlias(args.agent)
         const reference = readReference(args.reference)
         const explicitChecklist = readChecklist(args.checklist)
         const tagsFromArgs = normalizeTags(args.tags)
@@ -741,6 +772,7 @@ export function issueTaskTools(deps: IssueTaskToolDeps): ToolDefinition[] {
 
         const input: IssueTaskInput = {
           ...{ title, detail, cwd, urgency, permission },
+          ...(agent === undefined ? {} : { agent }),
           ...(reference === undefined ? {} : { reference }),
           ...(checklist === undefined ? {} : { checklist }),
           ...(tags === undefined ? {} : { tags }),
