@@ -310,6 +310,22 @@ export class AppRegistry {
     return { ok: true, profile: this.readProfile(appId) }
   }
 
+  /** 记录该助手在共享库里的主人账号（首次建单时按需绑定，之后一直用它）。 */
+  async setOwner(appId: string, owner: string): Promise<void> {
+    const current = this.apps.get(appId)
+    if (current === undefined) return
+    const trimmed = owner.trim()
+    if (trimmed === '' || current.account.owner === trimmed) return
+    const updated: ImpApp = { ...current, account: { ...current.account, owner: trimmed }, updatedAt: this.now() }
+    await withDirLock(join(this.root, '.imp-apps.lock'), () => {
+      const fresh = this.load()
+      fresh.set(appId, updated)
+      this.saveLocked(fresh)
+      this.apps = fresh
+    })
+    this.log('info', 'app-owner-bound', `${appId} → ${trimmed}`)
+  }
+
   /** 换模板：只改 templateId，不动库；库的升级走 reinitialize。 */
   async retemplate(appId: string, templateId: string): Promise<ImpAppView | undefined> {
     this.ready()

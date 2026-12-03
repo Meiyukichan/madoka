@@ -91,6 +91,25 @@ describe('installContextDelivery', () => {
     handle.dispose()
   })
 
+  it('refreshes the link table before deciding whether the session is ours', () => {
+    const { ctx, agents, emit } = fakeCtx()
+    agents.set('s1', agentOf('s1'))
+    let known = false
+    const events: string[] = []
+    const handle = installContextDelivery({
+      ctx,
+      refresh: () => { known = true },
+      isOurs: () => known,
+      build: persona,
+      log: (level, event) => { events.push(`${level}:${event}`) },
+    })
+
+    // 没有 refresh 的话这里会被判成"不是我们的会话"，第一轮就跑没有 persona。
+    emit('agent/created', { agent: { id: 's1' } })
+    assert.deepEqual(events, ['info:context-installed'])
+    handle.dispose()
+  })
+
   it('logs and skips when the session is offline', () => {
     const { ctx, emit } = fakeCtx()
     const events: string[] = []

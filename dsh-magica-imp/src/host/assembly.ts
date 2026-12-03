@@ -127,13 +127,6 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     return app === undefined ? undefined : service.templates.get(app.templateId)?.label
   })
 
-  const delivery: ContextDeliveryHandle = installContextDelivery({
-    ctx: options.ctx,
-    isOurs: sessionId => sessions.isOurs(sessionId),
-    build: sessionId => buildSessionContext(service, sessions, sessionId),
-    log: (level, event, detail) => { log.logEvent(level, event, detail) },
-  })
-
   const watcher = new LinkWatcher({
     file: castboardLinkFile(config.root),
     registry: sessions,
@@ -141,6 +134,15 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
     ...(options.setTimer === undefined ? {} : { setTimer: options.setTimer }),
     ...(options.clearTimer === undefined ? {} : { clearTimer: options.clearTimer }),
+  })
+
+  const delivery: ContextDeliveryHandle = installContextDelivery({
+    ctx: options.ctx,
+    // 注入前同步一次关系表：`agent/created` 与 castboard 建会话几乎同时，定时轮询会晚一拍。
+    refresh: () => { watcher.poll() },
+    isOurs: sessionId => sessions.isOurs(sessionId),
+    build: sessionId => buildSessionContext(service, sessions, sessionId),
+    log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
 
   const channels = service.channels.curatorChannels()

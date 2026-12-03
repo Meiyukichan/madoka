@@ -50,14 +50,15 @@ const gateway: MessageGateway = {
 }
 
 function make(): { router: MessageRouter; trackId: string } {
+  const appsOf = { get: (id: string) => (id === 'app-1' ? app : undefined) }
   const tracks = new TrackRegistry({
     root,
-    apps: { get: id => (id === 'app-1' ? app : undefined) },
+    apps: { ...appsOf, setOwner: async () => undefined },
     device: () => '127.0.0.1:3939',
   })
   tracks.setGateway(gateway)
   const trackId = tracks.createTrack('app-1', { label: '测试群' }).trackId
-  const router = new MessageRouter({ apps: { get: id => (id === 'app-1' ? app : undefined) }, tracks, maxAttachments: 3 })
+  const router = new MessageRouter({ apps: appsOf, tracks, maxAttachments: 3 })
   router.setGateway(gateway)
   return { router, trackId }
 }

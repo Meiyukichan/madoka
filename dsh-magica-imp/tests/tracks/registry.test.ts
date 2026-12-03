@@ -46,7 +46,7 @@ const app = {
 function make(): TrackRegistry {
   return new TrackRegistry({
     root,
-    apps: { get: id => (id === 'app-1' ? app : undefined) },
+    apps: { get: id => (id === 'app-1' ? app : undefined), setOwner: async () => undefined },
     device: () => '127.0.0.1:3939',
     now: () => clock,
   })
@@ -103,7 +103,7 @@ describe('ensureIssue', () => {
   it('normalizes a placeholder device to the castboard instance form', async () => {
     const tracks = new TrackRegistry({
       root,
-      apps: { get: id => (id === 'app-1' ? app : undefined) },
+      apps: { get: id => (id === 'app-1' ? app : undefined), setOwner: async () => undefined },
       device: () => '127.0.0.1:0',
     })
     tracks.setGateway({ ...gateway, ownerInstance: () => '192.168.1.5:3080' })
@@ -116,7 +116,7 @@ describe('ensureIssue', () => {
     // 连共享库都不知道时，`:0` 按 castboard 的规矩补成 `:3080`。
     const alone = new TrackRegistry({
       root,
-      apps: { get: id => (id === 'app-1' ? app : undefined) },
+      apps: { get: id => (id === 'app-1' ? app : undefined), setOwner: async () => undefined },
       device: () => '127.0.0.1:0',
     })
     alone.setGateway(gateway)
@@ -155,6 +155,20 @@ describe('ensureIssue', () => {
     assert.equal(submitted.length, 2)
   })
 
+  it('treats clearly older messages as replay, but not slightly late ones', () => {
+    const tracks = make()
+    const { trackId } = tracks.createTrack('app-1')
+    const base = 1_700_000_000_000
+    assert.equal(tracks.markSeen('app-1', trackId, 'om_new', base), true)
+    // 早 10 分钟以上：历史重放，丢掉
+    assert.equal(tracks.hasSeen('app-1', trackId, 'om_old', base - 11 * 60_000), true)
+    // 只晚到 3 分钟：真实网络延迟，必须收
+    assert.equal(tracks.hasSeen('app-1', trackId, 'om_late', base - 3 * 60_000), false)
+    // 更晚：新消息
+    assert.equal(tracks.hasSeen('app-1', trackId, 'om_next', base + 1_000), false)
+    assert.equal(tracks.getTrack('app-1', trackId)?.lastMsgAt, base)
+  })
+
   it('never dedupes non-numeric platform ids by cursor comparison', () => {
     const tracks = make()
     const { trackId } = tracks.createTrack('app-1')
@@ -176,7 +190,7 @@ describe('ensureIssue', () => {
   it('falls back to the shared-library account when the app has no owner', async () => {
     const tracks = new TrackRegistry({
       root,
-      apps: { get: id => (id === 'app-1' ? { ...app, account: { bot: '', owner: '' } } : undefined) },
+      apps: { get: id => (id === 'app-1' ? { ...app, account: { bot: '', owner: '' } } : undefined), setOwner: async () => undefined },
       device: () => '127.0.0.1:3939',
     })
     tracks.setGateway({ ...gateway, ownerAccount: () => 'yukino' })
@@ -189,7 +203,7 @@ describe('ensureIssue', () => {
   it('refuses to create an issue when no owner account is known', async () => {
     const tracks = new TrackRegistry({
       root,
-      apps: { get: id => (id === 'app-1' ? { ...app, account: { bot: '', owner: '' } } : undefined) },
+      apps: { get: id => (id === 'app-1' ? { ...app, account: { bot: '', owner: '' } } : undefined), setOwner: async () => undefined },
       device: () => '127.0.0.1:3939',
     })
     tracks.setGateway(gateway)

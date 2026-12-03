@@ -132,7 +132,7 @@ export class MessageRouter {
     if (track === undefined) return { ok: false, error: 'track-not-found' }
 
     // 只判重、不记账：写评论成功后才 markSeen，失败的 ingest 才能被平台重投救回来。
-    if (input.msgId !== undefined && this.tracks.hasSeen(input.appId, input.trackId, input.msgId)) {
+    if (input.msgId !== undefined && this.tracks.hasSeen(input.appId, input.trackId, input.msgId, input.at)) {
       this.log('info', 'message-deduped', `${input.appId}/${input.trackId} ${input.msgId}`)
       return { ok: true, duplicate: true }
     }
@@ -198,7 +198,7 @@ export class MessageRouter {
     }
 
     this.tracks.touchTurn(input.appId, input.trackId)
-    if (input.msgId !== undefined) this.tracks.markSeen(input.appId, input.trackId, input.msgId)
+    if (input.msgId !== undefined) this.tracks.markSeen(input.appId, input.trackId, input.msgId, input.at)
     this.log('info', 'message-ingested', `${input.appId}/${input.trackId} ${issueId} ${commentId}`)
     return {
       ok: true,

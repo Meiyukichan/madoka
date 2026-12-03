@@ -14,14 +14,24 @@ export const TERMINAL_STATUSES: readonly string[] = ['abandoned', 'failed']
 export const MAX_PREVIOUS_ISSUES = 5
 export const MAX_RECENT_MSG_IDS = 200
 
+/**
+ * 历史重放窗口：平台时间戳比「见过的最新消息」早这么多，就当作重放（不是新消息）。
+ *
+ * 为什么需要它：平台 id 往往不是数字（飞书 `om_xxx`），没法按大小判断先后；
+ * 只靠最近集合又挡不住「重启后从头重放整段历史」的插件。
+ */
+export const REPLAY_WINDOW_MS = 10 * 60_000
+
 export interface ImpTrack {
   readonly trackId: string
   readonly label: string
   /** 当前主 issue；还没建单时为 undefined。 */
   readonly issueId?: string
   readonly previousIssueIds: readonly string[]
-  /** 去重游标：18 位数字 id，用 BigInt 比较。 */
+  /** 数字 id 的单调游标（18 位 id 用 BigInt 比）；非数字 id 不写它。 */
   readonly lastMsgId?: string
+  /** 见过的最新平台时间戳（毫秒）；配 `REPLAY_WINDOW_MS` 挡历史重放。 */
+  readonly lastMsgAt?: number
   readonly recentMsgIds: readonly string[]
   readonly createdAt: number
   readonly updatedAt: number

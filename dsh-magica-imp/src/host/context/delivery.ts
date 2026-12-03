@@ -35,6 +35,11 @@ export interface ImpAgentsRegistry {
 
 export interface ContextDeliveryOptions {
   readonly ctx: unknown
+  /**
+   * 注入前先同步一次「关系表 → 会话」。`agent/created` 与 castboard 建会话几乎同时发生，
+   * 只靠定时轮询会晚一拍，第一轮就跑在没有 persona 的情况下。
+   */
+  readonly refresh?: () => void
   /** 只处理这些会话（我们自己的助手会话）。 */
   readonly isOurs: (sessionId: string) => boolean
   /** 生成要注入的上下文；返回空数组 = 这次不注入。 */
@@ -113,6 +118,12 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
 
   const deliver = (sessionId: string, reason: 'created' | 'compaction' | 'status' = 'created'): boolean => {
     if (disposed) return false
+    // 先对齐一次关系表：新会话的 link 行通常先于 agent 事件落盘。
+    try {
+      options.refresh?.()
+    } catch (error) {
+      log('warn', 'session-poll-failed', errorText(error))
+    }
     if (!options.isOurs(sessionId)) return false
     let messages: readonly ImpContextMessage[] | undefined
     try {

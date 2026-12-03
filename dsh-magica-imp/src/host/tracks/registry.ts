@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 助手频道账本：`imp-tracks.json`。
  *
  * 只做三件事：
@@ -20,6 +20,7 @@ import type { AppRegistry } from '../apps/registry.ts'
 import {
   MAX_PREVIOUS_ISSUES,
   MAX_RECENT_MSG_IDS,
+  REPLAY_WINDOW_MS,
   TRACKS_VERSION,
   compareMsgIds,
   isTerminal,
@@ -33,7 +34,7 @@ import {
 
 export interface TrackRegistryOptions {
   readonly root: string
-  readonly apps: Pick<AppRegistry, 'get'>
+  readonly apps: Pick<AppRegistry, 'get' | 'setOwner'>
   /** 本机设备标识（`ip:port`），作为 issue 的 `assigneeInstance`。 */
   readonly device: () => string
   /** 关系表按 issue 反查会话；缺省/查不到表示"sessions unknown/gone"。 */
@@ -44,7 +45,7 @@ export interface TrackRegistryOptions {
 
 export class TrackRegistry {
   private readonly root: string
-  private readonly apps: Pick<AppRegistry, 'get'>
+  private readonly apps: Pick<AppRegistry, 'get' | 'setOwner'>
   private readonly device: () => string
   private sessionOf: ((issueId: string) => string | undefined) | undefined
   private readonly now: () => number
@@ -173,12 +174,15 @@ export class TrackRegistry {
 
     const title = `${app.name} - ${track.label}`
     const issueId = randomUUID()
-    // 助手应用没显式配主人账号时（接入插件通常不知道共享库账号），用共享库自己的账号兜底。
-    const assignee = app.account.owner.trim() === '' ? gateway.ownerAccount?.() ?? '' : app.account.owner
+    // 主人账号：助手应用自己配的优先；没配就用共享库当前登录账号（castboard 也是拿
+    // client.accountId 当自己的身份），并**回写**到 app 记录，避免每次建单再猜。
+    const configuredOwner = app.account.owner.trim()
+    const assignee = configuredOwner === '' ? gateway.ownerAccount?.() ?? '' : configuredOwner
     if (assignee === '') {
       this.log('warn', 'issue-ensure-failed', `${appId}/${trackId}: owner-account-missing`)
       return { ok: false, error: 'issue-failed', detail: 'owner-account-missing' }
     }
+    if (configuredOwner === '') await this.apps.setOwner(appId, assignee)
     // 派给哪台机器 / 谁发起的：与 castboard 一致，用「本机实例」`ip:port`。
     // 配置（`device` / `DSH_IMP_DEVICE`）优先；否则问共享库；`127.0.0.1:0` 这类占位值
     // 没有任何实例会认领，按 castboard 的规矩补成 `:3080`。
@@ -229,34 +233,40 @@ export class TrackRegistry {
    * 只判重、不记账：`send()` 先用它挡掉重复投递，等评论真的写成功后再 `markSeen`。
    * 这样一次失败的 ingest（网关没就绪、写评论失败）不会把这条消息永久吞掉。
    *
-   * 游标只对**纯数字** id 有效（§7.3：18 位 id 必须用 BigInt 比）。飞书这类平台给的是
-   * `om_xxx` 这种非数字 id，字符串比较会得出"新消息比游标小"的错误结论，所以这类 id
-   * 只靠最近集合做精确判重，绝不用大小比较。
+   * 判重顺序（§7.3）：
+   * 1. 最近集合精确命中 → 重复；
+   * 2. **纯数字** id 才用单调游标（18 位 id 用 BigInt 比；`om_xxx` 这类字符串比大小会错）；
+   * 3. 平台时间戳比见过的最新消息早 `REPLAY_WINDOW_MS` 以上 → 视为历史重放。
    */
-  hasSeen(appId: string, trackId: string, msgId: string): boolean {
+  hasSeen(appId: string, trackId: string, msgId: string, at?: number): boolean {
     this.ready()
     const track = this.tracks.get(appId)?.get(trackId)
     if (track === undefined) return false
     if (track.recentMsgIds.includes(msgId)) return true
-    if (!isNumericId(msgId) || track.lastMsgId === undefined || !isNumericId(track.lastMsgId)) return false
-    return compareMsgIds(msgId, track.lastMsgId) <= 0
+    if (isNumericId(msgId) && track.lastMsgId !== undefined && isNumericId(track.lastMsgId)) {
+      if (compareMsgIds(msgId, track.lastMsgId) <= 0) return true
+    }
+    if (at !== undefined && track.lastMsgAt !== undefined && at <= track.lastMsgAt - REPLAY_WINDOW_MS) return true
+    return false
   }
 
   /**
    * 记一条入向消息：命中已见 → 返回 false（重复）。
-   * 新消息进最近集合；只有纯数字 id 才推进 `lastMsgId` 游标。
+   * 新消息进最近集合、推进平台时间戳；只有纯数字 id 才推进 `lastMsgId` 游标。
    */
-  markSeen(appId: string, trackId: string, msgId: string): boolean {
+  markSeen(appId: string, trackId: string, msgId: string, at?: number): boolean {
     this.ready()
     const track = this.tracks.get(appId)?.get(trackId)
     if (track === undefined) return true
-    if (this.hasSeen(appId, trackId, msgId)) return false
+    if (this.hasSeen(appId, trackId, msgId, at)) return false
 
     const recent = [...track.recentMsgIds, msgId].slice(-MAX_RECENT_MSG_IDS)
     const lastMsgId = isNumericId(msgId) ? msgId : track.lastMsgId
+    const lastMsgAt = at === undefined ? track.lastMsgAt : Math.max(track.lastMsgAt ?? at, at)
     this.writeTrack(appId, {
       ...track,
       ...(lastMsgId === undefined ? {} : { lastMsgId }),
+      ...(lastMsgAt === undefined ? {} : { lastMsgAt }),
       recentMsgIds: recent,
       updatedAt: this.now(),
     })
