@@ -985,7 +985,9 @@ export class ExecutionService {
         ) ?? []
         note('info', 'task-contexts-requested', `${taskId}: issue=${issueId ?? '-'}`
           + ` providers=${this.deps.taskContexts?.size ?? 'none'} got=${contributed.length}`)
-        const withContributed = contributed.length === 0
+        // 续跑时**不要**再送一遍具名上下文：历史里已经有了，再送就会变成排队消息，
+        // 每轮叠加一轮（实测表现为「3 条排队消息」一直挂着）。续跑靠 sections。
+        const withContributed = contributed.length === 0 || canResume
           ? context
           : [...(context ?? []), ...contributed]
         if (contributed.length > 0) {

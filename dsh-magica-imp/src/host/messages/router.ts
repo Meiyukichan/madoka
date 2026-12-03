@@ -277,10 +277,10 @@ export function splitBody(body: string, limit = MAX_COMMENT_CHARS): string[] {
 export function composeBody(input: ImpInboundMessage, now: number): string {
   const at = input.at ?? now
   // 评论的作者字段是共享库账号（桥的身份，服务端不接受自定义 author），
-  // 真正的说话人只能写进正文：`名字 id` —— 只写 id 人认不出，只写名字又对不上号。
+  // 真正的说话人只能写进正文：`id 名字` —— id 稳定可用于核对，名字给人看。
   const name = input.author.displayName?.trim() ?? ''
   const account = input.author.account
-  const speaker = name === '' || name === account ? account : `${name} ${account}`
+  const speaker = name === '' || name === account ? account : `${account} ${name}`
   const stamp = formatClock(at)
   const text = input.text?.trim() ?? ''
   if (text !== '') return `[${speaker} ${stamp}] ${text}`
