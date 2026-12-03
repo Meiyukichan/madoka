@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Host-side entry point for the castboard plugin. All writes are gated by a single
  * storage lease, so the assembly order is fixed: paths, lease, ledgers, services,
  * routes. Owner-only services (scheduler, dispatcher, inbox, sync, router, portrait)
@@ -37,6 +37,7 @@ import { ensureAgentExecutors, getAgentExecutor, listAgentExecutors } from '@mei
 
 import { AcceptanceRunner } from './host/exec/acceptance-runner.ts'
 import { ExecutionService, type SessionsFace } from './host/exec/engine.ts'
+import { TaskContextRegistry } from './host/exec/task-contexts.ts'
 import { createAgentInteractionFace } from './host/exec/agent-interactions.ts'
 import { createAgentSessions } from './host/exec/agent-sessions.ts'
 import { InteractionCoordinator } from './host/exec/interaction-coordinator.ts'
@@ -429,6 +430,11 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   const uplinkRef: { current?: ArtifactUplink } = {}
   const executionRef: { current?: ExecutionService } = {}
   const interactionsRef: { current?: InteractionService } = {}
+  /**
+   * 其它插件给正式会话补的 prompt section（例如 IM 助手桥的人设 / 协作规则）。
+   * 与 `castboard-task-protocol` 走同一条路：随会话创建进系统提示词。
+   */
+  const taskContexts = new TaskContextRegistry()
 
   // In-process surface for other host plugins: an IM bridge reads and answers
   // pending interactions here instead of polling our HTTP routes (no host, no
@@ -440,7 +446,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   } | undefined
   if (ctxFace !== undefined && typeof ctxFace.provide === 'function' && typeof ctxFace.effect === 'function') {
     const host = ctxFace as Required<typeof ctxFace>
-    const service = { interactions: createInteractionsFace(interactionsRef) }
+    const service = { interactions: createInteractionsFace(interactionsRef), contexts: taskContexts.face() }
     try {
       host.effect(() => host.provide(CASTBOARD_SERVICE, service), 'dsh-magica-castboard: interactions service')
     } catch (error) {
@@ -695,6 +701,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     tasks,
     thread,
     links,
+    taskContexts,
     ...(options.sessions === undefined ? {} : { sessions: options.sessions }),
     workspaces: { get: id => workspaces.get(id) },
     ...(options.archiveSession === undefined ? {} : { archiveSession: options.archiveSession }),

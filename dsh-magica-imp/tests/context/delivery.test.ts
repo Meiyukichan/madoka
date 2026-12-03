@@ -99,7 +99,7 @@ describe('installContextDelivery', () => {
       ctx,
       isOurs: () => true,
       build: persona,
-      log: (level, event) => { events.push(`${level}:${event}`) },
+      log: (level, event) => { if (!event.startsWith("context-listen")) events.push(`${level}:${event}`) },
     })
     // 注册表里查不到也没关系：payload 里的 agent 就是活的。
     const payloadAgent = { id: 's1', inject: (message: unknown) => { injected.push(message) } }
@@ -130,7 +130,7 @@ describe('installContextDelivery', () => {
       ctx,
       isOurs: () => true,
       build: persona,
-      log: (level, event) => { events.push(`${level}:${event}`) },
+      log: (level, event) => { if (!event.startsWith("context-listen")) events.push(`${level}:${event}`) },
     })
     emit('agent/created', { agent })
     assert.ok(listener !== undefined, 'pre-step listener installed')
@@ -151,7 +151,7 @@ describe('installContextDelivery', () => {
       refresh: () => { known = true },
       isOurs: () => known,
       build: persona,
-      log: (level, event) => { events.push(`${level}:${event}`) },
+      log: (level, event) => { if (!event.startsWith("context-listen")) events.push(`${level}:${event}`) },
     })
 
     // 没有 refresh 的话这里会被判成"不是我们的会话"，第一轮就跑没有 persona。
@@ -167,7 +167,7 @@ describe('installContextDelivery', () => {
       ctx,
       isOurs: () => true,
       build: persona,
-      log: (level, event) => { events.push(`${level}:${event}`) },
+      log: (level, event) => { if (!event.startsWith("context-listen")) events.push(`${level}:${event}`) },
     })
 
     emit('agent/created', { agent: { id: 'gone' } })

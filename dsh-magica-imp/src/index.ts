@@ -1,4 +1,4 @@
-﻿/**
+/**
  * dsh-magica-imp host 入口：解析配置、落盘目录、装配服务。
  *
  * host-only：没有 `client` 半边，也没有 HTTP 管理面（设置由接入插件自己的页面负责）。
@@ -92,6 +92,25 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
       void handle.syncWorkspaceTitles().catch(error => {
         log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
       })
+    })
+  }
+
+  // 正式会话是 castboard 建的：人设/协作规则与它的 `castboard-task-protocol` 走同一条路——
+  // 作为具名上下文随 `StartSessionOptions.context` 交进去，所以第一轮就在（新建与续跑都合并）。
+  if (typeof inject === 'function') {
+    inject.call(ctx, ['castboard'], scope => {
+      const castboard = (scope as {
+        castboard?: { contexts?: { register?: (provider: unknown) => () => void } }
+      }).castboard
+      const contexts = castboard?.contexts
+      const register = contexts?.register
+      if (contexts === undefined || typeof register !== 'function') {
+        log.logEvent('info', 'castboard-contexts-unavailable', 'castboard 未提供 contexts 注册面')
+        return
+      }
+      const off = register.call(contexts, (input: { issueId?: string }) => handle.taskContextsOf(input?.issueId))
+      log.logEvent('info', 'castboard-contexts-registered', '正式会话将带上 imp 的 persona/protocol')
+      face.effect?.(() => () => { off() }, 'dsh-magica-imp: castboard contexts')
     })
   }
 
