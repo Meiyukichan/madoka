@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 助手频道账本的单测：建频道、主 issue 复用/换代、去重游标、持久化。
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -155,6 +155,25 @@ describe('ensureIssue', () => {
     assert.equal(second.result.created, true)
     assert.notEqual(second.result.issueId, first.ok ? first.result.issueId : '')
     assert.equal(submitted.length, 2)
+  })
+
+  it('rotates when the bound session was archived', async () => {
+    const tracks = make()
+    tracks.setGateway(gateway)
+    const { trackId } = tracks.createTrack('app-1')
+    const first = await tracks.ensureIssue('app-1', trackId)
+    assert.equal(first.ok, true)
+    tracks.markSeen('app-1', trackId, '100')
+    tracks.touchTurn('app-1', trackId)
+    // 会话还在关系表里，但它被归档了（归档 = 关掉）→ 直接换单，不等宽限期。
+    tracks.setHasLink(() => true)
+    tracks.setSessionOf(() => 'session-1')
+    tracks.setIsArchivedSession(sessionId => sessionId === 'session-1')
+    const second = await tracks.ensureIssue('app-1', trackId)
+    assert.equal(second.ok, true)
+    if (!second.ok) return
+    assert.equal(second.result.created, true)
+    assert.notEqual(second.result.issueId, first.ok ? first.result.issueId : '')
   })
 
   it('treats clearly older messages as replay, but not slightly late ones', () => {

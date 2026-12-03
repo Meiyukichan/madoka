@@ -84,6 +84,19 @@ export async function syncWorkspaceTitles(ctx: unknown, service: ImpService, log
   return retitled
 }
 
+/**
+ * DSH 的「已归档会话」集合（workspaceRegistry.archivedSessionIds）。
+ * 归档等于把会话关掉，castboard 恢复不了，所以调用方要据此换单；服务没就绪时按空集处理。
+ */
+function archivedSessionIdsOf(ctx: unknown): ReadonlySet<string> {
+  const face = ctx as { get?: (name: string) => unknown } | undefined
+  const registry = (face?.get?.('workspaceRegistry') ?? face?.get?.('workspace')) as
+    | { archivedSessionIds?: readonly unknown[] }
+    | undefined
+  const ids = registry?.archivedSessionIds
+  return new Set(Array.isArray(ids) ? ids.map(String) : [])
+}
+
 /** 路径比较：Windows 上大小写不敏感，分隔符统一。 */
 function normalizePath(value: string): string {
   return value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
@@ -184,6 +197,9 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   // §4.4 条件 3：issue 的会话没了就换单。
   // 换单判断要区分「关系表里没这条 issue」和「会话还没起来」：后者一律复用（文档 5.2）。
   service.tracks.setHasLink(issueId => sessions.hasLink(issueId))
+  service.tracks.setSessionOf(issueId => sessions.sessionOf(issueId))
+  // 会话被归档 = 被关掉：DSH 的 workspaceRegistry.archivedSessionIds 是唯一事实源。
+  service.tracks.setIsArchivedSession(sessionId => archivedSessionIdsOf(options.ctx).has(sessionId))
   // §7.2：`sessionId → 助手频道` 的解析也归 imp（接入插件不必自己查关系表）。
   service.messages.setSessionResolver(sessionId => sessions.resolve(sessionId))
   // §7.1：出向/附件回调都按模板 label 注册，一个平台一份。
