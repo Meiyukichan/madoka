@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Host-side entry point for the castboard plugin. All writes are gated by a single
  * storage lease, so the assembly order is fixed: paths, lease, ledgers, services,
  * routes. Owner-only services (scheduler, dispatcher, inbox, sync, router, portrait)
@@ -44,6 +44,7 @@ import { InteractionBridge } from './host/exec/interaction-bridge.ts'
 import { InteractionProjection } from './host/exec/interaction-projection.ts'
 import { InteractionReporter } from './host/exec/interaction-reporter.ts'
 import { InteractionService, type InteractionFace, type InteractionOutcome, type PendingInteraction } from './host/exec/interactions.ts'
+import { CASTBOARD_SERVICE, createInteractionsFace } from './host/exec/interaction-face.ts'
 import { backfillTaskSources } from './host/exec/source-backfill.ts'
 import { createRouter, type ConnectionGuard, type Route } from './host/http/router.ts'
 import { createRoutes } from './host/http/routes/index.ts'
@@ -427,6 +428,28 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   const publisherRef: { current?: CommentPublisher } = {}
   const uplinkRef: { current?: ArtifactUplink } = {}
   const executionRef: { current?: ExecutionService } = {}
+  const interactionsRef: { current?: InteractionService } = {}
+
+  // In-process surface for other host plugins: an IM bridge reads and answers
+  // pending interactions here instead of polling our HTTP routes (no host, no
+  // port, no browser credentials).
+  const hostContext = options.ctx as {
+    provide?: (name: string, value?: unknown) => () => void
+    effect?: (callback: () => () => void, label?: string) => void
+  } | undefined
+  try {
+    if (typeof hostContext?.provide === 'function') {
+      const provide = hostContext.provide.bind(hostContext)
+      const register = (): (() => void) => provide(CASTBOARD_SERVICE, { interactions: createInteractionsFace(interactionsRef) })
+      if (typeof hostContext.effect === 'function') {
+        hostContext.effect(register, 'dsh-magica-castboard: interactions service')
+      } else {
+        register()
+      }
+    }
+  } catch (error) {
+    note('warn', 'interactions-service-failed', errorText(error))
+  }
 
   // The lease decides whether any store may write.
   const lease = new StorageLease({
@@ -729,6 +752,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     taskIdOfSession: sessionId => tasks.taskIdOfSession(sessionId),
     face: createRuntimeInteractionFace(options.ctx),
   })
+  interactionsRef.current = interactions
 
   // Interaction reporter: event-driven wake + safety tick from the coordinator below.
   const projection = new InteractionProjection({
@@ -997,6 +1021,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     owner.router = undefined
     owner.portrait = undefined
     publisherRef.current = undefined
+    interactionsRef.current = undefined
   }
 
   const startOwnerServices = (): void => {

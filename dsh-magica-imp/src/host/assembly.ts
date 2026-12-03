@@ -22,6 +22,7 @@ import { CuratorSessionRunner } from './curator/session-runner.ts'
 import { defaultChannels, type CuratorChannel } from './curator/schema.ts'
 import { InteractionBridge, type InteractionClient } from './interactions/bridge.ts'
 import { createHttpInteractionClient } from './interactions/client.ts'
+import { createServiceInteractionClient, type CastboardInteractionsFace } from './interactions/service-client.ts'
 import { appendNote } from './notes/queue.ts'
 import { LinkWatcher } from './sessions/watcher.ts'
 import { SessionRegistry } from './sessions/registry.ts'
@@ -39,9 +40,23 @@ export const CASTBOARD_BASE_PATH = '/api/castboard'
 /**
  * 交互接口的默认 base URL：固定路径 + 本机 web 服务的 origin。
  * 取 `webServer.getOrigin()`（同进程，端口就是用户实际访问的那个），退化时用 `DSH_WEB_URL`。
+ *//**
+ * 取 castboard 提供的进程内交互面；没有就是 undefined（退回 HTTP）。
  */
-export function defaultInteractionBase(ctx: unknown): string | undefined {
+export function castboardClientOf(ctx: unknown): ReturnType<typeof createServiceInteractionClient> | undefined {
   const face = ctx as { get?: (name: string) => unknown } | undefined
+  try {
+    const service = face?.get?.('castboard') as CastboardInteractionsFace | undefined
+    const interactions = service?.interactions
+    if (interactions === undefined) return undefined
+    if (typeof interactions.list !== 'function') return undefined
+    return createServiceInteractionClient(interactions)
+  } catch {
+    return undefined
+  }
+}
+
+export function defaultInteractionBase(ctx: unknown): string | undefined {  const face = ctx as { get?: (name: string) => unknown } | undefined
   try {
     const server = face?.get?.('webServer') as { getOrigin?: () => string } | undefined
     const origin = server?.getOrigin?.()
@@ -161,16 +176,14 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   // 所以正常部署不需要任何配置；`interactionBaseUrl` 只作为覆盖（换端口/换实现时用）。
   const interactionBase = config.interactionBaseUrl ?? defaultInteractionBase(options.ctx)
 
-  const interactions = options.interactionClient === undefined
-    ? (interactionBase === undefined
-        ? undefined
-        : new InteractionBridge({
-            client: createHttpInteractionClient({ baseUrl: interactionBase }),
-            sessions,
-            log: (level, event, detail) => { log.logEvent(level, event, detail) },
-          }))
+  // §7.6：优先用 castboard 暴露的 Cordis 服务（同进程，无端口无鉴权）；宿主没提供时才退回 HTTP。
+  const interactionsClient = options.interactionClient
+    ?? castboardClientOf(options.ctx)
+    ?? (interactionBase === undefined ? undefined : createHttpInteractionClient({ baseUrl: interactionBase }))
+  const interactions = interactionsClient === undefined
+    ? undefined
     : new InteractionBridge({
-        client: options.interactionClient,
+        client: interactionsClient,
         sessions,
         log: (level, event, detail) => { log.logEvent(level, event, detail) },
       })
