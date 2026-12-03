@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -276,17 +276,23 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
    * 到点就记 `timer-task-hung` 并继续排下一拍。
    */
   let running = false
+  /** 周期任务派出去的定时器句柄：卸载时要全部清掉（否则测试里 clearTimer 次数对不上）。 */
+  const timerHandles = new Set<unknown>()
   const every = (run: () => void | Promise<void>, ms: number, label = 'timer'): void => {
     if (!running) return
-    setTimer(() => {
+    let handle: unknown
+    handle = setTimer(() => {
+      timerHandles.delete(handle)
       if (!running) return
       let settled = false
       const guard = setTimer(() => {
+        timerHandles.delete(guard)
         if (settled || !running) return
         settled = true
         log.logEvent('warn', 'timer-task-hung', `${label}: 超过 ${String(ms * 2)}ms 未返回，跳过本轮`)
         every(run, ms, label)
       }, Math.max(ms * 2, 15_000))
+      timerHandles.add(guard)
       void Promise.resolve()
         .then(run)
         .catch(error => {
@@ -299,6 +305,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
           every(run, ms, label)
         })
     }, ms)
+    timerHandles.add(handle)
   }
   const clearTimer = options.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>))
 
@@ -358,6 +365,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     tickCurator: () => curator.tick(),
     dispose() {
       running = false
+      for (const handle of timerHandles) clearTimer(handle)
+      timerHandles.clear()
       watcher.stop()
       for (const off of disposers.splice(0)) {
         try {
