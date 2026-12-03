@@ -1,4 +1,4 @@
-﻿/**
+/**
  * imp 的默认共享库网关：直接用 teamwork SDK 建 issue / 写评论 / 查状态。
  *
  * 设计（docs/plan-imp-sdk.md §共享库客户端）：核心机制在 imp 内；
@@ -80,6 +80,16 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
       if (result.code === 'not_found') return { ok: false, error: 'issue-gone' }
       log?.('warn', 'gateway-retitle-failed', `${issueId}: ${result.code}: ${result.reason}`)
       return { ok: false, error: 'rejected', detail: `${result.code}: ${result.reason}` }
+    },
+
+    /** 换单后把旧 issue 收口成终态：留着它调度器会当成待办再拉一次会话。 */
+    async abandon(issueId) {
+      const result = await client.issue.replace(issueId, { status: 'abandoned' })
+      if (result.ok) return { ok: true }
+      // 已经不存在（或已被别人收口）不算失败：目标是「它不再是待办」。
+      if (result.code === 'not_found') return { ok: true }
+      log?.('warn', 'gateway-abandon-failed', `${issueId}: ${result.code}: ${result.reason}`)
+      return { ok: false, error: `${result.code}: ${result.reason}` }
     },
 
     async addComment(input) {

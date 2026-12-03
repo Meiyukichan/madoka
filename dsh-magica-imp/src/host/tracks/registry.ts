@@ -191,6 +191,8 @@ export class TrackRegistry {
         this.log('info', 'issue-reused', `${appId}/${trackId} ${track.issueId}`)
         return { ok: true, result: { issueId: track.issueId, created: false, previousIssueIds: track.previousIssueIds } }
       }
+      // 要换单了：先把旧 issue 收口成终态，否则它没有会话却还挂着，调度器会当成待办再拉一次。
+      await this.abandonQuietly(appId, trackId, track.issueId)
     }
 
     const title = `${app.name} - ${track.label}`
@@ -339,6 +341,27 @@ export class TrackRegistry {
     this.ready()
     if (!this.tracks.delete(appId)) return
     this.save()
+  }
+
+  /**
+   * 换单时把旧 issue 置为 `abandoned`（失败只记日志，绝不挡住换单）。
+   *
+   * 为什么必须做：旧 issue 对应的会话已经不在了，但 issue 本身还挂在共享库的待办里，
+   * 调度器下一拍可能又给它拉起一个会话——「换单」就白换了。
+   */
+  private async abandonQuietly(appId: string, trackId: string, issueId: string): Promise<void> {
+    const abandon = this.gateway?.abandon
+    if (abandon === undefined) return
+    try {
+      const result = await abandon(issueId)
+      if (result.ok) {
+        this.log('info', 'issue-abandoned', `${appId}/${trackId} ${issueId}`)
+        return
+      }
+      this.log('warn', 'issue-abandon-failed', `${appId}/${trackId} ${issueId}: ${result.error}`)
+    } catch (error) {
+      this.log('warn', 'issue-abandon-failed', `${appId}/${trackId} ${issueId}: ${errorText(error)}`)
+    }
   }
 
   private writeTrack(appId: string, track: ImpTrack): void {

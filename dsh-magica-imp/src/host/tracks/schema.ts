@@ -104,6 +104,11 @@ export interface IssueGateway {
   /** 可选：改写 issue 标题（插件调 `retitle()` 时才用）。 */
   retitle?(issueId: string, title: string): Promise<{ ok: true } | { ok: false; error: 'issue-gone' | 'rejected'; detail?: string }>
   /**
+   * 可选：把 issue 置为终态 `abandoned`。
+   * 换单后旧 issue 已经没有会话了，留着只会被调度器当成待办再拉起来。
+   */
+  abandon?(issueId: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /**
    * 可选：共享库认定的「主人账号」。
    * 助手应用没显式配 `account.owner` 时用它兜底——否则建单会因为 assignee 为空直接失败。
    */

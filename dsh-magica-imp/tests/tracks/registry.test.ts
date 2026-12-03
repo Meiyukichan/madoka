@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 助手频道账本的单测：建频道、主 issue 复用/换代、去重游标、持久化。
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -15,6 +15,7 @@ import { tracksFile } from '../../src/host/storage/paths.ts'
 let root: string
 let clock = 1_000
 let submitted: SubmitIssueInput[] = []
+let abandoned: string[] = []
 let statuses = new Map<string, { status: string } | null>()
 let failSubmit = false
 
@@ -28,6 +29,10 @@ const gateway: IssueGateway = {
   },
   async status(issueId) {
     return statuses.get(issueId) ?? null
+  },
+  async abandon(issueId) {
+    abandoned.push(issueId)
+    return { ok: true as const }
   },
 }
 
@@ -56,6 +61,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'imp-tracks-'))
   clock = 1_000
   submitted = []
+  abandoned = []
   statuses = new Map()
   failSubmit = false
 })
@@ -155,6 +161,9 @@ describe('ensureIssue', () => {
     assert.equal(second.result.created, true)
     assert.notEqual(second.result.issueId, first.ok ? first.result.issueId : '')
     assert.equal(submitted.length, 2)
+    // 换单必须把旧 issue 收口，否则调度器又会给它拉起会话。
+    assert.deepEqual(abandoned, [first.ok ? first.result.issueId : ''])
+    assert.equal(submitted.length, 2)
   })
 
   it('rotates when the bound session was archived', async () => {
@@ -174,6 +183,7 @@ describe('ensureIssue', () => {
     if (!second.ok) return
     assert.equal(second.result.created, true)
     assert.notEqual(second.result.issueId, first.ok ? first.result.issueId : '')
+    assert.deepEqual(abandoned, [first.ok ? first.result.issueId : ''])
   })
 
   it('treats clearly older messages as replay, but not slightly late ones', () => {
