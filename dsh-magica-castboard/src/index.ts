@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Host-side entry point for the castboard plugin. All writes are gated by a single
  * storage lease, so the assembly order is fixed: paths, lease, ledgers, services,
  * routes. Owner-only services (scheduler, dispatcher, inbox, sync, router, portrait)
@@ -437,7 +437,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   const taskContexts = new TaskContextRegistry()
   // 同一份内容再挂一条「系统提示词 section」：系统提示词重建（压缩等）后它自动回来，
   // 而首轮的具名上下文只活在历史里，重建后就不见了——这就是 castboard work-session 的双腿设计。
-  const taskSections = new TaskSectionRegistry()
+  const taskSections = new TaskSectionRegistry((level, event, detail) => note(level, event, detail))
 
   // In-process surface for other host plugins: an IM bridge reads and answers
   // pending interactions here instead of polling our HTTP routes (no host, no
