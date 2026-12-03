@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Dev driver: feed one inbound message into **lark** (same ingest path as a real Feishu push).
  *
  * 只在 `DSH_LARK_DEV_INJECT=1`（或 config.devInject）时可用；它让脚本在不伪造飞书
@@ -26,8 +26,9 @@ const payload = {
   chatId,
   chatType: process.argv.includes('--group') ? 'group' : 'p2p',
   text,
-  senderName: argOf('sender') ?? '主人',
+  ...(process.argv.includes('--no-name') ? {} : { senderName: argOf('sender') ?? '主人' }),
   messageId: argOf('msg') ?? `dev-${Date.now()}`,
+  ...(argOf('sender-id') === undefined ? {} : { senderId: argOf('sender-id') }),
 }
 
 const response = await fetch(`http://127.0.0.1:${port}/lark-api/dev/inject`, {
