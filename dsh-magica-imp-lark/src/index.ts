@@ -18,8 +18,9 @@ import { ensureDir, writeJsonAtomic } from './store/atomic.ts'
 import { appsFile } from './store/paths.ts'
 import { LarkService, type ImpFace } from './service.ts'
 import { LarkAppsStore } from './store/apps.ts'
-import { ContextInjector } from './imp/inject.ts'
-import { readJson } from './store/atomic.ts'
+import { registerLarkContexts } from './imp/context.ts'
+import { approvalCard, questionCard } from './lark/cards.ts'
+import type { LarkInteractionEvent } from './imp/interactions.ts'
 import { larkTemplateDraft } from './imp/template.ts'
 import { startWsTransport } from './lark/ws.ts'
 import { LarkRuntime } from './runtime.ts'
@@ -151,7 +152,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
             log.logEvent(result.ok ? 'info' : 'warn', 'message-ingested', detail)
           })
         },
-        onCardAction: raw => serviceFor(appId)?.handleCardAction(raw),
+        onCardAction: async raw => await (serviceFor(appId)?.handleCardAction(raw) ?? undefined),
       }),
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
     })
@@ -269,56 +270,67 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       }
     }
 
-    // after 上下文：会话出现 / 压缩后注入；同一 section 去重，压缩后重投
-    const agents = (ctx as HostFace).get?.('agents') as { get?(id: string): { inject?(message: unknown): void } | undefined } | undefined
-    const impRoot = (imp as unknown as { config?: { root?: string } }).config?.root
-    const readLinks = (): { links?: Record<string, { assigneeSessionId?: string }> } | undefined =>
-      impRoot === undefined ? undefined : readJson(join(impRoot, 'castboard-link.json'))
-    const injector = new ContextInjector({
-      agents: {
-        get: (sessionId: string) => {
-          const agent = agents?.get?.(sessionId)
-          return agent?.inject === undefined ? undefined : { inject: (message: unknown) => agent.inject?.(message) }
+    // 自定义上下文交给 imp（§6.4）：lark 只注册数据节点，注入与压缩后重投由 imp 负责。
+    const contexts = (imp as unknown as {
+      contexts?: Parameters<typeof registerLarkContexts>[0]['contexts']
+    }).contexts
+    if (contexts !== undefined) {
+      const disposeContexts = registerLarkContexts({
+        contexts,
+        chatOfTrack: trackId => {
+          const session = sessions.byTrack(trackId)
+          return session === undefined
+            ? undefined
+            : {
+                chatId: session.chatId,
+                chatType: session.chatType,
+                label: session.label,
+                ...(session.userName === undefined ? {} : { userName: session.userName }),
+                ...(session.userId === undefined ? {} : { userId: session.userId }),
+              }
         },
-      },
-      resolveSession: async trackId => {
-        const session = sessions.byTrack(trackId, appCredentials.appId ?? '')
-        if (session === undefined) return undefined
-        const track = (imp as unknown as { tracks?: { getTrack?: (appId: string, trackId: string) => { issueId?: string } | undefined } })
-          .tracks?.getTrack?.(session.impAppId, trackId)
-        const issueId = track?.issueId
-        if (issueId === undefined || issueId === '') return undefined
-        const sessionId = readLinks()?.links?.[issueId]?.assigneeSessionId
-        return sessionId === undefined || sessionId === '' ? undefined : { sessionId }
-      },
-      chatOfTrack: trackId => {
-        const session = sessions.byTrack(trackId, appCredentials.appId ?? '')
-        return session === undefined
-          ? undefined
-          : {
-              chatId: session.chatId,
-              chatType: session.chatType,
-              label: session.label,
-              ...(session.userName === undefined ? {} : { userName: session.userName }),
-              ...(session.userId === undefined ? {} : { userId: session.userId }),
-            }
-      },
-      label: resolved.label,
-      log: (level, event, detail) => { log.logEvent(level, event, detail) },
-    })
-    const injectAll = (): void => {
-      for (const session of sessions.list(appCredentials.appId ?? '')) {
-        void injector.injectForTrack(session.impTrackId).catch(() => undefined)
-      }
+        label: resolved.label,
+        log: (level, event, detail) => { log.logEvent(level, event, detail) },
+      })
+      host.effect?.(() => () => disposeContexts(), 'dsh-magica-imp-lark: contexts')
+    } else {
+      log.logEvent('warn', 'lark-contexts-unavailable', 'imp 未提供 contexts 注册表')
     }
-    host.on?.('agent/created', injectAll)
-    host.on?.('session/event', (event: unknown) => {
-      const type = (event as { type?: string } | undefined)?.type
-      if (type === 'compaction/end') {
-        injector.clear()
-        injectAll()
-      }
-    })
+
+    // 交互（审批 / 提问）同样由 imp 驱动：lark 只负责把事件变成卡片、把卡片变成答复。
+    const interactionFace = (imp as unknown as {
+      interactions?: { onInteraction(label: string, deliver: (event: LarkInteractionEvent) => Promise<void> | void): () => void }
+    }).interactions
+    if (interactionFace !== undefined) {
+      const offInteraction = interactionFace.onInteraction(resolved.label, async event => {
+        if (event.event !== 'requested') return
+        const session = event.trackId === undefined ? undefined : sessions.byTrack(event.trackId)
+        const outbound = session === undefined ? undefined : outboundFor(session.appId)
+        if (session === undefined || outbound === undefined) {
+          log.logEvent('warn', 'lark-interaction-unroutable', `${event.interaction.id} track=${event.trackId ?? '-'}`)
+          return
+        }
+        const card = event.interaction.kind === 'approval'
+          ? approvalCard({
+              interactionId: event.interaction.id,
+              toolName: event.interaction.title,
+              ...(event.interaction.body === '' ? {} : { reason: event.interaction.body }),
+            })
+          : questionCard({
+              interactionId: event.interaction.id,
+              title: event.interaction.title,
+              question: event.interaction.body,
+              options: (event.interaction.options ?? []).map(option => ({ label: option.label, value: option.label })),
+              ...(event.interaction.multiSelect === true ? { multiple: true } : {}),
+            })
+        await outbound.sendCard({ chatId: session.chatId }, card)
+        log.logEvent('info', 'lark-interaction-sent', `${event.interaction.id} ${session.chatId}`)
+      })
+      host.effect?.(() => () => offInteraction(), 'dsh-magica-imp-lark: interactions')
+    } else {
+      log.logEvent('warn', 'lark-interactions-unavailable', 'imp 未提供 interactions 桥')
+    }
+
     host.effect?.(() => () => {
       for (const item of services.values()) item.dispose()
       log.logEvent('info', 'lark-stopped', '插件卸载')

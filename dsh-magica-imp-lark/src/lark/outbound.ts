@@ -79,6 +79,14 @@ export class LarkOutbound {
       : await this.reply(target.replyTo, 'file', content)
   }
 
+  /** 发一张交互卡片（提问 / 审批）；结果由 card.action.trigger 回调送回。 */
+  async sendCard(target: SendTarget, card: Record<string, unknown>): Promise<string> {
+    const content = JSON.stringify(card)
+    return target.replyTo === undefined
+      ? await this.create(target.chatId, 'interactive', content)
+      : await this.reply(target.replyTo, 'interactive', content)
+  }
+
   private async create(chatId: string, msgType: string, content: string): Promise<string> {
     const data = await this.client.call<{ message_id: string }>(
       'POST', '/open-apis/im/v1/messages?receive_id_type=chat_id',

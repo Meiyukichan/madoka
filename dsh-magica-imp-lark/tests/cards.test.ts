@@ -8,9 +8,21 @@ function tags(card: Record<string, unknown>): string[] {
   return body.elements.map(element => element.tag)
 }
 
+function values(card: Record<string, unknown>): Array<Record<string, unknown>> {
+  const body = card.body as {
+    elements: Array<{
+      behaviors?: Array<{ value?: Record<string, unknown> }>
+      elements?: Array<{ behaviors?: Array<{ value?: Record<string, unknown> }> }>
+    }>
+  }
+  const flat = body.elements.flatMap(element => [element, ...(element.elements ?? [])])
+  return flat.flatMap(element => (element.behaviors ?? []).map(behavior => behavior.value ?? {}))
+}
+
 describe('cards', () => {
   it('builds a single-select question card with custom input', () => {
     const card = questionCard({
+      interactionId: 'int-1',
       title: '请选择',
       question: '部署到哪？',
       options: [{ label: 'A', value: 'A' }, { label: 'B', value: 'B' }],
@@ -24,6 +36,7 @@ describe('cards', () => {
 
   it('builds a multi-select card with checkers', () => {
     const card = questionCard({
+      interactionId: 'int-2',
       title: '多选',
       question: '选哪些？',
       options: [{ label: 'A', value: 'A' }, { label: 'B', value: 'B' }],
@@ -34,13 +47,34 @@ describe('cards', () => {
     assert.ok(form?.elements?.some(element => element.tag === 'checker'))
   })
 
+  it('carries the interaction id on every callback value', () => {
+    const single = questionCard({
+      interactionId: 'int-3',
+      title: 't',
+      question: 'q',
+      options: [{ label: 'A', value: 'A' }],
+      allowCustom: true,
+    })
+    const multi = questionCard({
+      interactionId: 'int-3',
+      title: 't',
+      question: 'q',
+      options: [{ label: 'A', value: 'A' }],
+      multiple: true,
+    })
+    const approval = approvalCard({ interactionId: 'int-4', toolName: 'shell', reason: '需要写文件' })
+    for (const value of [...values(single), ...values(multi), ...values(approval)]) {
+      assert.equal(typeof value['interaction_id'], 'string')
+    }
+    assert.deepEqual(
+      values(approval).map(value => value['interaction_id']),
+      ['int-4', 'int-4', 'int-4'],
+    )
+  })
+
   it('builds an approval card with three decisions', () => {
-    const card = approvalCard({ toolName: 'shell', reason: '需要写文件' })
-    const body = card.body as { elements: Array<{ tag: string; behaviors?: Array<{ value?: { decision?: string } }> }> }
-    const decisions = body.elements
-      .flatMap(element => element.behaviors ?? [])
-      .map(behavior => behavior.value?.decision)
-      .filter(Boolean)
+    const card = approvalCard({ interactionId: 'int-5', toolName: 'shell', reason: '需要写文件' })
+    const decisions = values(card).map(value => value['decision']).filter(Boolean)
     assert.deepEqual(decisions, ['once', 'always', 'reject'])
   })
 

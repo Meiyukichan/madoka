@@ -7,8 +7,25 @@
  */
 export type CardActionKind = 'pick' | 'approve' | 'unknown'
 
+/** imp 交互事件里 lark 需要的那部分（与 `ImpInteractionEvent` 同形，不 import imp 实现）。 */
+export interface LarkInteractionEvent {
+  readonly event: 'requested' | 'closed'
+  readonly trackId?: string
+  readonly interaction: {
+    readonly id: string
+    readonly kind: 'approval' | 'question'
+    readonly title: string
+    readonly body: string
+    readonly options?: readonly { readonly label: string; readonly description?: string }[]
+    readonly multiSelect?: boolean
+    readonly createdAt: number
+  }
+  readonly outcome?: 'answered' | 'rejected' | 'cancelled' | 'expired'
+}
+
 export interface ParsedCardAction {
   readonly kind: CardActionKind
+  readonly interactionId?: string
   readonly messageId?: string
   readonly operatorId?: string
   readonly choice?: string
@@ -41,7 +58,9 @@ export function parseCardAction(raw: unknown): ParsedCardAction {
   const form = action.form_value ?? {}
   const messageId = data.context?.open_message_id ?? data.open_message_id
   const operatorId = data.operator?.open_id ?? data.operator?.operator_id?.open_id
+  const interactionId = typeof value.interaction_id === 'string' ? value.interaction_id : undefined
   const base = {
+    ...(interactionId === undefined ? {} : { interactionId }),
     ...(messageId === undefined ? {} : { messageId }),
     ...(operatorId === undefined ? {} : { operatorId }),
   }

@@ -2,7 +2,7 @@
  * Lark 服务：把飞书事件接到 imp 抽象上。
  *
  * 一个飞书 bot = 一个 imp app；一个 chat_id = 一个 imp track。
- * imp 的出向按 label 投递，所以 track label 用 `lark-<chatId>`，保证每个对话可路由。
+ * issue / 评论 / 附件 / 交互全在 imp，lark 只做「平台收发 + 身份映射」。
  *
  * @module dsh-magica-imp-lark/service
  */
@@ -11,6 +11,16 @@ import type { LarkOutbound } from './lark/outbound.ts'
 import { answeredCard } from './lark/cards.ts'
 import { parseCardAction } from './imp/interactions.ts'
 import { SessionStore } from './store/sessions.ts'
+
+export interface ImpInteractionFace {
+  answer(input: {
+    interactionId: string
+    approved?: boolean
+    answer?: string
+    selected?: readonly string[]
+  }): Promise<'answered' | 'not-found' | 'invalid'>
+  cancel(interactionId: string): Promise<'cancelled' | 'not-found'>
+}
 
 export interface ImpFace {
   readonly apps: {
@@ -28,7 +38,7 @@ export interface ImpFace {
       text?: string
       attachments?: readonly { path: string; name?: string }[]
       msgId?: string
-    }): Promise<{ ok: boolean; duplicate?: boolean }>
+    }): Promise<{ ok: boolean; duplicate?: boolean; warnings?: readonly string[] }>
     onResponse(
       label: string,
       deliver: (
@@ -37,6 +47,7 @@ export interface ImpFace {
       ) => Promise<void> | void,
     ): () => void
   }
+  readonly interactions?: ImpInteractionFace
 }
 
 export interface LarkServiceOptions {
@@ -74,15 +85,9 @@ export interface IngestResult {
   readonly error?: string
 }
 
-/** imp 的 track label：一个对话一个，保证出向可路由。 */
-export function trackLabelOf(chatId: string): string {
-  return `lark-${chatId}`
-}
-
 export class LarkService {
   private readonly options: LarkServiceOptions
   private readonly sessions: SessionStore
-  private readonly deliverers = new Map<string, () => void>()
 
   constructor(options: LarkServiceOptions) {
     this.options = options
@@ -172,18 +177,35 @@ export class LarkService {
     return { appId: impAppId, trackId: track.trackId }
   }
 
-  dispose(): void {
-    for (const off of this.deliverers.values()) off()
-    this.deliverers.clear()
-  }
+  dispose(): void {}
 
   /**
-   * 卡片回调：解析后返回一张结果卡（交给 WS 回调返回值原地更新）。
-   * 问题/审批的结果同时记录下来，供上层接 imp 交互桥。
+   * 卡片回调 → imp 的交互桥（§7.5）：lark 只翻译「卡片 → 答复」，不自己存状态。
+   * 返回一张结果卡，交给 WS 回调原地更新。
    */
-  handleCardAction(raw: unknown): Record<string, unknown> | undefined {
+  async handleCardAction(raw: unknown): Promise<Record<string, unknown> | undefined> {
     const parsed = parseCardAction(raw)
     if (parsed.kind === 'unknown') return undefined
+
+    const interactions = this.options.imp.interactions
+    if (interactions === undefined) {
+      return answeredCard({ title: '⚠️ 未接交互桥', lines: ['imp 未提供 interactions，答复无法回传。'] })
+    }
+    if (parsed.interactionId === undefined) {
+      return answeredCard({ title: '⚠️ 卡片过期', lines: ['这张卡片没有关联的交互，可能已关闭。'] })
+    }
+
+    const outcome = parsed.kind === 'approve'
+      ? await interactions.answer({ interactionId: parsed.interactionId, approved: parsed.decision !== 'reject' })
+      : await interactions.answer({
+          interactionId: parsed.interactionId,
+          ...answerOf(parsed),
+        })
+    this.log('info', 'card-answered', `${parsed.kind} ${parsed.interactionId} → ${outcome}`)
+
+    if (outcome !== 'answered') {
+      return answeredCard({ title: '⚠️ 已过期', lines: [`答复未生效（${outcome}）。`] })
+    }
     const lines: string[] = []
     if (parsed.kind === 'approve') lines.push(`决定：${parsed.decision ?? 'reject'}`)
     if (parsed.kind === 'pick') {
@@ -191,12 +213,18 @@ export class LarkService {
       if (parsed.custom !== undefined) lines.push(`自定义：${parsed.custom}`)
       if (parsed.choices.length > 0) lines.push(`选择：${parsed.choices.join('、')}`)
     }
-    if (lines.length === 0) lines.push('已收到。')
-    this.log('info', 'card-answered', `${parsed.kind} ${parsed.messageId ?? ''} ${lines.join(';')}`)
-    return answeredCard({ title: '✅ 已收到', lines })
+    return answeredCard({ title: '✅ 已收到', lines: lines.length === 0 ? ['已收到。'] : lines })
   }
 
   private log(level: 'info' | 'warn', event: string, detail: string): void {
     this.options.log?.(level, event, detail)
   }
+}
+
+/** 提问卡片的答复：单选给 `answer`，多选/custom 合并给 `selected`。 */
+function answerOf(parsed: ReturnType<typeof parseCardAction>): { answer?: string; selected?: string[] } {
+  const selected = [...parsed.choices]
+  if (parsed.custom !== undefined) selected.push(parsed.custom)
+  if (selected.length > 0) return { selected }
+  return parsed.choice === undefined ? {} : { answer: parsed.choice }
 }

@@ -13,6 +13,7 @@ export interface QuestionOption {
 }
 
 export interface QuestionCardInput {
+  readonly interactionId: string
   readonly title: string
   readonly question: string
   readonly options: readonly QuestionOption[]
@@ -23,6 +24,7 @@ export interface QuestionCardInput {
 }
 
 export function questionCard(input: QuestionCardInput): Record<string, unknown> {
+  const carry = { action: 'imp_pick', interaction_id: input.interactionId } as const
   const elements: Record<string, unknown>[] = [
     { tag: 'div', text: { tag: 'lark_md', content: `**${input.question}**` } },
   ]
@@ -42,7 +44,7 @@ export function questionCard(input: QuestionCardInput): Record<string, unknown> 
       text: { tag: 'plain_text', content: '提交' },
       type: 'primary',
       form_action_type: 'submit',
-      behaviors: [{ type: 'callback', value: { action: 'imp_pick' } }],
+      behaviors: [{ type: 'callback', value: { ...carry } }],
     })
     elements.push({ tag: 'form', name: 'pick_form', elements: formElements })
   } else {
@@ -52,7 +54,7 @@ export function questionCard(input: QuestionCardInput): Record<string, unknown> 
         text: { tag: 'plain_text', content: option.label },
         type: 'default',
         width: 'fill',
-        behaviors: [{ type: 'callback', value: { action: 'imp_pick', choice: option.value } }],
+        behaviors: [{ type: 'callback', value: { ...carry, choice: option.value } }],
       })
     }
     if (input.allowCustom === true) {
@@ -68,7 +70,7 @@ export function questionCard(input: QuestionCardInput): Record<string, unknown> 
             text: { tag: 'plain_text', content: '提交自定义' },
             type: 'default',
             form_action_type: 'submit',
-            behaviors: [{ type: 'callback', value: { action: 'imp_pick', source: 'custom' } }],
+            behaviors: [{ type: 'callback', value: { ...carry, source: 'custom' } }],
           },
         ],
       })
@@ -84,9 +86,16 @@ export function questionCard(input: QuestionCardInput): Record<string, unknown> 
 
 export type ApprovalDecision = 'once' | 'always' | 'reject'
 
-export function approvalCard(input: { toolName: string; reason?: string }): Record<string, unknown> {
+export function approvalCard(input: { interactionId: string; toolName: string; reason?: string }): Record<string, unknown> {
   const lines = [`工具：\`${input.toolName}\``]
   if (input.reason !== undefined && input.reason !== '') lines.push(`原因：${input.reason}`)
+  const button = (content: string, type: string, decision: ApprovalDecision): Record<string, unknown> => ({
+    tag: 'button',
+    text: { tag: 'plain_text', content },
+    type,
+    width: 'fill',
+    behaviors: [{ type: 'callback', value: { action: 'imp_approve', interaction_id: input.interactionId, decision } }],
+  })
   return {
     schema: '2.0',
     config: { update_multi: true, wide_screen_mode: true },
@@ -94,27 +103,9 @@ export function approvalCard(input: { toolName: string; reason?: string }): Reco
     body: {
       elements: [
         { tag: 'div', text: { tag: 'lark_md', content: lines.join('\n') } },
-        {
-          tag: 'button',
-          text: { tag: 'plain_text', content: '允许一次' },
-          type: 'primary',
-          width: 'fill',
-          behaviors: [{ type: 'callback', value: { action: 'imp_approve', decision: 'once' } }],
-        },
-        {
-          tag: 'button',
-          text: { tag: 'plain_text', content: '总是允许' },
-          type: 'default',
-          width: 'fill',
-          behaviors: [{ type: 'callback', value: { action: 'imp_approve', decision: 'always' } }],
-        },
-        {
-          tag: 'button',
-          text: { tag: 'plain_text', content: '拒绝' },
-          type: 'danger',
-          width: 'fill',
-          behaviors: [{ type: 'callback', value: { action: 'imp_approve', decision: 'reject' } }],
-        },
+        button('允许一次', 'primary', 'once'),
+        button('总是允许', 'default', 'always'),
+        button('拒绝', 'danger', 'reject'),
       ],
     },
   }

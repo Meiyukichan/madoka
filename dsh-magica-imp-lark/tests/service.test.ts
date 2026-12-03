@@ -14,7 +14,7 @@ afterEach(() => {
   roots = []
 })
 
-function fakeImp() {
+function fakeImp(overrides: Partial<ImpFace> = {}) {
   const sends: unknown[] = []
   const deliverers = new Map<string, (message: { text: string; attachments?: readonly string[] }, route?: { label: string; appId: string; trackId: string }) => Promise<void> | void>()
   const imp: ImpFace = {
@@ -38,6 +38,7 @@ function fakeImp() {
         return () => { deliverers.delete(label) }
       },
     },
+    ...overrides,
   }
   return { imp, sends, deliverers }
 }
@@ -84,21 +85,64 @@ describe('LarkService', () => {
     assert.equal(sent.author.displayName, 'snow')
   })
 
-  it('turns card actions into a result card', () => {
+  it('answers card actions through the imp interaction bridge', async () => {
     const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
     roots.push(root)
     const { imp } = fakeImp()
+    const answers: Array<{ interactionId: string; approved?: boolean; answer?: string; selected?: readonly string[] }> = []
     const service = new LarkService({
-      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark', imp,
+      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark',
+      imp: {
+        ...imp,
+        interactions: {
+          async answer(input) { answers.push(input); return 'answered' },
+          async cancel() { return 'cancelled' },
+        },
+      },
       sessions: new SessionStore(root),
       outbound: { sendText: async () => [''] } as never,
       attachments: async () => ({ path: '/tmp/a' }),
     })
-    const card = service.handleCardAction({ action: { value: { action: 'imp_pick', choice: 'A' } } })
-    assert.ok(card !== undefined)
-    const text = JSON.stringify(card)
-    assert.ok(text.includes('选择：A'))
-    assert.equal(service.handleCardAction({ action: { value: {} } }), undefined)
+
+    const picked = await service.handleCardAction({
+      action: { value: { action: 'imp_pick', interaction_id: 'int-1', choice: 'A' } },
+    })
+    assert.ok(JSON.stringify(picked).includes('选择：A'))
+    assert.deepEqual(answers[0], { interactionId: 'int-1', answer: 'A' })
+
+    const approved = await service.handleCardAction({
+      action: { value: { action: 'imp_approve', interaction_id: 'int-2', decision: 'always' } },
+    })
+    assert.ok(JSON.stringify(approved).includes('决定：always'))
+    assert.deepEqual(answers[1], { interactionId: 'int-2', approved: true })
+
+    await service.handleCardAction({ action: { value: { action: 'imp_approve', interaction_id: 'int-3', decision: 'reject' } } })
+    assert.deepEqual(answers[2], { interactionId: 'int-3', approved: false })
+
+    assert.equal(await service.handleCardAction({ action: { value: {} } }), undefined)
+  })
+
+  it('reports expired interactions instead of pretending success', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
+    roots.push(root)
+    const { imp } = fakeImp()
+    const service = new LarkService({
+      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark',
+      imp: {
+        ...imp,
+        interactions: {
+          async answer() { return 'not-found' },
+          async cancel() { return 'not-found' },
+        },
+      },
+      sessions: new SessionStore(root),
+      outbound: { sendText: async () => [''] } as never,
+      attachments: async () => ({ path: '/tmp/a' }),
+    })
+    const card = await service.handleCardAction({
+      action: { value: { action: 'imp_pick', interaction_id: 'gone', choice: 'A' } },
+    })
+    assert.ok(JSON.stringify(card).includes('已过期'))
   })
 
   it('downloads attachments and passes their paths', async () => {    const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
