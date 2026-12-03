@@ -46,9 +46,8 @@ export function buildGroupContext(chat: LarkContextChat): readonly LarkXmlNode[]
   const lines = [
     `You are in the group "${chat.label}".`,
     'Messages that @-mention you are definitely addressed to you: answer them.',
-    'Messages without a mention are usually between other members — read them as context, reply only when it actually helps, and do not treat chatter as work.',
+    'Messages without a mention are usually between other members — read them as context, reply only when needed, and do not treat chatter as work.',
     'If someone is clearly in a hurry, reply with a brief progress update; do not send one huge answer — you can answer in steps.',
-    'Other members are present: do not leak private information, and do not assume they know the context.',
   ]
   return [{ tag: 'lark_group', attrs: { chat_id: chat.chatId, name: chat.label }, lines }]
 }
