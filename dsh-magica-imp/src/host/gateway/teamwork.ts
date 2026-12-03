@@ -104,7 +104,8 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
         log?.('warn', 'gateway-file-upload-failed', `${uploaded.code}: ${uploaded.reason}`)
         return { ok: false, error: `${uploaded.code}: ${uploaded.reason}` }
       }
-      // `raw` 自己序列化：这里必须传**数组**；传 JSON 字符串会被服务端当成“不是数组”。
+      // `raw` 运行时自己序列化 body，服务端要的是**数组**；SDK 的 `body` 类型只写了
+      // `string | Uint8Array`，这里按运行时约定传数组（传 JSON 字符串会被二次编码）。
       const attached = await client.raw('/issues/attachments/batch', {
         method: 'POST',
         body: [{
@@ -113,7 +114,7 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
           fileId: uploaded.data.fileId,
           role: 'assigner',
           fileName: name,
-        }],
+        }] as unknown as string,
       })
       if (!attached.ok) {
         log?.('warn', 'gateway-attachment-bind-failed', `${attached.code}: ${attached.reason}`)
