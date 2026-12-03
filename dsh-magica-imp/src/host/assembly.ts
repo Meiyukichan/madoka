@@ -33,6 +33,26 @@ import { buildImpResponseSpec, type ImpResponseSpec } from './tools/imp-response
 
 export type ToolSpec = ImpResponseSpec | ImpNoteSpec
 
+/** castboard 在本进程 web 服务上的挂载前缀（`dsh-magica-castboard` 写死的常量）。 */
+export const CASTBOARD_BASE_PATH = '/api/castboard'
+
+/**
+ * 交互接口的默认 base URL：固定路径 + 本机 web 服务的 origin。
+ * 取 `webServer.getOrigin()`（同进程，端口就是用户实际访问的那个），退化时用 `DSH_WEB_URL`。
+ */
+export function defaultInteractionBase(ctx: unknown): string | undefined {
+  const face = ctx as { get?: (name: string) => unknown } | undefined
+  try {
+    const server = face?.get?.('webServer') as { getOrigin?: () => string } | undefined
+    const origin = server?.getOrigin?.()
+    if (typeof origin === 'string' && origin !== '') return `${origin.replace(/\/+$/, '')}${CASTBOARD_BASE_PATH}`
+  } catch {
+    // 还没 listen：退化到环境变量
+  }
+  const fromEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.['DSH_WEB_URL']
+  return fromEnv === undefined || fromEnv === '' ? undefined : `${fromEnv.replace(/\/+$/, '')}${CASTBOARD_BASE_PATH}`
+}
+
 export interface AssemblyOptions {
   readonly ctx: unknown
   readonly config: ResolvedConfig
@@ -137,11 +157,15 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   }
   const offChannels = service.channels.onChange(rebuildTools)
 
+  // 交互端点路径是固定的（castboard 的挂载前缀 + `/magica/*`），origin 取本进程自己的 web 服务，
+  // 所以正常部署不需要任何配置；`interactionBaseUrl` 只作为覆盖（换端口/换实现时用）。
+  const interactionBase = config.interactionBaseUrl ?? defaultInteractionBase(options.ctx)
+
   const interactions = options.interactionClient === undefined
-    ? (config.interactionBaseUrl === undefined
+    ? (interactionBase === undefined
         ? undefined
         : new InteractionBridge({
-            client: createHttpInteractionClient({ baseUrl: config.interactionBaseUrl }),
+            client: createHttpInteractionClient({ baseUrl: interactionBase }),
             sessions,
             log: (level, event, detail) => { log.logEvent(level, event, detail) },
           }))

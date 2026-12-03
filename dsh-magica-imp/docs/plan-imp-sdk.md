@@ -2644,7 +2644,7 @@ Cordis `Config` 只提供启动初值，优先级 **env > settings 文件 > Conf
 |---|---|
 | 配置读取 | `src/host/config.ts`：`root` 只认 `DSH_HOME`，其余可被 env（`DSH_IMP_*`）与 `Config` 覆盖；settings 文件写入待 P10 |
 | 共享库客户端 | imp **默认**安装 teamwork 网关（`createTeamworkGateway()`，一次设置 tracks / messages / 投影三处）；`imp.useGateway(gateway)` 可覆盖（测试或换共享库），接入插件无需感知共享库 |
-| 交互 base URL | `interactionBaseUrl`（或 `DSH_IMP_INTERACTION_BASE`）；缺省**不轮询**，没有隐式猜测端口 |
+| 交互 base URL | **固定路径**：`<本机 web origin>/api/castboard/magica/*`；origin 取 `webServer.getOrigin()`（退化 `DSH_WEB_URL`），**不需要配置**。`interactionBaseUrl` / `DSH_IMP_INTERACTION_BASE` 只作为覆盖（换端口/换实现时用）；两者都拿不到时不建桥 |
 | 投影间隔 | `projectionMs`，缺省 5s；没有 gateway 时不建投影 |
 | 工具重建 | 通道注册/注销触发 `imp-note-rebuilt`：撤旧注册再注册，描述里的通道行随之更新 |
 
