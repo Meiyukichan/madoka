@@ -298,6 +298,11 @@ function liveSteerableAgent(ctx: unknown, sessionId: string): SteerableAgent | u
 export class ExecutionService {
   private readonly deps: ExecutionDeps
   private readonly pool = new SessionPool()
+  /**
+   * 冷续跑已经重投过具名上下文的 	ask:session：进程重启后第一次拉起旧会话时补投一次
+   * （系统提示词会被重建，IM 的 persona/protocol/context 要跟着回来），同一进程内不再重复。
+   */
+  private readonly coldContextsDelivered = new Set<string>()
   /** Comments already delivered in references (anchor → max createdAt; 0 = none). */
   private readonly seededUntil = new Map<string, number>()
   /** At most one retry per task for a transient turn that never started. */
@@ -985,13 +990,19 @@ export class ExecutionService {
         ) ?? []
         note('info', 'task-contexts-requested', `${taskId}: issue=${issueId ?? '-'}`
           + ` providers=${this.deps.taskContexts?.size ?? 'none'} got=${contributed.length}`)
-        // 续跑时**不要**再送一遍具名上下文：历史里已经有了，再送就会变成排队消息，
-        // 每轮叠加一轮（实测表现为「3 条排队消息」一直挂着）。续跑靠 sections。
-        const withContributed = contributed.length === 0 || canResume
+        // 冷续跑（进程重启后第一次拉起旧会话）：系统提示词会被重建，IM 的 persona/protocol/context
+        // 要跟着重投一次，否则 GUI 里只看到 section 变了、具名上下文没跟上。同一进程内只补一次。
+        const coldKey = `${taskId}:${resumeId ?? ''}`
+        const coldResume = canResume && contributed.length > 0 && !this.coldContextsDelivered.has(coldKey)
+        // 热续跑（同进程）**不要**再送一遍具名上下文：历史里已经有了，再送会变成排队消息，
+        // 每轮叠加一轮（实测表现为「3 条排队消息」一直挂着）。热续跑靠 sections。
+        const withContributed = contributed.length === 0 || (canResume && !coldResume)
           ? context
           : [...(context ?? []), ...contributed]
         if (contributed.length > 0) {
-          note('info', 'task-contexts-contributed', `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
+          note('info', coldResume ? 'task-contexts-reinjected' : 'task-contexts-contributed',
+            `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
+          if (coldResume) this.coldContextsDelivered.add(coldKey)
         }
         // 第二条腿：同一份内容作为系统提示词 section，新建与续跑都带上——压缩后自动回来。
         const sections = this.deps.taskSections?.collect(
