@@ -53,6 +53,15 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
       throw new Error(`${result.code}: ${result.reason}`)
     },
 
+    async retitle(issueId, title) {
+      // PUT 是全字段覆盖但「未传字段保留原值」，所以只给 title 就只改标题。
+      const result = await client.issue.replace(issueId, { title })
+      if (result.ok) return { ok: true }
+      if (result.code === 'not_found') return { ok: false, error: 'issue-gone' }
+      log?.('warn', 'gateway-retitle-failed', `${issueId}: ${result.code}: ${result.reason}`)
+      return { ok: false, error: 'rejected', detail: `${result.code}: ${result.reason}` }
+    },
+
     async addComment(input) {
       const result = await client.castboardAddIssueComments(input.issueId, [{
         commentId: randomUUID(),

@@ -127,6 +127,25 @@ describe('ensureIssue', () => {
     assert.equal(submitted.length, 2)
   })
 
+  it('retitles the current issue only when the gateway supports it', async () => {
+    const tracks = make()
+    tracks.setGateway(gateway)
+    const { trackId } = tracks.createTrack('app-1', { label: '产品群' })
+    await tracks.ensureIssue('app-1', trackId)
+
+    assert.deepEqual(await tracks.retitle('app-1', trackId), { ok: false, error: 'rejected', detail: 'gateway-without-retitle' })
+    assert.deepEqual(await tracks.retitle('app-1', 'nope'), { ok: false, error: 'not-found' })
+
+    const titles: Array<[string, string]> = []
+    tracks.setGateway({
+      ...gateway,
+      async retitle(issueId, title) { titles.push([issueId, title]); return { ok: true } },
+    })
+    const retitled = await tracks.retitle('app-1', trackId)
+    assert.deepEqual(retitled, { ok: true, title: '知识管家 - 产品群' })
+    assert.deepEqual(titles, [['issue-1', '知识管家 - 产品群']])
+  })
+
   it('flags stale issues so replies never go to a rotated one', async () => {
     const tracks = make()
     tracks.setGateway(gateway)

@@ -80,7 +80,14 @@ export interface IssueGateway {
   submit(input: SubmitIssueInput): Promise<{ ok: true; issueId: string } | { ok: false; error: string }>
   /** 查不到（404）返回 `null`。 */
   status(issueId: string): Promise<{ status: string } | null>
+  /** 可选：改写 issue 标题（插件调 `retitle()` 时才用）。 */
+  retitle?(issueId: string, title: string): Promise<{ ok: true } | { ok: false; error: 'issue-gone' | 'rejected'; detail?: string }>
 }
+
+/** `retitle()` 的结果（§4.4）。 */
+export type RetitleResult =
+  | { ok: true; title: string }
+  | { ok: false; error: 'not-found' | 'issue-gone' | 'rejected'; detail?: string }
 
 export function isTerminal(status: string): boolean {
   return TERMINAL_STATUSES.includes(status)

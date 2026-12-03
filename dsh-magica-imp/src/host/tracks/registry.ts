@@ -27,6 +27,7 @@ import {
   type EnsureIssueOutcome,
   type ImpTrack,
   type IssueGateway,
+  type RetitleResult,
   type TracksFile,
 } from './schema.ts'
 
@@ -237,6 +238,28 @@ export class TrackRegistry {
     const track = this.tracks.get(appId)?.get(trackId)
     if (track === undefined) return
     this.writeTrack(appId, { ...track, label: label.trim(), updatedAt: this.now() })
+  }
+
+  /**
+   * 用当前的 `助手名 - 频道标签` 重写 issue 标题（§4.4）。
+   * 建单之后 imp 不会自己改标题；要不要调、什么时候调由接入插件决定。
+   */
+  async retitle(appId: string, trackId: string): Promise<RetitleResult> {
+    this.ready()
+    const app = this.apps.get(appId)
+    const track = this.tracks.get(appId)?.get(trackId)
+    if (app === undefined || track === undefined || track.issueId === undefined) {
+      return { ok: false, error: 'not-found' }
+    }
+    const gateway = this.gateway
+    if (gateway === undefined || gateway.retitle === undefined) {
+      return { ok: false, error: 'rejected', detail: 'gateway-without-retitle' }
+    }
+    const title = `${app.name} - ${track.label}`
+    const result = await gateway.retitle(track.issueId, title)
+    if (!result.ok) return { ok: false, error: result.error, ...(result.detail === undefined ? {} : { detail: result.detail }) }
+    this.log('info', 'issue-retitled', `${appId}/${trackId} ${track.issueId}`)
+    return { ok: true, title }
   }
 
   /** 删除某个助手的全部频道（删助手时调用）。 */
