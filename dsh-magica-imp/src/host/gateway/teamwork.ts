@@ -28,6 +28,7 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
         issueId: input.issueId,
         title: input.title,
         detail: input.detail,
+        assignerMeta: { title: input.assignerMetaTitle },
         assignee: input.assignee,
         assigneeInstance: input.assigneeInstance,
         cwd: input.cwd,
@@ -37,6 +38,8 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
         onExist: 'skip',
       })
       if (!result.ok) {
+        // 设计 §4.4：写成功但读回失败不算失败，issueId 是幂等键。
+        if (result.code === 'read_back_failed') return { ok: true, issueId: input.issueId }
         log?.('warn', 'gateway-submit-failed', `${result.code}: ${result.reason}`)
         return { ok: false, error: `${result.code}: ${result.reason}` }
       }

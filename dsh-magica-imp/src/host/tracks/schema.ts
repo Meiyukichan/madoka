@@ -64,12 +64,14 @@ export interface SubmitIssueInput {
   /** 客户端生成的幂等键（重试复用同一个 id）。 */
   readonly issueId: string
   readonly title: string
+  /** castboard 建会话时取它当标题（`assignerMeta.title`）。 */
+  readonly assignerMetaTitle: string
   readonly detail: string
   readonly assignee: string
   readonly assigneeInstance: string
   readonly source: string
   readonly urgency: 'direct'
-  readonly permission: 'workspace-write'
+  readonly permission: 'read-only'
   readonly cwd?: string
 }
 

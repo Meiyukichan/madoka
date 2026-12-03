@@ -158,12 +158,13 @@ export class TrackRegistry {
     const submitted = await gateway.submit({
       issueId,
       title,
+      assignerMetaTitle: title,
       detail: `IM 助手「${app.name}」与频道「${track.label}」的主对话线。`,
       assignee: app.account.owner,
       assigneeInstance: this.device(),
       source: 'im',
       urgency: 'direct',
-      permission: 'workspace-write',
+      permission: 'read-only',
       cwd: app.libraryDir,
     })
     if (!submitted.ok) return { ok: false, error: 'issue-failed', detail: submitted.error }
