@@ -154,7 +154,9 @@ export class TrackRegistry {
     }
 
     const title = `${app.name} - ${track.label}`
+    const issueId = randomUUID()
     const submitted = await gateway.submit({
+      issueId,
       title,
       detail: `IM 助手「${app.name}」与频道「${track.label}」的主对话线。`,
       assignee: app.account.owner,

@@ -12,6 +12,7 @@ import type { DefineToolOptions, ParameterSchemaSpec, ValueSchemaSpec } from '@d
 import { join } from 'node:path'
 
 import { assemble } from './host/assembly.ts'
+import { createTeamworkGateway } from './host/gateway/teamwork.ts'
 import type { ImpConfig } from './host/config.ts'
 import { resolveConfig } from './host/config.ts'
 import { syncScaffold } from './host/scaffold.ts'
@@ -64,6 +65,14 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
     effect?: (callback: () => unknown, label?: string) => unknown
   }
   face.provide?.('imp', handle.service)
+
+  // 默认共享库网关：imp 自带 teamwork 实现，接入插件无需知道共享库。
+  try {
+    handle.service.useGateway(createTeamworkGateway({ log: (level, event, detail) => { log.logEvent(level, event, detail) } }))
+    log.logEvent('info', 'gateway-installed', 'teamwork')
+  } catch (error) {
+    log.logEvent('warn', 'gateway-install-failed', error instanceof Error ? error.message : String(error))
+  }
   face.effect?.(() => () => {
     handle.dispose()
     log.logEvent('info', 'imp-stopped', '插件卸载')

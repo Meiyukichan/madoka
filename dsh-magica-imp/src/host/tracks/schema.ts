@@ -61,6 +61,8 @@ export type EnsureIssueOutcome =
 
 /** 提交 issue 的参数（由 imp 决定，接入插件与用户都不直接给）。 */
 export interface SubmitIssueInput {
+  /** 客户端生成的幂等键（重试复用同一个 id）。 */
+  readonly issueId: string
   readonly title: string
   readonly detail: string
   readonly assignee: string
