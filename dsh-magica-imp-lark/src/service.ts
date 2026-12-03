@@ -80,8 +80,10 @@ export interface LarkServiceOptions {
   readonly allowlist?: () => readonly string[]
   /** 群名（只影响 issue 标题；拿不到就算了）。 */
   readonly chatName?: (chatId: string) => Promise<string | undefined>
-  /** 发消息的人的名字（通讯录）；拿不到就退回 open_id。 */
+  /** 发消息的人的名字（通讯录，权限常缺）；拿不到就退回 open_id。 */
   readonly userName?: (openId: string) => Promise<string | undefined>
+  /** 群/单聊成员名（im:chat.members:read 就够）；通讯录不可用时用它兜底。 */
+  readonly chatMembers?: (chatId: string) => Promise<Map<string, string>>
   /** 首次为这个 chat 建 imp 助手时用的名字（飞书应用名）。 */
   readonly nameOf?: (appId: string) => string | undefined
   /** 该飞书助手对应的 imp 应用 id（已创建过时）。 */
@@ -118,7 +120,7 @@ export class LarkService {
       const binding = await this.ensureBinding(message)
 
       // 评论正文要用「名字 id」：名字来自通讯录（拿不到就退回 open_id）。
-      const senderName = message.senderName?.trim() ?? await this.userNameOf(message.senderId)
+      const senderName = message.senderName?.trim() ?? await this.userNameOf(message.senderId, message.chatId)
       const attachments: { path: string; name?: string }[] = []
       for (const attachment of message.attachments) {
         try {
@@ -220,15 +222,32 @@ export class LarkService {
 
   /** 频道标签：群 → 真群名；单聊 → 对方名字；都拿不到就退回 chatId 尾号（只影响标题）。 */
   private readonly nameCache = new Map<string, string | undefined>()
+  private readonly memberCache = new Map<string, Map<string, string>>()
 
   /** 通讯录名字，按 open_id 缓存；失败也缓存，避免每条消息都打一次接口。 */
-  private async userNameOf(openId: string): Promise<string | undefined> {
+  /**
+   * 说话人名字：先试通讯录（可能需要额外权限），再退回**会话成员接口**——
+   * 后者只要 im:chat.members:read，实测单聊/群聊都能拿到 
+ame。
+   */
+  private async userNameOf(openId: string, chatId: string): Promise<string | undefined> {
     if (this.nameCache.has(openId)) return this.nameCache.get(openId)
     let name: string | undefined
     try {
       name = await this.options.userName?.(openId)
     } catch {
       name = undefined
+    }
+    if (name === undefined || name === '') {
+      try {
+        const members = this.memberCache.get(chatId) ?? await this.options.chatMembers?.(chatId)
+        if (members !== undefined) {
+          this.memberCache.set(chatId, members)
+          name = members.get(openId)
+        }
+      } catch {
+        name = undefined
+      }
     }
     this.nameCache.set(openId, name)
     return name

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 飞书 API 客户端：tenant_access_token 缓存 + 通用 JSON 调用。
  *
  * @module dsh-magica-imp-lark/lark/client
@@ -86,6 +86,29 @@ export class LarkClient {
     } catch {
       return undefined
     }
+  }
+
+  /**
+   * 群/单聊成员名：`im:chat.members:read` 权限就够，通讯录权限没开也能拿到名字
+   * （实测单聊成员接口直接返回 `name`）。拿不到就返回空表，调用方退回 open_id。
+   */
+  async chatMembers(chatId: string): Promise<Map<string, string>> {
+    const names = new Map<string, string>()
+    try {
+      const data = await this.call<{ items?: readonly { member_id?: string; name?: string }[] }>(
+        'GET',
+        `/open-apis/im/v1/chats/${chatId}/members?member_id_type=open_id&page_size=100`,
+      )
+      for (const item of data?.items ?? []) {
+        const id = item.member_id?.trim()
+        const name = item.name?.trim()
+        if (id === undefined || id === '' || name === undefined || name === '') continue
+        names.set(id, name)
+      }
+    } catch {
+      // 权限缺失或会话不可见：保持空表
+    }
+    return names
   }
 
   async chatName(chatId: string): Promise<string | undefined> {

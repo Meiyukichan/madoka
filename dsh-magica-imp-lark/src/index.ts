@@ -156,6 +156,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       nameOf: id => apps.get(id)?.label,
       chatName: chatId => appClient.chatName(chatId),
       userName: openId => appClient.userName(openId),
+      chatMembers: chatId => appClient.chatMembers(chatId),
     })
     services.set(appId, created)
     return created
