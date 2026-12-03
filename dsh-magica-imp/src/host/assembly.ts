@@ -22,7 +22,12 @@ import { CuratorSessionRunner } from './curator/session-runner.ts'
 import { defaultChannels, type CuratorChannel } from './curator/schema.ts'
 import { InteractionBridge, type InteractionClient } from './interactions/bridge.ts'
 import { createHttpInteractionClient } from './interactions/client.ts'
-import { createServiceInteractionClient, type CastboardInteractionsFace } from './interactions/service-client.ts'
+import {
+  createPreferringInteractionClient,
+  createServiceInteractionClient,
+  type CastboardInteractionsFace,
+  type InteractionSource,
+} from './interactions/service-client.ts'
 import { appendNote } from './notes/queue.ts'
 import { LinkWatcher } from './sessions/watcher.ts'
 import { SessionRegistry } from './sessions/registry.ts'
@@ -177,9 +182,13 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   const interactionBase = config.interactionBaseUrl ?? defaultInteractionBase(options.ctx)
 
   // §7.6：优先用 castboard 暴露的 Cordis 服务（同进程，无端口无鉴权）；宿主没提供时才退回 HTTP。
+  const httpInteractions = interactionBase === undefined ? undefined : createHttpInteractionClient({ baseUrl: interactionBase })
   const interactionsClient = options.interactionClient
-    ?? castboardClientOf(options.ctx)
-    ?? (interactionBase === undefined ? undefined : createHttpInteractionClient({ baseUrl: interactionBase }))
+    ?? createPreferringInteractionClient({
+        service: () => castboardClientOf(options.ctx),
+        ...(httpInteractions === undefined ? {} : { fallback: httpInteractions }),
+        onChange: (source: InteractionSource) => log.logEvent('info', 'interaction-source', source),
+      })
   const interactions = interactionsClient === undefined
     ? undefined
     : new InteractionBridge({

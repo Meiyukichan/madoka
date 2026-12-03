@@ -4,7 +4,11 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createServiceInteractionClient, toInteractionRecord } from '../../src/host/interactions/service-client.ts'
+import {
+  createPreferringInteractionClient,
+  createServiceInteractionClient,
+  toInteractionRecord,
+} from '../../src/host/interactions/service-client.ts'
 import type { CastboardInteractionItem } from '../../src/host/interactions/service-client.ts'
 import { castboardClientOf } from '../../src/host/assembly.ts'
 
@@ -78,6 +82,46 @@ describe('createServiceInteractionClient', () => {
     await assert.rejects(client.cancelQuestion('gone'), /not found/)
   })
 })
+
+describe('createPreferringInteractionClient', () => {
+  it('starts on http and switches to the service once it appears', async () => {
+    const calls: string[] = []
+    let service: ReturnType<typeof makeClient> | undefined
+    const sources: string[] = []
+    const client = createPreferringInteractionClient({
+      service: () => service,
+      fallback: makeClient('http', calls),
+      onChange: source => sources.push(source),
+    })
+    assert.ok(client !== undefined)
+
+    assert.equal((await client.list())[0]?.id, 'http')
+    service = makeClient('service', calls)
+    assert.equal((await client.list())[0]?.id, 'service')
+    assert.deepEqual(sources, ['http', 'service'])
+  })
+
+  it('is undefined when neither source exists', () => {
+    assert.equal(createPreferringInteractionClient({ service: () => undefined }), undefined)
+  })
+})
+
+function makeClient(label: string, calls: string[]): {
+  list(): Promise<readonly { kind: 'approval'; id: string; sessionId: string; since: number; toolName: string }[]>
+  answerApproval(id: string, approved: boolean): Promise<void>
+  answerQuestion(id: string): Promise<void>
+  cancelQuestion(id: string): Promise<void>
+} {
+  return {
+    async list() {
+      calls.push(`${label}:list`)
+      return [{ kind: 'approval' as const, id: label, sessionId: 's', since: 0, toolName: 't' }]
+    },
+    async answerApproval(id) { calls.push(`${label}:approval:${id}`) },
+    async answerQuestion(id) { calls.push(`${label}:question:${id}`) },
+    async cancelQuestion(id) { calls.push(`${label}:cancel:${id}`) },
+  }
+}
 
 describe('castboardClientOf', () => {
   it('returns undefined without the service', () => {

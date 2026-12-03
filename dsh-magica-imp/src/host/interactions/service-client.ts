@@ -74,3 +74,45 @@ export function createServiceInteractionClient(face: NonNullable<CastboardIntera
     },
   }
 }
+
+export type InteractionSource = 'service' | 'http'
+
+/**
+ * 每次调用时才决定走哪条路：castboard 的服务是懒创建的（它的 runtime 要等存储租约），
+ * 装配时未必已经 provide，所以不能把选择固化在 apply 阶段。
+ */
+export function createPreferringInteractionClient(input: {
+  readonly service: () => InteractionClient | undefined
+  readonly fallback?: InteractionClient
+  readonly onChange?: (source: InteractionSource) => void
+}): InteractionClient | undefined {
+  if (input.fallback === undefined && input.service() === undefined) return undefined
+  let last: InteractionSource | undefined
+
+  const pick = (): InteractionClient => {
+    const service = input.service()
+    const source: InteractionSource = service === undefined ? 'http' : 'service'
+    if (source !== last) {
+      last = source
+      input.onChange?.(source)
+    }
+    const client = service ?? input.fallback
+    if (client === undefined) throw new Error('interaction-unavailable')
+    return client
+  }
+
+  return {
+    async list() {
+      return await pick().list()
+    },
+    async answerApproval(id, approved, note) {
+      await pick().answerApproval(id, approved, note)
+    },
+    async answerQuestion(id, answer, selected) {
+      await pick().answerQuestion(id, answer, selected)
+    },
+    async cancelQuestion(id) {
+      await pick().cancelQuestion(id)
+    },
+  }
+}
