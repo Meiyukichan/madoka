@@ -190,6 +190,16 @@ describe('send', () => {
   })
 })
 
+describe('resolveSession', () => {
+  it('returns whatever the injected resolver reports', () => {
+    const { router } = make()
+    const route = { label: 'lark', appId: 'app-1', trackId: 'track-1' }
+    router.setSessionResolver(sessionId => (sessionId === 's-1' ? route : undefined))
+    assert.deepEqual(router.resolveSession('s-1'), route)
+    assert.equal(router.resolveSession('s-2'), undefined)
+  })
+})
+
 describe('splitBody', () => {
   it('keeps everything and prefers newline cuts', () => {
     assert.deepEqual(splitBody(''), [])

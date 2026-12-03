@@ -47,6 +47,7 @@ export class MessageRouter {
   private readonly deliverers = new Map<string, ImpDeliver>()
   private readonly downloaders = new Map<string, ImpAttachmentDownloader>()
   private readonly capabilities = new Map<string, ImpPlatformCapabilities>()
+  private resolver: ((sessionId: string) => ImpRoute | undefined) | undefined
   private gateway: MessageGateway | undefined
 
   constructor(options: MessageRouterOptions) {
@@ -89,6 +90,16 @@ export class MessageRouter {
 
   capabilitiesOf(label: string): ImpPlatformCapabilities {
     return this.capabilities.get(label) ?? {}
+  }
+
+  /** 装配后注入「会话 → 助手频道」解析（castboard 关系表）。 */
+  setSessionResolver(resolve: (sessionId: string) => ImpRoute | undefined): void {
+    this.resolver = resolve
+  }
+
+  /** `sessionId → { label, appId, trackId }`；解析不到返回 undefined（§7.2）。 */
+  resolveSession(sessionId: string): ImpRoute | undefined {
+    return this.resolver?.(sessionId)
   }
 
   /** 按 label 投递；没有投递器时明确报错，不静默吞。 */

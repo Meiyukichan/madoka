@@ -76,6 +76,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   })
   // §4.4 条件 3：issue 的会话没了就换单。
   service.tracks.setSessionOf(issueId => sessions.sessionOf(issueId))
+  // §7.2：`sessionId → 助手频道` 的解析也归 imp（接入插件不必自己查关系表）。
+  service.messages.setSessionResolver(sessionId => sessions.resolve(sessionId))
 
   const delivery: ContextDeliveryHandle = installContextDelivery({
     ctx: options.ctx,
