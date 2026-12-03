@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 交互桥：把 castboard 的待决项翻译成事件送出去，把用户答复送回去。
  *
  * 策略（docs §7.6）：
@@ -114,9 +114,14 @@ export class InteractionBridge {
       return { requested: 0, closed: 0, denied: 0, expired: 0 }
     }
 
-    if (items.length > 0) {
-      const oursCount = items.filter(item => this.options.sessions.isOurs(item.sessionId)).length
-      this.log('info', 'interaction-seen', `items=${String(items.length)} ours=${String(oursCount)}`)
+    {
+      // 每 30s 一次心跳（含 items=0）：否则「轮询没跑」和「没有待决项」在日志上无法区分。
+      const at = (this.options.now ?? (() => Date.now()))()
+      if (at - this.lastTickLog >= 30_000 || items.length > 0) {
+        this.lastTickLog = at
+        const oursCount = items.filter(item => this.options.sessions.isOurs(item.sessionId)).length
+        this.log('info', 'interaction-seen', `items=${String(items.length)} ours=${String(oursCount)} known=${String(this.known.size)}`)
+      }
     }
     let requested = 0
     let closed = 0
