@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Lark 服务：把飞书事件接到 imp 抽象上。
  *
  * 一个飞书 bot = 一个 imp app；一个 chat_id = 一个 imp track。
@@ -122,6 +122,9 @@ export class LarkService {
       // 评论正文要用「名字 id」：名字来自通讯录（拿不到就退回 open_id）。
       const senderName = message.senderName?.trim() ?? await this.userNameOf(message.senderId, message.chatId)
       const attachments: { path: string; name?: string }[] = []
+      if (message.attachments.length > 0) {
+        this.log('info', 'attachments-received', `${message.chatId}: ${String(message.attachments.length)}`)
+      }
       for (const attachment of message.attachments) {
         try {
           // 开发注入的附件直接给本地路径（\key\` 就是路径）；真实消息才走飞书下载。

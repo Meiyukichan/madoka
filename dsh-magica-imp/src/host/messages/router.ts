@@ -164,6 +164,7 @@ export class MessageRouter {
     const issueId = ensured.result.issueId
 
     const attachments = input.attachments ?? []
+    this.log('info', 'message-attachments', `${input.trackId}: ${String(attachments.length)}`)
     if (attachments.length > this.maxAttachments) {
       return { ok: false, error: 'attachment-limited' }
     }

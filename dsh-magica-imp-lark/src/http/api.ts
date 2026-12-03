@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 设置页用 HTTP API：真实读取/修改 lark 应用状态（多助手）。
  *
  * 挂载：`ctx.webServer.register({ kind: 'prefix', path: '/lark-api' })`。
