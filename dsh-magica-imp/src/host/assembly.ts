@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -246,6 +246,10 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
         log: (level, event, detail) => { log.logEvent(level, event, detail) },
       })
 
+  /** 工作区标题对账的重试（服务可能晚就绪）。 */
+  const WORKSPACE_SYNC_ATTEMPTS = 10
+  const WORKSPACE_SYNC_DELAY_MS = 5_000
+  let workspaceTimer: unknown
   let curatorTimer: unknown
   let interactionTimer: unknown
   let projectionTimer: unknown
@@ -258,10 +262,19 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     ...(interactions === undefined ? {} : { interactions }),
     start() {
       watcher.start()
-      // §4.8：工作区标题对账（DSH 按目录名建的，改成助手名）。失败不影响其它功能。
-      void syncWorkspaceTitles(options.ctx, service, log).catch(error => {
-        log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
-      })
+      // §4.8：工作区标题对账（DSH 按目录名建的，改成助手名）。
+      // `workspace` 服务可能比 imp 晚就绪，所以前几次失败要重试，成功一次就停。
+      const retry = (attempt: number): void => {
+        void syncWorkspaceTitles(options.ctx, service, log)
+          .then(count => {
+            if (count > 0 || attempt >= WORKSPACE_SYNC_ATTEMPTS) return
+            workspaceTimer = setTimer(() => { retry(attempt + 1) }, WORKSPACE_SYNC_DELAY_MS)
+          })
+          .catch(error => {
+            log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
+          })
+      }
+      retry(0)
       if (options.curator !== false) {
         curatorTimer = setTimer(() => {
           void curator.tick().catch(error => {
@@ -293,6 +306,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       if (curatorTimer !== undefined) clearTimer(curatorTimer)
       if (interactionTimer !== undefined) clearTimer(interactionTimer)
       if (projectionTimer !== undefined) clearTimer(projectionTimer)
+      if (workspaceTimer !== undefined) clearTimer(workspaceTimer)
       void runner.dispose()
     },
   }
