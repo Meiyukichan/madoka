@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { TrackRegistry } from '../../src/host/tracks/registry.ts'
+import { isStaleIssue } from '../../src/host/tracks/schema.ts'
 import type { IssueGateway, SubmitIssueInput } from '../../src/host/tracks/schema.ts'
 import { tracksFile } from '../../src/host/storage/paths.ts'
 
@@ -124,6 +125,23 @@ describe('ensureIssue', () => {
     assert.equal(second.result.created, true)
     assert.notEqual(second.result.issueId, first.ok ? first.result.issueId : '')
     assert.equal(submitted.length, 2)
+  })
+
+  it('flags stale issues so replies never go to a rotated one', async () => {
+    const tracks = make()
+    tracks.setGateway(gateway)
+    const { trackId } = tracks.createTrack('app-1')
+    const first = await tracks.ensureIssue('app-1', trackId)
+    assert.equal(first.ok, true)
+    if (!first.ok) return
+    const current = tracks.getTrack('app-1', trackId)
+    assert.equal(isStaleIssue(current, first.result.issueId), false)
+
+    statuses.set(first.result.issueId, null)
+    const second = await tracks.ensureIssue('app-1', trackId)
+    assert.equal(second.ok, true)
+    assert.equal(isStaleIssue(tracks.getTrack('app-1', trackId), first.result.issueId), true)
+    assert.equal(isStaleIssue(undefined, first.result.issueId), true)
   })
 
   it('rotates on 404 and caps previousIssueIds', async () => {

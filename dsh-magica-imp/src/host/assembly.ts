@@ -27,6 +27,7 @@ import { LinkWatcher } from './sessions/watcher.ts'
 import { SessionRegistry } from './sessions/registry.ts'
 import { castboardLinkFile, partnerRoot } from './storage/paths.ts'
 import { ImpService } from './service.ts'
+import { isStaleIssue } from './tracks/schema.ts'
 import { buildImpNoteSpec, type ImpNoteSpec } from './tools/imp-note.ts'
 import { buildImpResponseSpec, type ImpResponseSpec } from './tools/imp-response.ts'
 
@@ -287,6 +288,9 @@ function registerTools(
     respond: async (sessionId, message) => {
       const route = sessions.resolve(sessionId)
       if (route === undefined) return { ok: false, error: 'no-session' }
+      // §7.2：换代后的旧 issue 不再接收回复，宁可不发也不发错地方。
+      const track = service.tracks.getTrack(route.appId, route.trackId)
+      if (isStaleIssue(track, route.issueId)) return { ok: false, error: 'issue-rotated' }
       return await service.messages.deliverTo(route.label, message, route)
     },
   })

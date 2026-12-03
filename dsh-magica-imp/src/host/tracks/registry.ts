@@ -121,8 +121,7 @@ export class TrackRegistry {
   }
 
   /** 列出全部 issueId（当前 + 历史），给会话发现与 `issues.json` 投影用。 */
-  allIssueIds(): readonly string[] {
-    this.ready()
+  allIssueIds(): readonly string[] {    this.ready()
     const out: string[] = []
     for (const byApp of this.tracks.values()) {
       for (const track of byApp.values()) {

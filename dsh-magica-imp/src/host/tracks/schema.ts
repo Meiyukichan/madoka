@@ -86,8 +86,15 @@ export function isTerminal(status: string): boolean {
   return TERMINAL_STATUSES.includes(status)
 }
 
-/** 18 位消息 id 用 BigInt 比较；不是纯数字时退回字符串比较。 */
-export function compareMsgIds(a: string, b: string): number {
+/**
+ * 出向守卫（§7.2）：关系表里这条会话绑的 issue 必须是该频道**当前**的主 issue。
+ * 换代后旧单不再接收回复，宁可报错也不发错地方。
+ */
+export function isStaleIssue(track: ImpTrack | undefined, issueId: string): boolean {
+  return track === undefined || track.issueId !== issueId
+}
+
+/** 18 位消息 id 用 BigInt 比较；不是纯数字时退回字符串比较。 */export function compareMsgIds(a: string, b: string): number {
   if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
     const left = BigInt(a)
     const right = BigInt(b)
