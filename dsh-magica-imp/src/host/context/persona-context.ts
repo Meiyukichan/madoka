@@ -7,6 +7,7 @@
  * @module dsh-magica-imp/host/context/persona-context
  */
 import {
+  TAG_PATTERN,
   charLength,
   escapeXml,
   escapeXmlAttr,
@@ -209,7 +210,9 @@ export function buildPersonaXml(input: PersonaContextInput): string {
     librariesXml(input),
     ...extension,
   ]
-  return ['<imp_persona>', ...parts.filter((part): part is string => part !== undefined && part !== ''), '</imp_persona>'].join('\n')
+  const tag = `imp_${input.label}_persona`
+  if (!TAG_PATTERN.test(tag)) throw new Error(`invalid persona label: ${input.label}`)
+  return [`<${tag}>`, ...parts.filter((part): part is string => part !== undefined && part !== ''), `</${tag}>`].join('\n')
 }
 
 function buildExtension(input: PersonaContextInput): string[] {
