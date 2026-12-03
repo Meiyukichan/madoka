@@ -10,8 +10,8 @@
  *
  * @module dsh-magica-imp/host/context/registry
  */
-import { charLength, escapeXmlAttr, renderNode, truncateText, type ImpXmlNode } from './xml.ts'
-import { customContextSectionOf, SECTION_ORDER } from './sections.ts'
+import { charLength, renderNode, truncateText, type ImpXmlNode } from './xml.ts'
+import { customContextSectionOf } from './sections.ts'
 
 export interface ImpContextInput {
   readonly app: { readonly appId: string; readonly name: string; readonly templateId: string; readonly libraryDir: string }
@@ -149,13 +149,3 @@ function clipNode(node: ImpXmlNode, depth: number): { node: ImpXmlNode; clipped:
     },
   }
 }
-
-/** `before` + persona + protocol + `after` 的最终注入顺序（§6.2 表）。 */
-export const CONTEXT_POSITION_ORDER = {
-  before: SECTION_ORDER.before,
-  persona: SECTION_ORDER.persona,
-  protocol: SECTION_ORDER.protocol,
-  after: SECTION_ORDER.after,
-} as const
-
-export { escapeXmlAttr }

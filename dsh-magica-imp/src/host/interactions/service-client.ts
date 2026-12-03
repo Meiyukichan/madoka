@@ -86,14 +86,16 @@ export function createPreferringInteractionClient(input: {
   readonly fallback?: InteractionClient
   readonly onChange?: (source: InteractionSource) => void
 }): InteractionClient | undefined {
-  if (input.fallback === undefined) {
-    // 只有服务这条路：此刻不在，将来也可能在（懒创建），所以仍然建客户端，调用时再判。
+  /** `ctx.get` 在宿主未就绪时可能抛错：当成"服务还不在"。 */
+  const lookup = (): InteractionClient | undefined => {
     try {
-      if (input.service() === undefined) return undefined
+      return input.service()
     } catch {
       return undefined
     }
   }
+
+  if (input.fallback === undefined && lookup() === undefined) return undefined
   let last: InteractionSource | undefined
 
   const pick = (): InteractionClient => {
@@ -106,15 +108,6 @@ export function createPreferringInteractionClient(input: {
     const client = service ?? input.fallback
     if (client === undefined) throw new Error('interaction-unavailable')
     return client
-  }
-
-  /** `ctx.get` 在宿主未就绪时可能抛错：当成"服务还不在"。 */
-  const lookup = (): InteractionClient | undefined => {
-    try {
-      return input.service()
-    } catch {
-      return undefined
-    }
   }
 
   return {
