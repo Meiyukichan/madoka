@@ -82,14 +82,14 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
   handle.service.markReady()
   handle.start()
 
-  // 可选服务缺失时降级（不阻断启动）：agents 用于上下文注入，workspace 用于技能发现。
-  const optional = ['agents', 'workspace'] as const
-  const missing = optional.filter(name => {
+  // 可选服务缺失时降级（不阻断启动）：agents 用于上下文注入，缺了就只能手动 deliver。
+  // workspace 在 apply 阶段还没注册，imp 也不依赖它，所以不参与判定。
+  const missing = (() => {
     try {
-      return (ctx as { get?: (key: string) => unknown }).get?.(name) === undefined
+      return (ctx as { get?: (key: string) => unknown }).get?.('agents') === undefined ? ['agents'] : []
     } catch {
-      return true
+      return ['agents']
     }
-  })
+  })()
   handle.service.reportDegraded(missing)
 }
