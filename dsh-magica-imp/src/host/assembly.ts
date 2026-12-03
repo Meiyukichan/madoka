@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -273,13 +273,15 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
    * 否则整个定时链路只执行一拍（交互轮询/馆长/投影都踩过）。
    */
   let running = false
-  const every = (run: () => void | Promise<void>, ms: number): void => {
+  const every = (run: () => void | Promise<void>, ms: number, label = 'timer'): void => {
     if (!running) return
     setTimer(() => {
       void Promise.resolve()
         .then(run)
-        .catch(() => undefined)
-        .finally(() => { every(run, ms) })
+        .catch(error => {
+          log.logEvent('warn', 'timer-task-failed', `${label}: ${error instanceof Error ? error.message : String(error)}`)
+        })
+        .finally(() => { every(run, ms, label) })
     }, ms)
   }
   const clearTimer = options.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>))
