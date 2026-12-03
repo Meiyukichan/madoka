@@ -47,14 +47,14 @@ describe('lark contexts', () => {
     assert.equal(nodes[0]?.tag, 'lark_direct_message')
     // user= 带完整「id name」；正文那句只写名字。
     assert.equal(nodes[0]?.attrs?.user, 'ou_u snow')
-    assert.equal(nodes[0]?.text, '你正在与 snow 单聊。')
+    assert.equal(nodes[0]?.text, 'You are in a direct message with snow.')
   })
 
   it('renders a group context with chat name and mention rule', () => {
     const nodes = buildGroupContext(group)
     assert.equal(nodes[0]?.tag, 'lark_group')
     assert.equal(nodes[0]?.attrs?.name, 'lark')
-    assert.ok(nodes[0]?.lines?.some(line => line.includes('@')))
+    assert.ok(nodes[0]?.lines?.some(line => line.includes('@-mentioned')))
   })
 
   it('chooses by chat type', () => {

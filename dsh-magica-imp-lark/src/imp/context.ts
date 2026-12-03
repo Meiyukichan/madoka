@@ -31,23 +31,23 @@ export interface LarkContextChat {
 export function buildDmContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   const name = chat.userName?.trim() ?? ''
   const id = chat.userId?.trim() ?? ''
-  const who = name !== '' ? name : id === '' ? '对方' : id
+  const who = name !== '' ? name : id === '' ? 'the user' : id
   const user = name !== '' && id !== '' ? `${id} ${name}` : who
   return [{
     tag: 'lark_direct_message',
     attrs: { chat_id: chat.chatId, user },
     // 只说事实：这一轮在跟谁单聊。语气与篇幅归 persona（每个助手不一样）和 protocol，不在这写死。
-    text: `你正在与 ${who} 单聊。`,
+    text: `You are in a direct message with ${who}.`,
   }]
 }
 
 /** 群聊上下文：群标识 + @ 规则。 */
 export function buildGroupContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   const lines = [
-    `你在群「${chat.label}」中（chat_id=${chat.chatId}）。`,
-    '默认只在被 @ 时回复；没有被 @ 就沉默，除非明确被问到。',
-    '群里有其他成员，不要泄露私密信息，也不要假设别人知道上下文。',
-    '回复简短；需要长内容时给出摘要，细节放到文件或子 issue。',
+    `You are in the group "${chat.label}" (chat_id=${chat.chatId}).`,
+    'Reply only when @-mentioned; otherwise stay silent unless clearly asked.',
+    'Other members are present: do not leak private information, and do not assume they know the context.',
+    'Keep replies short; when something is long, give a summary and put the details in files or a child issue.',
   ]
   return [{ tag: 'lark_group', attrs: { chat_id: chat.chatId, name: chat.label }, lines }]
 }
