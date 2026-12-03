@@ -93,7 +93,7 @@ describe('ensureIssue', () => {
     assert.equal(submitted[0]?.assigneeInstance, '127.0.0.1:3939')
     assert.equal(submitted[0]?.source, 'im')
     assert.equal(submitted[0]?.urgency, 'direct')
-    assert.equal(submitted[0]?.permission, 'workspace-write')
+    assert.equal(submitted[0]?.permission, 'read-only')
   })
 
   it('reuses a live issue', async () => {
