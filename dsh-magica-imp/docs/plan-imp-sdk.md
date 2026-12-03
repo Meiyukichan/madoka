@@ -1391,10 +1391,29 @@ export interface MessageRouter {
 ### 7.6 交互：审批与提问
 
 助手的执行会话是 `read-only`，所以**提权没有正当场景，一律拒绝**；但**提问是允许的**，要转给用户。
-两者都走 castboard 已经暴露的 HTTP 待决接口，不 import magica 的函数（模块级 `bridges` Map 多副本读不到），
+待决项的读取与答复**优先走 castboard 暴露的 Cordis 服务**（`ctx.get('castboard').interactions`）：
+同进程调用，没有 host、端口与浏览器凭据问题；HTTP 端点只作为兜底（castboard 未提供该服务时）。
+两条路都不 import magica 的函数（模块级 `bridges` Map 多副本读不到），
 也**不装 answerer**（同 session 重复安装会把旧 bridge 结算成 `cancelled`，等于抢看板）。
 
-#### 端点
+#### 服务面（首选）
+
+```ts
+// castboard 侧：apply 时 provide，runtime 起来后由它自己的 InteractionService 供数
+ctx.provide('castboard', {
+  interactions: {
+    list(): Promise<readonly CastboardInteraction[]>          // { id, kind, sessionId, title, body, options?, multiSelect?, createdAt }
+    answerApproval(id, approved, note?): Promise<boolean>
+    answerQuestion(id, answer?, selected?): Promise<boolean>
+    cancelQuestion(id): Promise<boolean>
+  },
+})
+```
+
+imp 侧每次派发时**重新取一次服务**（castboard 的 runtime 懒创建，装配阶段未必已就位），
+拿不到才退回下面的 HTTP 端点；切源时记 `interaction-source`（`service` / `http`）。
+
+#### HTTP 端点（兜底）
 
 ```ts
 GET  /magica/interactions                    // { interactions: PendingInteraction[] }
@@ -2644,7 +2663,7 @@ Cordis `Config` 只提供启动初值，优先级 **env > settings 文件 > Conf
 |---|---|
 | 配置读取 | `src/host/config.ts`：`root` 只认 `DSH_HOME`，其余可被 env（`DSH_IMP_*`）与 `Config` 覆盖；settings 文件写入待 P10 |
 | 共享库客户端 | imp **默认**安装 teamwork 网关（`createTeamworkGateway()`，一次设置 tracks / messages / 投影三处）；`imp.useGateway(gateway)` 可覆盖（测试或换共享库），接入插件无需感知共享库 |
-| 交互 base URL | **固定路径**：`<本机 web origin>/api/castboard/magica/*`；origin 取 `webServer.getOrigin()`（退化 `DSH_WEB_URL`），**不需要配置**。`interactionBaseUrl` / `DSH_IMP_INTERACTION_BASE` 只作为覆盖（换端口/换实现时用）；两者都拿不到时不建桥 |
+| 交互来源 | **首选** `ctx.get('castboard').interactions`（Cordis 服务，同进程，无 host/端口/凭据）；服务缺席时退回 HTTP：`<本机 web origin>/api/castboard/magica/*`，origin 取 `webServer.getOrigin()`（退化 `DSH_WEB_URL`）。`interactionBaseUrl` / `DSH_IMP_INTERACTION_BASE` 仅作覆盖；切源记 `interaction-source`，两条都不可用时才不建桥 |
 | 投影间隔 | `projectionMs`，缺省 5s；没有 gateway 时不建投影 |
 | 工具重建 | 通道注册/注销触发 `imp-note-rebuilt`：撤旧注册再注册，描述里的通道行随之更新 |
 
