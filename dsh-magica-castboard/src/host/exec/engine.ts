@@ -994,9 +994,9 @@ export class ExecutionService {
         // 要跟着重投一次，否则 GUI 里只看到 section 变了、具名上下文没跟上。同一进程内只补一次。
         const coldKey = `${taskId}:${resumeId ?? ''}`
         const coldResume = canResume && contributed.length > 0 && !this.coldContextsDelivered.has(coldKey)
-        // 热续跑（同进程）**不要**再送一遍具名上下文：历史里已经有了，再送会变成排队消息，
-        // 每轮叠加一轮（实测表现为「3 条排队消息」一直挂着）。热续跑靠 sections。
-        const withContributed = contributed.length === 0 || (canResume && !coldResume)
+        // 续跑不再把上下文塞进 resume 选项：那会变成 3 条各触发一轮的排队消息（截图里的「等了三批」）。
+        // 冷续跑改为 resume 之后注入**同一轮**的下一步；热续跑照旧只靠 sections。
+        const withContributed = contributed.length === 0 || canResume
           ? context
           : [...(context ?? []), ...contributed]
         if (contributed.length > 0) {
@@ -1023,6 +1023,26 @@ export class ExecutionService {
         }
         if (canResume) {
           handle = await sessions.resume!({ ...base, sessionId: resumeId })
+          if (coldResume) {
+            // 冷续跑重投：系统提示词刚重建完，用 SDK 的 `pushNamedContext` 一次性把三条上下文
+            // 追加进当前轮（`wake: 'idle'` 不新开一轮）。这是 spellbook 契约里的标准做法，
+            // 比手搓 steer 更贴语义；拿不到就退回 steer（拼成一条），再不行退回 injectContext。
+            try {
+              if (handle.pushNamedContext !== undefined) {
+                const mode = handle.pushNamedContext(contributed, { wake: 'idle' })
+                note('info', 'task-contexts-reinjected', `${taskId}: ${mode} ${contributed.map(entry => entry.name).join('、')}`)
+              } else if (handle.steer !== undefined) {
+                // 兜底：老 executor 没有 pushNamedContext 时，把三条拼成一条 steer 进当前轮。
+                handle.steer(contributed.map(entry => entry.text).join('\n\n'))
+                note('info', 'task-contexts-steered', `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
+              } else {
+                handle.injectContext?.(contributed)
+                note('info', 'task-contexts-injected', `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
+              }
+            } catch (error) {
+              note('warn', 'task-contexts-reinject-failed', `${taskId}: ${errorText(error)}`)
+            }
+          }
         } else {
           handle = await sessions.start({ ...base, prompt: prompt ?? userInstruction(task) })
         }
