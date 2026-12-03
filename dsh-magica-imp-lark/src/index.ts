@@ -261,15 +261,23 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     // 出向：全插件只注册一次（label 固定 lark），用 route.trackId 找回具体 chat 与所属应用。
     const offResponse = imp.messages.onResponse(resolved.label, async (message, route) => {
       const session = route === undefined ? undefined : sessions.byTrack(route.trackId)
-      if (session === undefined) return
+      if (session === undefined) {
+        // 出向必须说清楚为什么发不出去，不能让调用方只看到 delivery-failed。
+        log.logEvent('warn', 'lark-response-no-chat', `track=${route?.trackId ?? '-'}`)
+        return { ok: false, error: 'no-chat' }
+      }
       const outbound = outboundFor(session.appId)
-      if (outbound === undefined) return
+      if (outbound === undefined) {
+        log.logEvent('warn', 'lark-response-no-client', `${session.appId}`)
+        return { ok: false, error: 'no-client' }
+      }
       const target = { chatId: session.chatId }
       if (message.text !== '') await outbound.sendText(target, message.text)
       for (const path of message.attachments ?? []) {
         if (/\.(png|jpe?g|gif|webp)$/i.test(path)) await outbound.sendImage(target, path)
         else await outbound.sendFile(target, path)
       }
+      return { ok: true, deliveredTo: session.chatId }
     })
     host.effect?.(() => () => { offResponse() }, 'dsh-magica-imp-lark: responses')
     host.effect?.(() => () => {

@@ -1,4 +1,4 @@
-import { afterEach, describe, it } from 'node:test'
+﻿import { afterEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,7 +16,7 @@ afterEach(() => {
 
 function fakeImp(overrides: Partial<ImpFace> = {}) {
   const sends: unknown[] = []
-  const deliverers = new Map<string, (message: { text: string; attachments?: readonly string[] }, route?: { label: string; appId: string; trackId: string }) => Promise<void> | void>()
+  const deliverers = new Map<string, (message: { text: string; attachments?: readonly string[] }, route?: { label: string; appId: string; trackId: string }) => Promise<{ ok: boolean; deliveredTo?: string; error?: string }> | { ok: boolean; deliveredTo?: string; error?: string }>()
   const imp: ImpFace = {
     apps: {
       async create() {

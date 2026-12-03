@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 助手频道账本：`imp-tracks.json`。
  *
  * 只做三件事：
@@ -197,7 +197,9 @@ export class TrackRegistry {
       issueId,
       title,
       assignerMetaTitle: title,
-      detail: `IM 助手「${app.name}」与频道「${track.label}」的主对话线。`,
+      // 待机说明：正文固定，真正的用户消息以评论逐条到达（与老版本同义，改成英文）。
+      detail: 'Standby. The user\'s messages arrive one by one as comments on this issue; '
+        + 'wait for a comment and work from what it says.',
       assignee,
       assigneeInstance: instance,
       source: 'im',

@@ -111,6 +111,11 @@ export class MessageRouter {
     if (deliver === undefined) return { ok: false, error: 'no-handler' }
     try {
       const result = await deliver(message, route)
+      // 投递器返回 undefined（例如插件发现没有对话可发就早退）不能当成成功，也不能让它冒泡成 TypeError。
+      if (result === undefined) {
+        this.log('warn', 'response-undeliverable', `${label}: no-result`)
+        return { ok: false, error: 'no-result' }
+      }
       if (result.ok) {
         this.log('info', 'response-delivered', `${route?.trackId ?? label} ${result.deliveredTo ?? '-'}`)
       } else {

@@ -40,6 +40,7 @@ const INDEX_SUMMARY = 'Index of all memory: last 7 days, open questions, knowled
 export function loadPersonaContext(options: PersonaSourceOptions): PersonaContextInput {
   const dir = options.app.libraryDir
   return {
+    label: options.templateLabel,
     appName: options.app.name,
     templateName: options.templateName,
     bot: options.app.account.bot,

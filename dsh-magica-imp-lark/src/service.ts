@@ -44,7 +44,7 @@ export interface ImpFace {
       deliver: (
         message: { text: string; attachments?: readonly string[] },
         route?: { label: string; appId: string; trackId: string },
-      ) => Promise<void> | void,
+      ) => Promise<{ ok: boolean; deliveredTo?: string; error?: string }> | { ok: boolean; deliveredTo?: string; error?: string },
     ): () => void
   }
   readonly interactions?: ImpInteractionFace

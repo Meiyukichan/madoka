@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 上下文 builder 的单测：结构、转义、预算截断、固定顺序。
  */
 import { describe, it } from 'node:test'
@@ -16,6 +16,7 @@ import { charLength, charLength as len, escapeXml, escapeXmlAttr, renderNode, tr
 
 function personaInput(overrides: Partial<PersonaContextInput> = {}): PersonaContextInput {
   return {
+    label: 'qq',
     appName: 'Knowledge Butler',
     templateName: 'qq-butler',
     bot: 'bot-1',

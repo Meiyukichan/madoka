@@ -48,6 +48,8 @@ export interface PersonaBlockView {
 }
 
 export interface PersonaContextInput {
+  /** 模板 label（小写标识），决定根元素名 `imp_<label>_persona`（§6.3）。 */
+  readonly label: string
   readonly appName: string
   readonly templateName: string
   readonly bot: string
