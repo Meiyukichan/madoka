@@ -111,7 +111,7 @@ export class MessageRouter {
       issueId,
       body,
       role: 'assigner',
-      authorType: 'user',
+      authorType: 'agent',
     })
     if (!comment.ok) {
       this.log('warn', 'message-ingest-failed', `${issueId}: ${comment.error}`)

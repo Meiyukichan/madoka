@@ -73,7 +73,7 @@ export interface MessageGateway extends IssueGateway {
     readonly body: string
     /** 必须是 `assigner`：这样评论才会被投给 assignee 会话。 */
     readonly role: 'assigner'
-    readonly authorType: 'user'
+    readonly authorType: 'agent'
   }): Promise<{ ok: true; commentId: string } | { ok: false; error: string }>
 
   uploadAttachment(input: {
