@@ -120,11 +120,11 @@ const CSS = `
 .imp-lark-input::placeholder, .imp-lark-textarea::placeholder { color: var(--dsw-alias-label-tertiary); }
 .imp-lark-skillPicker { position: relative; }
 .imp-lark-skillToggle { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); cursor: pointer; text-align: left; }
-.imp-lark-skillPanel { margin-top: 6px; max-height: 240px; overflow: auto; padding: 6px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
-.imp-lark-skillOption { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12px; line-height: 18px; cursor: pointer; }
-.imp-lark-skillOption:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.imp-lark-skillName { color: var(--dsw-alias-label-primary); }
-.imp-lark-skillDesc { margin-top: 1px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+.imp-lark-skillPanel { margin-top: 6px; max-height: 260px; overflow: auto; padding: 4px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-soft, 0 6px 18px rgb(0 0 0 / 12%)); }
+.imp-lark-skillRow { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+.imp-lark-skillRow:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.imp-lark-skillRowName { flex: none; width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.imp-lark-skillRowDesc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
 .imp-lark-skillEmpty { padding: 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .imp-lark-kv { display: flex; flex-direction: column; gap: 6px; }
 .imp-lark-kvRow { display: flex; gap: 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font-size: 12px; line-height: 18px; }
@@ -325,15 +325,14 @@ function LarkPanel(): React.ReactElement {
               ? React.createElement('div', { className: 'imp-lark-skillPanel' },
                   skills.length === 0
                     ? React.createElement('div', { className: 'imp-lark-skillEmpty' }, copy.skillsEmpty)
-                    : skills.map(skill => React.createElement('label', { className: 'imp-lark-skillOption', key: skill.name },
+                    : skills.map(skill => React.createElement('label', { className: 'imp-lark-skillRow', key: skill.name },
                         React.createElement('input', {
                           type: 'checkbox',
                           checked: picked.includes(skill.name),
                           onChange: () => { toggleSkill(skill.name) },
                         }),
-                        React.createElement('span', null,
-                          React.createElement('div', { className: 'imp-lark-skillName' }, skill.name),
-                          React.createElement('div', { className: 'imp-lark-skillDesc' }, skill.description)))))
+                        React.createElement('span', { className: 'imp-lark-skillRowName', title: skill.name }, skill.name),
+                        React.createElement('span', { className: 'imp-lark-skillRowDesc', title: skill.description }, skill.description))))
               : null),
           picked.length === 0
             ? null
