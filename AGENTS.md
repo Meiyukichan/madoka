@@ -89,6 +89,13 @@
 
 7. **HTTP 路由**：`ctx.webServer.register({ kind: 'exact' | 'prefix', path, handler })` 返回 disposer，重复 `(kind, path)` 直接抛错；handler 直接持有 `ServerResponse`。服务器会把抛错请求记 400，但**自定义错误响应仍要自己 try/catch + `headersSent` 守卫**。
 
+8. **上下文注入的时机（真机踩过，务必照抄）**：
+   - **先起轮、再注入**。`handle.resume()` / `sessions.start()` 返回时这一轮**还没 running**，此刻 `injectContext()` 返回 `false`、`pushNamedContext(entries, { wake: 'idle' })` 返回 `skipped`，注入静默丢失。castboard 热续跑的顺序是「先 `followUp()` 起轮，再 `injectContext()`」，冷续跑照抄：拿到 handle 后**轮询重试注入**（150ms × 最多 5s），成功才标记已投，超时才退回 `pushNamedContext` 并记 `task-contexts-reinject-timeout`。
+   - **冷续跑要重投、热续跑不重投**。进程重启后第一次拉起旧会话时系统提示词会重建，具名上下文必须跟着重投一次；同一进程内后续每轮**不要**再塞（历史里已有，重复会变成「3 条排队消息」一直挂着）。用 `task:session` 键去重，注入失败时**不要**标记已投，否则永久丢失。
+   - **系统提示词 section 每轮重挂**：`systemPrompt.section()` 对同名会抛 `already registered`，把它当探针（`ensureWorkSections` 的做法），重建后 section 就回来了；压缩后同样依赖这条腿。
+   - **重投必须重算动态值**：提供方（provider/render）不允许缓存渲染结果，每次 `collect()` 都要重新读——`cwd`、`bot`/`owner`、当前 `issueId`、群名、人格/纪律文件都会变。
+   - 日志约定：成功 `task-contexts-reinjected: <mode> <names>`（mode ∈ inject/followup/steer），失败 `task-contexts-reinject-failed` / `task-contexts-reinject-timeout`；看到 `skipped` 就等于没注入。
+
 ## 三、Host 端 API（0.2 现状）
 
 - **插件形态**：导出 `name` / `inject` / `apply(ctx, config)` / `Config`。依赖未就绪时 fiber 停在 PENDING；`apply` 抛错进 FAILED；通过 `ctx` 做的注册随 fiber 卸载自动回收。
