@@ -380,11 +380,20 @@ export class AppRegistry {
   }
 
   /** 记录该助手在共享库里的主人账号（首次建单时按需绑定，之后一直用它）。 */
-  async setOwner(appId: string, owner: string): Promise<void> {
+  /**
+   * 绑定主人。
+   *
+   * @param appId - 助手。
+   * @param owner - 主人标识；IM 场景里是「飞书用户名 (open_id)」。
+   * @param options - `overwrite`：接入插件确知主人是谁时，用它纠正早期写下的共享库账号名。
+   */
+  async setOwner(appId: string, owner: string, options: { readonly overwrite?: boolean } = {}): Promise<void> {
     const current = this.apps.get(appId)
     if (current === undefined) return
     const trimmed = owner.trim()
-    if (trimmed === '' || current.account.owner === trimmed) return
+    if (trimmed === '') return
+    if (current.account.owner === trimmed) return
+    if (current.account.owner !== '' && options.overwrite !== true) return
     const updated: ImpApp = { ...current, account: { ...current.account, owner: trimmed }, updatedAt: this.now() }
     await withDirLock(join(this.root, '.imp-apps.lock'), () => {
       const fresh = this.load()

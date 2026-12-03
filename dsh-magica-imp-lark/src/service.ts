@@ -31,6 +31,10 @@ export interface ImpFace {
       /** `<assistant bot="…">` 用的机器人身份：接入插件传平台侧 id。 */
       account: { bot: string; owner: string }
     }): Promise<{ ok: true; app: { appId: string } } | { ok: false; error: string }>
+    /** 补齐 `<assistant bot>`：早期创建的助手没有这一栏，绑定时补上。 */
+    setBot?(appId: string, bot: string): Promise<void>
+    /** 绑定主人：IM 里是「飞书用户名 (open_id)」；`overwrite` 用来纠正旧的共享库账号名。 */
+    setOwner?(appId: string, owner: string, options?: { overwrite?: boolean }): Promise<void>
   }
   readonly tracks: {
     createTrack(appId: string, input: { label: string }): { trackId: string }
@@ -213,6 +217,9 @@ export class LarkService {
 
     // 频道标签进 issue 标题（`助手名 - 频道标签`）：群用真群名，单聊用对方名字。
     const label = await this.channelLabel(message)
+    // `<assistant bot>` 与「主人」：早期创建的助手这两栏是空的/写的是共享库账号，
+    // 这里用平台侧身份补齐（机器人=飞书 appId；主人=发消息的人 + open_id）。
+    await this.bindIdentity(impAppId, message)
     const track = this.options.imp.tracks.createTrack(impAppId, { label })
     this.sessions.upsert({
       appId: this.options.appId,
@@ -270,6 +277,22 @@ ame。
     }
     const who = message.senderName?.trim()
     return who === undefined || who === '' ? `单聊 ${message.chatId.slice(-6)}` : who
+  }
+
+  /**
+   * 补齐 `<assistant bot>` / `<assistant owner>`（设计文档 §6.3.1）。
+   *
+   * - `bot` = 飞书 appId：早期创建的助手这一栏是空的，绑定时补上；
+   * - `owner` = 「飞书用户名 (open_id)」：共享库账号（`yukino`）不是主人，覆写成真人。
+   *
+   * 只在有名字时写 owner，查不到就保持原值，不写半截身份。
+   */
+  private async bindIdentity(impAppId: string, message: LarkInboundMessage): Promise<void> {
+    const apps = this.options.imp.apps
+    await apps.setBot?.(impAppId, this.options.appId).catch(() => undefined)
+    const name = message.senderName?.trim() ?? await this.userNameOf(message.senderId, message.chatId)
+    if (name === undefined || name.trim() === '') return
+    await apps.setOwner?.(impAppId, `${name.trim()} (${message.senderId})`, { overwrite: true }).catch(() => undefined)
   }
 
   /**

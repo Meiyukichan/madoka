@@ -169,6 +169,10 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         create(input: { name: string; templateId: string; persona?: string }):
           Promise<{ ok: true; app: { appId: string } } | { ok: false; error: string }>
         readProfile?(impAppId: string): ApiProfile | undefined
+        /** 补齐 `<assistant bot>`（早期创建的助手这一栏是空的）。 */
+        setBot?(impAppId: string, bot: string): Promise<void>
+        /** 绑定主人：飞书用户名 + open_id；`overwrite` 用来纠正旧的共享库账号名。 */
+        setOwner?(impAppId: string, owner: string, options?: { overwrite?: boolean }): Promise<void>
         updateProfile?(impAppId: string, patch: {
           name?: string
           persona?: string

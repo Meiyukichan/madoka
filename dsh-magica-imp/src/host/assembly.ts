@@ -415,6 +415,7 @@ function sectionsFor(
   const personaInput = loadPersonaContext({
     app,
     templateLabel: label,
+    templateId: app.templateId,
     templateName: service.templates.get(app.templateId)?.name.zh ?? label,
     disciplineRules: readDisciplineRules(join(app.libraryDir, 'persona', 'discipline.md')),
   })

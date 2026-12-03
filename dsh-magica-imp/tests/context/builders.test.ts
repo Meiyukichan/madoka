@@ -71,13 +71,13 @@ describe('xml helpers', () => {
 describe('buildPersonaXml', () => {
   it('names the root element after the template label', () => {
     // §6.3 / §4.8：根元素是 `imp_<label>_persona`，不是固定的 `imp_persona`。
-    assert.match(buildPersonaXml(personaInput()), /^<imp_qq_persona>/)
-    assert.match(buildPersonaXml(personaInput({ label: 'lark' })), /^<imp_lark_persona>/)
+    assert.match(buildPersonaXml(personaInput()), /^<imp_qq_persona(?:\s|>)/)
+    assert.match(buildPersonaXml(personaInput({ label: 'lark' })), /^<imp_lark_persona(?:\s|>)/)
   })
 
   it('renders sections in fixed order', () => {
     const xml = buildPersonaXml(personaInput())
-    const order = ['<imp_qq_persona>', '<assistant ', '<persona>', '<character>', '<discipline ', '<libraries>', '</imp_qq_persona>']
+    const order = ['<imp_qq_persona ', '<assistant ', '<persona>', '<character>', '<discipline ', '<libraries>', '</imp_qq_persona>']
     const positions = order.map(token => xml.indexOf(token))
     assert.deepEqual([...positions].sort((a, b) => a - b), positions)
   })

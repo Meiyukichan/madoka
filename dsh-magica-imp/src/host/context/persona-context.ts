@@ -55,6 +55,8 @@ export interface PersonaContextInput {
   readonly label: string
   readonly appName: string
   readonly templateName: string
+  /** 模板 id（source= 用；lark 模板形如 lark-assistant）。 */
+  readonly templateId?: string
   readonly bot: string
   readonly owner: string
   /** 助手库根的绝对路径（唯一绝对路径，其余都相对它）。 */
@@ -123,12 +125,12 @@ export function librariesXml(input: PersonaContextInput): string | undefined {
     parts.push(`<index path="${escapeXmlAttr(input.indexPath)}">${escapeXml(text)}</index>`)
   }
   if (input.personaDocs.length > 0) {
-    parts.push(libraryXml('persona', 'persona\\', 'Read here to recall goals, identify a place or group, or deal with someone unfamiliar.', input.personaDocs))
+    parts.push(libraryXml('persona', 'persona/', 'Read here to recall goals, identify a place or group, or deal with someone unfamiliar.', input.personaDocs))
   }
   const skills = skillsXml(input)
   if (skills !== undefined) parts.push(skills)
   if (input.memoryDocs.length > 0) {
-    parts.push(libraryXml('memory', 'memory\\', 'Read here to recall how you did something last time, what a thing is, what a repository contains, or to check past mistakes.', input.memoryDocs, MEMORY_MAX))
+    parts.push(libraryXml('memory', 'memory/', 'Read here to recall how you did something last time, what a thing is, what a repository contains, or to check past mistakes.', input.memoryDocs, MEMORY_MAX))
   }
   if (parts.length === 0) return undefined
   return `<libraries>\n${parts.join('\n')}\n</libraries>`
@@ -225,7 +227,9 @@ export function buildPersonaXml(input: PersonaContextInput): string {
   ]
   const tag = `imp_${input.label}_persona`
   if (!TAG_PATTERN.test(tag)) throw new Error(`invalid persona label: ${input.label}`)
-  return [`<${tag}>`, ...parts.filter((part): part is string => part !== undefined && part !== ''), `</${tag}>`].join('\n')
+  // 根元素带来源（§6.3.1：`source="template:<模板 id>"`），便于模型知道这份人格是哪套模板渲染的。
+  const source = ` source="${escapeXmlAttr(`template:${input.templateId ?? input.templateName}`)}"`
+  return [`<${tag}${source}>`, ...parts.filter((part): part is string => part !== undefined && part !== ''), `</${tag}>`].join('\n')
 }
 
 function buildExtension(input: PersonaContextInput): string[] {

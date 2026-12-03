@@ -15,6 +15,8 @@ export interface PersonaSourceOptions {
   readonly app: ImpAppView
   readonly templateLabel: string
   readonly templateName: string
+  /** 模板 id（源文档的 `source="template:<id>"` 用它；缺省回落到模板名）。 */
+  readonly templateId?: string
   /** 纪律文件里的可读规则（由调用方解析；缺省无）。 */
   readonly disciplineRules?: readonly string[]
 }
@@ -23,16 +25,16 @@ export interface PersonaSourceOptions {
 export const PERSONA_DOCS: readonly PersonaDocRef[] = [
   { path: 'goals.md', description: 'Goals: active / recently completed / stalled / abandoned' },
   { path: 'places.md', description: 'Places: workspaces, machines, and groups you visit often' },
-  { path: 'relationships\\', description: 'Relationships: one file per person or assistant' },
+  { path: 'relationships/', description: 'Relationships: one file per person or assistant' },
 ]
 
 export const MEMORY_DOCS: readonly PersonaDocRef[] = [
-  { path: 'events\\', description: 'Events: last 90 days, year-month\\day.md — what was done, outcome, key points, follow-ups' },
-  { path: 'topics\\', description: 'Knowledge pages: one file per topic — conclusions, reasons, open questions' },
-  { path: 'projects\\', description: 'Project pages: per repository or machine — environment, commands, caveats, history' },
+  { path: 'events/', description: 'Events: last 90 days, year-month/day.md — what was done, outcome, key points, follow-ups' },
+  { path: 'topics/', description: 'Knowledge pages: one file per topic — conclusions, reasons, open questions' },
+  { path: 'projects/', description: 'Project pages: per repository or machine — environment, commands, caveats, history' },
   { path: 'lessons.md', description: 'Methods: how to do this kind of work, grouped by trigger' },
   { path: 'errors.md', description: 'Mistakes: what went wrong, why, and how to avoid it' },
-  { path: 'archive\\', description: 'Archive: monthly summaries of older events' },
+  { path: 'archive/', description: 'Archive: monthly summaries of older events' },
 ]
 
 const INDEX_SUMMARY = 'Index of all memory: last 7 days, open questions, knowledge pages, project pages, methods, archive (rebuilt by distillation, may lag — trust the files over the index). Read it first when unsure where to look.'
@@ -43,13 +45,15 @@ export function loadPersonaContext(options: PersonaSourceOptions): PersonaContex
     label: options.templateLabel,
     appName: options.app.name,
     templateName: options.templateName,
+    ...(options.templateId === undefined ? {} : { templateId: options.templateId }),
     bot: options.app.account.bot,
     owner: options.app.account.owner,
-    cwd: dir,
+    cwd: dir.replace(/\\/g, '/'),
     personaText: readText(join(dir, 'persona', 'person.md')),
     characterText: readText(join(dir, 'persona', 'character.md')),
     disciplineRules: options.disciplineRules ?? [],
-    disciplinePath: 'persona\\discipline.md',
+    // 统一用正斜杠：XML 里反斜杠容易被当成转义，模型复制路径时也更稳。
+    disciplinePath: 'persona/discipline.md',
     indexPath: 'index.md',
     indexSummary: INDEX_SUMMARY,
     personaDocs: PERSONA_DOCS,
