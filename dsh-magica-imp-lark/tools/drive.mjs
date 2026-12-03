@@ -39,6 +39,14 @@ if (has('list')) {
   process.exit(0)
 }
 
+// 清掉某个助手的全部频道（测试重建 issue / 会话用）
+const clearTracksOf = argOf('clear-tracks')
+if (clearTracksOf !== undefined) {
+  tracks.removeApp(clearTracksOf)
+  console.log(`cleared tracks of ${clearTracksOf}`)
+  process.exit(0)
+}
+
 // 清掉没有真实平台应用托底的助手（测试残留）
 const removeId = argOf('remove')
 if (removeId !== undefined) {

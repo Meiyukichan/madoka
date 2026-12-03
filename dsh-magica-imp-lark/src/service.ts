@@ -122,27 +122,53 @@ export class LarkService {
         }
       }
 
-      const result = await this.options.imp.messages.send({
+      const send = async (trackId: string): Promise<{ ok: boolean; duplicate?: boolean; error?: string }> =>
+        await this.options.imp.messages.send({
+          appId: binding.appId,
+          trackId,
+          author: {
+            account: message.senderId,
+            ...(message.senderName === undefined ? {} : { displayName: message.senderName }),
+          },
+          ...(message.text === '' ? {} : { text: message.text }),
+          ...(attachments.length === 0 ? {} : { attachments }),
+          msgId: message.messageId,
+        })
+
+      let result = await send(binding.trackId)
+      // imp 的注册表里没有这条频道（被清理过 / 换了宿主进程）：重建频道再投一次。
+      // 这样"删掉旧 issue、重新建一个"对 IM 侧是透明的。
+      if (!result.ok && result.error === 'track-not-found') {
+        this.log('warn', 'track-missing-recreate', `${message.chatId} track=${binding.trackId}`)
+        const recreated = await this.ensureBinding(message, { recreate: true })
+        result = await send(recreated.trackId)
+        return {
+          ok: result.ok,
+          appId: recreated.appId,
+          trackId: recreated.trackId,
+          ...(result.duplicate === true ? { duplicate: true } : {}),
+          ...(result.error === undefined ? {} : { error: result.error }),
+        }
+      }
+      return {
+        ok: result.ok,
         appId: binding.appId,
         trackId: binding.trackId,
-        author: {
-          account: message.senderId,
-          ...(message.senderName === undefined ? {} : { displayName: message.senderName }),
-        },
-        ...(message.text === '' ? {} : { text: message.text }),
-        ...(attachments.length === 0 ? {} : { attachments }),
-        msgId: message.messageId,
-      })
-      return { ok: result.ok, appId: binding.appId, trackId: binding.trackId, ...(result.duplicate === true ? { duplicate: true } : {}) }
+        ...(result.duplicate === true ? { duplicate: true } : {}),
+        ...(result.error === undefined ? {} : { error: result.error }),
+      }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   }
 
   /** 找到或创建 chat 的绑定：一个飞书助手 = 一个 imp 应用，一个 chat = 一个 track。 */
-  async ensureBinding(message: LarkInboundMessage): Promise<{ appId: string; trackId: string }> {
+  async ensureBinding(
+    message: LarkInboundMessage,
+    options: { readonly recreate?: boolean } = {},
+  ): Promise<{ appId: string; trackId: string }> {
     const existing = this.sessions.get({ appId: this.options.appId, chatId: message.chatId })
-    if (existing !== undefined && !existing.retired) {
+    if (existing !== undefined && !existing.retired && options.recreate !== true) {
       return { appId: existing.impAppId, trackId: existing.impTrackId }
     }
 
