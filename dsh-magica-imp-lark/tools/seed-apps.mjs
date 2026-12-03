@@ -15,7 +15,7 @@ const apps = new LarkAppsStore(root)
 apps.upsert({
   appId: cred.appId,
   secret: cred.appSecret,
-  label: '飞书助手',
+  label: 'DSH 助手',
   domain: 'feishu',
 })
 console.log('seeded', cred.appId, '->', root)

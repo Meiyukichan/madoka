@@ -44,6 +44,7 @@ const zh = {
   back: '返回',
   qr: '生成二维码',
   created: '助手已创建',
+  noApp: '还没有创建助手应用，点击下方「创建助手」扫码创建。',
 }
 const en = {
   title: 'Lark assistant',
@@ -70,10 +71,12 @@ const en = {
   back: 'Back',
   qr: 'Generate QR code',
   created: 'Assistant created',
+  noApp: 'No assistant app yet — use "Create assistant" below to scan and create one.',
 }
 
 interface ApiState {
   readonly appId: string
+  readonly hasApp: boolean
   readonly label: string
   readonly connected: boolean
   readonly error?: string
@@ -132,6 +135,7 @@ const CSS = `
 .imp-lark-kvValue { flex: 1; color: var(--dsw-alias-label-secondary); }
 .imp-lark-qr { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 14px; }
 .imp-lark-qrImage { border-radius: 10px; background: #fff; padding: 8px; }
+.imp-lark-empty { padding: 20px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; text-align: center; font-size: 13px; color: var(--dsw-alias-label-tertiary); }
 .imp-lark-qrHint, .imp-lark-qrState { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 `
 
@@ -388,18 +392,20 @@ function LarkPanel(): React.ReactElement {
   }
 
   const connected = state?.connected === true
+  const hasApp = state?.hasApp === true
   return React.createElement('div', null,
     head,
-    React.createElement('div', { className: 'imp-lark-card' },
-      React.createElement('div', { className: 'imp-lark-body' },
-        React.createElement('div', { className: 'imp-lark-row' },
-          React.createElement('span', { className: 'imp-lark-name' }, state?.label ?? copy.title),
-          React.createElement('span', { className: connected ? 'imp-lark-badge' : 'imp-lark-badge off' },
-            React.createElement('span', { className: 'imp-lark-dot' }),
-            connected ? copy.connected : copy.disconnected)),
-        React.createElement('div', { className: 'imp-lark-meta' },
-          `${copy.channel} · ${copy.online(state?.sessions ?? 0)}${state?.error === undefined ? '' : ` · ${state.error}`}`)),
-      React.createElement('div', { className: 'imp-lark-menuWrap', ref: menuRef },
+    hasApp
+      ? React.createElement('div', { className: 'imp-lark-card' },
+          React.createElement('div', { className: 'imp-lark-body' },
+            React.createElement('div', { className: 'imp-lark-row' },
+              React.createElement('span', { className: 'imp-lark-name' }, state?.label ?? copy.title),
+              React.createElement('span', { className: connected ? 'imp-lark-badge' : 'imp-lark-badge off' },
+                React.createElement('span', { className: 'imp-lark-dot' }),
+                connected ? copy.connected : copy.disconnected)),
+            React.createElement('div', { className: 'imp-lark-meta' },
+              `${copy.channel} · ${copy.online(state?.sessions ?? 0)}${state?.error === undefined ? '' : ` · ${state.error}`}`)),
+          React.createElement('div', { className: 'imp-lark-menuWrap', ref: menuRef },
         React.createElement('button', {
           type: 'button',
           className: 'imp-lark-more',
@@ -422,7 +428,8 @@ function LarkPanel(): React.ReactElement {
               }, copy.menu[2]),
               React.createElement('button', { type: 'button', className: 'imp-lark-menuItem', onClick: allowlist }, copy.menu[3]),
               React.createElement('button', { type: 'button', className: 'imp-lark-menuItem danger', onClick: remove }, copy.menu[4]))
-          : null)),
+          : null))
+      : React.createElement('div', { className: 'imp-lark-empty' }, copy.noApp),
     React.createElement('div', { className: 'imp-lark-actions' },
       React.createElement('button', { type: 'button', className: 'imp-lark-btn primary', onClick: openCreate }, copy.create),
       React.createElement('button', { type: 'button', className: 'imp-lark-btn', onClick: bind }, copy.bind),

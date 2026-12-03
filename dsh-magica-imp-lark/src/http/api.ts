@@ -114,7 +114,8 @@ function state(deps: ApiDeps, appId: string): Record<string, unknown> {
   const sessions = deps.sessions.list(appId)
   return {
     appId,
-    label: app?.label ?? '飞书助手',
+    hasApp: app !== undefined,
+    label: app?.label ?? '未命名应用',
     connected: deps.runtime.connected,
     error: deps.runtime.lastError,
     allowlist: app?.allowlist ?? [],
