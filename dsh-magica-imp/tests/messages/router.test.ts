@@ -116,7 +116,7 @@ describe('send', () => {
     assert.equal(result.ok, true)
     assert.equal(uploads.length, 1)
     assert.equal(uploads[0]?.commentId, 'comment-1')
-    assert.match(comments[0]?.body ?? '', /sent 1 image\(s\), 1 link\(s\)/)
+    assert.match(comments[0]?.body ?? '', /发送了 1 个附件/)
   })
 
   it('rejects unknown track / too many attachments / missing gateway', async () => {

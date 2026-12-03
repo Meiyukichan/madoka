@@ -247,7 +247,7 @@ export function splitBody(body: string, limit = MAX_COMMENT_CHARS): string[] {
   return chunks
 }
 
-/** `[发言人 HH:mm] 正文`；正文为空但有附件时写"发送了 N 个附件"。 */
+/** `[发言人 HH:mm] 正文`；正文为空但有附件时写"发送了 N 个附件"（§7.3 ⑤）。 */
 export function composeBody(input: ImpInboundMessage, now: number): string {
   const at = input.at ?? now
   const speaker = input.author.displayName?.trim() || input.author.account
@@ -255,16 +255,8 @@ export function composeBody(input: ImpInboundMessage, now: number): string {
   const text = input.text?.trim() ?? ''
   if (text !== '') return `[${speaker} ${stamp}] ${text}`
 
-  const attachments = input.attachments ?? []
-  const images = attachments.filter(item => item.kind === 'image').length
-  const files = attachments.filter(item => item.kind !== 'image' && item.kind !== 'link').length
-  const links = attachments.filter(item => item.kind === 'link').length
-  const parts: string[] = []
-  if (images > 0) parts.push(`${String(images)} image(s)`)
-  if (files > 0) parts.push(`${String(files)} file(s)`)
-  if (links > 0) parts.push(`${String(links)} link(s)`)
-  const summary = parts.length === 0 ? 'no content' : parts.join(', ')
-  return `[${speaker} ${stamp}] sent ${summary}`
+  const count = (input.attachments ?? []).filter(item => item.kind !== 'link').length
+  return count === 0 ? `[${speaker} ${stamp}] (无内容)` : `[${speaker} ${stamp}] 发送了 ${String(count)} 个附件`
 }
 
 /** 本地时间的 HH:mm（评论里的时间戳；不做时区换算，就按本机）。 */
