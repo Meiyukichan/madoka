@@ -36,8 +36,14 @@ import type { CommentSide } from '../ledger/link-types.ts'
 import { DEFAULT_COMMENT_POLL_MS, MAX_COMMENT_POLL_MS, MIN_COMMENT_POLL_MS } from '../rules.ts'
 import type { CommentDraft } from './thread.ts'
 
-/** How far back each pull starts ("cursor - 50") to cover transactions still committing. */
-export const COMMENT_OVERLAP = 50
+/**
+ * 每次拉取从 `cursor - OVERLAP` 开始，覆盖仍在提交中的事务。
+ *
+ * 必须**小于服务端单页上限**（实测 50 行）：窗口只有 `OVERLAP + 单页上限` 宽，
+ * 一旦 `OVERLAP >= 单页上限`，窗口永远够不到游标后面的新评论——inbox 会永远
+ * `written=0`、游标原地打转（线上踩过）。
+ */
+export const COMMENT_OVERLAP = 10
 
 export const COMMENT_PAGE_LIMIT = 500
 

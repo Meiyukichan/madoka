@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 评论链路：投递三档（直推 / 续跑 / 记欠账）、合并窗口与回声守卫；
  * 收件箱的游标推进；上云水位只发本地行、失败即停。
  */
@@ -368,7 +368,7 @@ function fakeInboxDeps(options: {
   return { inbox, cursor, delivered, queries }
 }
 
-test('收件箱：从游标前 50 开始拉，按关注集合过滤、落盘、投递并推进游标', async () => {
+test('收件箱：从游标前 10 开始拉，按关注集合过滤、落盘、投递并推进游标', async () => {
   const deps = fakeInboxDeps({
     items: [
       { commentId: 'c-1', issueId: ISSUE, body: 'a', createdAt: 1 },
@@ -378,7 +378,7 @@ test('收件箱：从游标前 50 开始拉，按关注集合过滤、落盘、�
     interest: new Set([ISSUE]),
   })
   const result = await deps.inbox.tick()
-  assert.deepEqual(deps.queries[0], { sinceId: 50, limit: COMMENT_PAGE_LIMIT })
+  assert.deepEqual(deps.queries[0], { sinceId: 10, limit: COMMENT_PAGE_LIMIT })
   assert.deepEqual(result, { fetched: 3, written: 2, delivered: 1, advanced: true })
   assert.deepEqual(deps.cursor.advanced, [200])
   assert.deepEqual(deps.delivered, [{ anchorId: ISSUE, ids: ['c-1', 'c-3'] }])
