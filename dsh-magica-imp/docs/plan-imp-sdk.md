@@ -1299,13 +1299,17 @@ imp.send(input)
   ├─ ③ ensureIssue(appId, trackId)（复用优先，见 §4.4）
   ├─ ④ 附件：link → 只留 URL + 一句"用 playwright 打开看"
   │           image/file → 有 path 就直接用；没有就调频道 downloadAttachment → 本地路径
-  │           → teamwork.file 上传 → 挂到 comment（targetType=comment）
+  │           → teamwork.file.upload({name,data}) 拿 fileId
+  │           → POST /issues/attachments/batch [{targetType:'comment', targetId:commentId, fileId, role:'assigner'}]
   ├─ ⑤ 正文：`[发言人 HH:mm] 正文`；正文为空但有附件 → `<发言人> 发送了 N 个附件`
   ├─ ⑥ teamwork.issue.comment.add({
   │        commentId: randomUUID(), commentRole: 'assigner',
   │        commentAuthorType: 'agent', content })
   └─ ⑦ castboard：拉取 → 下载附件 → 以 <issue_comments> 注入该助手频道的会话
 ```
+
+> `commentId` 就是云侧评论 id（幂等键）：castboard 的 `CommentPublisher` 直接把它发给共享库，
+> 云端按它去重；因此附件绑定用的 `(issueId, commentId)` 里，`commentId` 取本地生成值即可，无需回读。
 
 **为什么把附件挂在评论上而不是直接给 agent 路径**：评论是跨进程、跨重启的落点；
 castboard 的 `attachment-sync` 会按 `(issueId, commentId)` 把附件落到 `<issue>/comments/<commentId>/`，
