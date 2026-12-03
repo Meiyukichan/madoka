@@ -74,6 +74,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     templates: service.templates,
     tracks: service.tracks,
   })
+  // §4.4 条件 3：issue 的会话没了就换单。
+  service.tracks.setSessionOf(issueId => sessions.sessionOf(issueId))
 
   const delivery: ContextDeliveryHandle = installContextDelivery({
     ctx: options.ctx,

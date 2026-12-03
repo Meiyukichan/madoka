@@ -35,6 +35,8 @@ export interface TrackRegistryOptions {
   readonly apps: Pick<AppRegistry, 'get'>
   /** 本机设备标识（`ip:port`），作为 issue 的 `assigneeInstance`。 */
   readonly device: () => string
+  /** 关系表按 issue 反查会话；缺省/查不到表示"sessions unknown/gone"。 */
+  readonly sessionOf?: (issueId: string) => string | undefined
   readonly now?: () => number
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
 }
@@ -43,6 +45,7 @@ export class TrackRegistry {
   private readonly root: string
   private readonly apps: Pick<AppRegistry, 'get'>
   private readonly device: () => string
+  private sessionOf: ((issueId: string) => string | undefined) | undefined
   private readonly now: () => number
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
   private gateway: IssueGateway | undefined
@@ -53,6 +56,7 @@ export class TrackRegistry {
     this.root = options.root
     this.apps = options.apps
     this.device = options.device
+    this.sessionOf = options.sessionOf
     this.now = options.now ?? (() => Date.now())
     this.log = options.log ?? (() => undefined)
   }
@@ -60,6 +64,11 @@ export class TrackRegistry {
   /** 接入插件装配时注入共享库客户端；没有它时 `ensureIssue` 明确报错。 */
   setGateway(gateway: IssueGateway): void {
     this.gateway = gateway
+  }
+
+  /** 装配后注入"issue → 会话"查询（关系表）。 */
+  setSessionOf(sessionOf: (issueId: string) => string | undefined): void {
+    this.sessionOf = sessionOf
   }
 
   ready(): void {
@@ -147,6 +156,14 @@ export class TrackRegistry {
       } catch (error) {
         // 查询瞬时失败：复用当前 issue，避免因一次网络抖动换代
         this.log('warn', 'issue-status-failed', `${track.issueId}: ${errorText(error)}`)
+      }
+      if (reusable) {
+        // §4.4 条件 3：已经有过往返、但关系表里找不到会话 → 换单（issue 和会话任一坏了就换）。
+        const hasHistory = track.lastTurnAt !== undefined
+        if (hasHistory && this.sessionOf !== undefined && this.sessionOf(track.issueId) === undefined) {
+          this.log('info', 'issue-session-gone', `${track.issueId}: rotate`)
+          reusable = false
+        }
       }
       if (reusable) {
         return { ok: true, result: { issueId: track.issueId, created: false, previousIssueIds: track.previousIssueIds } }

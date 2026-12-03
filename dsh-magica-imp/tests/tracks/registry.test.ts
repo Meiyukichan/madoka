@@ -109,6 +109,23 @@ describe('ensureIssue', () => {
     assert.equal(submitted.length, 1)
   })
 
+  it('rotates when the bound session is gone after a turn', async () => {
+    const tracks = make()
+    tracks.setGateway(gateway)
+    const { trackId } = tracks.createTrack('app-1')
+    const first = await tracks.ensureIssue('app-1', trackId)
+    assert.equal(first.ok, true)
+    tracks.markSeen('app-1', trackId, '100')
+    tracks.touchTurn('app-1', trackId)
+    tracks.setSessionOf(() => undefined)
+    const second = await tracks.ensureIssue('app-1', trackId)
+    assert.equal(second.ok, true)
+    if (!second.ok) return
+    assert.equal(second.result.created, true)
+    assert.notEqual(second.result.issueId, first.ok ? first.result.issueId : '')
+    assert.equal(submitted.length, 2)
+  })
+
   it('rotates on 404 and caps previousIssueIds', async () => {
     const tracks = make()
     tracks.setGateway(gateway)
