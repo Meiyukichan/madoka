@@ -119,7 +119,9 @@ const CSS = `
 .imp-lark-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .imp-lark-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 112px; padding: 6px 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); cursor: pointer; white-space: nowrap; }
 .imp-lark-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.imp-lark-btn.primary { border-color: var(--dsw-alias-button-primary-fill); color: #fff; background: var(--dsw-alias-button-primary-fill); }
+.imp-lark-btn.primary { border-color: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground, #fff); background: var(--dsw-alias-button-primary-fill); font-weight: 600; }
+.imp-lark-btn.primary:hover { background: var(--dsw-alias-button-primary-hover); }
+.imp-lark-btn:disabled { opacity: .5; cursor: default; }
 .imp-lark-online { margin-left: 4px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .imp-lark-notice { margin-top: 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; }
 .imp-lark-wizard { display: flex; flex-direction: column; gap: 14px; }
