@@ -981,6 +981,8 @@ export class ExecutionService {
           (context ?? []).map(entry => entry.name),
           (level, event, detail) => note(level, event, detail),
         ) ?? []
+        note('info', 'task-contexts-requested', `${taskId}: issue=${issueId ?? '-'}`
+          + ` providers=${this.deps.taskContexts?.size ?? 'none'} got=${contributed.length}`)
         const withContributed = contributed.length === 0
           ? context
           : [...(context ?? []), ...contributed]
