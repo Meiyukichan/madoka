@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 助手频道账本的单测：建频道、主 issue 复用/换代、去重游标、持久化。
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -147,6 +147,9 @@ describe('ensureIssue', () => {
     tracks.markSeen('app-1', trackId, '100')
     tracks.touchTurn('app-1', trackId)
     tracks.setSessionOf(() => undefined)
+    // 关系表里**也不认识**这条 issue，且已过宽限期 → 才换单
+    tracks.setHasLink(() => false)
+    clock += 3 * 60_000
     const second = await tracks.ensureIssue('app-1', trackId)
     assert.equal(second.ok, true)
     if (!second.ok) return

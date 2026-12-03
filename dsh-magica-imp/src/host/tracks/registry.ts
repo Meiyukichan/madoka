@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 助手频道账本：`imp-tracks.json`。
  *
  * 只做三件事：
@@ -21,6 +21,7 @@ import {
   MAX_PREVIOUS_ISSUES,
   MAX_RECENT_MSG_IDS,
   REPLAY_WINDOW_MS,
+  SESSION_GRACE_MS,
   TRACKS_VERSION,
   compareMsgIds,
   isTerminal,
@@ -48,6 +49,7 @@ export class TrackRegistry {
   private readonly apps: Pick<AppRegistry, 'get' | 'setOwner'>
   private readonly device: () => string
   private sessionOf: ((issueId: string) => string | undefined) | undefined
+  private hasLink: ((issueId: string) => boolean) | undefined
   private readonly now: () => number
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
   private gateway: IssueGateway | undefined
@@ -71,6 +73,11 @@ export class TrackRegistry {
   /** 装配后注入"issue → 会话"查询（关系表）。 */
   setSessionOf(sessionOf: (issueId: string) => string | undefined): void {
     this.sessionOf = sessionOf
+  }
+
+  /** castboard 的关系表里是否认识这条 issue（哪怕会话还没起来）。 */
+  setHasLink(hasLink: (issueId: string) => boolean): void {
+    this.hasLink = hasLink
   }
 
   ready(): void {
@@ -159,10 +166,13 @@ export class TrackRegistry {
         this.log('warn', 'issue-status-failed', `${track.issueId}: ${errorText(error)}`)
       }
       if (reusable) {
-        // §4.4 条件 3：已经有过往返、但关系表里找不到会话 → 换单（issue 和会话任一坏了就换）。
+        // 重启不换 issue（设计文档 5.2 的铁律）：关系表里还认识这条 issue 就一律复用。
+        // 只有「castboard 完全不认识它」且已过宽限期，才认为会话真的接不上了 → 换单。
         const hasHistory = track.lastTurnAt !== undefined
-        if (hasHistory && this.sessionOf !== undefined && this.sessionOf(track.issueId) === undefined) {
-          this.log('warn', 'session-missing', `${appId}/${trackId} ${track.issueId}: 换单`)
+        const known = this.hasLink?.(track.issueId) ?? true
+        const graceOver = this.now() - (track.lastTurnAt ?? 0) > SESSION_GRACE_MS
+        if (hasHistory && !known && graceOver) {
+          this.log('warn', 'session-missing', `${appId}/${trackId} ${track.issueId}: 关系表里已不存在，换单`)
           reusable = false
         }
       }

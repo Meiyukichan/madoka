@@ -24,6 +24,8 @@ export class SessionRegistry {
   private readonly apps: Pick<AppRegistry, 'get'>
   private readonly templates: Pick<TemplateRegistry, 'get'>
   private readonly tracks: Pick<TrackRegistry, 'trackOfIssue'>
+  /** 关系表里出现过的 issueId（含会话还没起来的）。 */
+  private linked = new Set<string>()
   private bySession = new Map<string, SessionRoute>()
   private byIssue = new Map<string, string>()
 
@@ -41,7 +43,9 @@ export class SessionRegistry {
   rebuild(table: LinkTable): number {
     const next = new Map<string, SessionRoute>()
     const nextByIssue = new Map<string, string>()
+    const linked = new Set<string>()
     for (const [issueId, record] of Object.entries(table.links)) {
+      linked.add(issueId)
       const sessionId = record.assigneeSessionId
       if (typeof sessionId !== 'string' || sessionId === '') continue
       const owner = this.tracks.trackOfIssue(issueId)
@@ -55,6 +59,7 @@ export class SessionRegistry {
     }
     this.bySession = next
     this.byIssue = nextByIssue
+    this.linked = linked
     return next.size
   }
 
@@ -64,6 +69,11 @@ export class SessionRegistry {
 
   isOurs(sessionId: string): boolean {
     return this.bySession.has(sessionId)
+  }
+
+  /** 关系表里是否认识这条 issue（与会话是否已创建无关）。 */
+  hasLink(issueId: string): boolean {
+    return this.linked.has(issueId)
   }
 
   sessionOf(issueId: string): string | undefined {
