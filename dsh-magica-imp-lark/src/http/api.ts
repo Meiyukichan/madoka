@@ -19,9 +19,15 @@ export interface ApiDeps {
   readonly runtime: LarkRuntime
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   /** 创建 imp 助手应用；返回 impAppId / trackId。 */
-  readonly createAssistant?: () => Promise<{ ok: boolean; appId?: string; trackId?: string; error?: string }>
+  readonly createAssistant?: (input: {
+    name?: string
+    persona?: string
+    skills?: readonly string[]
+  }) => Promise<{ ok: boolean; appId?: string; trackId?: string; error?: string }>
   /** 绑定已有对话：chatId → imp track。 */
   readonly bindAssistant?: (chatId: string) => Promise<{ ok: boolean; trackId?: string; error?: string }>
+  /** 可用技能（name + description）。 */
+  readonly listSkills?: () => Promise<readonly { name: string; description: string }[]>
 }
 
 export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: ServerResponse) => void {
@@ -34,6 +40,10 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
 
       if (method === 'GET' && path.endsWith('/state')) {
         return send(res, 200, state(deps))
+      }
+      if (method === 'GET' && path.endsWith('/skills')) {
+        const skills = deps.listSkills === undefined ? [] : await deps.listSkills()
+        return send(res, 200, { ok: true, skills })
       }
       if (method === 'POST' && path.endsWith('/connect')) {
         const ok = await deps.runtime.connect()
@@ -75,7 +85,11 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         const action = body['action']
         if (action === 'create') {
           if (deps.createAssistant === undefined) return send(res, 501, { ok: false, error: 'unsupported' })
-          const created = await deps.createAssistant()
+          const created = await deps.createAssistant({
+            ...(typeof body['name'] === 'string' && body['name'].trim() !== '' ? { name: body['name'].trim() } : {}),
+            ...(typeof body['persona'] === 'string' ? { persona: body['persona'] } : {}),
+            ...(Array.isArray(body['skills']) ? { skills: body['skills'].map(String) } : {}),
+          })
           return send(res, created.ok ? 200 : 500, created)
         }
         if (action === 'bind') {

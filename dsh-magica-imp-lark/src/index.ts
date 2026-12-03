@@ -136,11 +136,27 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           sessions,
           runtime,
           log: (level, event, detail) => { log.logEvent(level, event, detail) },
-          createAssistant: async () => {
-            const created = await imp!.apps.create({ name: 'DSH 助手', templateId: 'lark-assistant' })
+          createAssistant: async input => {
+            const skills = input.skills ?? []
+            const personaParts: string[] = []
+            if (input.persona !== undefined && input.persona.trim() !== '') personaParts.push(input.persona.trim())
+            if (skills.length > 0) personaParts.push(`技能库：\n${skills.map(name => `- ${name}`).join('\n')}`)
+            const created = await imp!.apps.create({
+              name: input.name ?? 'DSH 助手',
+              templateId: 'lark-assistant',
+              ...(personaParts.length === 0 ? {} : { persona: personaParts.join('\n\n') }),
+            })
             if (!created.ok) return { ok: false, error: created.error }
             const track = imp!.tracks.createTrack(created.app.appId, { label: resolved.label })
             return { ok: true, appId: created.app.appId, trackId: track.trackId }
+          },
+          listSkills: async () => {
+            const skills = (ctx as HostFace).get?.('skills') as
+              | { list?: () => Promise<readonly { name: string; description: string }[]> }
+              | undefined
+            if (skills?.list === undefined) return []
+            const list = await skills.list()
+            return list.map(skill => ({ name: skill.name, description: skill.description }))
           },
           bindAssistant: async chatId => {
             if (appCredentials.appId === undefined) return { ok: false, error: 'app-missing' }

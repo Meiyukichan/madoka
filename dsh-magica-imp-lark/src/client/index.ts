@@ -1,8 +1,11 @@
 /**
  * lark 的「我的助手」面板（client 半侧）：注册到 imp 的 tab 列表。
  *
- * 飞书 tab 下的全部 UI 与动作都由 lark 插件提供；数据来自 lark host 的
- * `/plugins/@meiyukichan/dsh-magica-imp-lark/api`。
+ * 包含两层视图：
+ * - 列表：已连接助手 + ··· 菜单（编辑/断开/重连/白名单/删除）
+ * - 创建向导：命名 + 人格设定 + 技能库（多选 skill，展示 name → description）+ 生成二维码
+ *
+ * 飞书 tab 下的全部 UI 与动作都由 lark 插件提供；数据来自 lark host 的 `/lark-api`。
  *
  * @module @meiyukichan/dsh-magica-imp-lark/client
  */
@@ -30,6 +33,17 @@ const zh = {
   allowlistPrompt: '白名单 open_id（逗号分隔，留空表示不限制）',
   bindPrompt: '要绑定的 chat_id（oc_…）',
   failed: '操作失败：',
+  wizardIntro: '为新助手应用命名，然后在飞书中扫码创建：',
+  nameLabel: '助手名称',
+  namePlaceholder: '例如：我的助手',
+  personaLabel: '人格设定（可选）',
+  personaPlaceholder: '这个助手应该是什么样的人 — 例如「你是一位严谨的后端工程师」。留空则不注入。',
+  skillsLabel: '技能库（可选）',
+  skillsHint: '选择要授予该助手的技能；名称与描述会写入助手上下文。',
+  skillsEmpty: '暂无可用技能',
+  back: '返回',
+  qr: '生成二维码',
+  created: '助手已创建',
 }
 const en = {
   title: 'Lark assistant',
@@ -45,6 +59,17 @@ const en = {
   allowlistPrompt: 'Allowlisted open_id (comma separated, empty = no restriction)',
   bindPrompt: 'chat_id to bind (oc_…)',
   failed: 'Failed: ',
+  wizardIntro: 'Name the new assistant app, then scan the QR code in Lark:',
+  nameLabel: 'Assistant name',
+  namePlaceholder: 'e.g. My assistant',
+  personaLabel: 'Persona (optional)',
+  personaPlaceholder: 'What kind of assistant should it be — e.g. "You are a rigorous backend engineer". Empty means no persona.',
+  skillsLabel: 'Skill library (optional)',
+  skillsHint: 'Pick skills to grant this assistant; names and descriptions are written into its context.',
+  skillsEmpty: 'No skills available',
+  back: 'Back',
+  qr: 'Generate QR code',
+  created: 'Assistant created',
 }
 
 interface ApiState {
@@ -54,6 +79,11 @@ interface ApiState {
   readonly error?: string
   readonly allowlist: readonly string[]
   readonly sessions: number
+}
+
+interface SkillInfo {
+  readonly name: string
+  readonly description: string
 }
 
 const CSS = `
@@ -81,6 +111,25 @@ const CSS = `
 .imp-lark-btn.primary { border-color: var(--dsw-alias-button-primary-fill); color: #fff; background: var(--dsw-alias-button-primary-fill); }
 .imp-lark-online { margin-left: 4px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .imp-lark-notice { margin-top: 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; }
+.imp-lark-wizard { display: flex; flex-direction: column; gap: 14px; }
+.imp-lark-wizardIntro { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
+.imp-lark-field { display: flex; flex-direction: column; gap: 6px; }
+.imp-lark-fieldLabel { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.imp-lark-input, .imp-lark-textarea { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); }
+.imp-lark-textarea { min-height: 96px; resize: vertical; }
+.imp-lark-input::placeholder, .imp-lark-textarea::placeholder { color: var(--dsw-alias-label-tertiary); }
+.imp-lark-skillPicker { position: relative; }
+.imp-lark-skillToggle { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); cursor: pointer; text-align: left; }
+.imp-lark-skillPanel { margin-top: 6px; max-height: 240px; overflow: auto; padding: 6px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+.imp-lark-skillOption { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12px; line-height: 18px; cursor: pointer; }
+.imp-lark-skillOption:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.imp-lark-skillName { color: var(--dsw-alias-label-primary); }
+.imp-lark-skillDesc { margin-top: 1px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+.imp-lark-skillEmpty { padding: 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.imp-lark-kv { display: flex; flex-direction: column; gap: 6px; }
+.imp-lark-kvRow { display: flex; gap: 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font-size: 12px; line-height: 18px; }
+.imp-lark-kvKey { min-width: 120px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.imp-lark-kvValue { flex: 1; color: var(--dsw-alias-label-secondary); }
 `
 
 function installStyles(): void {
@@ -109,6 +158,12 @@ function LarkPanel(): React.ReactElement {
   const [state, setState] = React.useState<ApiState | undefined>(undefined)
   const [menuOpen, setMenuOpen] = React.useState(false)
   const [notice, setNotice] = React.useState<string | undefined>(undefined)
+  const [view, setView] = React.useState<'list' | 'create'>('list')
+  const [name, setName] = React.useState('')
+  const [persona, setPersona] = React.useState('')
+  const [skills, setSkills] = React.useState<readonly SkillInfo[]>([])
+  const [picked, setPicked] = React.useState<readonly string[]>([])
+  const [skillOpen, setSkillOpen] = React.useState(false)
 
   const refresh = React.useCallback(async () => {
     try {
@@ -120,6 +175,22 @@ function LarkPanel(): React.ReactElement {
   }, [copy])
 
   React.useEffect(() => { void refresh() }, [refresh])
+
+  const loadSkills = React.useCallback(async () => {
+    try {
+      const result = await call('/skills')
+      const list = Array.isArray(result['skills']) ? result['skills'] as SkillInfo[] : []
+      setSkills(list)
+    } catch {
+      setSkills([])
+    }
+  }, [])
+
+  const openCreate = (): void => {
+    setNotice(undefined)
+    setView('create')
+    void loadSkills()
+  }
 
   const run = async (label: string, path: string, body?: unknown): Promise<void> => {
     setMenuOpen(false)
@@ -155,11 +226,110 @@ function LarkPanel(): React.ReactElement {
     void run(copy.bind, '/assistant', { action: 'bind', chatId: chatId.trim() })
   }
 
+  const toggleSkill = (skillName: string): void => {
+    setPicked(picked.includes(skillName) ? picked.filter(item => item !== skillName) : [...picked, skillName])
+  }
+
+  const submitCreate = async (): Promise<void> => {
+    try {
+      const result = await call('/assistant', {
+        action: 'create',
+        name: name.trim() === '' ? undefined : name.trim(),
+        persona,
+        skills: picked,
+      })
+      if (result['ok'] === false) {
+        setNotice(`${copy.failed}${String(result['error'] ?? 'unknown')}`)
+        return
+      }
+      setNotice(`${copy.created} ✓`)
+      setView('list')
+      setName('')
+      setPersona('')
+      setPicked([])
+      await refresh()
+    } catch (error) {
+      setNotice(`${copy.failed}${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const head = React.createElement('div', { className: 'imp-lark-head' },
+    React.createElement('h3', { className: 'imp-lark-title' }, copy.title),
+    React.createElement('span', { className: 'imp-lark-version' }, VERSION))
+
+  if (view === 'create') {
+    return React.createElement('div', null,
+      head,
+      React.createElement('div', { className: 'imp-lark-wizard' },
+        React.createElement('p', { className: 'imp-lark-wizardIntro' }, copy.wizardIntro),
+        React.createElement('label', { className: 'imp-lark-field' },
+          React.createElement('span', { className: 'imp-lark-fieldLabel' }, copy.nameLabel),
+          React.createElement('input', {
+            className: 'imp-lark-input',
+            value: name,
+            placeholder: copy.namePlaceholder,
+            onChange: event => { setName(event.currentTarget.value) },
+          })),
+        React.createElement('label', { className: 'imp-lark-field' },
+          React.createElement('span', { className: 'imp-lark-fieldLabel' }, copy.personaLabel),
+          React.createElement('textarea', {
+            className: 'imp-lark-textarea',
+            value: persona,
+            placeholder: copy.personaPlaceholder,
+            onChange: event => { setPersona(event.currentTarget.value) },
+          })),
+        React.createElement('div', { className: 'imp-lark-field' },
+          React.createElement('span', { className: 'imp-lark-fieldLabel' }, copy.skillsLabel),
+          React.createElement('span', { className: 'imp-lark-meta' }, copy.skillsHint),
+          React.createElement('div', { className: 'imp-lark-skillPicker' },
+            React.createElement('button', {
+              type: 'button',
+              className: 'imp-lark-skillToggle',
+              'aria-expanded': skillOpen,
+              onClick: () => { setSkillOpen(!skillOpen) },
+            },
+            React.createElement('span', null, picked.length === 0 ? copy.skillsLabel : `${copy.skillsLabel} · ${String(picked.length)}`),
+            React.createElement('span', null, '▾')),
+            skillOpen
+              ? React.createElement('div', { className: 'imp-lark-skillPanel' },
+                  skills.length === 0
+                    ? React.createElement('div', { className: 'imp-lark-skillEmpty' }, copy.skillsEmpty)
+                    : skills.map(skill => React.createElement('label', { className: 'imp-lark-skillOption', key: skill.name },
+                        React.createElement('input', {
+                          type: 'checkbox',
+                          checked: picked.includes(skill.name),
+                          onChange: () => { toggleSkill(skill.name) },
+                        }),
+                        React.createElement('span', null,
+                          React.createElement('div', { className: 'imp-lark-skillName' }, skill.name),
+                          React.createElement('div', { className: 'imp-lark-skillDesc' }, skill.description)))))
+              : null),
+          picked.length === 0
+            ? null
+            : React.createElement('div', { className: 'imp-lark-kv' },
+                picked.map(skillName => {
+                  const skill = skills.find(item => item.name === skillName)
+                  return React.createElement('div', { className: 'imp-lark-kvRow', key: skillName },
+                    React.createElement('span', { className: 'imp-lark-kvKey' }, skillName),
+                    React.createElement('span', { className: 'imp-lark-kvValue' }, skill?.description ?? ''))
+                }))),
+        React.createElement('div', { className: 'imp-lark-actions' },
+          React.createElement('button', {
+            type: 'button',
+            className: 'imp-lark-btn',
+            onClick: () => { setView('list'); setNotice(undefined) },
+          }, copy.back),
+          React.createElement('button', {
+            type: 'button',
+            className: 'imp-lark-btn primary',
+            onClick: () => { void submitCreate() },
+          }, copy.qr))),
+      notice === undefined ? null : React.createElement('div', { className: 'imp-lark-notice' }, notice))
+  }
+
   const connected = state?.connected === true
   return React.createElement('div', null,
-    React.createElement('div', { className: 'imp-lark-head' },
-      React.createElement('h3', { className: 'imp-lark-title' }, copy.title),
-      React.createElement('span', { className: 'imp-lark-version' }, VERSION)),
+    head,
     React.createElement('div', { className: 'imp-lark-card' },
       React.createElement('div', { className: 'imp-lark-body' },
         React.createElement('div', { className: 'imp-lark-row' },
@@ -194,11 +364,7 @@ function LarkPanel(): React.ReactElement {
               React.createElement('button', { type: 'button', className: 'imp-lark-menuItem danger', onClick: remove }, copy.menu[4]))
           : null)),
     React.createElement('div', { className: 'imp-lark-actions' },
-      React.createElement('button', {
-        type: 'button',
-        className: 'imp-lark-btn primary',
-        onClick: () => { void run(copy.create, '/assistant', { action: 'create' }) },
-      }, copy.create),
+      React.createElement('button', { type: 'button', className: 'imp-lark-btn primary', onClick: openCreate }, copy.create),
       React.createElement('button', { type: 'button', className: 'imp-lark-btn', onClick: bind }, copy.bind),
       React.createElement('span', { className: 'imp-lark-online' }, copy.apps(connected ? 1 : 0))),
     notice === undefined ? null : React.createElement('div', { className: 'imp-lark-notice' }, notice))
