@@ -91,7 +91,7 @@ describe('send', () => {
     assert.equal(result.issueId, 'issue-1')
     assert.equal(comments.length, 1)
     assert.equal(comments[0]?.role, 'assigner')
-    assert.equal(comments[0]?.authorType, 'user')
+    assert.equal(comments[0]?.authorType, 'agent')
     assert.ok(comments[0]?.body.startsWith('[老板 '))
   })
 
