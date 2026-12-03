@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 上下文投递：把 persona / protocol 作为**具名上下文**注入助手会话。
  *
  * 为什么不是 systemPrompt.section：助手会话由 castboard 拉起，imp 拿不到它的 agent scope；
@@ -132,7 +132,11 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
       log('warn', 'context-render-failed', `${sessionId}: ${errorText(error)}`)
       return false
     }
-    if (messages === undefined || messages.length === 0) return false
+    if (messages === undefined || messages.length === 0) {
+      // 会话不在账本里（或助手/频道查不到）时给出明确原因；否则注入静默失败很难查。
+      log('warn', 'context-skip', `${sessionId}: no-context（isOurs=${String(options.isOurs(sessionId))}）`)
+      return false
+    }
 
     const agent = registryOf()?.get?.(sessionId)
     if (agent === undefined || typeof agent.inject !== 'function') {
