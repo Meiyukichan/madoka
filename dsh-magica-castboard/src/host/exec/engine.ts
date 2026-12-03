@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Execution engine: the full path of one execution from trigger to settlement.
  *
  * This module imports no session implementation: session capability is injected as
@@ -984,6 +984,9 @@ export class ExecutionService {
         const withContributed = contributed.length === 0
           ? context
           : [...(context ?? []), ...contributed]
+        if (contributed.length > 0) {
+          note('info', 'task-contexts-contributed', `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
+        }
         const base: StartSessionOptions = {
           task,
           permission,
