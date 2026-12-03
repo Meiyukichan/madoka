@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -178,6 +178,17 @@ export interface AssemblyHandle {
    * imp 负责把它改成助手名。缺 workspace 服务时只记 info。
    */
   syncWorkspaceTitles(): Promise<number>
+
+  /** 会话 → 我们的路由（助手 + 频道）；不是我们的会话返回 undefined。 */
+  routeOfSession(sessionId: string): { readonly appId: string; readonly trackId: string } | undefined
+  /** 会话当前的具名上下文（每次现算，供重投用，§6.5）。 */
+  contextsOfSession(sessionId: string): readonly {
+    name: string
+    text: string
+    form?: 'instructions'
+    order?: number
+  }[]
+
   /** 一次馆长（测试直接调）。 */
   tickCurator(): Promise<TickSummary>
   dispose(): void
@@ -415,6 +426,12 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       return sections.map(item => ({ name: item.name, text: item.text, form: 'instructions' as const }))
     },
     syncWorkspaceTitles: () => syncWorkspaceTitles(options.ctx, service, log),
+    routeOfSession: (sessionId) => {
+      const route = sessions.resolve(sessionId)
+      return route === undefined ? undefined : { appId: route.appId, trackId: route.trackId }
+    },
+    contextsOfSession: (sessionId) =>
+      sectionsOfSession(service, sessions, sessionId).map(item => ({ name: item.name, text: item.text, form: 'instructions' as const })),
     tickCurator: () => curator.tick(),
     dispose() {
       running = false

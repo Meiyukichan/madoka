@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Execution engine: the full path of one execution from trigger to settlement.
  *
  * This module imports no session implementation: session capability is injected as
@@ -295,20 +295,9 @@ function liveSteerableAgent(ctx: unknown, sessionId: string): SteerableAgent | u
   }
 }
 
-/** 冷续跑重投：轮询间隔与总超时（见 `scheduleColdContextReinject`）。 */
-const COLD_INJECT_POLL_MS = 150
-const COLD_INJECT_TIMEOUT_MS = 5_000
-
 export class ExecutionService {
   private readonly deps: ExecutionDeps
   private readonly pool = new SessionPool()
-  /**
-   * 冷续跑已经重投过具名上下文的 	ask:session：进程重启后第一次拉起旧会话时补投一次
-   * （系统提示词会被重建，IM 的 persona/protocol/context 要跟着回来），同一进程内不再重复。
-   */
-  private readonly coldContextsDelivered = new Set<string>()
-  /** 冷续跑重投的轮询计时器（卸载时清掉）。 */
-  private readonly coldInjects = new Set<NodeJS.Timeout>()
   /** Comments already delivered in references (anchor → max createdAt; 0 = none). */
   private readonly seededUntil = new Map<string, number>()
   /** At most one retry per task for a transient turn that never started. */
@@ -329,51 +318,6 @@ export class ExecutionService {
     this.pool.disposeAll()
     this.transientRetries.clear()
     this.seededUntil.clear()
-    for (const timer of this.coldInjects) clearTimeout(timer)
-    this.coldInjects.clear()
-    this.coldContextsDelivered.clear()
-  }
-
-  /**
-   * 冷续跑后把具名上下文投进当前轮。
-   *
-   * 直接在 `resume()` 之后投会落空（轮还没 running：`injectContext` 返回 false、
-   * `pushNamedContext({wake:'idle'})` 返回 skipped）。所以按「先起轮、再注入」的顺序，
-   * 轮询等到 running 再投；拿不到状态就退化成短延迟直投，最后才退回 steer。
-   */
-  private scheduleColdContextReinject(
-    handle: SessionHandle,
-    entries: readonly ContextEntry[],
-    taskId: string,
-    coldKey: string,
-  ): void {
-    const names = entries.map(entry => entry.name).join('、')
-    const deadline = Date.now() + COLD_INJECT_TIMEOUT_MS
-    const attempt = (): void => {
-      if (this.disposed) return
-      try {
-        if (handle.injectContext?.(entries) === true) {
-          this.coldContextsDelivered.add(coldKey)
-          note('info', 'task-contexts-reinjected', `${taskId}: inject ${names}`)
-          return
-        }
-      } catch (error) {
-        note('warn', 'task-contexts-reinject-failed', `${taskId}: ${errorText(error)}`)
-      }
-      if (Date.now() >= deadline) {
-        // 超时：至少把它塞进具名上下文队列（wake idle 不额外起轮），并记下失败原因。
-        const mode = handle.pushNamedContext?.(entries, { wake: 'idle' }) ?? 'skipped'
-        if (mode !== 'skipped') this.coldContextsDelivered.add(coldKey)
-        note('warn', 'task-contexts-reinject-timeout', `${taskId}: ${mode} ${names}`)
-        return
-      }
-      const timer = setTimeout(() => {
-        this.coldInjects.delete(timer)
-        attempt()
-      }, COLD_INJECT_POLL_MS)
-      this.coldInjects.add(timer)
-    }
-    attempt()
   }
 
   inFlight(): number {
@@ -1041,19 +985,13 @@ export class ExecutionService {
         ) ?? []
         note('info', 'task-contexts-requested', `${taskId}: issue=${issueId ?? '-'}`
           + ` providers=${this.deps.taskContexts?.size ?? 'none'} got=${contributed.length}`)
-        // 冷续跑（进程重启后第一次拉起旧会话）：系统提示词会被重建，IM 的 persona/protocol/context
-        // 要跟着重投一次，否则 GUI 里只看到 section 变了、具名上下文没跟上。同一进程内只补一次。
-        const coldKey = `${taskId}:${resumeId ?? ''}`
-        const coldResume = canResume && contributed.length > 0 && !this.coldContextsDelivered.has(coldKey)
-        // 续跑不再把上下文塞进 resume 选项：那会变成 3 条各触发一轮的排队消息（截图里的「等了三批」）。
-        // 冷续跑改为 resume 之后注入**同一轮**的下一步；热续跑照旧只靠 sections。
+        // 续跑时**不要**再送一遍具名上下文：历史里已经有了，再送就会变成排队消息，
+        // 每轮叠加一轮（实测表现为「3 条排队消息」一直挂着）。续跑靠 sections。
         const withContributed = contributed.length === 0 || canResume
           ? context
           : [...(context ?? []), ...contributed]
         if (contributed.length > 0) {
-          note('info', coldResume ? 'task-contexts-reinjected' : 'task-contexts-contributed',
-            `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
-          if (coldResume) this.coldContextsDelivered.add(coldKey)
+          note('info', 'task-contexts-contributed', `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
         }
         // 第二条腿：同一份内容作为系统提示词 section，新建与续跑都带上——压缩后自动回来。
         const sections = this.deps.taskSections?.collect(
@@ -1078,15 +1016,6 @@ export class ExecutionService {
           handle = await sessions.start({ ...base, prompt: prompt ?? userInstruction(task) })
         }
         turn = handle.firstTurn
-        if (coldResume) {
-          // 冷续跑重投：系统提示词刚重建，把三条具名上下文插进**当前轮**。
-          //
-          // 时机是踩过的坑：resume 返回时这一轮还没真正 running，此刻 `injectContext` 返回 false、
-          // `pushNamedContext({wake:'idle'})` 直接 skipped（实测两行日志都失败，上下文没进去）。
-          // castboard 热续跑的写法是「先 followUp 起轮、再 injectContext」，这里照抄这个顺序：
-          // 等这一轮跑起来再投，超时再退回具名上下文 / steer。
-          this.scheduleColdContextReinject(handle, contributed, taskId, coldKey)
-        }
       }
     } catch (error) {
       const message = errorText(error)

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * dsh-magica-imp host 入口：解析配置、落盘目录、装配服务。
  *
  * host-only：没有 `client` 半边，也没有 HTTP 管理面（设置由接入插件自己的页面负责）。
@@ -12,6 +12,12 @@ import type { DefineToolOptions, ParameterSchemaSpec, ValueSchemaSpec } from '@d
 import { join } from 'node:path'
 
 import { assemble } from './host/assembly.ts'
+import { ContextReinjector, type AgentInjector } from './host/context/reinject.ts'
+
+/** 宿主 agents 服务的窄面：只要按会话取 agent。 */
+interface AgentsFace {
+  get(sessionId: string): AgentInjector | undefined
+}
 import { createTeamworkGateway } from './host/gateway/teamwork.ts'
 import type { ImpConfig } from './host/config.ts'
 import { resolveConfig } from './host/config.ts'
@@ -78,6 +84,35 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
     log.logEvent('info', 'imp-stopped', '插件卸载')
     log.dispose()
   }, 'dsh-magica-imp: service')
+
+  /**
+   * §6.5 具名上下文重投：上下文是历史消息，压缩会摘要掉、系统提示词重建后也会与 section
+   * 不同步，所以由 imp 盯自己的会话重投一次。投递走宿主的 `injectContext`（插件上下文消息），
+   * 只追加到当前轮的下一步、不新开一轮。
+   */
+  const runtime = ctx as unknown as {
+    on?: (name: string, listener: (...args: never[]) => void) => (() => void) | undefined
+    get?: (name: string) => unknown
+  }
+  const reinjector = new ContextReinjector({
+    routeOf: sessionId => handle.routeOfSession(sessionId),
+    render: sessionId => handle.contextsOfSession(sessionId),
+    agentOf: sessionId => (runtime.get?.('agents') as AgentsFace | undefined)?.get(sessionId),
+    log: (level, event, detail) => { log.logEvent(level, event, detail) },
+  })
+  face.effect?.(() => {
+    const offCreated = runtime.on?.('agent/created', (payload: { agent?: { id?: string } }) => {
+      const sessionId = payload.agent?.id
+      if (sessionId !== undefined) reinjector.onAgentCreated(sessionId)
+    })
+    const offEvent = runtime.on?.('session/event', (session: { id?: string }, event: { type?: string }) => {
+      if (event.type === 'compaction/end' && session.id !== undefined) reinjector.onCompaction(session.id)
+    })
+    return () => {
+      offCreated?.()
+      offEvent?.()
+    }
+  }, 'dsh-magica-imp: context-reinject')
 
   handle.service.markReady()
   handle.start()
