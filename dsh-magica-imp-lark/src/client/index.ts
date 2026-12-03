@@ -403,16 +403,7 @@ function LarkPanel(): React.ReactElement {
                         }),
                         React.createElement('span', { className: 'imp-lark-skillRowName', title: skill.name }, skill.name),
                         React.createElement('span', { className: 'imp-lark-skillRowDesc', title: skill.description }, skill.description))))
-              : null),
-          picked.length === 0
-            ? null
-            : React.createElement('div', { className: 'imp-lark-kv' },
-                picked.map(skillName => {
-                  const skill = skills.find(item => item.name === skillName)
-                  return React.createElement('div', { className: 'imp-lark-kvRow', key: skillName },
-                    React.createElement('span', { className: 'imp-lark-kvKey' }, skillName),
-                    React.createElement('span', { className: 'imp-lark-kvValue' }, skill?.description ?? ''))
-                }))),
+              : null)),
         React.createElement('div', { className: 'imp-lark-actions' },
           React.createElement('button', {
             type: 'button',

@@ -24,6 +24,7 @@ import { larkTemplateDraft } from './imp/template.ts'
 import { startWsTransport } from './lark/ws.ts'
 import { LarkRuntime } from './runtime.ts'
 import { AppRegistrar } from './lark/register-app.ts'
+import { mergeSkills, scanSkills } from './skills.ts'
 import { createApiHandler } from './http/api.ts'
 import { normalizeMessage } from './lark/normalize.ts'
 
@@ -168,11 +169,27 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         log: (level, event, detail) => { log.logEvent(level, event, detail) },
         listSkills: async () => {
           const skills = (ctx as HostFace).get?.('skills') as
-            | { list?: () => Promise<readonly { name: string; description: string }[]> }
+            | { list?: (options?: Record<string, unknown>) => Promise<readonly { name: string; description: string }[]> }
             | undefined
           if (skills?.list === undefined) return []
-          const list = await skills.list()
-          return list.map(skill => ({ name: skill.name, description: skill.description }))
+          const workspace = (ctx as HostFace).get?.('workspace') as
+            | { current?: () => { directory?: string } | undefined; list?: () => readonly { directory?: string }[] }
+            | undefined
+          const cwd = workspace?.current?.()?.directory
+            ?? workspace?.list?.()[0]?.directory
+            ?? process.cwd()
+          let list: readonly { name: string; description: string }[] = []
+          try {
+            list = await skills.list({ cwd })
+            if (list.length === 0) list = await skills.list()
+          } catch {
+            list = []
+          }
+          const merged = mergeSkills(
+            list.map(skill => ({ name: skill.name, description: skill.description, source: 'registry' as const })),
+            scanSkills(cwd),
+          )
+          return merged.map(skill => ({ name: skill.name, description: skill.description }))
         },
         bindAssistant: async chatId => {
           const appId = runtime.appId ?? appCredentials.appId
