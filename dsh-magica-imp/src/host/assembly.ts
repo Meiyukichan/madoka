@@ -258,6 +258,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
         sessions,
         log: (level, event, detail) => { log.logEvent(level, event, detail) },
       })
+  // 接入插件从服务上取交互桥（`imp.interactions.onInteraction(...)`），与 doc 的 ImpService 面一致。
+  service.interactions = interactions
 
   /** 装配期注册的监听器，卸载时统一注销。 */
   const disposers: Array<() => void> = []

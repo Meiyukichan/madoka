@@ -13,6 +13,7 @@ import { ChannelRegistry, type ImpDistillChannel, type ImpPersonaBlock } from '.
 import { IntegrationRegistry } from './integrations/registry.ts'
 import { ContextRegistry } from './context/registry.ts'
 import { IssueProjection } from './issues/projection.ts'
+import type { InteractionBridge } from './interactions/bridge.ts'
 import { MessageRouter } from './messages/router.ts'
 import type { MessageGateway } from './messages/types.ts'
 import { TemplateRegistry } from './templates/registry.ts'
@@ -38,6 +39,8 @@ export class ImpService {
   readonly contexts: ContextRegistry
   /** 共享库客户端接上后才有投影。 */
   projection: IssueProjection | undefined
+  /** 交互桥（审批 / 提问）；接入插件用 `onInteraction(label, deliver)` 接卡片。 */
+  interactions: InteractionBridge | undefined
   private ready = false
   private readonly log: EventLogger
 
