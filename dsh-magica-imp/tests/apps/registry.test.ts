@@ -117,6 +117,44 @@ describe('rename / retemplate / remove', () => {
     assert.deepEqual(result, { ok: false, error: 'name-taken' })
   })
 
+  it('reads and updates the human-owned profile files', async () => {
+    const created = await apps.create(makeApp({ persona: '旧的设定' }))
+    assert.equal(created.ok, true)
+    if (!created.ok) return
+    const { appId, libraryDir } = created.app
+
+    assert.deepEqual(apps.readProfile(appId), { appId, name: '知识管家', persona: '旧的设定', skills: [] })
+
+    const updated = await apps.updateProfile(appId, {
+      name: '新设定助手',
+      persona: '你是严谨的后端工程师。',
+      skills: [{ name: 'playwright', description: '打开网页看渲染' }],
+    })
+    assert.equal(updated.ok, true)
+    if (!updated.ok) return
+    assert.equal(updated.profile?.name, '新设定助手')
+    assert.equal(updated.profile?.persona, '你是严谨的后端工程师。')
+    assert.deepEqual(updated.profile?.skills, [{ name: 'playwright', description: '打开网页看渲染' }])
+    assert.equal(readFileSync(join(libraryDir, 'persona', 'person.md'), 'utf8'), '你是严谨的后端工程师。\n')
+
+    // 清空 persona 等于删掉文件（回落模板人格）。
+    await apps.updateProfile(appId, { persona: '   ' })
+    assert.equal(existsSync(join(libraryDir, 'persona', 'person.md')), false)
+  })
+
+  it('rejects unknown apps, duplicate names and too many skills', async () => {
+    assert.deepEqual(await apps.updateProfile('nope', { persona: 'x' }), { ok: false, error: 'app-not-found' })
+
+    const first = await apps.create(makeApp({ name: 'A' }))
+    const second = await apps.create(makeApp({ name: 'B' }))
+    assert.equal(first.ok && second.ok, true)
+    if (!first.ok || !second.ok) return
+
+    assert.deepEqual(await apps.updateProfile(second.app.appId, { name: 'a' }), { ok: false, error: 'name-taken' })
+    const many = Array.from({ length: 16 }, (_, index) => ({ name: `s${String(index)}`, description: '' }))
+    assert.deepEqual(await apps.updateProfile(first.app.appId, { skills: many }), { ok: false, error: 'skills-too-many' })
+  })
+
   it('removes the record and the library by default', async () => {
     const created = await apps.create(makeApp())
     assert.equal(created.ok, true)

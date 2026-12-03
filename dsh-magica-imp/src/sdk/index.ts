@@ -26,7 +26,14 @@ export type {
   InitReport,
 } from '../host/apps/schema.ts'
 export { APPS_VERSION } from '../host/apps/schema.ts'
-export type { RemoveAppResult } from '../host/apps/registry.ts'
+export { MAX_SKILLS } from '../host/apps/registry.ts'
+export type {
+  ImpAppProfile,
+  ImpProfileSkill,
+  RemoveAppResult,
+  UpdateProfilePatch,
+  UpdateProfileResult,
+} from '../host/apps/registry.ts'
 export type { TemplateRegistry } from '../host/templates/registry.ts'
 export type { AppRegistry } from '../host/apps/registry.ts'
 export type { TrackRegistry } from '../host/tracks/registry.ts'

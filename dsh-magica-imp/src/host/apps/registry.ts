@@ -11,7 +11,7 @@
  *
  * @module dsh-magica-imp/host/apps/registry
  */
-import { existsSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
@@ -43,6 +43,81 @@ export interface RemoveAppResult {
   readonly ok: boolean
   readonly removed?: boolean
   readonly error?: 'app-not-found'
+}
+
+/** 技能库上限（§8.1：`skills.json` ≤15 条）。 */
+export const MAX_SKILLS = 15
+
+export interface ImpProfileSkill {
+  readonly name: string
+  readonly description: string
+}
+
+/** 助手的「设定」：名字 + 人格底座 + 技能库（只含属于人的那两份文件）。 */
+export interface ImpAppProfile {
+  readonly appId: string
+  readonly name: string
+  readonly persona: string
+  readonly skills: readonly ImpProfileSkill[]
+}
+
+export interface UpdateProfilePatch {
+  readonly name?: string
+  readonly persona?: string
+  readonly skills?: readonly ImpProfileSkill[]
+}
+
+export type UpdateProfileResult =
+  | { ok: true; profile?: ImpAppProfile }
+  | { ok: false; error: 'app-not-found' | 'invalid-name' | 'name-taken' | 'skills-too-many' }
+
+/** 读设定文件；不存在或为空当没有。 */
+function readProfileText(file: string): string | undefined {
+  try {
+    const text = readFileSync(file, 'utf8').trim()
+    return text === '' ? undefined : text
+  } catch {
+    return undefined
+  }
+}
+
+/** 写设定文件；空白内容等于清空（删掉文件，让 persona 回落模板）。 */
+function writeProfileText(file: string, text: string): void {
+  const trimmed = text.trim()
+  if (trimmed === '') {
+    rmSync(file, { force: true })
+    return
+  }
+  ensureDir(join(file, '..'))
+  writeFileAtomic(file, `${trimmed}\n`)
+}
+
+/** `skills.json` 是 `{ name, description }` 数组；坏文件当作没有技能。 */
+function readProfileSkills(file: string): readonly ImpProfileSkill[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return []
+  }
+  if (!Array.isArray(parsed)) return []
+  const out: ImpProfileSkill[] = []
+  for (const item of parsed) {
+    if (typeof item !== 'object' || item === null) continue
+    const name = (item as Record<string, unknown>)['name']
+    if (typeof name !== 'string' || name.trim() === '') continue
+    const description = (item as Record<string, unknown>)['description']
+    out.push({ name: name.trim(), description: typeof description === 'string' ? description.trim() : '' })
+  }
+  return out
+}
+
+function writeProfileSkills(file: string, skills: readonly ImpProfileSkill[]): void {
+  const rows = skills
+    .map(skill => ({ name: skill.name.trim(), description: skill.description.trim() }))
+    .filter(skill => skill.name !== '')
+  ensureDir(join(file, '..'))
+  writeJsonAtomic(file, rows)
 }
 
 export class AppRegistry {
@@ -185,6 +260,54 @@ export class AppRegistry {
     })
     this.log('info', 'app-renamed', `${appId} → ${trimmed}`)
     return { ok: true, created: false, app: this.viewOf(updated) }
+  }
+
+  /**
+   * 读助手的「设定」：名字（账本）+ 人格底座（`persona/person.md`）+ 技能库（`skills.json`）。
+   * 接入插件的设置页只读这里，不自己存一份。
+   */
+  readProfile(appId: string): ImpAppProfile | undefined {
+    this.ready()
+    const app = this.apps.get(appId)
+    if (app === undefined) return undefined
+    const dir = appDir(this.root, appId)
+    return {
+      appId,
+      name: app.name,
+      persona: readProfileText(join(dir, 'persona', 'person.md')) ?? '',
+      skills: readProfileSkills(join(dir, 'skills.json')),
+    }
+  }
+
+  /**
+   * 改助手的「设定」：名字 / 人格底座 / 技能库。
+   *
+   * 只写属于「人」的那两份文件（§8.1 三库边界）：`persona/person.md` 与 `skills.json`；
+   * 蒸馏产物（character / discipline / memory）一概不碰。
+   */
+  async updateProfile(appId: string, patch: UpdateProfilePatch): Promise<UpdateProfileResult> {
+    this.ready()
+    const app = this.apps.get(appId)
+    if (app === undefined) return { ok: false, error: 'app-not-found' }
+    if (patch.skills !== undefined && patch.skills.length > MAX_SKILLS) {
+      return { ok: false, error: 'skills-too-many' }
+    }
+
+    if (patch.name !== undefined && patch.name.trim() !== app.name) {
+      const renamed = await this.rename(appId, patch.name)
+      if (!renamed.ok) {
+        return { ok: false, error: renamed.error === 'name-taken' ? 'name-taken' : renamed.error === 'invalid-name' ? 'invalid-name' : 'app-not-found' }
+      }
+    }
+    const dir = appDir(this.root, appId)
+    if (patch.persona !== undefined) writeProfileText(join(dir, 'persona', 'person.md'), patch.persona)
+    if (patch.skills !== undefined) writeProfileSkills(join(dir, 'skills.json'), patch.skills)
+    this.log('info', 'app-profile-updated', `${appId}: ${[
+      patch.name === undefined ? '' : 'name',
+      patch.persona === undefined ? '' : 'persona',
+      patch.skills === undefined ? '' : 'skills',
+    ].filter(Boolean).join(',')}`)
+    return { ok: true, profile: this.readProfile(appId) }
   }
 
   /** 换模板：只改 templateId，不动库；库的升级走 reinitialize。 */

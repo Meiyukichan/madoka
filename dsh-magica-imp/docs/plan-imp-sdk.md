@@ -110,7 +110,7 @@ export const inject = ['imp']   // 接入插件侧
 
 ```ts
 // ② 纯类型 + 常量（`./sdk` 子路径，只给 import type 与纯函数）
-export type { ImpTemplate, ImpApp, ImpTrack, ImpAttachment, ImpPlatformAdapter, ImpDeliver, ImpXmlNode, ... }
+export type { ImpTemplate, ImpApp, ImpTrack, ImpRemoteAttachment, ImpLocalAttachment, ImpAttachmentDownloader, ImpPlatformCapabilities, ImpDeliver, ImpXmlNode, ... }
 export { IMP_RESPONSE_TOOL, IMP_NOTE_TOOL, DEFAULT_CHANNELS, TEMPLATE_VERSION, APP_VERSION }
 ```
 
@@ -1215,21 +1215,42 @@ attachAgentContext(agentCtx, {
 
 ### 7.1 接入插件注册什么
 
-```ts
-export interface ImpPlatformAdapter {
-  /** 频道 id，与模板 templateId 对齐（`qq` / `welink` …）。 */
-  readonly id: string
+三个回调**都挂在 `imp.messages` 上、都以 label 为键**（一个 label 一套），
+每个 `register` 返回 disposer，必须用 `ctx.effect` 绑定：
 
-  /** 出向：按模板 label 注册投递器，一个 label 一个。 */
+```ts
+export interface ImpMessageCallbacks {
+  /** 出向：按模板 label 注册投递器，一个 label 一个；重复注册抛错。 */
   onResponse(label: string, deliver: ImpDeliver): () => void
 
-  /** 可选：入向附件的落地（频道自己下载/解密/签名 → 本地绝对路径）。 */
-  downloadAttachment?(attachment: ImpRemoteAttachment): Promise<ImpLocalAttachment>
+  /** 可选：入向附件的落地（频道自己下载/解密/签名 → 本地绝对路径）；一个 label 一个。 */
+  onDownload(label: string, download: ImpAttachmentDownloader): () => void
 
   /** 可选：平台能力探测（是否支持群、图片、文件、链接）。 */
-  capabilities?(): ImpPlatformCapabilities
+  setCapabilities(label: string, capabilities: ImpPlatformCapabilities): () => void
+}
+
+/** 下载器签名：imp 只认「远程描述 → 本地路径」，看不懂平台句柄。 */
+export type ImpAttachmentDownloader = (attachment: ImpRemoteAttachment) => Promise<ImpLocalAttachment>
+
+export interface ImpLocalAttachment {
+  readonly path: string          // 绝对路径，唯一的必填项
+  readonly name?: string
+  readonly size?: number
+  readonly mime?: string
+}
+
+export interface ImpPlatformCapabilities {
+  readonly group?: boolean
+  readonly image?: boolean
+  readonly file?: boolean
+  readonly link?: boolean
 }
 ```
+
+> `ImpRemoteAttachment` 除了 `kind/name/url/path/size/mime` 还有 `ref?: string`：
+> 平台的私有句柄（文件 key、消息 id 之类）由接入插件自己编码、自己解码，imp 只透传。
+> 附件已经在本机落盘时直接给 `path`，此时下载器不会被调用。
 
 ### 7.2 出向（`imp_response`）
 
