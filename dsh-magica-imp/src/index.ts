@@ -82,6 +82,19 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
   handle.service.markReady()
   handle.start()
 
+  // §4.8：workspaceRegistry 可能比 imp 晚就绪（castboard 也是用 ctx.inject 等它），
+  // 服务一出现就把工作区标题对账成助手名；之后助手表再变由 assembly 的 onChange 兜住。
+  const inject = (ctx as {
+    inject?: (names: readonly string[], callback: (scope: unknown) => void) => unknown
+  }).inject
+  if (typeof inject === 'function') {
+    inject.call(ctx, ['workspaceRegistry'], () => {
+      void handle.syncWorkspaceTitles().catch(error => {
+        log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
+      })
+    })
+  }
+
   // 可选服务缺失时降级（不阻断启动）：agents 用于上下文注入，缺了就只能手动 deliver。
   // workspace 在 apply 阶段还没注册，imp 也不依赖它，所以不参与判定。
   const missing = (() => {

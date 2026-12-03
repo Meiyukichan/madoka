@@ -127,6 +127,25 @@ export class AppRegistry {
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
   private apps = new Map<string, ImpApp>()
   private loaded = false
+  private readonly listeners = new Set<() => void>()
+
+  /** 助手表变化（新建 / 改名 / 删模板 / 设定更新 / 主人账号绑定）时通知。 */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private changed(): void {
+    for (const listener of this.listeners) {
+      try {
+        listener()
+      } catch {
+        // 监听器失败不影响写入
+      }
+    }
+  }
 
   constructor(options: AppRegistryOptions) {
     this.root = options.root
@@ -403,6 +422,8 @@ export class AppRegistry {
       apps: Object.fromEntries(apps),
     }
     writeJsonAtomic(appsFile(this.root), file)
+    // 所有写入路径都经过这里：建助手 / 改名 / 换模板 / 绑主人 / 删除。
+    this.changed()
   }
 }
 

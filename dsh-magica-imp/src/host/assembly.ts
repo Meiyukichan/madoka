@@ -249,10 +249,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
         log: (level, event, detail) => { log.logEvent(level, event, detail) },
       })
 
-  /** 工作区标题对账的重试（服务可能晚就绪）。 */
-  const WORKSPACE_SYNC_ATTEMPTS = 10
-  const WORKSPACE_SYNC_DELAY_MS = 5_000
-  let workspaceTimer: unknown
+  /** 装配期注册的监听器，卸载时统一注销。 */
+  const disposers: Array<() => void> = []
   let curatorTimer: unknown
   let interactionTimer: unknown
   let projectionTimer: unknown
@@ -266,18 +264,13 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     start() {
       watcher.start()
       // §4.8：工作区标题对账（DSH 按目录名建的，改成助手名）。
-      // `workspace` 服务可能比 imp 晚就绪，所以前几次失败要重试，成功一次就停。
-      const retry = (attempt: number): void => {
-        void syncWorkspaceTitles(options.ctx, service, log)
-          .then(count => {
-            if (count > 0 || attempt >= WORKSPACE_SYNC_ATTEMPTS) return
-            workspaceTimer = setTimer(() => { retry(attempt + 1) }, WORKSPACE_SYNC_DELAY_MS)
-          })
-          .catch(error => {
-            log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
-          })
-      }
-      retry(0)
+      // 助手表一变就重跑一次（建助手 / 改名 / 绑主人），不搞定时重试。
+      const offApps = service.apps.onChange(() => {
+        void syncWorkspaceTitles(options.ctx, service, log).catch(error => {
+          log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
+        })
+      })
+      disposers.push(offApps)
       if (options.curator !== false) {
         curatorTimer = setTimer(() => {
           void curator.tick().catch(error => {
@@ -306,10 +299,16 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     dispose() {
       watcher.stop()
       delivery.dispose()
+      for (const off of disposers.splice(0)) {
+        try {
+          off()
+        } catch {
+          // 已卸载
+        }
+      }
       if (curatorTimer !== undefined) clearTimer(curatorTimer)
       if (interactionTimer !== undefined) clearTimer(interactionTimer)
       if (projectionTimer !== undefined) clearTimer(projectionTimer)
-      if (workspaceTimer !== undefined) clearTimer(workspaceTimer)
       void runner.dispose()
     },
   }
