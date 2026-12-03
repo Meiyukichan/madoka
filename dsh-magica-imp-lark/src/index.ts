@@ -279,7 +279,12 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
             senderId: input.senderId ?? 'ou_dev',
             ...(input.senderName === undefined ? {} : { senderName: input.senderName }),
             text: input.text,
-            attachments: [],
+            attachments: (input.attachments ?? []).map(item => ({
+              kind: item.kind,
+              key: item.path,
+              path: item.path,
+              ...(item.name === undefined ? {} : { name: item.name }),
+            })),
             mentions: [],
           })
           return {

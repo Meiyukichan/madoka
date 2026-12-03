@@ -29,6 +29,7 @@ const payload = {
   ...(process.argv.includes('--no-name') ? {} : { senderName: argOf('sender') ?? '主人' }),
   messageId: argOf('msg') ?? `dev-${Date.now()}`,
   ...(argOf('sender-id') === undefined ? {} : { senderId: argOf('sender-id') }),
+  ...(argOf('file') === undefined ? {} : { attachments: [argOf('file')].map(path => ({ kind: /\.(png|jpe?g|gif|webp)$/i.test(path) ? 'image' : 'file', path })) }),
 }
 
 const response = await fetch(`http://127.0.0.1:${port}/lark-api/dev/inject`, {

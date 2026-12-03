@@ -44,6 +44,8 @@ export interface ApiDeps {
     readonly messageId?: string
     readonly senderId?: string
     readonly senderName?: string
+    /** 开发用：本地已下载好的附件（跳过飞书下载）。 */
+    readonly attachments?: readonly { readonly kind: 'image' | 'file'; readonly path: string; readonly name?: string }[]
   }) => Promise<{ ok: boolean; error?: string; trackId?: string; duplicate?: boolean }>
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   readonly bindAssistant?: (appId: string, chatId: string) => Promise<{ ok: boolean; trackId?: string; error?: string }>
@@ -161,6 +163,9 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
           ...(typeof body['messageId'] === 'string' ? { messageId: body['messageId'] } : {}),
           ...(typeof body['senderId'] === 'string' ? { senderId: body['senderId'] } : {}),
           ...(typeof body['senderName'] === 'string' ? { senderName: body['senderName'] } : {}),
+          ...(Array.isArray(body['attachments']) && body['attachments'].length > 0
+            ? { attachments: body['attachments'] as { kind: 'image' | 'file'; path: string; name?: string }[] }
+            : {}),
         })
         return send(res, result.ok ? 200 : 500, result)
       }

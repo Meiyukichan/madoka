@@ -124,6 +124,12 @@ export class LarkService {
       const attachments: { path: string; name?: string }[] = []
       for (const attachment of message.attachments) {
         try {
+          // 开发注入的附件直接给本地路径（\key\` 就是路径）；真实消息才走飞书下载。
+          const localPath = (attachment as { path?: string }).path
+          if (localPath !== undefined) {
+            attachments.push({ path: localPath, ...(attachment.name === undefined ? {} : { name: attachment.name }) })
+            continue
+          }
           const saved = await this.options.attachments({
             chatId: message.chatId,
             messageId: message.messageId,
