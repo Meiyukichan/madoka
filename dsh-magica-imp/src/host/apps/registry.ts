@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 助手注册表：整表一个文件 + 短锁 + 原子写；创建走"staging → rename"事务。
  *
  * 创建顺序（docs §4.6）：
@@ -379,13 +379,15 @@ export class AppRegistry {
     return { ok: true, profile: this.readProfile(appId) }
   }
 
-  /** 记录该助手在共享库里的主人账号（首次建单时按需绑定，之后一直用它）。 */
   /**
-   * 绑定主人。
+   * 绑定主人（**每个助手只有一个主人**，绑上就不再变）。
+   *
+   * 共享库账号（如 yukino）只是桥的身份，不是主人：接入插件确知真人是谁时可以覆盖它一次。
+   * 判断依据是「已绑定的主人一定带 (」，形如 snowMiku (ou_68…)；没有括号就还是裸账号。
    *
    * @param appId - 助手。
-   * @param owner - 主人标识；IM 场景里是「飞书用户名 (open_id)」。
-   * @param options - `overwrite`：接入插件确知主人是谁时，用它纠正早期写下的共享库账号名。
+   * @param owner - 主人标识；IM 场景里是「平台用户名 (open_id)」。
+   * @param options - `overwrite`：允许覆盖尚未绑真人的裸账号。
    */
   async setOwner(appId: string, owner: string, options: { readonly overwrite?: boolean } = {}): Promise<void> {
     const current = this.apps.get(appId)
@@ -393,7 +395,9 @@ export class AppRegistry {
     const trimmed = owner.trim()
     if (trimmed === '') return
     if (current.account.owner === trimmed) return
-    if (current.account.owner !== '' && options.overwrite !== true) return
+    const stillBareAccount = current.account.owner !== '' && !current.account.owner.includes('(')
+    // 有值但既不是裸账号、也没被授权覆盖 → 保持原主人，绝不在多个会话之间来回改。
+    if (current.account.owner !== '' && !(options.overwrite === true && stillBareAccount)) return
     const updated: ImpApp = { ...current, account: { ...current.account, owner: trimmed }, updatedAt: this.now() }
     await withDirLock(join(this.root, '.imp-apps.lock'), () => {
       const fresh = this.load()

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Lark 服务：把飞书事件接到 imp 抽象上。
  *
  * 一个飞书 bot = 一个 imp app；一个 chat_id = 一个 imp track。
@@ -96,8 +96,6 @@ export interface LarkServiceOptions {
   readonly allowlist?: () => readonly string[]
   /** 群名（只影响 issue 标题；拿不到就算了）。 */
   readonly chatName?: (chatId: string) => Promise<string | undefined>
-  /** 群主 open_id（群聊的「主人」）；单聊没有。 */
-  readonly chatOwner?: (chatId: string) => Promise<string | undefined>
   /** 发消息的人的名字（通讯录，权限常缺）；拿不到就退回 open_id。 */
   readonly userName?: (openId: string) => Promise<string | undefined>
   /** 群/单聊成员名（im:chat.members:read 就够）；通讯录不可用时用它兜底。 */
@@ -362,11 +360,6 @@ ame。
   private async bindIdentity(impAppId: string, message: LarkInboundMessage): Promise<void> {
     const apps = this.options.imp.apps
     await apps.setBot?.(impAppId, this.options.appId).catch(() => undefined)
-    if (message.chatType === 'group') {
-      const ownerId = await this.options.chatOwner?.(message.chatId)
-      if (ownerId !== undefined) await this.bindOwner(impAppId, ownerId, message.chatId)
-      return
-    }
     await this.bindOwner(impAppId, message.senderId, message.chatId, message.senderName)
   }
 

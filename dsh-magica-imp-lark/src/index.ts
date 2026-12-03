@@ -155,7 +155,6 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       allowlist: () => apps.get(appId)?.allowlist ?? [],
       nameOf: id => apps.get(id)?.label,
       chatName: chatId => appClient.chatName(chatId),
-      chatOwner: chatId => appClient.chatOwner(chatId),
       userName: openId => appClient.userName(openId),
       chatMembers: chatId => appClient.chatMembers(chatId),
     })
