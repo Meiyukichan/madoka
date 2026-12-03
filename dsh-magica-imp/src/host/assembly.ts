@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -50,9 +50,12 @@ export async function syncWorkspaceTitles(ctx: unknown, service: ImpService, log
   const face = ctx as { get?: (name: string) => unknown } | undefined
   let workspaces: readonly { path?: unknown; title?: unknown; setTitle?: (title: string) => Promise<void> }[] = []
   try {
-    const workspace = face?.get?.('workspace') as { list?: () => readonly never[] } | undefined
+    // DSH 的服务名是 `workspaceRegistry`（`ctx.workspaceRegistry`）；`workspace` 只是老写法兜底。
+    const workspace = (face?.get?.('workspaceRegistry') ?? face?.get?.('workspace')) as
+      | { list?: () => readonly never[] }
+      | undefined
     if (typeof workspace?.list !== 'function') {
-      log.logEvent('info', 'workspace-title-skipped', '缺少可选服务: workspace')
+      log.logEvent('info', 'workspace-title-skipped', '缺少可选服务: workspaceRegistry')
       return 0
     }
     workspaces = workspace.list()
