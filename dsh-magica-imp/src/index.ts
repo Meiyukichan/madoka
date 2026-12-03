@@ -95,22 +95,36 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
     })
   }
 
-  // 正式会话是 castboard 建的：人设/协作规则与它的 `castboard-task-protocol` 走同一条路——
-  // 作为具名上下文随 `StartSessionOptions.context` 交进去，所以第一轮就在（新建与续跑都合并）。
+  // 正式会话是 castboard 建的，imp 的 persona/protocol 走**两条腿**（与 castboard 的
+  // work-session 一致）：①建会话时作具名上下文（首轮可见）；②作系统提示词 section
+  // （压缩/重建后自动回来）。两条腿内容相同，重复只在首轮一次——这是 castboard 的既定取舍。
   if (typeof inject === 'function') {
     inject.call(ctx, ['castboard'], scope => {
       const castboard = (scope as {
-        castboard?: { contexts?: { register?: (provider: unknown) => () => void } }
+        castboard?: {
+          contexts?: { register?: (provider: unknown) => () => void }
+          sections?: { register?: (provider: unknown) => () => void }
+        }
       }).castboard
+      const provider = (input: { issueId?: string }) => handle.taskContextsOf(input?.issueId)
+      const disposers: Array<() => void> = []
       const contexts = castboard?.contexts
-      const register = contexts?.register
-      if (contexts === undefined || typeof register !== 'function') {
+      if (contexts !== undefined && typeof contexts.register === 'function') {
+        disposers.push(contexts.register(provider))
+        log.logEvent('info', 'castboard-contexts-registered', '正式会话首轮带上 imp 的 persona/protocol')
+      } else {
         log.logEvent('info', 'castboard-contexts-unavailable', 'castboard 未提供 contexts 注册面')
-        return
       }
-      const off = register.call(contexts, (input: { issueId?: string }) => handle.taskContextsOf(input?.issueId))
-      log.logEvent('info', 'castboard-contexts-registered', '正式会话将带上 imp 的 persona/protocol')
-      face.effect?.(() => () => { off() }, 'dsh-magica-imp: castboard contexts')
+      const sections = castboard?.sections
+      if (sections !== undefined && typeof sections.register === 'function') {
+        disposers.push(sections.register(provider))
+        log.logEvent('info', 'castboard-sections-registered', '正式会话的系统提示词带上 imp 的 persona/protocol')
+      } else {
+        log.logEvent('info', 'castboard-sections-unavailable', 'castboard 未提供 sections 注册面')
+      }
+      face.effect?.(() => () => {
+        for (const off of disposers) off()
+      }, 'dsh-magica-imp: castboard contexts')
     })
   }
 

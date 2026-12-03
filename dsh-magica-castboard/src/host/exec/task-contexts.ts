@@ -79,3 +79,71 @@ export class TaskContextRegistry {
     return { register: provider => this.register(provider) }
   }
 }
+
+/**
+ * 同一份内容的第二条腿：**系统提示词 section**。
+ *
+ * 首轮的具名上下文只活在会话历史里，系统提示词一重建（压缩、格式化重排）就没了；
+ * section 属于系统提示词本身，重建后自动回来。castboard 自己的 work-session 就是
+ * 「具名上下文 + agent 作用域 section」双腿，这里给正式会话补上同一条腿。
+ */
+export interface TaskPromptSection {
+  readonly name: string
+  readonly text: string
+  readonly order?: number
+}
+
+export type TaskSectionProvider = (input: TaskContextInput) => readonly TaskPromptSection[]
+
+export interface TaskSectionFace {
+  register(provider: TaskSectionProvider): () => void
+}
+
+export class TaskSectionRegistry {
+  private readonly providers = new Set<TaskSectionProvider>()
+  private readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
+
+  constructor(log?: (level: 'info' | 'warn', event: string, detail: string) => void) {
+    this.log = log
+  }
+
+  get size(): number {
+    return this.providers.size
+  }
+
+  register(provider: TaskSectionProvider): () => void {
+    this.providers.add(provider)
+    this.log?.('info', 'task-section-provider-registered', `providers=${this.providers.size}`)
+    return () => {
+      this.providers.delete(provider)
+    }
+  }
+
+  collect(
+    input: TaskContextInput,
+    taken: readonly string[] = [],
+    log?: (level: 'warn', event: string, detail: string) => void,
+  ): readonly TaskPromptSection[] {
+    const seen = new Set(taken)
+    const sections: TaskPromptSection[] = []
+    for (const provider of this.providers) {
+      let produced: readonly TaskPromptSection[] = []
+      try {
+        produced = provider(input)
+      } catch (error) {
+        log?.('warn', 'task-section-provider-failed', error instanceof Error ? error.message : String(error))
+        continue
+      }
+      for (const section of produced) {
+        if (section.name === '' || section.text === '' || seen.has(section.name)) continue
+        seen.add(section.name)
+        sections.push(section)
+      }
+    }
+    return sections
+  }
+
+  face(): TaskSectionFace {
+    return { register: provider => this.register(provider) }
+  }
+}

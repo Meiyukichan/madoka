@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Host-side entry point for the castboard plugin. All writes are gated by a single
  * storage lease, so the assembly order is fixed: paths, lease, ledgers, services,
  * routes. Owner-only services (scheduler, dispatcher, inbox, sync, router, portrait)
@@ -37,7 +37,7 @@ import { ensureAgentExecutors, getAgentExecutor, listAgentExecutors } from '@mei
 
 import { AcceptanceRunner } from './host/exec/acceptance-runner.ts'
 import { ExecutionService, type SessionsFace } from './host/exec/engine.ts'
-import { TaskContextRegistry } from './host/exec/task-contexts.ts'
+import { TaskContextRegistry, TaskSectionRegistry } from './host/exec/task-contexts.ts'
 import { createAgentInteractionFace } from './host/exec/agent-interactions.ts'
 import { createAgentSessions } from './host/exec/agent-sessions.ts'
 import { InteractionCoordinator } from './host/exec/interaction-coordinator.ts'
@@ -435,6 +435,9 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
    * 与 `castboard-task-protocol` 走同一条路：随会话创建进系统提示词。
    */
   const taskContexts = new TaskContextRegistry()
+  // 同一份内容再挂一条「系统提示词 section」：系统提示词重建（压缩等）后它自动回来，
+  // 而首轮的具名上下文只活在历史里，重建后就不见了——这就是 castboard work-session 的双腿设计。
+  const taskSections = new TaskSectionRegistry()
 
   // In-process surface for other host plugins: an IM bridge reads and answers
   // pending interactions here instead of polling our HTTP routes (no host, no
@@ -446,7 +449,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   } | undefined
   if (ctxFace !== undefined && typeof ctxFace.provide === 'function' && typeof ctxFace.effect === 'function') {
     const host = ctxFace as Required<typeof ctxFace>
-    const service = { interactions: createInteractionsFace(interactionsRef), contexts: taskContexts.face() }
+    const service = { interactions: createInteractionsFace(interactionsRef), contexts: taskContexts.face(), sections: taskSections.face() }
     try {
       host.effect(() => host.provide(CASTBOARD_SERVICE, service), 'dsh-magica-castboard: interactions service')
     } catch (error) {
@@ -702,6 +705,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     thread,
     links,
     taskContexts,
+    taskSections,
     ...(options.sessions === undefined ? {} : { sessions: options.sessions }),
     workspaces: { get: id => workspaces.get(id) },
     ...(options.archiveSession === undefined ? {} : { archiveSession: options.archiveSession }),

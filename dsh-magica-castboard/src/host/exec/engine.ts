@@ -59,7 +59,7 @@ import {
 } from '../model.ts'
 import { newExecutionId } from '../rules.ts'
 import { spillExecutionError } from './error-file.ts'
-import type { TaskContextRegistry } from './task-contexts.ts'
+import type { TaskContextRegistry, TaskSectionRegistry } from './task-contexts.ts'
 import { SessionPool } from './session-pool.ts'
 import {
   applySettlement,
@@ -178,6 +178,8 @@ export interface ExecutionDeps {
   onSettled?: (input: { task: TaskRecord; record: ExecutionRecord; sessionId?: string }) => Promise<void> | void
   /** 其它插件（如 IM 助手桥）给正式会话补的具名上下文；缺省只有 castboard 自己的。 */
   taskContexts?: TaskContextRegistry
+  /** 同一份内容的系统提示词 section：压缩后仍跟着系统提示词回来。 */
+  taskSections?: TaskSectionRegistry
   now: () => number
   /** Tells "still running here" from zombies left by another process; hot reload keeps it stable. */
   hostInstanceId: string
@@ -989,12 +991,22 @@ export class ExecutionService {
         if (contributed.length > 0) {
           note('info', 'task-contexts-contributed', `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
         }
+        // 第二条腿：同一份内容作为系统提示词 section，新建与续跑都带上——压缩后自动回来。
+        const sections = this.deps.taskSections?.collect(
+          { task, ...(issueId === undefined ? {} : { issueId }) },
+          [],
+          (level, event, detail) => note(level, event, detail),
+        ) ?? []
+        if (sections.length > 0) {
+          note('info', 'task-sections-contributed', `${taskId}: ${sections.map(section => section.name).join('、')}`)
+        }
         const base: StartSessionOptions = {
           task,
           permission,
           ...(prompt !== undefined ? { prompt } : {}),
           ...(model !== undefined ? { model } : {}),
           ...(withContributed === undefined ? {} : { context: withContributed }),
+          ...(sections.length === 0 ? {} : { sections }),
         }
         if (canResume) {
           handle = await sessions.resume!({ ...base, sessionId: resumeId })
