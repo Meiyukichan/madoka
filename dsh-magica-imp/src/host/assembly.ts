@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -267,6 +267,21 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   let interactionTimer: unknown
   let projectionTimer: unknown
   const setTimer = options.setTimer ?? ((run, ms) => setTimeout(() => { void run() }, ms))
+
+  /**
+   * 周期任务：`setTimer` 是**一次性**的（默认就是 setTimeout），跑完必须自己续一次，
+   * 否则整个定时链路只执行一拍（交互轮询/馆长/投影都踩过）。
+   */
+  let running = false
+  const every = (run: () => void | Promise<void>, ms: number): void => {
+    if (!running) return
+    setTimer(() => {
+      void Promise.resolve()
+        .then(run)
+        .catch(() => undefined)
+        .finally(() => { every(run, ms) })
+    }, ms)
+  }
   const clearTimer = options.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>))
 
   return {
@@ -274,6 +289,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     sessions,
     ...(interactions === undefined ? {} : { interactions }),
     start() {
+      running = true
       watcher.start()
       // §4.8：工作区标题对账（DSH 按目录名建的，改成助手名）。
       // 助手表一变就重跑一次（建助手 / 改名 / 绑主人），不搞定时重试。
@@ -292,11 +308,12 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       }
       log.logEvent('info', 'interaction-timer', `present=${String(interactions !== undefined)} ms=${String(config.interactionPollMs)}`)
       if (interactions !== undefined) {
-        interactionTimer = setTimer(() => {
-          log.logEvent('info', 'interaction-tick', 'tick')
-          void interactions.poll().catch(error => {
+        every(async () => {
+          try {
+            await interactions.poll()
+          } catch (error) {
             log.logEvent('warn', 'interaction-poll-failed', error instanceof Error ? error.message : String(error))
-          })
+          }
         }, config.interactionPollMs)
       }
       if (service.projection !== undefined) {
@@ -322,6 +339,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     syncWorkspaceTitles: () => syncWorkspaceTitles(options.ctx, service, log),
     tickCurator: () => curator.tick(),
     dispose() {
+      running = false
       watcher.stop()
       for (const off of disposers.splice(0)) {
         try {
