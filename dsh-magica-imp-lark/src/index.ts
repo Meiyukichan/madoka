@@ -1,4 +1,4 @@
-﻿/**
+/**
  * dsh-magica-imp-lark 宿主入口：解析配置、建客户端、挂 Webhook 路由。
  *
  * 目前是 P0–P3 的骨架：入向已接 imp.send；出向 deliverer 在绑定时注册。
@@ -215,6 +215,17 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         appSecret: secret,
         onLog: (level, message) => { log.logEvent(level, 'lark-sdk', message) },
         onMessage: raw => {
+          // 开发用：把飞书推来的**原始事件体**落一行日志，方便对照字段。
+          // 只在 devInject 打开时记，避免生产刷日志。
+          if (resolved.devInject === true) {
+            let text: string
+            try {
+              text = JSON.stringify(raw)
+            } catch {
+              text = '(unserializable)'
+            }
+            log.logEvent('info', 'lark-event-raw', text.length > 4000 ? `${text.slice(0, 4000)}…` : text)
+          }
           const message = normalizeMessage(raw as never)
           if (message === undefined) return
           const service = serviceFor(appId)
