@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 飞书事件 → 内部消息模型。
  *
  * 只依赖事件体本身，不碰网络与存储，便于单测。
@@ -26,6 +26,8 @@ export interface LarkInboundMessage {
   readonly text: string
   readonly attachments: readonly LarkAttachmentRef[]
   readonly mentions: readonly { readonly key: string; readonly id?: string; readonly name?: string }[]
+  /** 平台时间戳（毫秒）；历史回填与去重游标都用它。 */
+  readonly at?: number
 }
 
 export interface LarkMention {
@@ -55,6 +57,8 @@ interface MessagePayload {
     readonly message_type?: string
     readonly content?: string
     readonly mentions?: readonly LarkMention[]
+    /** 事件体里没有；历史接口用 create_time（毫秒字符串）。 */
+    readonly create_time?: string
   }
   readonly sender?: { readonly sender_id?: { readonly open_id?: string; readonly user_id?: string } }
 }
@@ -78,8 +82,10 @@ export function normalizeMessage(payload: MessagePayload): LarkInboundMessage | 
   const mentions = message.mentions ?? []
   const senderId = payload.sender?.sender_id?.open_id ?? payload.sender?.sender_id?.user_id ?? 'unknown'
 
+  const at = Number(message.create_time)
   return {
     kind: 'message',
+    ...(Number.isFinite(at) && at > 0 ? { at } : {}),
     chatId: message.chat_id,
     chatType,
     messageId: message.message_id,

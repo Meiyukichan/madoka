@@ -27,6 +27,8 @@ export interface LarkConfig {
    * 与飞书推送走同一条 ingest 链路。缺省关闭（`DSH_LARK_DEV_INJECT=1` 可打开）。
    */
   readonly devInject?: boolean
+  /** 重连后按 track 的时间游标补历史消息；缺省开启。 */
+  readonly historyBackfill?: boolean
 }
 
 export interface ResolvedLarkConfig {
@@ -40,6 +42,7 @@ export interface ResolvedLarkConfig {
   readonly maxAttachments: number
   readonly maxAttachmentBytes: number
   readonly devInject: boolean
+  readonly historyBackfill: boolean
 }
 
 export const DEFAULT_DOMAIN: 'feishu' | 'lark' = 'feishu'
@@ -61,6 +64,7 @@ export function resolveConfig(config: LarkConfig = {}): ResolvedLarkConfig {
     maxAttachments: positive(config.maxAttachments, DEFAULT_MAX_ATTACHMENTS),
     maxAttachmentBytes: positive(config.maxAttachmentBytes, DEFAULT_MAX_ATTACHMENT_BYTES),
     devInject: config.devInject ?? process.env['DSH_LARK_DEV_INJECT'] === '1',
+    historyBackfill: config.historyBackfill ?? true,
   }
 }
 

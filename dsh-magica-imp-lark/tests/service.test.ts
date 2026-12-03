@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, it } from 'node:test'
+import { afterEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,6 +26,9 @@ function fakeImp(overrides: Partial<ImpFace> = {}) {
     tracks: {
       createTrack(_appId, input) {
         return { trackId: `track-${input.label}` }
+      },
+      getTrack() {
+        return undefined
       },
     },
     messages: {

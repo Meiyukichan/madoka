@@ -34,6 +34,8 @@ export interface ImpFace {
   }
   readonly tracks: {
     createTrack(appId: string, input: { label: string }): { trackId: string }
+    /** 读频道游标（`lastMsgAt`），补历史时当起点。 */
+    getTrack(appId: string, trackId: string): { trackId: string; lastMsgAt?: number } | undefined
   }
   readonly messages: {
     send(input: {
@@ -43,6 +45,8 @@ export interface ImpFace {
       text?: string
       attachments?: readonly { path: string; name?: string }[]
       msgId?: string
+      /** 平台时间戳（毫秒）：去重游标与历史回填都用它。 */
+      at?: number
     }): Promise<{ ok: boolean; duplicate?: boolean; warnings?: readonly string[] }>
     onResponse(
       label: string,
@@ -138,6 +142,7 @@ export class LarkService {
           ...(message.text === '' ? {} : { text: message.text }),
           ...(attachments.length === 0 ? {} : { attachments }),
           msgId: message.messageId,
+        ...(message.at === undefined ? {} : { at: message.at }),
         })
 
       let result = await send(binding.trackId)

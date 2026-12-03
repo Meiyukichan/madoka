@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { resolveConfig, type LarkConfig } from './config.ts'
 import { downloadAttachment } from './store/attachments.ts'
 import { LarkClient } from './lark/client.ts'
+import { listChatHistory } from './lark/history.ts'
 import { LarkOutbound } from './lark/outbound.ts'
 import { SessionStore } from './store/sessions.ts'
 import { ensureDir, writeJsonAtomic } from './store/atomic.ts'
@@ -95,6 +96,39 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     return outbound
   }
   const services = new Map<string, LarkService>()
+
+  /**
+   * 补历史：每个已知会话按 track 的 `lastMsgAt` 往前翻，把漏掉的用户消息重新 ingest。
+   * 去重靠 `messageId`（imp 的 seen 环 + 精确 id），所以重叠区间是安全的。
+   */
+  const backfillChats = async (appId: string): Promise<void> => {
+    if (resolved.historyBackfill !== true) return
+    const secret = apps.secretOf(appId)
+    if (secret === undefined) return
+    const client = new LarkClient({ baseUrl: resolved.baseUrl, appId, appSecret: secret })
+    const service = serviceFor(appId)
+    if (service === undefined) return
+    for (const session of sessions.list(appId)) {
+      if (session.retired === true) continue
+      const cursor = imp?.tracks.getTrack(session.impAppId, session.impTrackId)?.lastMsgAt
+      let messages: readonly { chatId: string }[] = []
+      try {
+        messages = await listChatHistory(client, session.chatId, cursor)
+      } catch (error) {
+        log.logEvent('warn', 'lark-backfill-fetch-failed', `${session.chatId}: ${error instanceof Error ? error.message : String(error)}`)
+        continue
+      }
+      let ingested = 0
+      for (const message of messages) {
+        const result = await service.ingest(message as never)
+        if (result.ok) ingested += 1
+      }
+      if (messages.length > 0) {
+        log.logEvent('info', 'lark-backfilled', `${session.chatId}: fetched=${String(messages.length)} ingested=${String(ingested)} since=${String(cursor ?? 'begin')}`)
+      }
+    }
+  }
+
   const serviceFor = (appId: string): LarkService | undefined => {
     if (imp === undefined) return undefined
     const existing = services.get(appId)
@@ -209,8 +243,13 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     })
 
     for (const app of apps.list()) {
-      void runtime.connect(app.appId).then(connected => {
-        if (connected) log.logEvent('info', 'lark-ws-ready', app.appId)
+      void runtime.connect(app.appId).then(async connected => {
+        if (!connected) return
+        log.logEvent('info', 'lark-ws-ready', app.appId)
+        // WS 连不上期间飞书会丢推送：按 track 的时间游标把漏掉的消息补进来。
+        await backfillChats(app.appId).catch(error => {
+          log.logEvent('warn', 'lark-backfill-failed', error instanceof Error ? error.message : String(error))
+        })
       })
     }
 
