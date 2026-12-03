@@ -246,7 +246,9 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
   }
 
   const on = (name: string, listener: (...args: unknown[]) => void): void => {
-    const face = options.ctx as { on?: (event: string, handler: (...args: unknown[]) => void) => unknown }
+    const face = options.ctx as {
+      on?: (event: string, handler: (...args: unknown[]) => void, options?: { global?: boolean }) => unknown
+    }
     if (typeof face.on !== 'function') return
     try {
       const off = face.on(name, (...args: unknown[]) => {
@@ -255,7 +257,7 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
         } catch (error) {
           log('warn', 'context-listener-failed', `${name}: ${errorText(error)}`)
         }
-      })
+      }, { global: true })
       if (typeof off === 'function') offs.push(off as () => void)
     } catch {
       // 宿主不支持该事件：退化为只能手动 deliver
