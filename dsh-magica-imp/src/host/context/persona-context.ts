@@ -1,4 +1,4 @@
-/**
+﻿/**
  * `imp_<label>_persona`：身份 + 人设 + 三库索引 + 扩展区。
  *
  * 每个子 XML 一个函数；父函数只做固定顺序拼接（`\n` 连接、不产生空行）。
@@ -21,7 +21,7 @@ export const CHARACTER_MAX = 350
 export const LIBRARIES_MAX = 260
 // 文档 §6.3.1 写 memory 块 ≤120 字，但它自己给的示例（5 条文档）已超过 120：
 // 按设计意图（六类文档都要列全）放宽到 480；超了仍按原规则截断并标 truncated。
-export const MEMORY_MAX = 480
+export const MEMORY_MAX = 1200
 export const SKILLS_MAX = 450
 export const SKILLS_MAX_ITEMS = 15
 export const EXTENSION_MAX = 200
@@ -158,7 +158,7 @@ export function skillsXml(input: PersonaContextInput): string | undefined {
   let items = input.skills.slice(0, SKILLS_MAX_ITEMS)
   let truncated = input.skills.length > SKILLS_MAX_ITEMS
   while (items.length > 0) {
-    const body = items.map(skill => `- ${skill.name}: ${skill.description}`).join('\n')
+    const body = items.map(skill => skill.description.trim() === '' ? `- ${skill.name}` : `- ${skill.name}: ${skill.description}`).join('\n')
     const xml = `<skills path="skills.json" hint="Before starting work, check whether something here fits; if it does, use it."${truncated ? ' truncated="true"' : ''}>\n${body}\n</skills>`
     if (charLength(xml) <= SKILLS_MAX) return xml
     items = items.slice(0, -1)
