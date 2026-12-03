@@ -1,4 +1,4 @@
-/**
+﻿/**
  * SDK face adapter: wraps `dsh-magica-teamwork`'s `createCastboardClient` into the four narrow interfaces the pipeline needs.
  *
  * Why this layer exists:
@@ -576,7 +576,9 @@ export async function createSdkFaces(options: {
           nextSinceId?: string
         }>(
           client.issue?.comment?.listSince,
-          { sinceId: input.sinceId, limit: input.limit },
+          // 服务端要求 `sinceId` 是**数字**：传字符串会被当成没传，于是永远返回第一页、
+          // `nextSinceId` 也就永远停在第一页的末尾（表现为 inbox 一直 `written=0`）。
+          { sinceId: toCursorNumber(input.sinceId), limit: input.limit },
         )
         const items: RemoteComment[] = page.items.map(item => ({
           issueId: item.issueId ?? '',
@@ -1242,6 +1244,12 @@ function commentTime(row: Record<string, unknown>): number {
  * rather than letting `Date.parse` guess from the host's local zone (a machine in another
  * timezone would otherwise shift every comment by hours).
  */
+/** sinceId 必须是数字：字符串会被服务端忽略。空值按 0 处理。 */
+function toCursorNumber(value: string | number | undefined): number {
+  const num = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(num) && num > 0 ? Math.trunc(num) : 0
+}
+
 function parseCloudTime(raw: unknown): number | undefined {
   if (typeof raw !== 'string') return undefined
   const trimmed = raw.trim()
