@@ -15,7 +15,7 @@ import { LarkClient } from './lark/client.ts'
 import { LarkOutbound } from './lark/outbound.ts'
 import { SessionStore } from './store/sessions.ts'
 import { ensureDir, writeJsonAtomic } from './store/atomic.ts'
-import { appsFile, logsDir } from './store/paths.ts'
+import { appsFile } from './store/paths.ts'
 import { LarkService, type ImpFace } from './service.ts'
 import { LarkAppsStore } from './store/apps.ts'
 import { ContextInjector } from './imp/inject.ts'
@@ -47,8 +47,8 @@ interface HostFace {
 
 export function apply(ctx: unknown, config: LarkConfig = {}): void {
   const resolved = resolveConfig(config)
-  const log = createEventLogger('lark')
-  for (const dir of [resolved.root, logsDir(resolved.root)]) ensureDir(dir)
+  const log = createEventLogger('dsh-magica-imp-lark')
+  ensureDir(resolved.root)
 
   if (resolved.appId === undefined || resolved.appSecret === undefined) {
     log.logEvent('warn', 'lark-not-configured', '缺少 appId/appSecret，未启动长连接')

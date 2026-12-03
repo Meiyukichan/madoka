@@ -30,7 +30,7 @@ export * from './sdk/index.ts'
 
 export function apply(ctx: unknown, config: ImpConfig = {}): void {
   const resolved = resolveConfig(config)
-  const log = createEventLogger('imp')
+  const log = createEventLogger('dsh-magica-imp')
 
   for (const dir of [resolved.root, partnerRoot(resolved.root), templatesDir(resolved.root), scaffoldDir(resolved.root)]) {
     ensureDir(dir)
