@@ -1024,20 +1024,19 @@ export class ExecutionService {
         if (canResume) {
           handle = await sessions.resume!({ ...base, sessionId: resumeId })
           if (coldResume) {
-            // 冷续跑重投：系统提示词刚重建完，用 SDK 的 `pushNamedContext` 一次性把三条上下文
-            // 追加进当前轮（`wake: 'idle'` 不新开一轮）。这是 spellbook 契约里的标准做法，
-            // 比手搓 steer 更贴语义；拿不到就退回 steer（拼成一条），再不行退回 injectContext。
+            // 冷续跑重投：系统提示词刚重建完，把三条具名上下文插进**当前轮**。
+            // 首选 `injectContext`：它就是「插件上下文消息」原语（热续跑投评论也用它），
+            // 直接进下一步、不唤醒新一轮，也不需要 steer 那种"插话"语义。
             try {
-              if (handle.pushNamedContext !== undefined) {
+              if (handle.injectContext !== undefined && handle.injectContext(contributed)) {
+                note('info', 'task-contexts-reinjected', `${taskId}: inject ${contributed.map(entry => entry.name).join('、')}`)
+              } else if (handle.pushNamedContext !== undefined) {
                 const mode = handle.pushNamedContext(contributed, { wake: 'idle' })
                 note('info', 'task-contexts-reinjected', `${taskId}: ${mode} ${contributed.map(entry => entry.name).join('、')}`)
               } else if (handle.steer !== undefined) {
-                // 兜底：老 executor 没有 pushNamedContext 时，把三条拼成一条 steer 进当前轮。
+                // 最后兜底：老 executor 两者都没有时，把三条拼成一条 steer 进当前轮。
                 handle.steer(contributed.map(entry => entry.text).join('\n\n'))
                 note('info', 'task-contexts-steered', `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
-              } else {
-                handle.injectContext?.(contributed)
-                note('info', 'task-contexts-injected', `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
               }
             } catch (error) {
               note('warn', 'task-contexts-reinject-failed', `${taskId}: ${errorText(error)}`)
