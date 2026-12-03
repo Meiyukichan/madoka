@@ -220,9 +220,17 @@ function buildSessionContext(
     disciplinePath: 'persona\\discipline.md',
     extraBlocks: service.channels.protocolExtras({ label }),
   })
+  const rendered = service.contexts.renderFor({
+    app: { appId: app.appId, name: app.name, templateId: app.templateId, libraryDir: app.libraryDir },
+    track: { trackId: track.trackId, label: track.label, ...(track.issueId === undefined ? {} : { issueId: track.issueId }) },
+    issueId: track.issueId ?? '',
+    now: Date.now(),
+  }, label)
   return [
+    ...rendered.before.map(item => ({ name: item.name, text: item.text })),
     { name: personaSectionOf(label), text: persona },
     { name: protocolSectionOf(label), text: protocol },
+    ...rendered.after.map(item => ({ name: item.name, text: item.text })),
   ]
 }
 

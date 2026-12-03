@@ -100,6 +100,8 @@ export type {
 } from '../host/interactions/bridge.ts'
 export { ChannelRegistry } from '../host/channels/registry.ts'
 export { IntegrationRegistry } from '../host/integrations/registry.ts'
+export { ContextRegistry } from '../host/context/registry.ts'
+export type { ImpContextInput, ImpContextRegistration, RenderedContext } from '../host/context/registry.ts'
 export type { ImpIntegration, ImpIntegrationAccount, LocalizedText } from '../host/integrations/registry.ts'
 export type {
   ChannelRegisterResult,

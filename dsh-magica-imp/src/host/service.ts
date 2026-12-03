@@ -11,6 +11,7 @@ import type { ResolvedConfig } from './config.ts'
 import { AppRegistry } from './apps/registry.ts'
 import { ChannelRegistry, type ImpDistillChannel, type ImpPersonaBlock } from './channels/registry.ts'
 import { IntegrationRegistry } from './integrations/registry.ts'
+import { ContextRegistry } from './context/registry.ts'
 import { IssueProjection } from './issues/projection.ts'
 import { MessageRouter } from './messages/router.ts'
 import type { MessageGateway } from './messages/types.ts'
@@ -34,6 +35,7 @@ export class ImpService {
   readonly messages: MessageRouter
   readonly channels: ChannelRegistry
   readonly integrations: IntegrationRegistry
+  readonly contexts: ContextRegistry
   /** 共享库客户端接上后才有投影。 */
   projection: IssueProjection | undefined
   private ready = false
@@ -61,6 +63,7 @@ export class ImpService {
     })
     this.channels = new ChannelRegistry()
     this.integrations = new IntegrationRegistry()
+    this.contexts = new ContextRegistry(write)
   }
 
   /** 接入插件注册自定义通道；返回注销函数（失败抛错，让插件启动即发现问题）。 */
