@@ -1,4 +1,4 @@
-/**
+﻿/**
  * imp 的默认共享库网关：直接用 teamwork SDK 建 issue / 写评论 / 查状态。
  *
  * 设计（docs/plan-imp-sdk.md §共享库客户端）：核心机制在 imp 内；
@@ -18,6 +18,15 @@ export interface TeamworkGatewayOptions {
 }
 
 /** 用 teamwork 客户端实现 imp 的消息网关。 */
+/**
+ * client.raw 在运行时自己把 body JSON 序列化，但 SDK 的 ody 类型只写了 string | Uint8Array；
+ * 传数组才是对的（传 JSON 字符串会被二次编码，服务端报 \ttachments 必须是 JSON 数组\）。
+ * 把这个唯一的类型放宽收在一处，调用点就不用写 `as unknown as string`。
+ */
+function jsonBody(value: unknown): string {
+  return value as unknown as string
+}
+
 export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): MessageGateway {
   const client = options.client ?? new CastboardClient()
   const log = options.log
@@ -104,17 +113,15 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
         log?.('warn', 'gateway-file-upload-failed', `${uploaded.code}: ${uploaded.reason}`)
         return { ok: false, error: `${uploaded.code}: ${uploaded.reason}` }
       }
-      // `raw` 运行时自己序列化 body，服务端要的是**数组**；SDK 的 `body` 类型只写了
-      // `string | Uint8Array`，这里按运行时约定传数组（传 JSON 字符串会被二次编码）。
       const attached = await client.raw('/issues/attachments/batch', {
         method: 'POST',
-        body: [{
+        body: jsonBody([{
           targetType: 'comment',
           targetId: input.commentId,
           fileId: uploaded.data.fileId,
           role: 'assigner',
           fileName: name,
-        }] as unknown as string,
+        }]),
       })
       log?.('info', 'gateway-attachment-bound', `${input.commentId}: ok=${String(attached.ok)} file=${String(uploaded.data.fileId)}`)
       if (!attached.ok) {

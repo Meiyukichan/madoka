@@ -146,7 +146,6 @@ describe('ensureIssue', () => {
     assert.equal(first.ok, true)
     tracks.markSeen('app-1', trackId, '100')
     tracks.touchTurn('app-1', trackId)
-    tracks.setSessionOf(() => undefined)
     // 关系表里**也不认识**这条 issue，且已过宽限期 → 才换单
     tracks.setHasLink(() => false)
     clock += 3 * 60_000

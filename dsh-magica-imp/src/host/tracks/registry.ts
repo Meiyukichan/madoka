@@ -48,7 +48,6 @@ export class TrackRegistry {
   private readonly root: string
   private readonly apps: Pick<AppRegistry, 'get' | 'setOwner'>
   private readonly device: () => string
-  private sessionOf: ((issueId: string) => string | undefined) | undefined
   private hasLink: ((issueId: string) => boolean) | undefined
   private readonly now: () => number
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
@@ -60,7 +59,6 @@ export class TrackRegistry {
     this.root = options.root
     this.apps = options.apps
     this.device = options.device
-    this.sessionOf = options.sessionOf
     this.now = options.now ?? (() => Date.now())
     this.log = options.log ?? (() => undefined)
   }
@@ -68,11 +66,6 @@ export class TrackRegistry {
   /** 接入插件装配时注入共享库客户端；没有它时 `ensureIssue` 明确报错。 */
   setGateway(gateway: IssueGateway): void {
     this.gateway = gateway
-  }
-
-  /** 装配后注入"issue → 会话"查询（关系表）。 */
-  setSessionOf(sessionOf: (issueId: string) => string | undefined): void {
-    this.sessionOf = sessionOf
   }
 
   /** castboard 的关系表里是否认识这条 issue（哪怕会话还没起来）。 */

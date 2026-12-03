@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -182,7 +182,6 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     tracks: service.tracks,
   })
   // §4.4 条件 3：issue 的会话没了就换单。
-  service.tracks.setSessionOf(issueId => sessions.sessionOf(issueId))
   // 换单判断要区分「关系表里没这条 issue」和「会话还没起来」：后者一律复用（文档 5.2）。
   service.tracks.setHasLink(issueId => sessions.hasLink(issueId))
   // §7.2：`sessionId → 助手频道` 的解析也归 imp（接入插件不必自己查关系表）。
