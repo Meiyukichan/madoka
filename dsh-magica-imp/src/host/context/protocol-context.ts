@@ -1,4 +1,4 @@
-/**
+﻿/**
  * `imp_<label>_protocol`：协作规则九段定稿。
  *
  * 一段一个函数，固定顺序拼接；动态值全部转义。persona 管"我是谁"，
@@ -11,6 +11,8 @@ import { escapeXml, escapeXmlAttr, renderNode, TAG_PATTERN, type ImpXmlNode } fr
 export interface ProtocolContextInput {
   /** 模板 label（小写标识），决定根元素名 `imp_<label>_protocol`。 */
   readonly label: string
+  /** 频道标签（人看的那个），写进根元素的 `label=`；缺省回落到模板 label。 */
+  readonly channelLabel?: string
   readonly trackId: string
   readonly mainIssueId: string
   readonly issuesPath: string
@@ -115,6 +117,6 @@ export function buildProtocolXml(input: ProtocolContextInput): string {
     ...extras,
     safetyXml(input),
   ]
-  const head = `<imp_${input.label}_protocol reply_tool="imp_response" track_id="${escapeXmlAttr(input.trackId)}" label="${escapeXmlAttr(input.label)}">`
+  const head = `<imp_${input.label}_protocol reply_tool="imp_response" track_id="${escapeXmlAttr(input.trackId)}" label="${escapeXmlAttr(input.channelLabel ?? input.label)}">`
   return [head, ...parts, `</imp_${input.label}_protocol>`].join('\n')
 }
