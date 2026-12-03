@@ -209,6 +209,18 @@ export class TrackRegistry {
   }
 
   /**
+   * 只判重、不记账：`send()` 先用它挡掉重复投递，等评论真的写成功后再 `markSeen`。
+   * 这样一次失败的 ingest（网关没就绪、写评论失败）不会把这条消息永久吞掉。
+   */
+  hasSeen(appId: string, trackId: string, msgId: string): boolean {
+    this.ready()
+    const track = this.tracks.get(appId)?.get(trackId)
+    if (track === undefined) return false
+    if (track.lastMsgId !== undefined && compareMsgIds(msgId, track.lastMsgId) <= 0) return true
+    return track.recentMsgIds.includes(msgId)
+  }
+
+  /**
    * 记一条入向消息：命中 `lastMsgId` 之前或最近集合 → 返回 false（重复）。
    * 新消息推进游标并更新 `lastMsgId`。
    */

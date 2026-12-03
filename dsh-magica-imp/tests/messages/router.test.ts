@@ -132,6 +132,24 @@ describe('send', () => {
     assert.equal(uploads.length, 0)
   })
 
+  it('does not swallow a message whose ingest failed', async () => {
+    const { router, trackId } = make()
+    failComment = true
+    const failed = await router.send(inbound(trackId, { msgId: '200' }))
+    assert.equal(failed.ok, false)
+
+    // 平台重投同一条消息：上一轮失败过，所以必须还能再试一次。
+    failComment = false
+    const retried = await router.send(inbound(trackId, { msgId: '200' }))
+    assert.equal(retried.ok, true)
+    assert.equal(retried.duplicate, undefined)
+    assert.equal(comments.length, 1)
+
+    const again = await router.send(inbound(trackId, { msgId: '200' }))
+    assert.equal(again.duplicate, true)
+    assert.equal(comments.length, 1)
+  })
+
   it('rejects unknown track / too many attachments / missing gateway', async () => {
     const { router, trackId } = make()
     assert.deepEqual(await router.send(inbound('nope')), { ok: false, error: 'track-not-found' })
