@@ -167,6 +167,28 @@ function LarkPanel(): React.ReactElement {
   const [skills, setSkills] = React.useState<readonly SkillInfo[]>([])
   const [picked, setPicked] = React.useState<readonly string[]>([])
   const [skillOpen, setSkillOpen] = React.useState(false)
+  const menuRef = React.useRef<HTMLDivElement | null>(null)
+  const skillRef = React.useRef<HTMLDivElement | null>(null)
+
+  React.useEffect(() => {
+    if (!menuOpen) return undefined
+    const onDown = (event: Event): void => {
+      const target = event.target
+      if (menuRef.current !== null && target instanceof Node && !menuRef.current.contains(target)) setMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => { document.removeEventListener('pointerdown', onDown) }
+  }, [menuOpen])
+
+  React.useEffect(() => {
+    if (!skillOpen) return undefined
+    const onDown = (event: Event): void => {
+      const target = event.target
+      if (skillRef.current !== null && target instanceof Node && !skillRef.current.contains(target)) setSkillOpen(false)
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => { document.removeEventListener('pointerdown', onDown) }
+  }, [skillOpen])
 
   const refresh = React.useCallback(async () => {
     try {
@@ -312,7 +334,7 @@ function LarkPanel(): React.ReactElement {
         React.createElement('div', { className: 'imp-lark-field' },
           React.createElement('span', { className: 'imp-lark-fieldLabel' }, copy.skillsLabel),
           React.createElement('span', { className: 'imp-lark-meta' }, copy.skillsHint),
-          React.createElement('div', { className: 'imp-lark-skillPicker' },
+          React.createElement('div', { className: 'imp-lark-skillPicker', ref: skillRef },
             React.createElement('button', {
               type: 'button',
               className: 'imp-lark-skillToggle',
@@ -377,7 +399,7 @@ function LarkPanel(): React.ReactElement {
             connected ? copy.connected : copy.disconnected)),
         React.createElement('div', { className: 'imp-lark-meta' },
           `${copy.channel} · ${copy.online(state?.sessions ?? 0)}${state?.error === undefined ? '' : ` · ${state.error}`}`)),
-      React.createElement('div', { className: 'imp-lark-menuWrap' },
+      React.createElement('div', { className: 'imp-lark-menuWrap', ref: menuRef },
         React.createElement('button', {
           type: 'button',
           className: 'imp-lark-more',
