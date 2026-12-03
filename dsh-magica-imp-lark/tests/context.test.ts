@@ -44,7 +44,7 @@ const inputFor = (trackId: string) => ({ app: { appId: 'app-1' }, track: { track
 describe('lark contexts', () => {
   it('renders a dm context with user identity', () => {
     const nodes = buildDmContext(dm)
-    assert.equal(nodes[0]?.tag, 'dm')
+    assert.equal(nodes[0]?.tag, 'lark_direct_message')
     // user= 带完整「id name」；正文那句只写名字。
     assert.equal(nodes[0]?.attrs?.user, 'ou_u snow')
     assert.ok(nodes[0]?.text?.includes('你在与 snow 的单聊中'))
@@ -58,7 +58,7 @@ describe('lark contexts', () => {
   })
 
   it('chooses by chat type', () => {
-    assert.equal(buildLarkContext(dm)[0]?.tag, 'dm')
+    assert.equal(buildLarkContext(dm)[0]?.tag, 'lark_direct_message')
     assert.equal(buildLarkContext(group)[0]?.tag, 'lark_group')
   })
 
@@ -83,7 +83,7 @@ describe('registerLarkContexts', () => {
   it('renders only the matching chat type', () => {
     const registry = fakeRegistry()
     registerLarkContexts({ contexts: registry.face, chatOfTrack: trackId => (trackId === 'p2p-track' ? dm : group) })
-    assert.equal(registry.items.get('dm')?.render(inputFor('p2p-track'))?.[0]?.tag, 'dm')
+    assert.equal(registry.items.get('dm')?.render(inputFor('p2p-track'))?.[0]?.tag, 'lark_direct_message')
     assert.equal(registry.items.get('dm')?.render(inputFor('group-track')), undefined)
     assert.equal(registry.items.get('group')?.render(inputFor('group-track'))?.[0]?.tag, 'lark_group')
     assert.equal(registry.items.get('group')?.render(inputFor('p2p-track')), undefined)

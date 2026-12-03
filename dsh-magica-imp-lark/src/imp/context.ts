@@ -1,4 +1,4 @@
-/**
+﻿/**
  * lark 的自定义上下文（§6.4）：单聊 / 群聊各注册一个 `imp.contexts` 条目。
  *
  * imp 负责包 `<imp_lark_context_<id>>`、转义、限深与截断，并在会话出现/压缩后重投；
@@ -34,7 +34,7 @@ export function buildDmContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   const who = name !== '' ? name : id === '' ? '对方' : id
   const user = name !== '' && id !== '' ? `${id} ${name}` : who
   return [{
-    tag: 'dm',
+    tag: 'lark_direct_message',
     attrs: { chat_id: chat.chatId, user },
     text: `你在与 ${who} 的单聊中。先给结论，再补最多两句理由；不确定就直说。`,
   }]
