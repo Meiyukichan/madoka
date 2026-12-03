@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 上下文投递的单测：钉死“只给我们的会话注入、压缩后重推、宿主级监听不炸”。
  */
 import { describe, it } from 'node:test'
@@ -107,6 +107,37 @@ describe('installContextDelivery', () => {
     // persona 构建器产出两条（persona + protocol）。
     assert.equal(injected.length, 2)
     assert.deepEqual(events, ['info:context-installed'])
+    handle.dispose()
+  })
+
+  it('appends through the agent-scoped pre-step waterfall when the agent exposes ctx', async () => {
+    const { ctx, emit } = fakeCtx()
+    const events: string[] = []
+    let listener: ((payload: unknown, next: () => Promise<{ kind: string; messages: unknown[] }>) => Promise<unknown>) | undefined
+    const agent = {
+      id: 's1',
+      inject: () => { throw new Error('inject must not be used when ctx exists') },
+      ctx: {
+        on(name: string, fn: typeof listener, options?: { prepend?: boolean }) {
+          assert.equal(name, 'agent/pre-step')
+          assert.deepEqual(options, { prepend: true })
+          listener = fn
+          return () => { listener = undefined }
+        },
+      },
+    }
+    const handle = installContextDelivery({
+      ctx,
+      isOurs: () => true,
+      build: persona,
+      log: (level, event) => { events.push(`${level}:${event}`) },
+    })
+    emit('agent/created', { agent })
+    assert.ok(listener !== undefined, 'pre-step listener installed')
+    const decision = await listener!({}, async () => ({ kind: 'accept', messages: [{ role: 'system' }] }))
+    // 追加在最后：persona + protocol 两条都排进本次请求的消息末尾。
+    assert.equal((decision as { messages: unknown[] }).messages.length, 3)
+    assert.equal(events.filter(item => item === 'info:context-queued').length, 1)
     handle.dispose()
   })
 

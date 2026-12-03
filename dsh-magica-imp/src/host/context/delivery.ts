@@ -27,6 +27,8 @@ export interface ImpAgentFace {
   readonly id: string
   readonly status?: string
   inject?: (message: unknown) => void
+  /** agent 作用域上下文：`agent/pre-step` 与 `systemPrompt.section` 都挂在它上面。 */
+  readonly ctx?: unknown
 }
 
 export interface ImpAgentsRegistry {
@@ -57,6 +59,12 @@ export interface ContextDeliveryHandle {
 }
 
 const DEFAULT_STATUS_THROTTLE_MS = 60_000
+
+/** 每个会话一个追加器：把上下文排进进入的 step 的消息末尾。 */
+interface ContextAppender {
+  push(message: unknown): void
+  dispose(): void
+}
 
 /** 造一条具名上下文消息（0.2 的 v4 源格式：kind + form + snapshot.sections）。 */
 export function buildContextMessage(message: ImpContextMessage): unknown {
@@ -106,6 +114,54 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
     options.log?.(level, event, detail)
   }
 
+  /** 每个会话一个 `agent/pre-step` 追加器（装在 agent 作用域上，跟着会话走）。 */
+  const appenders = new Map<string, ContextAppender>()
+
+  const ensureAppender = (sessionId: string, agentCtx: unknown): ContextAppender | undefined => {
+    const existing = appenders.get(sessionId)
+    if (existing !== undefined) return existing
+    const scope = agentCtx as {
+      on?: (name: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }) => unknown
+    } | undefined
+    if (scope === undefined || typeof scope.on !== 'function') return undefined
+
+    let pending: unknown[] = []
+    const listener = async (...args: never[]): Promise<unknown> => {
+      const next = args[1] as (() => Promise<{ kind?: string; messages?: readonly unknown[] }>) | undefined
+      const decision = typeof next === 'function' ? await next() : undefined
+      if (pending.length === 0 || decision === undefined) return decision
+      if (decision.kind === 'reject') return decision
+      const batch = pending
+      pending = []
+      return { ...decision, messages: [...(decision.messages ?? []), ...batch] }
+    }
+
+    let off: unknown
+    try {
+      // `prepend: true`：挂在瀑布最外层，`await next()` 之后追加 → 位置是本次请求的最后。
+      off = scope.on('agent/pre-step', listener, { prepend: true })
+    } catch (error) {
+      log('warn', 'context-watch-failed', `${sessionId}: ${errorText(error)}`)
+      return undefined
+    }
+    const appender: ContextAppender = {
+      push: message => { pending.push(message) },
+      dispose() {
+        appenders.delete(sessionId)
+        if (typeof off === 'function') {
+          try {
+            (off as () => void)()
+          } catch {
+            // 作用域已释放
+          }
+        }
+      },
+    }
+    appenders.set(sessionId, appender)
+    log('info', 'context-watch-installed', sessionId)
+    return appender
+  }
+
   const registryOf = (): ImpAgentsRegistry | undefined => {
     const face = options.ctx as { get?: (name: string) => unknown }
     if (typeof face.get !== 'function') return undefined
@@ -146,8 +202,31 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
     const agent = agentHint !== undefined && typeof agentHint.inject === 'function'
       ? agentHint
       : registryOf()?.get?.(sessionId)
-    if (agent === undefined || typeof agent.inject !== 'function') {
+    if (agent === undefined) {
       log('warn', 'session-missing', `${sessionId}: 会话不在线，跳过注入`)
+      return false
+    }
+
+    // 首选：装在**本会话 agent 作用域**里的 `agent/pre-step` 追加器（welink 同款）。
+    // 它把消息接在当前 step 的消息末尾，所以只要排在第一 step 之前，第一轮就看得见；
+    // 与 `inject()` 的区别是：位置确定在最后，且我们自己控制何时清空。
+    const appender = ensureAppender(sessionId, (agent as { ctx?: unknown }).ctx)
+    if (appender !== undefined) {
+      try {
+        for (const message of messages) appender.push(buildContextMessage(message))
+        lastInjected.set(sessionId, now())
+        const sections = messages.map(m => m.name).join(', ')
+        log(reason === 'created' ? 'info' : 'info',
+          reason === 'created' ? 'context-queued' : 'context-requeued',
+          `${reason} ${sessionId}: ${sections}`)
+        return true
+      } catch (error) {
+        log('warn', 'context-queue-failed', `${sessionId}: ${errorText(error)}`)
+      }
+    }
+
+    if (typeof agent.inject !== 'function') {
+      log('warn', 'session-missing', `${sessionId}: 会话没有可用的注入通道`)
       return false
     }
     try {

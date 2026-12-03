@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -145,10 +145,6 @@ export interface AssemblyHandle {
   /** 一次会话发现（测试直接调）。 */
   pollSessions(): ReturnType<LinkWatcher['poll']>
   /**
-   * 给 castboard 的**正式会话**准备的具名上下文（按 issue 反查助手/频道）。
-   * castboard 把它们并进 `StartSessionOptions.context` → 第一轮就有（与它的 task-protocol 同路）。
-   */
-  taskContextsOf(issueId: string | undefined): readonly { name: string; text: string; form?: 'instructions' }[]
   /**
    * 工作区标题对账（§4.8）：DSH 工作区按 cwd 创建，默认标题是目录名（appId）；
    * imp 负责把它改成助手名。缺 workspace 服务时只记 info。
@@ -311,16 +307,6 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       }
     },
     pollSessions: () => watcher.poll(),
-    taskContextsOf: (issueId) => {
-      if (issueId === undefined) return []
-      const found = service.tracks.trackOfIssue(issueId)
-      if (found === undefined) return []
-      const app = service.apps.get(found.appId)
-      const label = app === undefined ? undefined : service.templates.get(app.templateId)?.label
-      if (label === undefined) return []
-      return sectionsFor(service, { appId: found.appId, trackId: found.track.trackId, label })
-        .map(item => ({ name: item.name, text: item.text, form: 'instructions' as const }))
-    },
     syncWorkspaceTitles: () => syncWorkspaceTitles(options.ctx, service, log),
     tickCurator: () => curator.tick(),
     dispose() {

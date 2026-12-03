@@ -95,27 +95,6 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
     })
   }
 
-  // §6.3：正式会话由 castboard 创建，人设/协作规则跟它的 `castboard-task-protocol` 走同一条路——
-  // 作为 prompt section 随会话创建交给 agent（进系统提示词、压缩后自动回来，第一轮就在）。
-  const injectForSections = (ctx as {
-    inject?: (names: readonly string[], callback: (scope: unknown) => void) => unknown
-  }).inject
-  if (typeof injectForSections === 'function') {
-    injectForSections.call(ctx, ['castboard'], scope => {
-      const castboard = (scope as { castboard?: { contexts?: { register?: (provider: unknown) => () => void } } }).castboard
-      const register = castboard?.contexts?.register
-      if (castboard?.contexts === undefined || typeof register !== 'function') {
-        log.logEvent('info', 'castboard-contexts-unavailable', 'castboard 未提供 contexts 注册面')
-        return
-      }
-      const contexts = castboard.contexts
-      const off = register.call(contexts, (input: { issueId?: string }) =>
-        handle.taskContextsOf(input?.issueId))
-      log.logEvent('info', 'castboard-contexts-registered', '正式会话将带上 imp 的 persona/protocol')
-      face.effect?.(() => () => { off() }, 'dsh-magica-imp: castboard contexts')
-    })
-  }
-
   // 可选服务缺失时降级（不阻断启动）：agents 用于上下文注入，缺了就只能手动 deliver。
   // workspace 在 apply 阶段还没注册，imp 也不依赖它，所以不参与判定。
   const missing = (() => {

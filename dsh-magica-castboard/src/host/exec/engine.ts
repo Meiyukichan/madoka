@@ -59,7 +59,6 @@ import {
 } from '../model.ts'
 import { newExecutionId } from '../rules.ts'
 import { spillExecutionError } from './error-file.ts'
-import type { TaskContextRegistry } from './task-contexts.ts'
 import { SessionPool } from './session-pool.ts'
 import {
   applySettlement,
@@ -176,8 +175,6 @@ export interface ExecutionDeps {
   resolveDefaultModel?: () => SessionModel | undefined
   onIssueRunning?: (issueId: string) => void
   onSettled?: (input: { task: TaskRecord; record: ExecutionRecord; sessionId?: string }) => Promise<void> | void
-  /** 其它插件（如 IM 助手桥）给正式会话补的具名上下文；缺省只有 castboard 自己的。 */
-  taskContexts?: TaskContextRegistry
   now: () => number
   /** Tells "still running here" from zombies left by another process; hot reload keeps it stable. */
   hostInstanceId: string
@@ -974,27 +971,12 @@ export class ExecutionService {
         // agent.followup(pluginMessage) for each context entry.
         const prompt = followUpText
           ?? (canResume && namedContext !== undefined ? undefined : userInstruction(task))
-        // 其它插件（IM 助手桥）的人设/协作规则与 `castboard-task-protocol` 走同一条路：
-        // 作为具名上下文随会话创建交进去，第一轮就有。
-        const contributed = this.deps.taskContexts?.collect(
-          { task, ...(issueId === undefined ? {} : { issueId }) },
-          (context ?? []).map(entry => entry.name),
-          (level, event, detail) => note(level, event, detail),
-        ) ?? []
-        note('info', 'task-contexts-requested', `${taskId}: issue=${issueId ?? '-'}`
-          + ` providers=${this.deps.taskContexts?.size ?? 'none'} got=${contributed.length}`)
-        const withContributed = contributed.length === 0
-          ? context
-          : [...(context ?? []), ...contributed]
-        if (contributed.length > 0) {
-          note('info', 'task-contexts-contributed', `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
-        }
         const base: StartSessionOptions = {
           task,
           permission,
           ...(prompt !== undefined ? { prompt } : {}),
           ...(model !== undefined ? { model } : {}),
-          ...(withContributed === undefined ? {} : { context: withContributed }),
+          ...(context !== undefined ? { context } : {}),
         }
         if (canResume) {
           handle = await sessions.resume!({ ...base, sessionId: resumeId })
