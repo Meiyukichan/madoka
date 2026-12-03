@@ -41,13 +41,14 @@ export function buildDmContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   }]
 }
 
-/** 群聊上下文：群标识 + @ 规则。 */
+/** 群聊上下文：群标识 + 群内行为（语义对齐 WeLink 的 `<group_chat>`，但不冗余重复字段）。 */
 export function buildGroupContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   const lines = [
-    `You are in the group "${chat.label}" (chat_id=${chat.chatId}).`,
-    'Reply only when @-mentioned; otherwise stay silent unless clearly asked.',
+    `You are in the group "${chat.label}".`,
+    'Messages that @-mention you are definitely addressed to you: answer them.',
+    'Messages without a mention are usually between other members — read them as context, reply only when it actually helps, and do not treat chatter as work.',
+    'If someone is clearly in a hurry, acknowledge briefly first, then finish the work and send the conclusion.',
     'Other members are present: do not leak private information, and do not assume they know the context.',
-    'Keep replies short; when something is long, give a summary and put the details in files or a child issue.',
   ]
   return [{ tag: 'lark_group', attrs: { chat_id: chat.chatId, name: chat.label }, lines }]
 }
