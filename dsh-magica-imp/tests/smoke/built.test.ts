@@ -68,16 +68,7 @@ describe('built artifact smoke', () => {
     roots.push(root)
     const { ctx, face } = fakeCtx()
 
-    // 事件日志按 `$DSH_HOME/logs/<plugin>` 落盘：测试必须改到临时目录，
-    // 否则会写进真实插件的日志文件，混进排障视野。
-    const savedHome = process.env['DSH_HOME']
-    process.env['DSH_HOME'] = root
-    try {
-      module.apply(ctx, { root, curator: false })
-    } finally {
-      if (savedHome === undefined) delete process.env['DSH_HOME']
-      else process.env['DSH_HOME'] = savedHome
-    }
+    module.apply(ctx, { root, curator: false })
 
     assert.equal(face.provided.has('imp'), true)
     const names = face.tools.map(tool => (tool as { name?: string }).name).sort()

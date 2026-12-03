@@ -28,11 +28,13 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
         issueId: input.issueId,
         title: input.title,
         detail: input.detail,
-        assignerMeta: { title: input.assignerMetaTitle },
+        // castboard 的 `remoteInputOf`：assignerMeta 始终给对象（含标题与正文副本）。
+        assignerMeta: { title: input.assignerMetaTitle, detail: input.detail },
         assignee: input.assignee,
         assigneeInstance: input.assigneeInstance,
-        cwd: input.cwd,
+        ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
         source: input.source,
+        sourceInstance: input.sourceInstance,
         urgency: input.urgency,
         permission: input.permission,
         onExist: 'skip',
@@ -53,8 +55,17 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
       throw new Error(`${result.code}: ${result.reason}`)
     },
 
-    async retitle(issueId, title) {
-      // PUT 是全字段覆盖但「未传字段保留原值」，所以只给 title 就只改标题。
+    /** 共享库当前登录账号就是 issue 的 assignee/assigner。 */
+    ownerAccount() {
+      return client.accountId ?? undefined
+    },
+
+    /** 本机实例（`ip:port`）：shared library 按它决定派给哪台机器。 */
+    ownerInstance() {
+      return client.mineInstance
+    },
+
+    async retitle(issueId, title) {      // PUT 是全字段覆盖但「未传字段保留原值」，所以只给 title 就只改标题。
       const result = await client.issue.replace(issueId, { title })
       if (result.ok) return { ok: true }
       if (result.code === 'not_found') return { ok: false, error: 'issue-gone' }

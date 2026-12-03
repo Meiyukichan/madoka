@@ -173,14 +173,31 @@ export class TrackRegistry {
 
     const title = `${app.name} - ${track.label}`
     const issueId = randomUUID()
+    // 助手应用没显式配主人账号时（接入插件通常不知道共享库账号），用共享库自己的账号兜底。
+    const assignee = app.account.owner.trim() === '' ? gateway.ownerAccount?.() ?? '' : app.account.owner
+    if (assignee === '') {
+      this.log('warn', 'issue-ensure-failed', `${appId}/${trackId}: owner-account-missing`)
+      return { ok: false, error: 'issue-failed', detail: 'owner-account-missing' }
+    }
+    // 派给哪台机器 / 谁发起的：与 castboard 一致，用「本机实例」`ip:port`。
+    // 配置（`device` / `DSH_IMP_DEVICE`）优先；否则问共享库；`127.0.0.1:0` 这类占位值
+    // 没有任何实例会认领，按 castboard 的规矩补成 `:3080`。
+    const configured = this.device().trim()
+    const usable = configured !== '' && !/:0$/.test(configured)
+    const instance = normalizeInstance(usable ? configured : gateway.ownerInstance?.() ?? configured)
+    if (instance === undefined) {
+      this.log('warn', 'issue-ensure-failed', `${appId}/${trackId}: device-missing`)
+      return { ok: false, error: 'issue-failed', detail: 'device-missing' }
+    }
     const submitted = await gateway.submit({
       issueId,
       title,
       assignerMetaTitle: title,
       detail: `IM 助手「${app.name}」与频道「${track.label}」的主对话线。`,
-      assignee: app.account.owner,
-      assigneeInstance: this.device(),
+      assignee,
+      assigneeInstance: instance,
       source: 'im',
+      sourceInstance: instance,
       urgency: 'direct',
       permission: 'read-only',
       cwd: app.libraryDir,
@@ -211,28 +228,38 @@ export class TrackRegistry {
   /**
    * 只判重、不记账：`send()` 先用它挡掉重复投递，等评论真的写成功后再 `markSeen`。
    * 这样一次失败的 ingest（网关没就绪、写评论失败）不会把这条消息永久吞掉。
+   *
+   * 游标只对**纯数字** id 有效（§7.3：18 位 id 必须用 BigInt 比）。飞书这类平台给的是
+   * `om_xxx` 这种非数字 id，字符串比较会得出"新消息比游标小"的错误结论，所以这类 id
+   * 只靠最近集合做精确判重，绝不用大小比较。
    */
   hasSeen(appId: string, trackId: string, msgId: string): boolean {
     this.ready()
     const track = this.tracks.get(appId)?.get(trackId)
     if (track === undefined) return false
-    if (track.lastMsgId !== undefined && compareMsgIds(msgId, track.lastMsgId) <= 0) return true
-    return track.recentMsgIds.includes(msgId)
+    if (track.recentMsgIds.includes(msgId)) return true
+    if (!isNumericId(msgId) || track.lastMsgId === undefined || !isNumericId(track.lastMsgId)) return false
+    return compareMsgIds(msgId, track.lastMsgId) <= 0
   }
 
   /**
-   * 记一条入向消息：命中 `lastMsgId` 之前或最近集合 → 返回 false（重复）。
-   * 新消息推进游标并更新 `lastMsgId`。
+   * 记一条入向消息：命中已见 → 返回 false（重复）。
+   * 新消息进最近集合；只有纯数字 id 才推进 `lastMsgId` 游标。
    */
   markSeen(appId: string, trackId: string, msgId: string): boolean {
     this.ready()
     const track = this.tracks.get(appId)?.get(trackId)
     if (track === undefined) return true
-    if (track.lastMsgId !== undefined && compareMsgIds(msgId, track.lastMsgId) <= 0) return false
-    if (track.recentMsgIds.includes(msgId)) return false
+    if (this.hasSeen(appId, trackId, msgId)) return false
 
     const recent = [...track.recentMsgIds, msgId].slice(-MAX_RECENT_MSG_IDS)
-    this.writeTrack(appId, { ...track, lastMsgId: msgId, recentMsgIds: recent, updatedAt: this.now() })
+    const lastMsgId = isNumericId(msgId) ? msgId : track.lastMsgId
+    this.writeTrack(appId, {
+      ...track,
+      ...(lastMsgId === undefined ? {} : { lastMsgId }),
+      recentMsgIds: recent,
+      updatedAt: this.now(),
+    })
     return true
   }
 
@@ -326,6 +353,19 @@ export class TrackRegistry {
     }
     return out
   }
+}
+
+/** 只有纯数字 id 才谈「先后」；其余（如 `om_xxx`）只能精确判重。 */
+function isNumericId(id: string): boolean {
+  return /^\d+$/.test(id)
+}
+
+/** `127.0.0.1:0` / 空串这类占位值：没有任何实例会认领，按 castboard 的规矩补成 `:3080`。 */
+function normalizeInstance(raw: string | undefined): string | undefined {
+  const value = (raw ?? '').trim()
+  if (value === '') return undefined
+  if (/:\d+$/.test(value) && !/:0$/.test(value)) return value
+  return `${value.replace(/:0$/, '')}:3080`
 }
 
 function errorText(error: unknown): string {

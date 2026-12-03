@@ -93,8 +93,36 @@ describe('ensureIssue', () => {
     assert.equal(submitted[0]?.assignee, 'r1')
     assert.equal(submitted[0]?.assigneeInstance, '127.0.0.1:3939')
     assert.equal(submitted[0]?.source, 'im')
+    // castboard 的 remoteInputOf 同时写 sourceInstance（发起机器），两处同值。
+    assert.equal(submitted[0]?.sourceInstance, '127.0.0.1:3939')
+    assert.equal(submitted[0]?.assignerMetaTitle, '知识管家 - 测试群')
     assert.equal(submitted[0]?.urgency, 'direct')
     assert.equal(submitted[0]?.permission, 'read-only')
+  })
+
+  it('normalizes a placeholder device to the castboard instance form', async () => {
+    const tracks = new TrackRegistry({
+      root,
+      apps: { get: id => (id === 'app-1' ? app : undefined) },
+      device: () => '127.0.0.1:0',
+    })
+    tracks.setGateway({ ...gateway, ownerInstance: () => '192.168.1.5:3080' })
+    const { trackId } = tracks.createTrack('app-1')
+    const ensured = await tracks.ensureIssue('app-1', trackId)
+    assert.equal(ensured.ok, true)
+    assert.equal(submitted[0]?.assigneeInstance, '192.168.1.5:3080')
+    assert.equal(submitted[0]?.sourceInstance, '192.168.1.5:3080')
+
+    // 连共享库都不知道时，`:0` 按 castboard 的规矩补成 `:3080`。
+    const alone = new TrackRegistry({
+      root,
+      apps: { get: id => (id === 'app-1' ? app : undefined) },
+      device: () => '127.0.0.1:0',
+    })
+    alone.setGateway(gateway)
+    const second = alone.createTrack('app-1')
+    await alone.ensureIssue('app-1', second.trackId)
+    assert.equal(submitted[1]?.assigneeInstance, '127.0.0.1:3080')
   })
 
   it('reuses a live issue', async () => {
@@ -125,6 +153,50 @@ describe('ensureIssue', () => {
     assert.equal(second.result.created, true)
     assert.notEqual(second.result.issueId, first.ok ? first.result.issueId : '')
     assert.equal(submitted.length, 2)
+  })
+
+  it('never dedupes non-numeric platform ids by cursor comparison', () => {
+    const tracks = make()
+    const { trackId } = tracks.createTrack('app-1')
+    // 飞书给的是 om_xxx：字符串比较会得出"新消息更小"，只能精确判重。
+    assert.equal(tracks.markSeen('app-1', trackId, 'om_x100b7e26426'), true)
+    assert.equal(tracks.markSeen('app-1', trackId, 'om_x100b7e21539'), true)
+    assert.equal(tracks.hasSeen('app-1', trackId, 'om_x100b7e21539'), true)
+    assert.equal(tracks.hasSeen('app-1', trackId, 'om_x100b7e99999'), false)
+  })
+
+  it('still uses the cursor for numeric ids', () => {
+    const tracks = make()
+    const { trackId } = tracks.createTrack('app-1')
+    assert.equal(tracks.markSeen('app-1', trackId, '100'), true)
+    assert.equal(tracks.hasSeen('app-1', trackId, '99'), true)
+    assert.equal(tracks.hasSeen('app-1', trackId, '101'), false)
+  })
+
+  it('falls back to the shared-library account when the app has no owner', async () => {
+    const tracks = new TrackRegistry({
+      root,
+      apps: { get: id => (id === 'app-1' ? { ...app, account: { bot: '', owner: '' } } : undefined) },
+      device: () => '127.0.0.1:3939',
+    })
+    tracks.setGateway({ ...gateway, ownerAccount: () => 'yukino' })
+    const { trackId } = tracks.createTrack('app-1')
+    const ensured = await tracks.ensureIssue('app-1', trackId)
+    assert.equal(ensured.ok, true)
+    assert.equal(submitted[0]?.assignee, 'yukino')
+  })
+
+  it('refuses to create an issue when no owner account is known', async () => {
+    const tracks = new TrackRegistry({
+      root,
+      apps: { get: id => (id === 'app-1' ? { ...app, account: { bot: '', owner: '' } } : undefined) },
+      device: () => '127.0.0.1:3939',
+    })
+    tracks.setGateway(gateway)
+    const { trackId } = tracks.createTrack('app-1')
+    const ensured = await tracks.ensureIssue('app-1', trackId)
+    assert.deepEqual(ensured, { ok: false, error: 'issue-failed', detail: 'owner-account-missing' })
+    assert.equal(submitted.length, 0)
   })
 
   it('retitles the current issue only when the gateway supports it', async () => {

@@ -187,7 +187,7 @@ export class AppRegistry {
       label,
       plugin: template.plugin,
       templateId: input.templateId,
-      account: input.account,
+      account: input.account ?? { bot: '', owner: '' },
       createdAt: now,
       updatedAt: now,
     }
@@ -368,12 +368,14 @@ export class AppRegistry {
       return new Map()
     }
     const map = new Map<string, ImpApp>()
-    for (const app of Object.values(result.value.apps ?? {})) {
-      if (typeof app?.appId !== 'string' || !validName(app.name)) {
-        this.log('warn', 'app-invalid', String(app?.appId ?? '?'))
+    for (const raw of Object.values(result.value.apps ?? {})) {
+      if (typeof raw?.appId !== 'string' || !validName(raw.name)) {
+        this.log('warn', 'app-invalid', String(raw?.appId ?? '?'))
         continue
       }
-      map.set(app.appId, app as ImpApp)
+      // 老记录可能没有 account（早期接入插件没传）：补默认值，避免下游解引用崩溃。
+      const app = raw as ImpApp
+      map.set(app.appId, app.account === undefined ? { ...app, account: { bot: '', owner: '' } } : app)
     }
     return map
   }

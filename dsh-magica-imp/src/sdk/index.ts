@@ -6,7 +6,7 @@
  * @module dsh-magica-imp/sdk
  */
 export type { ImpConfig, ResolvedConfig } from '../host/config.ts'
-export { DEFAULT_MAX_ATTACHMENTS, DEFAULT_MAX_BATCH_ENTRIES, parseDurationMs } from '../host/config.ts'
+export { DEFAULT_MAX_ATTACHMENTS, DEFAULT_MAX_BATCH_ENTRIES, parseDurationMs, resolveConfig } from '../host/config.ts'
 export type { ImpStatus } from '../host/service.ts'
 export type {
   ImpProblem,
@@ -34,9 +34,9 @@ export type {
   UpdateProfilePatch,
   UpdateProfileResult,
 } from '../host/apps/registry.ts'
-export type { TemplateRegistry } from '../host/templates/registry.ts'
-export type { AppRegistry } from '../host/apps/registry.ts'
-export type { TrackRegistry } from '../host/tracks/registry.ts'
+export { TemplateRegistry } from '../host/templates/registry.ts'
+export { AppRegistry } from '../host/apps/registry.ts'
+export { TrackRegistry } from '../host/tracks/registry.ts'
 export type {
   CreateTrackResult,
   EnsureIssueError,
@@ -125,4 +125,6 @@ export type {
 export { createHttpInteractionClient } from '../host/interactions/client.ts'
 export type { InteractionClientOptions } from '../host/interactions/client.ts'
 export { IssueProjection, MAX_CHILDREN, PROJECTION_VERSION } from '../host/issues/projection.ts'
+export { createTeamworkGateway } from '../host/gateway/teamwork.ts'
+export type { TeamworkGatewayOptions } from '../host/gateway/teamwork.ts'
 export type { IssueProjectionOptions, ProjectionFile, ProjectionGateway, ProjectionIssue } from '../host/issues/projection.ts'

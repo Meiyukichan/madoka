@@ -16,6 +16,7 @@ import type {
   ImpPlatformCapabilities,
   ImpRemoteAttachment,
   MessageGateway,
+  SendError,
   SendResult,
 } from './types.ts'
 
@@ -142,9 +143,16 @@ export class MessageRouter {
     const ensured = await this.tracks.ensureIssue(input.appId, input.trackId)
     if (!ensured.ok) {
       this.log('warn', 'message-ingest-failed', `${input.appId}/${input.trackId} issue: ${ensured.error}`)
+      const error: SendError = ensured.error === 'issue-failed'
+        ? 'issue-failed'
+        : ensured.error === 'app-not-found'
+          ? 'app-not-found'
+          : ensured.error === 'gateway-unavailable'
+            ? 'gateway-unavailable'
+            : 'track-not-found'
       return {
         ok: false,
-        error: ensured.error === 'issue-failed' ? 'issue-failed' : ensured.error === 'app-not-found' ? 'app-not-found' : 'track-not-found',
+        error,
         ...(ensured.detail === undefined ? {} : { detail: ensured.detail }),
       }
     }

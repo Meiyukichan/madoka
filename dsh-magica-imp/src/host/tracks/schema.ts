@@ -68,8 +68,11 @@ export interface SubmitIssueInput {
   readonly assignerMetaTitle: string
   readonly detail: string
   readonly assignee: string
+  /** 派给哪台机器（`ip:port`）；与 `sourceInstance` 同值，castboard 两个字段都写。 */
   readonly assigneeInstance: string
   readonly source: string
+  /** 发起建单的机器（castboard 的 `remoteInputOf` 里固定填本机实例）。 */
+  readonly sourceInstance: string
   readonly urgency: 'direct'
   readonly permission: 'read-only'
   readonly cwd?: string
@@ -82,6 +85,17 @@ export interface IssueGateway {
   status(issueId: string): Promise<{ status: string } | null>
   /** 可选：改写 issue 标题（插件调 `retitle()` 时才用）。 */
   retitle?(issueId: string, title: string): Promise<{ ok: true } | { ok: false; error: 'issue-gone' | 'rejected'; detail?: string }>
+  /**
+   * 可选：共享库认定的「主人账号」。
+   * 助手应用没显式配 `account.owner` 时用它兜底——否则建单会因为 assignee 为空直接失败。
+   */
+  ownerAccount?(): string | undefined
+  /**
+   * 可选：共享库认定的「本机实例」（`ip:port`），作为 issue 的 `assigneeInstance`。
+   * 配置里的 `DSH_IMP_DEVICE` / `device` 是覆盖项；没配时用它，否则共享库不知道派给谁
+   * （`127.0.0.1:0` 这种占位值没有任何实例会认领）。
+   */
+  ownerInstance?(): string | undefined
 }
 
 /** `retitle()` 的结果（§4.4）。 */

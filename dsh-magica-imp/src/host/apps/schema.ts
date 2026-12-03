@@ -34,7 +34,11 @@ export interface CreateAppInput {
   readonly name: string
   readonly label?: string
   readonly templateId: string
-  readonly account: ImpAccount
+  /**
+   * 主人账号。接入插件通常不知道共享库账号，可以省略：省略时留空，
+   * 建 issue 时用共享库自己的账号兜底（`IssueGateway.ownerAccount()`）。
+   */
+  readonly account?: ImpAccount
   readonly persona?: string
   /** 一般不用传：迁移旧数据时才显式指定 UUID。 */
   readonly appId?: string
