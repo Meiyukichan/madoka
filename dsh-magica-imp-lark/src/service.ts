@@ -35,6 +35,14 @@ export interface ImpFace {
     setBot?(appId: string, bot: string): Promise<void>
     /** 绑定主人：IM 里是「飞书用户名 (open_id)」；`overwrite` 用来纠正旧的共享库账号名。 */
     setOwner?(appId: string, owner: string, options?: { overwrite?: boolean }): Promise<void>
+    /** 读助手设定（名字 / 人格 / 技能），设置面板回填用。 */
+    readProfile?(appId: string): { name: string; persona: string; skills: readonly { name: string; description: string }[] } | undefined
+    /** 改助手设定。 */
+    updateProfile?(appId: string, patch: {
+      name?: string
+      persona?: string
+      skills?: readonly { name: string; description: string }[]
+    }): Promise<{ ok: boolean; error?: string }>
   }
   readonly tracks: {
     createTrack(appId: string, input: { label: string }): { trackId: string }
@@ -301,7 +309,6 @@ ame。
    */
   async refreshChannelLabels(): Promise<number> {
     const tracks = this.options.imp.tracks
-    if (tracks.relabel === undefined) return 0
     let changed = 0
     for (const session of this.sessions.list(this.options.appId)) {
       const label = session.chatType === 'group'
@@ -309,7 +316,7 @@ ame。
         : '单聊'
       if (label === undefined || label === '' || label === session.label) continue
       tracks.relabel(session.impAppId, session.impTrackId, label)
-      await tracks.retitle?.(session.impAppId, session.impTrackId).catch(() => undefined)
+      await tracks.retitle(session.impAppId, session.impTrackId).catch(() => undefined)
       this.sessions.upsert({
         appId: session.appId,
         chatId: session.chatId,

@@ -164,28 +164,16 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
 
   const host = ctx as HostFace
   if (imp !== undefined) {
-    const impApps = (imp as unknown as {
-      apps: {
-        create(input: { name: string; templateId: string; persona?: string }):
-          Promise<{ ok: true; app: { appId: string } } | { ok: false; error: string }>
-        readProfile?(impAppId: string): ApiProfile | undefined
-        /** 补齐 `<assistant bot>`（早期创建的助手这一栏是空的）。 */
-        setBot?(impAppId: string, bot: string): Promise<void>
-        /** 绑定主人：飞书用户名 + open_id；`overwrite` 用来纠正旧的共享库账号名。 */
-        setOwner?(impAppId: string, owner: string, options?: { overwrite?: boolean }): Promise<void>
-        updateProfile?(impAppId: string, patch: {
-          name?: string
-          persona?: string
-          skills?: readonly { name: string; description: string }[]
-        }): Promise<{ ok: boolean; error?: string }>
-      }
-    }).apps
+    // 助手设定一律走 imp（§4.5），类型由 `ImpFace` 唯一定义，这里不再重复声明一遍。
+    const impApps = imp.apps
 
     /** 建 imp 助手并把「设定」写进 imp（lark 只保留飞书凭据）。 */
     const provisionAssistant = async (created: { appId: string; name?: string; persona?: string; skills?: readonly string[] }): Promise<void> => {
       const result = await impApps.create({
         name: created.name ?? '飞书助手',
         templateId: 'lark-assistant',
+        // `<assistant bot>` 用飞书 appId；主人由绑定时按真实发送者补（见 `bindIdentity`）。
+        account: { bot: created.appId, owner: '' },
         ...(created.persona === undefined || created.persona.trim() === '' ? {} : { persona: created.persona }),
       })
       if (!result.ok) {

@@ -323,36 +323,44 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       running = true
       watcher.start()
       /**
-       * 工作区标题重试：DSH 的工作区是**会话第一次运行时**才登记的，比助手表晚。
-       * 启动那次对账必然扑空（测2 就卡在这），所以助手表变化后补几拍，抓到就停。
+       * 工作区标题对账（§4.8）：DSH 按 cwd 注册工作区、默认标题是目录名。
+       *
+       * 工作区是**会话第一次运行时**才登记的，比助手表晚，所以开关加载那拍常常扑空（测2 就卡在这）：
+       * 每次加载先立刻试一次，再补几拍；抓到一次就停。`chainId` 保证同一时刻只有一条重试链
+       * （助手表连续变化时，后一条直接把前一条顶掉）。
        */
-      let titleRetries = 0
-      const scheduleTitleRetries = (): void => {
-        if (titleRetries >= MAX_TITLE_RETRIES) return
-        every(async () => {
-          if (titleRetries >= MAX_TITLE_RETRIES) return
-          titleRetries += 1
-          try {
-            const renamed = await syncWorkspaceTitles(options.ctx, service, log)
-            if (renamed > 0) titleRetries = MAX_TITLE_RETRIES
-          } catch (error) {
-            log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
-          }
-        }, TITLE_RETRY_MS, 'workspace-title')
-      }
-      // §4.8：工作区标题对账（DSH 按目录名建的，改成助手名）。
-      const offApps = service.apps.onChange(() => {
-        void syncWorkspaceTitles(options.ctx, service, log).catch(error => {
+      let chainId = 0
+      const syncTitles = async (): Promise<number> => {
+        try {
+          return await syncWorkspaceTitles(options.ctx, service, log)
+        } catch (error) {
           log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
-        })
+          return 0
+        }
+      }
+      const scheduleTitleRetries = (): void => {
+        const id = ++chainId
+        const tick = (remaining: number): void => {
+          if (remaining <= 0 || id !== chainId) return
+          let handle: unknown
+          handle = setTimer(() => {
+            // 句柄用完即摘：卸载时只剩真正还在等的那一个（测试也按这个数）。
+            timerHandles.delete(handle)
+            if (id !== chainId) return
+            void syncTitles().then(renamed => {
+              if (renamed === 0) tick(remaining - 1)
+            })
+          }, TITLE_RETRY_MS)
+          timerHandles.add(handle)
+        }
+        tick(MAX_TITLE_RETRIES)
+      }
+      const offApps = service.apps.onChange(() => {
+        void syncTitles()
         scheduleTitleRetries()
       })
       disposers.push(offApps)
-      // 每次加载先立刻试一次：进程重启时工作区已经登记过，这一拍通常就能改名成功；
-      // 新助手的工作区还没出现时，交给下面的重试。
-      void syncWorkspaceTitles(options.ctx, service, log).catch(error => {
-        log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
-      })
+      void syncTitles()
       scheduleTitleRetries()
       if (options.curator !== false) {
         curatorTimer = setTimer(() => {
