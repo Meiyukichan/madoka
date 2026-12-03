@@ -266,6 +266,12 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         registrar,
         profiles,
         devInject: resolved.devInject,
+        cardAction: async input => {
+          const target = input.appId ?? apps.list()[0]?.appId
+          const service = target === undefined ? undefined : serviceFor(target)
+          if (service === undefined) return undefined
+          return await service.handleCardAction(input.payload)
+        },
         inject: async input => {
           const target = input.appId ?? apps.list()[0]?.appId
           const service = target === undefined ? undefined : serviceFor(target)

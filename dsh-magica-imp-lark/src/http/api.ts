@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 设置页用 HTTP API：真实读取/修改 lark 应用状态（多助手）。
  *
  * 挂载：`ctx.webServer.register({ kind: 'prefix', path: '/lark-api' })`。
@@ -47,6 +47,8 @@ export interface ApiDeps {
     /** 开发用：本地已下载好的附件（跳过飞书下载）。 */
     readonly attachments?: readonly { readonly kind: 'image' | 'file'; readonly path: string; readonly name?: string }[]
   }) => Promise<{ ok: boolean; error?: string; trackId?: string; duplicate?: boolean }>
+  /** 开发用：模拟卡片点击。 */
+  readonly cardAction?: (input: { appId?: string; payload: unknown }) => Promise<Record<string, unknown> | undefined>
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   readonly bindAssistant?: (appId: string, chatId: string) => Promise<{ ok: boolean; trackId?: string; error?: string }>
   readonly listSkills?: () => Promise<readonly { name: string; description: string }[]>
@@ -168,6 +170,14 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
             : {}),
         })
         return send(res, result.ok ? 200 : 500, result)
+      }
+      // 开发用：模拟一次飞书卡片点击（走与真实回调完全相同的 `handleCardAction`）。
+      if (method === 'POST' && path.endsWith('/dev/card')) {
+        if (deps.devInject !== true || deps.cardAction === undefined) {
+          return send(res, 404, { ok: false, error: 'dev-card-disabled' })
+        }
+        const card = await deps.cardAction({ ...(appId === undefined ? {} : { appId }), payload: body })
+        return send(res, 200, { ok: true, card: card ?? null })
       }
       return send(res, 404, { ok: false, error: 'not-found' })
     })().catch(error => {
