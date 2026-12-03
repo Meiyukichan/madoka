@@ -119,6 +119,19 @@ describe('send', () => {
     assert.match(comments[0]?.body ?? '', /发送了 1 个附件/)
   })
 
+  it('keeps a link-only message as a URL plus the playwright hint', async () => {
+    const { router, trackId } = make()
+    const result = await router.send(inbound(trackId, {
+      text: '',
+      attachments: [{ kind: 'link', url: 'https://example.com/a' }],
+    }))
+    assert.equal(result.ok, true)
+    const body = comments[0]?.body ?? ''
+    assert.match(body, /https:\/\/example\.com\/a/)
+    assert.match(body, /playwright/)
+    assert.equal(uploads.length, 0)
+  })
+
   it('rejects unknown track / too many attachments / missing gateway', async () => {
     const { router, trackId } = make()
     assert.deepEqual(await router.send(inbound('nope')), { ok: false, error: 'track-not-found' })

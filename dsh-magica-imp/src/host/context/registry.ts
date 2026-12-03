@@ -100,20 +100,25 @@ export class ContextRegistry {
     const tag = `imp_${safeLabel(label)}_context_${id.replace(/-/g, '_')}`
     const rendered: string[] = []
     let total = 0
+    let clipped = nodes.length > MAX_NODES
     for (const node of nodes.slice(0, MAX_NODES)) {
-      const clipped = clipNode(node, 1)
-      const xml = renderNode(clipped)
-      total += charLength(xml)
-      if (total > MAX_TOTAL) break
+      const result = clipNode(node, 1)
+      if (result.clipped) clipped = true
+      const xml = renderNode(result.node)
+      const size = charLength(xml)
+      // 超预算就连同这个节点一起丢：宁缺勿溢出，并标 truncated。
+      if (total + size > MAX_TOTAL) {
+        clipped = true
+        break
+      }
+      total += size
       rendered.push(xml)
     }
     if (rendered.length === 0) return undefined
-    const size = charLength(rendered.join('\n'))
-    const truncated = size >= MAX_TOTAL || nodes.length > MAX_NODES
-    if (truncated) {
-      this.log?.('info', 'context-truncated', `${id}: ${String(size)} 字 / ${String(nodes.length)} 节点`)
+    if (clipped) {
+      this.log?.('info', 'context-truncated', `${id}: ${String(total)} 字 / ${String(rendered.length)} 节点`)
     }
-    const attrs = truncated ? ` truncated="true"` : ''
+    const attrs = clipped ? ' truncated="true"' : ''
     return `<${tag}${attrs}>\n${rendered.join('\n')}\n</${tag}>`
   }
 }
@@ -123,16 +128,25 @@ function safeLabel(label: string): string {
   return cleaned === '' ? 'app' : cleaned
 }
 
-function clipNode(node: ImpXmlNode, depth: number): ImpXmlNode {
-  if (depth > MAX_DEPTH) return { tag: 'note', text: '' }
+function clipNode(node: ImpXmlNode, depth: number): { node: ImpXmlNode; clipped: boolean } {
+  if (depth > MAX_DEPTH) return { node: { tag: 'note', text: '' }, clipped: true }
   const text = node.text === undefined ? undefined : truncateText(node.text, MAX_NODE_TEXT)
-  const lines = node.lines?.map(line => truncateText(line, MAX_NODE_TEXT).text)
+  const lines = node.lines?.map(line => truncateText(line, MAX_NODE_TEXT))
+  let clipped = text?.truncated === true || (lines ?? []).some(line => line.truncated)
+  const children = node.children?.map(child => {
+    const result = clipNode(child, depth + 1)
+    if (result.clipped) clipped = true
+    return result.node
+  })
   return {
-    tag: node.tag,
-    ...(node.attrs === undefined ? {} : { attrs: node.attrs }),
-    ...(text === undefined ? {} : { text: text.text }),
-    ...(lines === undefined ? {} : { lines }),
-    ...(node.children === undefined ? {} : { children: node.children.map(child => clipNode(child, depth + 1)) }),
+    clipped,
+    node: {
+      tag: node.tag,
+      ...(node.attrs === undefined ? {} : { attrs: node.attrs }),
+      ...(text === undefined ? {} : { text: text.text }),
+      ...(lines === undefined ? {} : { lines: lines.map(line => line.text) }),
+      ...(children === undefined ? {} : { children }),
+    },
   }
 }
 

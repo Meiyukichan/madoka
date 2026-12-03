@@ -432,23 +432,20 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
 
   // In-process surface for other host plugins: an IM bridge reads and answers
   // pending interactions here instead of polling our HTTP routes (no host, no
-  // port, no browser credentials).
-  const hostContext = options.ctx as {
+  // port, no browser credentials). The face is provided once; the ref stays
+  // empty until the lease owner builds the interaction service.
+  const ctxFace = options.ctx as {
     provide?: (name: string, value?: unknown) => () => void
     effect?: (callback: () => () => void, label?: string) => void
   } | undefined
-  try {
-    if (typeof hostContext?.provide === 'function') {
-      const provide = hostContext.provide.bind(hostContext)
-      const register = (): (() => void) => provide(CASTBOARD_SERVICE, { interactions: createInteractionsFace(interactionsRef) })
-      if (typeof hostContext.effect === 'function') {
-        hostContext.effect(register, 'dsh-magica-castboard: interactions service')
-      } else {
-        register()
-      }
+  if (ctxFace !== undefined && typeof ctxFace.provide === 'function' && typeof ctxFace.effect === 'function') {
+    const host = ctxFace as Required<typeof ctxFace>
+    const service = { interactions: createInteractionsFace(interactionsRef) }
+    try {
+      host.effect(() => host.provide(CASTBOARD_SERVICE, service), 'dsh-magica-castboard: interactions service')
+    } catch (error) {
+      note('warn', 'interactions-service-failed', errorText(error))
     }
-  } catch (error) {
-    note('warn', 'interactions-service-failed', errorText(error))
   }
 
   // The lease decides whether any store may write.

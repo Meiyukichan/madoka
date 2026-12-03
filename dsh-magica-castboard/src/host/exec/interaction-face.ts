@@ -46,16 +46,22 @@ export interface CastboardService {
 
 /** Project spellbook pending items onto the flat shape consumers act on. */
 export function interactionRows(items: readonly PendingInteraction[]): readonly CastboardInteraction[] {
-  return items.map(item => ({
-    id: item.id,
-    kind: item.kind,
-    sessionId: item.sessionId,
-    title: item.title,
-    body: item.body,
-    ...(item.optionDetails === undefined ? {} : { options: item.optionDetails }),
-    ...(item.multiSelect === undefined ? {} : { multiSelect: item.multiSelect }),
-    createdAt: item.createdAt,
-  }))
+  return items.map(item => {
+    // `optionDetails` carries descriptions; `options` is the bare label list. Prefer the
+    // richer one, but never drop the choices when only labels were supplied.
+    const options = item.optionDetails
+      ?? item.options?.map(label => ({ label }))
+    return {
+      id: item.id,
+      kind: item.kind,
+      sessionId: item.sessionId,
+      title: item.title,
+      body: item.body,
+      ...(options === undefined ? {} : { options }),
+      ...(item.multiSelect === undefined ? {} : { multiSelect: item.multiSelect }),
+      createdAt: item.createdAt,
+    }
+  })
 }
 
 /**

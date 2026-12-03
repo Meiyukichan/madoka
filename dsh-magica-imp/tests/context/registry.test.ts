@@ -70,4 +70,20 @@ describe('ContextRegistry', () => {
     assert.ok(text.includes('truncated="true"'))
     assert.ok(text.length < 3000)
   })
+
+  it('marks truncated when the budget cut a node, and when a node text was clipped', () => {
+    const budget = new ContextRegistry()
+    budget.register({
+      id: 'budget',
+      // 每个节点都会被截到 200 字；6 个加起来就超过 800 字的总额。
+      render: () => Array.from({ length: 6 }, () => ({ tag: 'note', text: 'x'.repeat(500) })),
+    })
+    const cut = budget.renderFor(input, 'lark').after[0]?.text ?? ''
+    assert.ok(cut.includes('truncated="true"'))
+    assert.ok((cut.match(/<note>/g) ?? []).length < 6)
+
+    const long = new ContextRegistry()
+    long.register({ id: 'long', render: () => [{ tag: 'note', text: 'c'.repeat(500) }] })
+    assert.ok((long.renderFor(input, 'lark').after[0]?.text ?? '').includes('truncated="true"'))
+  })
 })

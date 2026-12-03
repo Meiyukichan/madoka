@@ -265,8 +265,14 @@ export function composeBody(input: ImpInboundMessage, now: number): string {
   const text = input.text?.trim() ?? ''
   if (text !== '') return `[${speaker} ${stamp}] ${text}`
 
-  const count = (input.attachments ?? []).filter(item => item.kind !== 'link').length
-  return count === 0 ? `[${speaker} ${stamp}] (无内容)` : `[${speaker} ${stamp}] 发送了 ${String(count)} 个附件`
+  const attachments = input.attachments ?? []
+  const files = attachments.filter(item => item.kind !== 'link')
+  // link 不进 issue 附件，只把 URL 留在正文里，并提示怎么用（§7.3 ④）。
+  const links = attachments.filter(item => item.kind === 'link' && item.url !== undefined && item.url !== '')
+  const parts: string[] = []
+  if (files.length > 0) parts.push(`发送了 ${String(files.length)} 个附件`)
+  for (const link of links) parts.push(`链接：${link.url ?? ''}（用 playwright 打开看）`)
+  return `[${speaker} ${stamp}] ${parts.length === 0 ? '(无内容)' : parts.join('\n')}`
 }
 
 /** 本地时间的 HH:mm（评论里的时间戳；不做时区换算，就按本机）。 */

@@ -43,25 +43,27 @@ export type ToolSpec = ImpResponseSpec | ImpNoteSpec
 export const CASTBOARD_BASE_PATH = '/api/castboard'
 
 /**
- * 交互接口的默认 base URL：固定路径 + 本机 web 服务的 origin。
- * 取 `webServer.getOrigin()`（同进程，端口就是用户实际访问的那个），退化时用 `DSH_WEB_URL`。
- *//**
- * 取 castboard 提供的进程内交互面；没有就是 undefined（退回 HTTP）。
+ * 取 castboard 提供的进程内交互面；没有（或还没就位）就是 undefined，调用方退回 HTTP。
  */
-export function castboardClientOf(ctx: unknown): ReturnType<typeof createServiceInteractionClient> | undefined {
+export function castboardClientOf(ctx: unknown): InteractionClient | undefined {
   const face = ctx as { get?: (name: string) => unknown } | undefined
   try {
     const service = face?.get?.('castboard') as CastboardInteractionsFace | undefined
     const interactions = service?.interactions
-    if (interactions === undefined) return undefined
-    if (typeof interactions.list !== 'function') return undefined
+    if (interactions === undefined || typeof interactions.list !== 'function') return undefined
     return createServiceInteractionClient(interactions)
   } catch {
     return undefined
   }
 }
 
-export function defaultInteractionBase(ctx: unknown): string | undefined {  const face = ctx as { get?: (name: string) => unknown } | undefined
+/**
+ * HTTP 兜底的 base URL：固定路径 + 本机 web 服务的 origin。
+ * `getOrigin()` 给的就是用户实际访问的那个端口，所以换端口不用改配置；
+ * 服务还没 listen 时退化到 `DSH_WEB_URL`。
+ */
+export function defaultInteractionBase(ctx: unknown): string | undefined {
+  const face = ctx as { get?: (name: string) => unknown } | undefined
   try {
     const server = face?.get?.('webServer') as { getOrigin?: () => string } | undefined
     const origin = server?.getOrigin?.()
@@ -69,7 +71,7 @@ export function defaultInteractionBase(ctx: unknown): string | undefined {  cons
   } catch {
     // 还没 listen：退化到环境变量
   }
-  const fromEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.['DSH_WEB_URL']
+  const fromEnv = process.env['DSH_WEB_URL']
   return fromEnv === undefined || fromEnv === '' ? undefined : `${fromEnv.replace(/\/+$/, '')}${CASTBOARD_BASE_PATH}`
 }
 
