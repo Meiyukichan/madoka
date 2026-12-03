@@ -54,7 +54,9 @@ describe('lark contexts', () => {
     const nodes = buildGroupContext(group)
     assert.equal(nodes[0]?.tag, 'lark_group')
     assert.equal(nodes[0]?.attrs?.name, 'lark')
-    assert.ok(nodes[0]?.lines?.some(line => line.includes('@-mention you')));
+    assert.ok(nodes[0]?.lines?.some(line => line.includes('@-mentions you')));
+    assert.ok(nodes[0]?.lines?.some(line => line.includes('chatter as tasks')));
+    assert.ok(nodes[0]?.lines?.some(line => line.includes('come fast')));
     assert.ok(!nodes[0]?.lines?.some(line => line.includes(String(nodes[0]?.attrs?.chat_id))))
   })
 

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * lark 的自定义上下文（§6.4）：单聊 / 群聊各注册一个 `imp.contexts` 条目。
  *
  * imp 负责包 `<imp_lark_context_<id>>`、转义、限深与截断，并在会话出现/压缩后重投；
@@ -41,13 +41,19 @@ export function buildDmContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   }]
 }
 
-/** 群聊上下文：群标识 + 群内行为（语义对齐 WeLink 的 `<group_chat>`，但不冗余重复字段）。 */
+/**
+ * 群聊上下文：群标识 + 群内行为。
+ *
+ * 五条语义逐一对应 WeLink 的 `<group_chat>`（frequency / addressed / not_addressed / urgent / noise），
+ * 但压成短句：飞书这边一条消息就是一条评论，频率只需提醒"会一条条连续进来"。
+ */
 export function buildGroupContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   const lines = [
-    `You are in the group "${chat.label}".`,
-    'Messages that @-mention you are definitely addressed to you: answer them.',
-    'Messages without a mention are usually between other members — read them as context, reply only when needed, and do not treat chatter as work.',
-    'If someone is clearly in a hurry, reply with a brief progress update; do not send one huge answer — you can answer in steps.',
+    `You are in the group "${chat.label}"; messages arrive one at a time and can come fast.`,
+    'A message that @-mentions you is definitely addressed to you: answer it.',
+    'Without a mention it is usually chatter or context between members: read it, but reply only when needed.',
+    'If someone is clearly in a hurry, send a short progress line first, then finish and send the conclusion.',
+    'Never treat group chatter as tasks.',
   ]
   return [{ tag: 'lark_group', attrs: { chat_id: chat.chatId, name: chat.label }, lines }]
 }
