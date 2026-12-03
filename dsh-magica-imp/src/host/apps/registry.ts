@@ -120,6 +120,46 @@ function writeProfileSkills(file: string, skills: readonly ImpProfileSkill[]): v
   writeJsonAtomic(file, rows)
 }
 
+/** 老版本把技能库写进 `person.md` 的尾巴（`技能库：\n- name`），这里把那段摘出来。 */
+const LEGACY_SKILLS_BLOCK = /\n*技能库[：:]\s*\n((?:-\s*.+\n?)+)\s*$/
+
+/**
+ * 迁移早期版本的设定文件：`person.md` 里混进的「技能库」段落搬到 `skills.json`。
+ *
+ * 只做一次（迁移后就匹配不到了），坏文件保持原样。返回是否改动过。
+ */
+export function migrateLegacyProfile(dir: string): boolean {
+  const personaFile = join(dir, 'persona', 'person.md')
+  let text: string
+  try {
+    text = readFileSync(personaFile, 'utf8')
+  } catch {
+    return false
+  }
+  const match = LEGACY_SKILLS_BLOCK.exec(text)
+  if (match === null) return false
+
+  const names = (match[1] ?? '')
+    .split('\n')
+    .map(line => line.replace(/^-\s*/, '').trim())
+    .filter(name => name !== '')
+
+  const skillsFile = join(dir, 'skills.json')
+  const existing = readProfileSkills(skillsFile)
+  const known = new Set(existing.map(skill => skill.name))
+  const merged = [...existing]
+  for (const name of names) {
+    if (known.has(name) || merged.length >= MAX_SKILLS) continue
+    known.add(name)
+    // 老数据只有名字：描述留空，渲染时只出名字（见 persona-context 的 skills 段）。
+    merged.push({ name, description: '' })
+  }
+
+  writeProfileText(personaFile, text.slice(0, match.index))
+  writeProfileSkills(skillsFile, merged)
+  return true
+}
+
 export class AppRegistry {
   private readonly root: string
   private readonly templates: TemplateRegistry
@@ -162,6 +202,16 @@ export class AppRegistry {
     if (this.loaded) return
     this.loaded = true
     this.apps = this.load()
+    // 早期版本把技能库拼在 `person.md` 尾巴：启动时迁移一次，之后再匹配不到就是幂等的。
+    for (const app of this.apps.values()) {
+      try {
+        if (migrateLegacyProfile(appDir(this.root, app.appId))) {
+          this.log('info', 'profile-migrated', `${app.appId}: 技能库从 person.md 搬到 skills.json`)
+        }
+      } catch (error) {
+        this.log('warn', 'profile-migrate-failed', `${app.appId}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
   }
 
   list(): readonly ImpAppView[] {
@@ -345,6 +395,26 @@ export class AppRegistry {
     this.log('info', 'app-owner-bound', `${appId} → ${trimmed}`)
   }
 
+  /**
+   * 绑定机器人身份（§6.3.1 `<assistant bot="…" />`）：接入插件把平台侧的机器人 id 写进来。
+   * 已经绑过就不覆盖（换机器人属于换助手，不该悄悄发生）。
+   */
+  async setBot(appId: string, bot: string): Promise<void> {
+    this.ready()
+    const current = this.apps.get(appId)
+    if (current === undefined) return
+    const trimmed = bot.trim()
+    if (trimmed === '' || current.account.bot === trimmed) return
+    const updated: ImpApp = { ...current, account: { ...current.account, bot: trimmed }, updatedAt: this.now() }
+    await withDirLock(join(this.root, '.imp-apps.lock'), () => {
+      const fresh = this.load()
+      fresh.set(appId, updated)
+      this.saveLocked(fresh)
+      this.apps = fresh
+    })
+    this.log('info', 'app-bot-bound', `${appId} → ${trimmed}`)
+  }
+
   /** 换模板：只改 templateId，不动库；库的升级走 reinitialize。 */
   async retemplate(appId: string, templateId: string): Promise<ImpAppView | undefined> {
     this.ready()
@@ -360,11 +430,13 @@ export class AppRegistry {
     return this.viewOf(updated)
   }
 
-  /** 显式重装：只补缺失的骨架文件，绝不覆盖已有内容。 */
+  /** 显式重装：只补缺失的骨架文件，绝不覆盖已有内容；顺手迁移早期版本的设定文件。 */
   reinitialize(appId: string): readonly string[] {
     this.ready()
     if (!this.apps.has(appId)) return []
-    const copied = copyScaffoldContent(scaffoldDir(this.root), appDir(this.root, appId))
+    const dir = appDir(this.root, appId)
+    if (migrateLegacyProfile(dir)) this.log('info', 'profile-migrated', `${appId}: 技能库从 person.md 搬到 skills.json`)
+    const copied = copyScaffoldContent(scaffoldDir(this.root), dir)
     if (copied.length > 0) this.log('info', 'library-scaffolded', `${appId}: ${copied.join(', ')}`)
     return copied
   }

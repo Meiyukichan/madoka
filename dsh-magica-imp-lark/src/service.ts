@@ -24,8 +24,13 @@ export interface ImpInteractionFace {
 
 export interface ImpFace {
   readonly apps: {
-    create(input: { name: string; templateId: string; persona?: string }):
-      Promise<{ ok: true; app: { appId: string } } | { ok: false; error: string }>
+    create(input: {
+      name: string
+      templateId: string
+      persona?: string
+      /** `<assistant bot="…">` 用的机器人身份：接入插件传平台侧 id。 */
+      account: { bot: string; owner: string }
+    }): Promise<{ ok: true; app: { appId: string } } | { ok: false; error: string }>
   }
   readonly tracks: {
     createTrack(appId: string, input: { label: string }): { trackId: string }
@@ -178,6 +183,8 @@ export class LarkService {
       const created = await this.options.imp.apps.create({
         name: this.options.nameOf?.(this.options.appId) ?? this.options.botName,
         templateId: this.options.templateId,
+        // `<assistant bot="…">` 要能看出是哪个机器人：把飞书 appId 绑上。
+        account: { bot: this.options.appId, owner: '' },
       })
       if (!created.ok) throw new Error(`imp app create failed: ${created.error}`)
       impAppId = created.app.appId

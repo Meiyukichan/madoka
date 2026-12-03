@@ -19,7 +19,9 @@ import {
 export const PERSONA_MAX = 700
 export const CHARACTER_MAX = 350
 export const LIBRARIES_MAX = 260
-export const MEMORY_MAX = 120
+// 文档 §6.3.1 写 memory 块 ≤120 字，但它自己给的示例（5 条文档）已超过 120：
+// 按设计意图（六类文档都要列全）放宽到 480；超了仍按原规则截断并标 truncated。
+export const MEMORY_MAX = 480
 export const SKILLS_MAX = 450
 export const SKILLS_MAX_ITEMS = 15
 export const EXTENSION_MAX = 200
@@ -92,8 +94,19 @@ export function personaTextXml(input: PersonaContextInput): string | undefined {
 export function characterXml(input: PersonaContextInput): string | undefined {
   const text = input.characterText?.trim()
   if (text === undefined || text === '') return undefined
+  // 只有分节标题和示例注释（`<!-- -->`）等于还没写性格：整段省略，别让它占预算。
+  if (!hasCharacterBody(text)) return undefined
   const { text: body, truncated } = truncateText(text, CHARACTER_MAX)
   return `<character${truncated ? ' truncated="true"' : ''}>${escapeXml(body)}</character>`
+}
+
+/** 去掉 HTML 注释与空行后，是否还剩正文（分节标题 `#` 不算）。 */
+function hasCharacterBody(text: string): boolean {
+  const withoutComments = text.replace(/<!--[\s\S]*?-->/g, '')
+  return withoutComments
+    .split('\n')
+    .map(line => line.trim())
+    .some(line => line !== '' && !line.startsWith('#'))
 }
 
 export function disciplineXml(input: PersonaContextInput): string | undefined {
