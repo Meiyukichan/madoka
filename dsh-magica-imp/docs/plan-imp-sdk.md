@@ -1524,6 +1524,8 @@ export interface ImpService {
   readonly apps: AppRegistry
   //   create(input) → { ok, created, app: ImpAppView, report }   libraryDir 一并返回
   //   get(id) / list() / byName(name) / rename(id,name) / retemplate(id,templateId)
+  //   readProfile(id) → { appId, name, persona, skills }        设定只读这里
+  //   updateProfile(id,{name?,persona?,skills?}) → { ok, profile? }  设定只写这里
   //   reinitialize(id) / remove(id,{keepLibrary})
 
   // 频道：接入插件自己的会话范围（单聊 / 群）对应一条
@@ -1533,7 +1535,8 @@ export interface ImpService {
 
   // 入向 / 出向
   readonly messages: MessageRouter
-  //   send(input) / onResponse(label,deliver) / resolveSession(sessionId) / status()
+  //   send(input) / resolveSession(sessionId) / status()
+  //   onResponse(label,deliver) / onDownload(label,download) / setCapabilities(label,caps)
 
   // 交互：审批与提问
   readonly interactions: InteractionBridge
@@ -1555,6 +1558,7 @@ export interface ImpService {
 | 约定 | 说明 |
 |---|---|
 | 每个 `register` / `onX` | 返回 disposer，必须用 `ctx.effect` 绑定 |
+| 助手设定（名字 / 人格 / 技能） | **只经 `apps.readProfile` / `apps.updateProfile`**：接入插件不得自己存一份，也不得直接改库里的人的文件 |
 | 所有 Promise | 失败返回 `{ ok:false, error }`，不抛异常给插件 |
 | 事件回调（`onResponse` / `onInteraction`） | 一个 label 一个；抛错只影响该条消息 |
 | 同步读 | `status()` 是同步快照，用于设置页显示，不阻塞 |
