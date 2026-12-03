@@ -363,7 +363,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       })
       host.effect?.(() => () => offInteraction(), 'dsh-magica-imp-lark: interactions')
     } else {
-      log.logEvent('warn', 'lark-interactions-unavailable', 'imp 未提供 interactions 桥')
+      log.logEvent('info', 'lark-interactions-off', 'imp 未启用交互桥（未配置 interactionBaseUrl）')
     }
 
     host.effect?.(() => () => {
