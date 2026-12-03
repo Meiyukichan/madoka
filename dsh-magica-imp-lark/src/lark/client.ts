@@ -70,4 +70,17 @@ export class LarkClient {
     if (body.code !== 0) throw new Error(`lark api ${path} failed: ${body.code} ${body.msg}`)
     return body.data
   }
+
+  /**
+   * 群名（只对群有效；单聊没有名字）。拉不到就返回 undefined —— 名字只影响标题，不阻断消息。
+   */
+  async chatName(chatId: string): Promise<string | undefined> {
+    try {
+      const data = await this.call<{ name?: string; chat_mode?: string }>('GET', `/open-apis/im/v1/chats/${chatId}`)
+      const name = data?.name?.trim()
+      return name === undefined || name === '' ? undefined : name
+    } catch {
+      return undefined
+    }
+  }
 }

@@ -69,6 +69,8 @@ export interface LarkServiceOptions {
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   /** 白名单（空数组=不限制）；命中后只处理这些 open_id。 */
   readonly allowlist?: () => readonly string[]
+  /** 群名（只影响 issue 标题；拿不到就算了）。 */
+  readonly chatName?: (chatId: string) => Promise<string | undefined>
   /** 首次为这个 chat 建 imp 助手时用的名字（飞书应用名）。 */
   readonly nameOf?: (appId: string) => string | undefined
   /** 该飞书助手对应的 imp 应用 id（已创建过时）。 */
@@ -156,7 +158,8 @@ export class LarkService {
       this.options.saveImpAppId?.(this.options.appId, impAppId)
     }
 
-    const label = this.options.label
+    // 频道标签进 issue 标题（`助手名 - 频道标签`）：群用真群名，单聊用对方名字。
+    const label = await this.channelLabel(message)
     const track = this.options.imp.tracks.createTrack(impAppId, { label })
     this.sessions.upsert({
       appId: this.options.appId,
@@ -172,6 +175,17 @@ export class LarkService {
   }
 
   dispose(): void {}
+
+  /** 频道标签：群 → 真群名；单聊 → 对方名字；都拿不到就退回 chatId 尾号（只影响标题）。 */
+  private async channelLabel(message: LarkInboundMessage): Promise<string> {
+    if (message.chatType === 'group') {
+      const name = await this.options.chatName?.(message.chatId)
+      if (name !== undefined && name.trim() !== '') return name.trim()
+      return `群 ${message.chatId.slice(-6)}`
+    }
+    const who = message.senderName?.trim()
+    return who === undefined || who === '' ? `单聊 ${message.chatId.slice(-6)}` : who
+  }
 
   /**
    * 卡片回调 → imp 的交互桥（§7.5）：lark 只翻译「卡片 → 答复」，不自己存状态。

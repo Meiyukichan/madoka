@@ -120,6 +120,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
       allowlist: () => apps.get(appId)?.allowlist ?? [],
       nameOf: id => apps.get(id)?.label,
+      chatName: chatId => appClient.chatName(chatId),
     })
     services.set(appId, created)
     return created

@@ -80,9 +80,28 @@ describe('LarkService', () => {
     assert.equal(result.ok, true)
     const sent = sends[0] as { appId: string; trackId: string; author: { account: string; displayName?: string } }
     assert.equal(sent.appId, 'app-1')
-    assert.equal(sent.trackId, `track-${'lark'}`)
+    // 单聊的频道标签用对方名字（进 issue 标题），不再是固定的 `lark`。
+    assert.equal(sent.trackId, `track-${'snow'}`)
     assert.equal(sent.author.account, 'ou_u')
     assert.equal(sent.author.displayName, 'snow')
+  })
+
+  it('uses the real group name as the channel label', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
+    roots.push(root)
+    const { imp, sends } = fakeImp()
+    const asked: string[] = []
+    const service = new LarkService({
+      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark', imp,
+      sessions: new SessionStore(root),
+      outbound: { sendText: async () => ['om_out'] } as never,
+      attachments: async () => ({ path: '/tmp/a' }),
+      chatName: async chatId => { asked.push(chatId); return '产品群' },
+    })
+    const result = await service.ingest(message({ chatType: 'group' }))
+    assert.equal(result.ok, true)
+    assert.deepEqual(asked, ['oc_1'])
+    assert.equal((sends[0] as { trackId: string }).trackId, 'track-产品群')
   })
 
   it('answers card actions through the imp interaction bridge', async () => {
