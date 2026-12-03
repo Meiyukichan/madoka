@@ -271,17 +271,33 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   /**
    * 周期任务：`setTimer` 是**一次性**的（默认就是 setTimeout），跑完必须自己续一次，
    * 否则整个定时链路只执行一拍（交互轮询/馆长/投影都踩过）。
+   *
+   * 续拍放到超时守卫之后：一次任务**卡住不返回**（底层 `list()` 挂死）不能把整条链路钉死，
+   * 到点就记 `timer-task-hung` 并继续排下一拍。
    */
   let running = false
   const every = (run: () => void | Promise<void>, ms: number, label = 'timer'): void => {
     if (!running) return
     setTimer(() => {
+      if (!running) return
+      let settled = false
+      const guard = setTimer(() => {
+        if (settled || !running) return
+        settled = true
+        log.logEvent('warn', 'timer-task-hung', `${label}: 超过 ${String(ms * 2)}ms 未返回，跳过本轮`)
+        every(run, ms, label)
+      }, Math.max(ms * 2, 15_000))
       void Promise.resolve()
         .then(run)
         .catch(error => {
           log.logEvent('warn', 'timer-task-failed', `${label}: ${error instanceof Error ? error.message : String(error)}`)
         })
-        .finally(() => { every(run, ms, label) })
+        .finally(() => {
+          if (settled) return
+          settled = true
+          clearTimer(guard)
+          every(run, ms, label)
+        })
     }, ms)
   }
   const clearTimer = options.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>))
