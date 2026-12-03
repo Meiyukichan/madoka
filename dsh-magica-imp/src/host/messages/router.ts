@@ -48,6 +48,7 @@ export class MessageRouter {
   private readonly downloaders = new Map<string, ImpAttachmentDownloader>()
   private readonly capabilities = new Map<string, ImpPlatformCapabilities>()
   private resolver: ((sessionId: string) => ImpRoute | undefined) | undefined
+  private labelOfResolver: ((appId: string) => string | undefined) | undefined
   private gateway: MessageGateway | undefined
 
   constructor(options: MessageRouterOptions) {
@@ -178,7 +179,7 @@ export class MessageRouter {
     for (const attachment of attachments) {
       // link 只留在正文里（不下载、不上传）。
       if (attachment.kind === 'link') continue
-      const path = attachment.path ?? await this.download(track.label, attachment, warnings)
+      const path = attachment.path ?? await this.download(this.labelOf(input.appId, track.label), attachment, warnings)
       if (path === undefined) continue
       const uploaded = await gateway.uploadAttachment({ issueId, commentId, path })
       if (!uploaded.ok) {
@@ -196,6 +197,15 @@ export class MessageRouter {
       ...(chunks.length > 1 ? { commentCount: chunks.length } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
     }
+  }
+
+  /** 装配后注入「助手应用 → 模板 label」：回调按模板 label 注册，一个平台一份（§7.1）。 */
+  setLabelOf(labelOf: (appId: string) => string | undefined): void {
+    this.labelOfResolver = labelOf
+  }
+
+  private labelOf(appId: string, fallback: string): string {
+    return this.labelOfResolver?.(appId) ?? fallback
   }
 
   /** 附件没带本地路径时交给接入插件下载（§7.3 ④）。 */

@@ -158,6 +158,18 @@ describe('send', () => {
     assert.equal(uploads[0]?.commentId, 'comment-1')
   })
 
+  it('resolves the downloader by template label, not by track label', async () => {
+    const { router, trackId } = make()
+    router.setLabelOf(() => 'qq')
+    router.onDownload('qq', async () => ({ path: 'D:\\tmp\\by-template.png' }))
+    const result = await router.send(inbound(trackId, {
+      text: '图',
+      attachments: [{ kind: 'image', name: 'e.png', ref: 'k1' }],
+    }))
+    assert.equal(result.ok, true)
+    assert.equal(uploads[0]?.path, 'D:\\tmp\\by-template.png')
+  })
+
   it('warns when a downloader is missing or throws', async () => {
     const first = make()
     const missing = await first.router.send(inbound(first.trackId, {

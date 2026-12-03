@@ -79,6 +79,11 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   service.tracks.setSessionOf(issueId => sessions.sessionOf(issueId))
   // §7.2：`sessionId → 助手频道` 的解析也归 imp（接入插件不必自己查关系表）。
   service.messages.setSessionResolver(sessionId => sessions.resolve(sessionId))
+  // §7.1：出向/附件回调都按模板 label 注册，一个平台一份。
+  service.messages.setLabelOf(appId => {
+    const app = service.apps.get(appId)
+    return app === undefined ? undefined : service.templates.get(app.templateId)?.label
+  })
 
   const delivery: ContextDeliveryHandle = installContextDelivery({
     ctx: options.ctx,
