@@ -1,4 +1,4 @@
-/**
+﻿/**
  * `@meiyukichan/dsh-magica-imp/sdk`：接入插件能碰的纯类型与常量。
  *
  * 规则：运行时能力一律 `ctx.get('imp')`，这里只允许 `import type` 与纯函数。
@@ -15,7 +15,6 @@ export type {
   PublishTemplateResult,
 } from '../host/templates/schema.ts'
 export { TEMPLATE_VERSION } from '../host/templates/schema.ts'
-export type { ImpContextMessage } from '../host/context/delivery.ts'
 export type {
   CreateAppInput,
   CreateAppResult,

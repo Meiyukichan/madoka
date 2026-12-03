@@ -12,7 +12,6 @@ import { join } from 'node:path'
 import type { EventLogger } from '@meiyukichan/dsh-magica-spellbook'
 
 import type { ResolvedConfig } from './config.ts'
-import { installContextDelivery, type ContextDeliveryHandle } from './context/delivery.ts'
 import { buildPersonaXml } from './context/persona-context.ts'
 import { loadPersonaContext, readDisciplineRules } from './context/persona-source.ts'
 import { buildProtocolXml } from './context/protocol-context.ts'
@@ -182,29 +181,17 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     return app === undefined ? undefined : service.templates.get(app.templateId)?.label
   })
 
-  const watcherRef: { current?: LinkWatcher } = {}
-  const delivery: ContextDeliveryHandle = installContextDelivery({
-    ctx: options.ctx,
-    // 注入前同步一次关系表：`agent/created` 与 castboard 建会话几乎同时，定时轮询会晚一拍。
-    refresh: () => { watcherRef.current?.poll() },
-    isOurs: sessionId => sessions.isOurs(sessionId),
-    build: sessionId => buildSessionContext(service, sessions, sessionId),
-    log: (level, event, detail) => { log.logEvent(level, event, detail) },
-  })
-
+  // 上下文注入只有一条腿：随 castboard 建会话时作为**具名上下文**交进去
+  // （`castboard` 服务的 `contexts.register`，与 `castboard-task-protocol` 同路）。
+  // 运行时再 `inject`/`pre-step` 追加是重复的，已删除。
   const watcher = new LinkWatcher({
     file: castboardLinkFile(config.root),
     registry: sessions,
     issueIds: () => service.tracks.allIssueIds(),
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
-    // 会话一被发现就注入，不必等 agent 事件（§4.8：会话建立即带 persona/protocol）。
-    onResolved: sessionIds => {
-      for (const sessionId of sessionIds) delivery.deliver(sessionId, 'created')
-    },
     ...(options.setTimer === undefined ? {} : { setTimer: options.setTimer }),
     ...(options.clearTimer === undefined ? {} : { clearTimer: options.clearTimer }),
   })
-  watcherRef.current = watcher
 
   const channels = service.channels.curatorChannels()
   const runner = new CuratorSessionRunner({
@@ -328,7 +315,6 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     tickCurator: () => curator.tick(),
     dispose() {
       watcher.stop()
-      delivery.dispose()
       for (const off of disposers.splice(0)) {
         try {
           off()
@@ -345,7 +331,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
 }
 
 /** 会话 → 两条具名上下文（persona + protocol）。 */
-function buildSessionContext(
+function sectionsOfSession(
   service: ImpService,
   sessions: SessionRegistry,
   sessionId: string,

@@ -117,30 +117,15 @@ describe('assemble', () => {
     handle.sessions.rebuild({ revision: 1, links: { 'issue-1': { assigneeSessionId: 's1' } } })
     assert.equal(handle.sessions.isOurs('s1'), true)
 
-    // 触发 agent/created：应从 buildSessionContext 产出两条上下文
-    const injected: Array<{ source: { kind: string; sections?: Array<{ name: string; text: string }> } }> = []
-    const agents = new Map([['s1', { id: 's1', inject: (message: unknown) => { injected.push(message as never) } }]])
-    const withAgents = {
-      ...(ctx as object),
-      get(name: string) {
-        return name === 'agents' ? { get: (id: string) => agents.get(id) } : undefined
-      },
-      on(name: string, handler: (...args: unknown[]) => void) {
-        handlers.set(name, handler)
-        return () => handlers.delete(name)
-      },
-    }
-    const handle2 = assemble({ ctx: withAgents, config: resolveConfig({ root }), log, curator: false })
-    handle2.sessions.rebuild({ revision: 1, links: { 'issue-1': { assigneeSessionId: 's1' } } })
-    handle2.sessions.rebuild({ revision: 1, links: { 'issue-1': { assigneeSessionId: 's1' } } })
-
-    handlers.get('agent/created')?.({ agent: { id: 's1' } })
-    assert.equal(injected.length, 2)
-    assert.equal(injected[0]?.source.kind, 'imp-qq-persona')
-    assert.ok(injected[0]?.source.sections?.[0]?.text.includes('Never delete user files.'))
-    assert.equal(injected[1]?.source.kind, 'imp-qq-protocol')
-    assert.ok(injected[1]?.source.sections?.[0]?.text.includes('imp_qq_protocol'))
-    handle2.dispose()
+    // 注入通道收敛成 `taskContextsOf(issueId)`：castboard 建会话时把它们当具名上下文带进去。
+    const sections = handle.taskContextsOf('issue-1')
+    assert.equal(sections.length, 2)
+    assert.equal(sections[0]?.name, 'imp-qq-persona')
+    assert.ok(sections[0]?.text.includes('Never delete user files.'))
+    assert.equal(sections[1]?.name, 'imp-qq-protocol')
+    assert.ok(sections[1]?.text.includes('imp_qq_protocol'))
+    assert.deepEqual(handle.taskContextsOf(undefined), [])
+    assert.deepEqual(handle.taskContextsOf('issue-unknown'), [])
     handle.dispose()
   })
 
