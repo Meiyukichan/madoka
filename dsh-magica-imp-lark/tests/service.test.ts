@@ -27,6 +27,10 @@ function fakeImp(overrides: Partial<ImpFace> = {}) {
       createTrack(_appId, input) {
         return { trackId: `track-${input.label}` }
       },
+      relabel() {},
+      async retitle() {
+        return { ok: true }
+      },
       getTrack() {
         return undefined
       },
@@ -83,8 +87,8 @@ describe('LarkService', () => {
     assert.equal(result.ok, true)
     const sent = sends[0] as { appId: string; trackId: string; author: { account: string; displayName?: string } }
     assert.equal(sent.appId, 'app-1')
-    // 单聊的频道标签用对方名字（进 issue 标题），不再是固定的 `lark`。
-    assert.equal(sent.trackId, `track-${'snow'}`)
+    // 单聊的频道标签固定「单聊」：标题是 `助手名 - 单聊`，不再带 chat_id 尾号。
+    assert.equal(sent.trackId, 'track-单聊')
     assert.equal(sent.author.account, 'ou_u')
     assert.equal(sent.author.displayName, 'snow')
   })

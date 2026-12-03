@@ -263,6 +263,12 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       void runtime.connect(app.appId).then(async connected => {
         if (!connected) return
         log.logEvent('info', 'lark-ws-ready', app.appId)
+        // 群名可能被用户在飞书里改过：每次加载都重新对一次频道标签与 issue 标题。
+        await serviceFor(app.appId)?.refreshChannelLabels().then(changed => {
+          if (changed > 0) log.logEvent('info', 'lark-labels-refreshed', `${app.appId}: ${String(changed)}`)
+        }).catch(error => {
+          log.logEvent('warn', 'lark-labels-refresh-failed', error instanceof Error ? error.message : String(error))
+        })
         // WS 连不上期间飞书会丢推送：按 track 的时间游标把漏掉的消息补进来。
         await backfillChats(app.appId).catch(error => {
           log.logEvent('warn', 'lark-backfill-failed', error instanceof Error ? error.message : String(error))

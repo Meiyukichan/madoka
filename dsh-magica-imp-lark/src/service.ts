@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Lark 服务：把飞书事件接到 imp 抽象上。
  *
  * 一个飞书 bot = 一个 imp app；一个 chat_id = 一个 imp track。
@@ -40,6 +40,10 @@ export interface ImpFace {
     createTrack(appId: string, input: { label: string }): { trackId: string }
     /** 读频道游标（`lastMsgAt`），补历史时当起点。 */
     getTrack(appId: string, trackId: string): { trackId: string; lastMsgAt?: number } | undefined
+    /** 只改频道标签（不动 issue）。 */
+    relabel(appId: string, trackId: string, label: string): void
+    /** 用 `助手名 - 频道标签` 重写 issue 标题。 */
+    retitle(appId: string, trackId: string): Promise<{ ok: boolean; error?: string }>
   }
   readonly messages: {
     send(input: {
@@ -275,8 +279,8 @@ ame。
       if (name !== undefined && name.trim() !== '') return name.trim()
       return `群 ${message.chatId.slice(-6)}`
     }
-    const who = message.senderName?.trim()
-    return who === undefined || who === '' ? `单聊 ${message.chatId.slice(-6)}` : who
+    // 单聊标签固定「单聊」：会话标题是 `助手名 - 频道标签`，带 chat_id 尾号既难读也没意义。
+    return '单聊'
   }
 
   /**
@@ -287,6 +291,41 @@ ame。
    *
    * 只在有名字时写 owner，查不到就保持原值，不写半截身份。
    */
+  /**
+   * 加载时刷新频道标签（用户可能在飞书里改了群名）。
+   *
+   * - 群聊：重新查群名，变了就 relabel + retitle，让 issue/会话标题跟着变；
+   * - 单聊：旧数据可能是「单聊 ab12cd」，统一收敛成「单聊」。
+   *
+   * 只在标签真的变了时写盘，返回改动条数（调用方只记日志）。
+   */
+  async refreshChannelLabels(): Promise<number> {
+    const tracks = this.options.imp.tracks
+    if (tracks.relabel === undefined) return 0
+    let changed = 0
+    for (const session of this.sessions.list(this.options.appId)) {
+      const label = session.chatType === 'group'
+        ? (await this.options.chatName?.(session.chatId))?.trim()
+        : '单聊'
+      if (label === undefined || label === '' || label === session.label) continue
+      tracks.relabel(session.impAppId, session.impTrackId, label)
+      await tracks.retitle?.(session.impAppId, session.impTrackId).catch(() => undefined)
+      this.sessions.upsert({
+        appId: session.appId,
+        chatId: session.chatId,
+        chatType: session.chatType,
+        label,
+        impAppId: session.impAppId,
+        impTrackId: session.impTrackId,
+        ...(session.userId === undefined ? {} : { userId: session.userId }),
+        ...(session.userName === undefined ? {} : { userName: session.userName }),
+      })
+      changed += 1
+      this.log('info', 'channel-relabelled', `${session.chatId}: ${session.label} → ${label}`)
+    }
+    return changed
+  }
+
   private async bindIdentity(impAppId: string, message: LarkInboundMessage): Promise<void> {
     const apps = this.options.imp.apps
     await apps.setBot?.(impAppId, this.options.appId).catch(() => undefined)
