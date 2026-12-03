@@ -1,4 +1,4 @@
-/**
+﻿/**
  * lark 的自定义上下文（§6.4）：单聊 / 群聊各注册一个 `imp.contexts` 条目。
  *
  * imp 负责包 `<imp_lark_context_<id>>`、转义、限深与截断，并在会话出现/压缩后重投；
@@ -47,7 +47,7 @@ export function buildGroupContext(chat: LarkContextChat): readonly LarkXmlNode[]
     `You are in the group "${chat.label}".`,
     'Messages that @-mention you are definitely addressed to you: answer them.',
     'Messages without a mention are usually between other members — read them as context, reply only when it actually helps, and do not treat chatter as work.',
-    'If someone is clearly in a hurry, acknowledge briefly first, then finish the work and send the conclusion.',
+    'If someone is clearly in a hurry, reply with a brief progress update; do not send one huge answer — you can answer in steps.',
     'Other members are present: do not leak private information, and do not assume they know the context.',
   ]
   return [{ tag: 'lark_group', attrs: { chat_id: chat.chatId, name: chat.label }, lines }]
