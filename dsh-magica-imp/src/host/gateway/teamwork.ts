@@ -69,9 +69,36 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
       return { ok: true, commentId: randomUUID() }
     },
 
+    // 两步上传（与 castboard 的 sdk-face 一致）：先传文件拿 fileId，再挂到评论。
     async uploadAttachment(input) {
-      log?.('warn', 'gateway-attachment-unsupported', `${input.issueId}/${input.commentId}: ${input.path}`)
-      return { ok: false, error: 'attachment-upload-unsupported' }
+      const [{ readFileSync }, { basename }] = await Promise.all([import('node:fs'), import('node:path')])
+      let data: Buffer
+      try {
+        data = readFileSync(input.path)
+      } catch (error) {
+        return { ok: false, error: `read-failed: ${error instanceof Error ? error.message : String(error)}` }
+      }
+      const name = basename(input.path)
+      const uploaded = await client.file.upload({ name, data })
+      if (!uploaded.ok) {
+        log?.('warn', 'gateway-file-upload-failed', `${uploaded.code}: ${uploaded.reason}`)
+        return { ok: false, error: `${uploaded.code}: ${uploaded.reason}` }
+      }
+      const attached = await client.raw('/issues/attachments/batch', {
+        method: 'POST',
+        body: JSON.stringify([{
+          targetType: 'comment',
+          targetId: input.commentId,
+          fileId: uploaded.data.fileId,
+          role: 'assigner',
+          fileName: name,
+        }]),
+      })
+      if (!attached.ok) {
+        log?.('warn', 'gateway-attachment-bind-failed', `${attached.code}: ${attached.reason}`)
+        return { ok: false, error: `${attached.code}: ${attached.reason}` }
+      }
+      return { ok: true }
     },
   }
 }
