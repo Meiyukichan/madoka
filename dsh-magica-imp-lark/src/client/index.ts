@@ -43,6 +43,11 @@ const zh = {
   skillsHint: '选择要授予该助手的技能；名称与描述会写入助手上下文。',
   skillsEmpty: '暂无可用技能',
   back: '返回',
+  backToList: '回到列表',
+  qrIntro: '请用飞书扫描下方二维码完成创建：',
+  qrGenerating: '正在生成二维码…',
+  qrOpen: '在飞书中打开二维码链接',
+  qrWaiting: '等待扫码确认…',
   qr: '生成二维码',
   confirm: '确定',
   saved: '已保存',
@@ -73,6 +78,11 @@ const en = {
   skillsHint: 'Pick skills to grant this assistant; names and descriptions are written into its context.',
   skillsEmpty: 'No skills available',
   back: 'Back',
+  backToList: 'Back to list',
+  qrIntro: 'Scan the QR code below in Lark to finish creating the assistant:',
+  qrGenerating: 'Generating QR code…',
+  qrOpen: 'Open the QR link in Lark',
+  qrWaiting: 'Waiting for confirmation…',
   qr: 'Generate QR code',
   confirm: 'Confirm',
   saved: 'Saved',
@@ -147,6 +157,7 @@ const CSS = `
 .imp-lark-qrImage { border-radius: 10px; background: #fff; padding: 8px; }
 .imp-lark-empty { padding: 20px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; text-align: center; font-size: 13px; color: var(--dsw-alias-label-tertiary); }
 .imp-lark-qrHint, .imp-lark-qrState { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.imp-lark-qrLink { font-size: 13px; line-height: 20px; color: var(--dsw-alias-link); text-decoration: underline; word-break: break-all; text-align: center; }
 `
 
 function installStyles(): void {
@@ -175,7 +186,7 @@ function LarkPanel(): React.ReactElement {
   const [state, setState] = React.useState<ApiState | undefined>(undefined)
   const [menuOpen, setMenuOpen] = React.useState(false)
   const [notice, setNotice] = React.useState<string | undefined>(undefined)
-  const [view, setView] = React.useState<'list' | 'create'>('list')
+  const [view, setView] = React.useState<'list' | 'create' | 'qr'>('list')
   const [mode, setMode] = React.useState<'create' | 'edit'>('create')
   const [name, setName] = React.useState('')
   const [persona, setPersona] = React.useState('')
@@ -286,7 +297,7 @@ function LarkPanel(): React.ReactElement {
     setPicked(picked.includes(skillName) ? picked.filter(item => item !== skillName) : [...picked, skillName])
   }
 
-  const [registration, setRegistration] = React.useState<{ id: string; qr?: string; state: string } | undefined>(undefined)
+  const [registration, setRegistration] = React.useState<{ id: string; qr?: string; qrUrl?: string; state: string } | undefined>(undefined)
 
   const pollCreate = async (id: string): Promise<void> => {
     for (let attempt = 0; attempt < 90; attempt += 1) {
@@ -349,7 +360,9 @@ function LarkPanel(): React.ReactElement {
       }
       const id = String(result['id'] ?? '')
       const qr = typeof result['qrDataUrl'] === 'string' ? result['qrDataUrl'] : undefined
-      setRegistration({ id, state: 'pending', ...(qr === undefined ? {} : { qr }) })
+      const qrUrl = typeof result['qrUrl'] === 'string' ? result['qrUrl'] : undefined
+      setRegistration({ id, state: 'pending', ...(qr === undefined ? {} : { qr }), ...(qrUrl === undefined ? {} : { qrUrl }) })
+      setView('qr')
       void pollCreate(id)
     } catch (error) {
       setNotice(`${copy.failed}${error instanceof Error ? error.message : String(error)}`)
@@ -416,15 +429,42 @@ function LarkPanel(): React.ReactElement {
             type: 'button',
             className: 'imp-lark-btn primary',
             onClick: () => { void (mode === 'edit' ? submitEdit() : startCreate()) },
-          }, mode === 'edit' ? copy.confirm : copy.qr)),
-        registration === undefined
-          ? null
-          : React.createElement('div', { className: 'imp-lark-qr' },
-              registration.qr === undefined
-                ? React.createElement('div', { className: 'imp-lark-qrHint' }, '正在生成二维码…')
-                : React.createElement('img', { className: 'imp-lark-qrImage', src: registration.qr, alt: 'QR', width: 220, height: 220 }),
-              React.createElement('div', { className: 'imp-lark-qrState' },
-                registration.state === 'pending' ? '请用飞书扫码并确认' : registration.state))),
+          }, mode === 'edit' ? copy.confirm : copy.qr))),
+      notice === undefined ? null : React.createElement('div', { className: 'imp-lark-notice' }, notice))
+  }
+
+  if (view === 'qr') {
+    return React.createElement('div', null,
+      head,
+      React.createElement('div', { className: 'imp-lark-wizard' },
+        React.createElement('p', { className: 'imp-lark-wizardIntro' }, copy.qrIntro),
+        React.createElement('div', { className: 'imp-lark-qr' },
+          registration?.qr === undefined
+            ? React.createElement('div', { className: 'imp-lark-qrHint' }, copy.qrGenerating)
+            : React.createElement('img', { className: 'imp-lark-qrImage', src: registration.qr, alt: 'QR', width: 240, height: 240 }),
+          registration?.qrUrl === undefined
+            ? null
+            : React.createElement('a', {
+                className: 'imp-lark-qrLink',
+                href: registration.qrUrl,
+                target: '_blank',
+                rel: 'noreferrer noopener',
+              }, copy.qrOpen),
+          React.createElement('div', { className: 'imp-lark-qrState' },
+            registration?.state === 'pending'
+              ? copy.qrWaiting
+              : registration?.state === 'success' ? copy.created : (registration?.state ?? ''))),
+        React.createElement('div', { className: 'imp-lark-actions' },
+          React.createElement('button', {
+            type: 'button',
+            className: 'imp-lark-btn',
+            onClick: () => { setView('create'); setNotice(undefined) },
+          }, copy.back),
+          React.createElement('button', {
+            type: 'button',
+            className: 'imp-lark-btn',
+            onClick: () => { setView('list'); setRegistration(undefined); setNotice(undefined) },
+          }, copy.backToList))),
       notice === undefined ? null : React.createElement('div', { className: 'imp-lark-notice' }, notice))
   }
 
