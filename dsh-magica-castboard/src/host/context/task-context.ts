@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Task references handed to one execution session.
  *
  * Every function here is pure: task data goes in, escaped XML/messages come out.
@@ -14,6 +14,7 @@ import { TASK_CONTEXT_SECTION, TASK_PROTOCOL_SECTION } from './sections.ts'
 import { interactionLinesForComment } from './interaction-context.ts'
 import { escapeXml, escapeXmlAttr } from './xml-escape.ts'
 import { commentAttachmentLines, type CommentAttachmentRef } from './comment-context.ts'
+import { authorOf } from './speaker.ts'
 
 /** Read the card before acting. */
 export const TASK_BEFORE_START_XML = `<before_start>
@@ -185,10 +186,10 @@ export function castboardTaskContext(
       // Dispatcher vs executor changes what the same sentence means; rows written
       // before this column existed simply omit the attribute.
       const roleAttr = comment.role === null ? '' : ` role="${comment.role}"`
-      // The cloud account, without which `by` cannot name the person.
-      const authorAttr = comment.author !== undefined && comment.author !== ''
-        ? ` author="${escapeXmlAttr(comment.author)}"`
-        : ''
+      // 发言人优先取正文前缀里的名字（`[id name HH:mm]`）；云端 `author` 只是登录账号，
+      // 共享库 API 也不接受自定义 author，所以名字只能从正文里解析。
+      const speaker = authorOf(comment.body, comment.author)
+      const authorAttr = speaker === undefined ? '' : ` author="${escapeXmlAttr(speaker)}"`
       const commentFiles: CommentAttachmentRef[] = attachments
         .filter(attachment => attachment.targetType === 'comment' && attachment.targetId === comment.id)
         .map(attachment => ({ name: attachment.name, path: attachment.path }))

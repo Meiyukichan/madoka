@@ -1,4 +1,4 @@
-/**
+﻿/**
  * The single renderer for `castboard-issue-comments`.
  *
  * The structure follows the raw host `lattice-issue-comments` shape, with only
@@ -16,6 +16,7 @@
 import type { ThreadComment } from '../model.ts'
 import { interactionLinesForComment } from './interaction-context.ts'
 import { escapeXml, escapeXmlAttr } from './xml-escape.ts'
+import { authorOf } from './speaker.ts'
 
 export type CommentReplySide = 'assigner' | 'assignee'
 
@@ -62,11 +63,13 @@ export function commentsXml(
       lines.push(...interaction)
       continue
     }
+    // 发言人优先取正文前缀里的名字（`[id name HH:mm]`）；云端 author 只是登录账号。
+    const speaker = authorOf(comment.body, comment.author)
     const attrs = [
       ...(comment.role === null ? [] : [`role="${comment.role}"`]),
       `by="${comment.authorType}"`,
       `at="${new Date(comment.createdAt).toISOString()}"`,
-      ...(comment.author === undefined ? [] : [`author="${escapeXmlAttr(comment.author)}"`]),
+      ...(speaker === undefined ? [] : [`author="${escapeXmlAttr(speaker)}"`]),
     ].join(' ')
     const attachments = attachmentsOf?.(comment.id) ?? []
     if (attachments.length === 0) {
