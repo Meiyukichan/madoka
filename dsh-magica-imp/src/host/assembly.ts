@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -148,7 +148,13 @@ export interface AssemblyHandle {
    * 给 castboard 的**正式会话**准备的具名上下文（按 issue 反查助手/频道）。
    * castboard 把它们并进 StartSessionOptions.context → 第一轮就有（与 task-protocol 同路）。
    */
-  taskContextsOf(issueId: string | undefined): readonly { name: string; text: string; form?: 'instructions' }[]
+  taskContextsOf(issueId: string | undefined): readonly {
+    name: string
+    text: string
+    form?: 'instructions'
+    /** 作为系统提示词 section 时的排序（sections 要求数字）。 */
+    order?: number
+  }[]
 
   /**
    * 工作区标题对账（§4.8）：DSH 工作区按 cwd 创建，默认标题是目录名（appId）；

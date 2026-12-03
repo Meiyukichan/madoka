@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 外部插件给**正式任务会话**补「具名上下文」的注册表。
  *
  * 和 castboard 自己的 `castboard-task-protocol` / `castboard-task-context` 完全同一条路：
