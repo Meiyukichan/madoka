@@ -58,6 +58,17 @@ describe('SessionStore', () => {
     assert.deepEqual(session?.recentIssueIds, ['i2', 'i1'])
   })
 
+  it('removes every chat binding of an app', async () => {
+    const store = new SessionStore(root)
+    await store.ready()
+    store.upsert({ appId: 'cli_a', chatId: 'oc_1', chatType: 'p2p', label: 'a', impAppId: 'app-1', impTrackId: 'track-1' })
+    store.upsert({ appId: 'cli_a', chatId: 'oc_2', chatType: 'group', label: 'a', impAppId: 'app-1', impTrackId: 'track-2' })
+    store.upsert({ appId: 'cli_b', chatId: 'oc_3', chatType: 'p2p', label: 'b', impAppId: 'app-2', impTrackId: 'track-3' })
+    assert.equal(store.removeApp('cli_a'), 2)
+    assert.equal(store.list('cli_a').length, 0)
+    assert.equal(store.list('cli_b').length, 1)
+  })
+
   it('survives a corrupt file', async () => {
     mkdirSync(root, { recursive: true })
     writeFileSync(sessionsFile(root), '{not json', 'utf8')

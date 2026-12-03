@@ -68,13 +68,10 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       }
       if (method === 'POST' && path.endsWith('/delete')) {
         deps.runtime.disconnect()
+        const removedChats = deps.sessions.removeApp(appId)
         deps.apps.remove(appId)
-        for (const session in deps.sessions.list(appId)) void session
-        for (const session of deps.sessions.list(appId)) {
-          deps.sessions.retire({ appId: session.appId, chatId: session.chatId })
-        }
-        deps.log?.('info', 'lark-app-deleted', appId)
-        return send(res, 200, { ok: true })
+        deps.log?.('info', 'lark-app-deleted', `${appId} chats=${String(removedChats)}`)
+        return send(res, 200, { ok: true, removedChats })
       }
       if (method === 'POST' && path.endsWith('/assistant/update')) {
         const secret = deps.apps.secretOf(appId)

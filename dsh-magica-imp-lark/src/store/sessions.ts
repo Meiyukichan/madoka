@@ -146,6 +146,24 @@ export class SessionStore {
     this.flush()
   }
 
+  /** 删除某个应用下的全部对话绑定（删除助手时用）。 */
+  removeApp(appId: string): number {
+    const next: Record<string, LarkSession> = {}
+    let removed = 0
+    for (const [key, session] of Object.entries(this.state)) {
+      if (session.appId === appId) {
+        removed += 1
+        continue
+      }
+      next[key] = session
+    }
+    if (removed > 0) {
+      this.state = next
+      this.flush()
+    }
+    return removed
+  }
+
   /** 落盘：先写临时文件再 rename，避免半截 JSON。 */
   private flush(): void {
     const payload: SessionsFile = { version: 1, chats: this.state }
