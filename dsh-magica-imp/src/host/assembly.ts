@@ -314,7 +314,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
           } catch (error) {
             log.logEvent('warn', 'interaction-poll-failed', error instanceof Error ? error.message : String(error))
           }
-        }, config.interactionPollMs)
+        }, config.interactionPollMs, 'interaction-poll')
       }
       if (service.projection !== undefined) {
         projectionTimer = setTimer(() => {
