@@ -25,6 +25,8 @@ export interface LinkWatcherOptions {
   readonly read?: (file: string) => LinkTable | undefined
   readonly setTimer?: (run: () => void, ms: number) => unknown
   readonly clearTimer?: (handle: unknown) => void
+  /** 本次轮询新解析出的会话（给上下文注入用：发现即注入，不等 agent 事件）。 */
+  readonly onResolved?: (sessionIds: readonly string[]) => void
 }
 
 export interface PollSummary {
@@ -76,10 +78,14 @@ export class LinkWatcher {
     }
 
     this.lastRevision = table.revision
-    const before = this.options.registry.size
+    const before = this.options.registry.ids()
     const after = this.options.registry.rebuild(table)
     const unresolved = [...ours].filter(issueId => this.options.registry.sessionOf(issueId) === undefined).length
-    if (after !== before) this.options.log?.('info', 'session-resolved', `sessions=${String(after)}`)
+    if (after !== before.length) {
+      this.options.log?.('info', 'session-resolved', `sessions=${String(after)}`)
+      const fresh = this.options.registry.ids().filter(id => !before.includes(id))
+      if (fresh.length > 0) this.options.onResolved?.(fresh)
+    }
     return { changed: true, resolved: after, unresolved, nextDelayMs: unresolved > 0 ? UNRESOLVED_POLL_MS : RESOLVED_POLL_MS }
   }
 

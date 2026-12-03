@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 交互的进程内客户端：castboard 服务面 → 交互桥记录。
  */
 import { describe, it } from 'node:test'
@@ -90,7 +90,7 @@ describe('createPreferringInteractionClient', () => {
     const sources: string[] = []
     const client = createPreferringInteractionClient({
       service: () => service,
-      fallback: makeClient('http', calls),
+      fallback: () => makeClient('http', calls),
       onChange: source => sources.push(source),
     })
     assert.ok(client !== undefined)

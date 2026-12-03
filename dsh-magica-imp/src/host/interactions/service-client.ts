@@ -83,13 +83,21 @@ export type InteractionSource = 'service' | 'http'
  */
 export function createPreferringInteractionClient(input: {
   readonly service: () => InteractionClient | undefined
-  readonly fallback?: InteractionClient
+  /** HTTP 兜底；延迟求值（装配时 web 服务可能还没 listen）。 */
+  readonly fallback?: () => InteractionClient | undefined
   readonly onChange?: (source: InteractionSource) => void
 }): InteractionClient | undefined {
   /** `ctx.get` 在宿主未就绪时可能抛错：当成"服务还不在"。 */
   const lookup = (): InteractionClient | undefined => {
     try {
       return input.service()
+    } catch {
+      return undefined
+    }
+  }
+  const fallbackOf = (): InteractionClient | undefined => {
+    try {
+      return input.fallback?.()
     } catch {
       return undefined
     }
@@ -105,7 +113,7 @@ export function createPreferringInteractionClient(input: {
       last = source
       input.onChange?.(source)
     }
-    const client = service ?? input.fallback
+    const client = service ?? fallbackOf()
     if (client === undefined) throw new Error('interaction-unavailable')
     return client
   }

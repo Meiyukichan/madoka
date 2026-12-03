@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 会话注册表：`sessionId → (appId, trackId, issueId, label)`。
  *
  * 每次重建都**从零开始**（旧 sessionId 自动消失）；只收录我们自己的 issue。
@@ -68,6 +68,11 @@ export class SessionRegistry {
 
   sessionOf(issueId: string): string | undefined {
     return this.byIssue.get(issueId)
+  }
+
+  /** 当前全部会话 id（按加入顺序）。 */
+  ids(): readonly string[] {
+    return [...this.bySession.keys()]
   }
 
   get size(): number {

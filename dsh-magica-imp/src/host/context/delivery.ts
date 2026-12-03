@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 上下文投递：把 persona / protocol 作为**具名上下文**注入助手会话。
  *
  * 为什么不是 systemPrompt.section：助手会话由 castboard 拉起，imp 拿不到它的 agent scope；
@@ -52,7 +52,7 @@ export interface ContextDeliveryOptions {
 
 export interface ContextDeliveryHandle {
   /** 主动给某个会话补一次（测试与手动恢复用）。 */
-  deliver(sessionId: string): boolean
+  deliver(sessionId: string, reason?: 'created' | 'compaction' | 'status'): boolean
   dispose(): void
 }
 

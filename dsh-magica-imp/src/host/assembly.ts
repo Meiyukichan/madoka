@@ -175,23 +175,29 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     return app === undefined ? undefined : service.templates.get(app.templateId)?.label
   })
 
+  const watcherRef: { current?: LinkWatcher } = {}
+  const delivery: ContextDeliveryHandle = installContextDelivery({
+    ctx: options.ctx,
+    // 注入前同步一次关系表：`agent/created` 与 castboard 建会话几乎同时，定时轮询会晚一拍。
+    refresh: () => { watcherRef.current?.poll() },
+    isOurs: sessionId => sessions.isOurs(sessionId),
+    build: sessionId => buildSessionContext(service, sessions, sessionId),
+    log: (level, event, detail) => { log.logEvent(level, event, detail) },
+  })
+
   const watcher = new LinkWatcher({
     file: castboardLinkFile(config.root),
     registry: sessions,
     issueIds: () => service.tracks.allIssueIds(),
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
+    // 会话一被发现就注入，不必等 agent 事件（§4.8：会话建立即带 persona/protocol）。
+    onResolved: sessionIds => {
+      for (const sessionId of sessionIds) delivery.deliver(sessionId, 'created')
+    },
     ...(options.setTimer === undefined ? {} : { setTimer: options.setTimer }),
     ...(options.clearTimer === undefined ? {} : { clearTimer: options.clearTimer }),
   })
-
-  const delivery: ContextDeliveryHandle = installContextDelivery({
-    ctx: options.ctx,
-    // 注入前同步一次关系表：`agent/created` 与 castboard 建会话几乎同时，定时轮询会晚一拍。
-    refresh: () => { watcher.poll() },
-    isOurs: sessionId => sessions.isOurs(sessionId),
-    build: sessionId => buildSessionContext(service, sessions, sessionId),
-    log: (level, event, detail) => { log.logEvent(level, event, detail) },
-  })
+  watcherRef.current = watcher
 
   const channels = service.channels.curatorChannels()
   const runner = new CuratorSessionRunner({
@@ -234,11 +240,15 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   const interactionBase = config.interactionBaseUrl ?? defaultInteractionBase(options.ctx)
 
   // §7.6：优先用 castboard 暴露的 Cordis 服务（同进程，无端口无鉴权）；宿主没提供时才退回 HTTP。
-  const httpInteractions = interactionBase === undefined ? undefined : createHttpInteractionClient({ baseUrl: interactionBase })
+  // 两条路都延迟求值：装配时 castboard 的服务与 web 端口都可能还没就绪。
+  const httpInteractions = (): InteractionClient | undefined => {
+    const base = interactionBase ?? defaultInteractionBase(options.ctx)
+    return base === undefined ? undefined : createHttpInteractionClient({ baseUrl: base })
+  }
   const interactionsClient = options.interactionClient
     ?? createPreferringInteractionClient({
         service: () => castboardClientOf(options.ctx),
-        ...(httpInteractions === undefined ? {} : { fallback: httpInteractions }),
+        fallback: httpInteractions,
         onChange: (source: InteractionSource) => log.logEvent('info', 'interaction-source', source),
       })
   const interactions = interactionsClient === undefined
