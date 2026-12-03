@@ -9,12 +9,18 @@
 import type { AppRegistry } from '../apps/registry.ts'
 import type { TrackRegistry } from '../tracks/registry.ts'
 import type {
+  ImpAttachmentDownloader,
   ImpDeliveryResult,
   ImpInboundMessage,
   ImpOutboundMessage,
+  ImpPlatformCapabilities,
+  ImpRemoteAttachment,
   MessageGateway,
   SendResult,
 } from './types.ts'
+
+/** 单条评论的正文上限（共享库硬限制：1..10000 字符）。 */
+export const MAX_COMMENT_CHARS = 10_000
 
 export interface MessageRouterOptions {
   readonly apps: Pick<AppRegistry, 'get'>
@@ -39,6 +45,8 @@ export class MessageRouter {
   private readonly now: () => number
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
   private readonly deliverers = new Map<string, ImpDeliver>()
+  private readonly downloaders = new Map<string, ImpAttachmentDownloader>()
+  private readonly capabilities = new Map<string, ImpPlatformCapabilities>()
   private gateway: MessageGateway | undefined
 
   constructor(options: MessageRouterOptions) {
@@ -60,6 +68,27 @@ export class MessageRouter {
     return () => {
       if (this.deliverers.get(label) === deliver) this.deliverers.delete(label)
     }
+  }
+
+  /** 入向附件下载器：一个 label 一个；重复注册报错（与 `onResponse` 同粒度）。 */
+  onDownload(label: string, download: ImpAttachmentDownloader): () => void {
+    if (this.downloaders.has(label)) throw new Error(`downloader already registered for label: ${label}`)
+    this.downloaders.set(label, download)
+    return () => {
+      if (this.downloaders.get(label) === download) this.downloaders.delete(label)
+    }
+  }
+
+  /** 平台能力探测（可选；没注册就当全部不支持）。 */
+  setCapabilities(label: string, capabilities: ImpPlatformCapabilities): () => void {
+    this.capabilities.set(label, capabilities)
+    return () => {
+      if (this.capabilities.get(label) === capabilities) this.capabilities.delete(label)
+    }
+  }
+
+  capabilitiesOf(label: string): ImpPlatformCapabilities {
+    return this.capabilities.get(label) ?? {}
   }
 
   /** 按 label 投递；没有投递器时明确报错，不静默吞。 */
@@ -107,28 +136,36 @@ export class MessageRouter {
     }
 
     const body = composeBody(input, this.now())
-    const comment = await gateway.addComment({
-      issueId,
-      body,
-      role: 'assigner',
-      authorType: 'agent',
-    })
-    if (!comment.ok) {
-      this.log('warn', 'message-ingest-failed', `${issueId}: ${comment.error}`)
-      return { ok: false, error: 'comment-failed', detail: comment.error }
+    const chunks = splitBody(body)
+    let commentId: string | undefined
+    for (const chunk of chunks) {
+      const comment = await gateway.addComment({
+        issueId,
+        body: chunk,
+        role: 'assigner',
+        authorType: 'agent',
+      })
+      if (!comment.ok) {
+        this.log('warn', 'message-ingest-failed', `${issueId}: ${comment.error}`)
+        return { ok: false, error: 'comment-failed', detail: comment.error }
+      }
+      commentId = comment.commentId
+    }
+    if (commentId === undefined) return { ok: false, error: 'comment-failed', detail: 'empty-body' }
+    if (chunks.length > 1) {
+      this.log('info', 'comment-split', `${issueId}: ${String(chunks.length)} 段（正文超过 ${String(MAX_COMMENT_CHARS)} 字）`)
     }
 
     const warnings: string[] = []
     for (const attachment of attachments) {
-      if (attachment.path === undefined) {
-        if (attachment.url !== undefined) continue // link：只留在正文里
-        warnings.push(`附件 ${attachment.name ?? '?'} 没有本地路径，已跳过`)
-        continue
-      }
-      const uploaded = await gateway.uploadAttachment({ issueId, commentId: comment.commentId, path: attachment.path })
+      // link 只留在正文里（不下载、不上传）。
+      if (attachment.kind === 'link') continue
+      const path = attachment.path ?? await this.download(track.label, attachment, warnings)
+      if (path === undefined) continue
+      const uploaded = await gateway.uploadAttachment({ issueId, commentId, path })
       if (!uploaded.ok) {
-        warnings.push(`附件上传失败：${attachment.name ?? attachment.path}`)
-        this.log('warn', 'attachment-upload-failed', `${attachment.path}: ${uploaded.error}`)
+        warnings.push(`附件上传失败：${attachment.name ?? path}`)
+        this.log('warn', 'attachment-upload-failed', `${path}: ${uploaded.error}`)
       }
     }
 
@@ -137,10 +174,59 @@ export class MessageRouter {
     return {
       ok: true,
       issueId,
-      commentId: comment.commentId,
+      commentId,
+      ...(chunks.length > 1 ? { commentCount: chunks.length } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
     }
   }
+
+  /** 附件没带本地路径时交给接入插件下载（§7.3 ④）。 */
+  private async download(
+    label: string,
+    attachment: ImpRemoteAttachment,
+    warnings: string[],
+  ): Promise<string | undefined> {
+    const downloader = this.downloaders.get(label)
+    if (downloader === undefined) {
+      warnings.push(`附件 ${attachment.name ?? '?'} 没有本地路径，且平台未注册下载器，已跳过`)
+      this.log('warn', 'attachment-download-unavailable', `${label}: ${attachment.name ?? '?'}`)
+      return undefined
+    }
+    try {
+      const local = await downloader(attachment)
+      return local.path
+    } catch (error) {
+      warnings.push(`附件下载失败：${attachment.name ?? '?'}`)
+      this.log('warn', 'attachment-download-failed', `${attachment.name ?? '?'}: ${errorText(error)}`)
+      return undefined
+    }
+  }
+}
+
+/** 正文按 `MAX_COMMENT_CHARS` 切成多条评论（不丢内容，尽量在换行处切）。 */
+export function splitBody(body: string, limit = MAX_COMMENT_CHARS): string[] {
+  if (body === '') return []
+  const chars = [...body]
+  if (chars.length <= limit) return [body]
+  const chunks: string[] = []
+  let rest = chars
+  while (rest.length > 0) {
+    if (rest.length <= limit) {
+      chunks.push(rest.join(''))
+      break
+    }
+    const window = rest.slice(0, limit)
+    let cut = limit
+    for (let index = window.length - 1; index > limit / 2; index -= 1) {
+      if (window[index] === '\n') {
+        cut = index + 1
+        break
+      }
+    }
+    chunks.push(rest.slice(0, cut).join(''))
+    rest = rest.slice(cut)
+  }
+  return chunks
 }
 
 /** `[发言人 HH:mm] 正文`；正文为空但有附件时写"发送了 N 个附件"。 */

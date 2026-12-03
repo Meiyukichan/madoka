@@ -24,6 +24,28 @@ export interface ImpInboundAuthor {
   readonly displayName?: string
 }
 
+/** 接入插件下载好附件后交回的东西：本地绝对路径（其余字段只做展示）。 */
+export interface ImpLocalAttachment {
+  readonly path: string
+  readonly name?: string
+  readonly size?: number
+  readonly mime?: string
+}
+
+/** 平台能力探测（是否支持群、图片、文件、链接）；只做展示与降级判断。 */
+export interface ImpPlatformCapabilities {
+  readonly group?: boolean
+  readonly image?: boolean
+  readonly file?: boolean
+  readonly link?: boolean
+}
+
+/**
+ * 入向附件的落地：频道自己下载/解密/签名 → 本地绝对路径。
+ * 一个 label 一个（与 `onResponse` 同粒度）；抛错只影响这一条消息的这一个附件。
+ */
+export type ImpAttachmentDownloader = (attachment: ImpRemoteAttachment) => Promise<ImpLocalAttachment>
+
 export interface ImpInboundMessage {
   readonly appId: string
   readonly trackId: string
@@ -61,6 +83,8 @@ export interface SendResult {
   readonly duplicate?: boolean
   readonly issueId?: string
   readonly commentId?: string
+  /** 正文超过单条评论上限时拆成几条（>1 表示拆过）。 */
+  readonly commentCount?: number
   readonly warnings?: readonly string[]
   readonly error?: SendError
   readonly detail?: string

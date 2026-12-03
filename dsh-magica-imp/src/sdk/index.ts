@@ -47,15 +47,19 @@ export { buildPersonaXml } from '../host/context/persona-context.ts'
 export type { ProtocolContextInput } from '../host/context/protocol-context.ts'
 export { buildProtocolXml } from '../host/context/protocol-context.ts'
 export type {
+  ImpAttachmentDownloader,
+  ImpAttachmentKind,
   ImpDeliveryResult,
   ImpInboundMessage,
+  ImpLocalAttachment,
   ImpOutboundMessage,
+  ImpPlatformCapabilities,
   ImpRemoteAttachment,
   MessageGateway,
   SendError,
   SendResult,
 } from '../host/messages/types.ts'
-export { MessageRouter, composeBody, formatClock } from '../host/messages/router.ts'
+export { MAX_COMMENT_CHARS, MessageRouter, composeBody, formatClock, splitBody } from '../host/messages/router.ts'
 export type { ImpDeliver, ImpRoute } from '../host/messages/router.ts'
 export { buildImpResponseSpec, sessionIdOf } from '../host/tools/imp-response.ts'
 export type { ImpResponseSpec, ImpResponseToolDeps } from '../host/tools/imp-response.ts'

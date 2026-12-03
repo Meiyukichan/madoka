@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { MessageRouter, composeBody, formatClock } from '../../src/host/messages/router.ts'
+import { MAX_COMMENT_CHARS, MessageRouter, composeBody, formatClock, splitBody } from '../../src/host/messages/router.ts'
 import type { MessageGateway } from '../../src/host/messages/types.ts'
 import { TrackRegistry } from '../../src/host/tracks/registry.ts'
 import { buildImpResponseSpec, sessionIdOf } from '../../src/host/tools/imp-response.ts'
@@ -139,6 +139,67 @@ describe('send', () => {
     assert.equal(result.ok, false)
     if (result.ok) return
     assert.equal(result.error, 'comment-failed')
+  })
+
+  it('downloads attachments through the label downloader when no path is given', async () => {
+    const { router, trackId } = make()
+    const seen: string[] = []
+    router.onDownload('测试群', async attachment => {
+      seen.push(attachment.name ?? '?')
+      return { path: 'D:\\tmp\\downloaded.png' }
+    })
+    const result = await router.send(inbound(trackId, {
+      text: '看图',
+      attachments: [{ kind: 'image', name: 'b.png', url: 'https://example.com/b.png' }],
+    }))
+    assert.equal(result.ok, true)
+    assert.deepEqual(seen, ['b.png'])
+    assert.equal(uploads[0]?.path, 'D:\\tmp\\downloaded.png')
+    assert.equal(uploads[0]?.commentId, 'comment-1')
+  })
+
+  it('warns when a downloader is missing or throws', async () => {
+    const first = make()
+    const missing = await first.router.send(inbound(first.trackId, {
+      text: '图',
+      attachments: [{ kind: 'image', name: 'c.png', url: 'https://example.com/c.png' }],
+    }))
+    assert.equal(missing.ok, true)
+    assert.equal(uploads.length, 0)
+    assert.match(missing.warnings?.[0] ?? '', /未注册下载器/)
+
+    const second = make()
+    second.router.onDownload('测试群', async () => { throw new Error('boom') })
+    const failed = await second.router.send(inbound(second.trackId, {
+      text: '图',
+      attachments: [{ kind: 'file', name: 'd.pdf', url: 'https://example.com/d.pdf' }],
+    }))
+    assert.equal(failed.ok, true)
+    assert.match(failed.warnings?.[0] ?? '', /附件下载失败/)
+  })
+
+  it('splits an over-long body into several comments', async () => {
+    const { router, trackId } = make()
+    const long = 'a'.repeat(MAX_COMMENT_CHARS + 500)
+    const result = await router.send(inbound(trackId, { text: long }))
+    assert.equal(result.ok, true)
+    assert.equal(comments.length, 2)
+    assert.equal(result.commentCount, 2)
+    assert.equal([...comments[0]?.body ?? ''].length, MAX_COMMENT_CHARS)
+    assert.equal(uploads.length, 0)
+  })
+})
+
+describe('splitBody', () => {
+  it('keeps everything and prefers newline cuts', () => {
+    assert.deepEqual(splitBody(''), [])
+    assert.deepEqual(splitBody('hi', 10), ['hi'])
+    const body = `${'x'.repeat(8)}\n${'y'.repeat(8)}`
+    assert.deepEqual(splitBody(body, 10), ['xxxxxxxx\n', 'yyyyyyyy'])
+    const wide = '你'.repeat(25)
+    const chunks = splitBody(wide, 10)
+    assert.deepEqual(chunks.map(chunk => [...chunk].length), [10, 10, 5])
+    assert.equal(chunks.join(''), wide)
   })
 })
 
