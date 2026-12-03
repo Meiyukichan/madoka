@@ -60,6 +60,10 @@ export interface LarkServiceOptions {
   readonly allowlist?: () => readonly string[]
   /** 当前应用的助手档案（名称 / 人格 / 技能），用于首次建 imp 助手应用。 */
   readonly profileOf?: (appId: string) => { name?: string; persona?: string; skills?: readonly string[] } | undefined
+  /** 该飞书助手对应的 imp 应用 id（已创建过时）。 */
+  readonly impAppIdOf?: (appId: string) => string | undefined
+  /** 首次创建 imp 应用后持久化映射。 */
+  readonly saveImpAppId?: (appId: string, impAppId: string) => void
 }
 
 export interface IngestResult {
@@ -128,59 +132,44 @@ export class LarkService {
     }
   }
 
-  /** 找到或创建 chat 的绑定（imp app + track），并注册出向投递。 */
+  /** 找到或创建 chat 的绑定：一个飞书助手 = 一个 imp 应用，一个 chat = 一个 track。 */
   async ensureBinding(message: LarkInboundMessage): Promise<{ appId: string; trackId: string }> {
     const existing = this.sessions.get({ appId: this.options.appId, chatId: message.chatId })
     if (existing !== undefined && !existing.retired) {
-      this.registerDeliverer(message.chatId, existing.impTrackId)
       return { appId: existing.impAppId, trackId: existing.impTrackId }
     }
 
-    const profile = this.options.profileOf?.(this.options.appId)
-    const personaParts: string[] = []
-    if (profile?.persona !== undefined && profile.persona.trim() !== '') personaParts.push(profile.persona.trim())
-    const skills = profile?.skills ?? []
-    if (skills.length > 0) personaParts.push(`技能库：\n${skills.map(name => `- ${name}`).join('\n')}`)
-    const personaText = personaParts.join('\n\n')
-    const created = await this.options.imp.apps.create({
-      name: profile?.name ?? this.options.botName,
-      templateId: this.options.templateId,
-      ...(personaText === '' ? {} : { persona: personaText }),
-    })
-    if (!created.ok) throw new Error(`imp app create failed: ${created.error}`)
+    let impAppId = this.options.impAppIdOf?.(this.options.appId) ?? existing?.impAppId
+    if (impAppId === undefined) {
+      const profile = this.options.profileOf?.(this.options.appId)
+      const personaParts: string[] = []
+      if (profile?.persona !== undefined && profile.persona.trim() !== '') personaParts.push(profile.persona.trim())
+      const skills = profile?.skills ?? []
+      if (skills.length > 0) personaParts.push(`技能库：\n${skills.map(name => `- ${name}`).join('\n')}`)
+      const personaText = personaParts.join('\n\n')
+      const created = await this.options.imp.apps.create({
+        name: profile?.name ?? this.options.botName,
+        templateId: this.options.templateId,
+        ...(personaText === '' ? {} : { persona: personaText }),
+      })
+      if (!created.ok) throw new Error(`imp app create failed: ${created.error}`)
+      impAppId = created.app.appId
+      await this.options.saveImpAppId?.(this.options.appId, impAppId)
+    }
+
     const label = this.options.label
-    const track = this.options.imp.tracks.createTrack(created.app.appId, { label })
+    const track = this.options.imp.tracks.createTrack(impAppId, { label })
     this.sessions.upsert({
       appId: this.options.appId,
       chatId: message.chatId,
       chatType: message.chatType,
       label,
-      impAppId: created.app.appId,
+      impAppId,
       impTrackId: track.trackId,
       ...(message.chatType === 'p2p' ? { userId: message.senderId } : {}),
       ...(message.senderName === undefined ? {} : { userName: message.senderName }),
     })
-    this.registerDeliverer(message.chatId, track.trackId)
-    return { appId: created.app.appId, trackId: track.trackId }
-  }
-
-  /** imp 出向：label 固定 lark，用 deliver 的 route.trackId 找回 chatId。 */
-  private registerDeliverer(_chatId: string, _trackId: string): void {
-    const label = this.options.label
-    if (this.deliverers.has(label)) return
-    const off = this.options.imp.messages.onResponse(label, async (message, route) => {
-      const session = route === undefined ? undefined : this.sessions.byTrack(route.trackId, this.options.appId)
-      const chatId = session?.chatId ?? this.sessions.list(this.options.appId)[0]?.chatId
-      if (chatId === undefined) return
-      const target = { chatId }
-      const attachments = message.attachments ?? []
-      if (message.text !== '') await this.options.outbound.sendText(target, message.text)
-      for (const path of attachments) {
-        if (/\.(png|jpe?g|gif|webp)$/i.test(path)) await this.options.outbound.sendImage(target, path)
-        else await this.options.outbound.sendFile(target, path)
-      }
-    })
-    this.deliverers.set(label, off)
+    return { appId: impAppId, trackId: track.trackId }
   }
 
   dispose(): void {

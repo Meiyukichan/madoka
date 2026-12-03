@@ -21,6 +21,8 @@ export interface LarkAppRecord {
   readonly persona?: string
   /** 技能名列表（技能库）。 */
   readonly skills?: readonly string[]
+  /** 这个飞书助手在 imp 侧的助手应用 id（首次来消息时创建）。 */
+  readonly impAppId?: string
   readonly secret: EncryptedValue
   readonly createdAt: number
   readonly updatedAt: number
@@ -77,6 +79,7 @@ export class LarkAppsStore {
       ...(previous?.allowlist === undefined ? {} : { allowlist: previous.allowlist }),
       ...((input.persona ?? previous?.persona) === undefined ? {} : { persona: input.persona ?? previous?.persona }),
       ...((input.skills ?? previous?.skills) === undefined ? {} : { skills: input.skills ?? previous?.skills }),
+      ...(previous?.impAppId === undefined ? {} : { impAppId: previous.impAppId }),
       secret: encryptField(input.secret, this.key),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
@@ -90,6 +93,14 @@ export class LarkAppsStore {
     const next = { ...this.state }
     delete next[appId]
     this.state = next
+    this.flush()
+  }
+
+  /** 记录该助手对应的 imp 应用 id（首次建，之后复用）。 */
+  setImpAppId(appId: string, impAppId: string): void {
+    const current = this.state[appId]
+    if (current === undefined) return
+    this.state = { ...this.state, [appId]: { ...current, impAppId, updatedAt: Date.now() } }
     this.flush()
   }
 

@@ -82,9 +82,6 @@ describe('LarkService', () => {
     assert.equal(sent.trackId, `track-${'lark'}`)
     assert.equal(sent.author.account, 'ou_u')
     assert.equal(sent.author.displayName, 'snow')
-
-    await deliverers.get('lark')?.({ text: '回复内容' }, { label: 'lark', appId: 'app-1', trackId: 'track-lark' })
-    assert.deepEqual(sentText, ['回复内容'])
   })
 
   it('turns card actions into a result card', () => {

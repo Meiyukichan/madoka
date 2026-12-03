@@ -47,7 +47,7 @@ interface HostFace {
 
 export function apply(ctx: unknown, config: LarkConfig = {}): void {
   const resolved = resolveConfig(config)
-  const log = createEventLogger('lark', resolved.root)
+  const log = createEventLogger('lark')
   for (const dir of [resolved.root, logsDir(resolved.root)]) ensureDir(dir)
 
   if (resolved.appId === undefined || resolved.appSecret === undefined) {
@@ -81,6 +81,17 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     )
   }
   // 每个飞书应用一个 service（凭据、出向、附件都按应用隔离）。
+  const outbounds = new Map<string, LarkOutbound>()
+  const outboundFor = (appId: string): LarkOutbound | undefined => {
+    const existing = outbounds.get(appId)
+    if (existing !== undefined) return existing
+    const secret = apps.secretOf(appId)
+    if (secret === undefined) return undefined
+    const client = new LarkClient({ baseUrl: resolved.baseUrl, appId, appSecret: secret })
+    const outbound = new LarkOutbound({ client, baseUrl: resolved.baseUrl })
+    outbounds.set(appId, outbound)
+    return outbound
+  }
   const services = new Map<string, LarkService>()
   const serviceFor = (appId: string): LarkService | undefined => {
     if (imp === undefined) return undefined
@@ -89,7 +100,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     const secret = apps.secretOf(appId)
     if (secret === undefined) return undefined
     const appClient = new LarkClient({ baseUrl: resolved.baseUrl, appId, appSecret: secret })
-    const appOutbound = new LarkOutbound({ client: appClient, baseUrl: resolved.baseUrl })
+    const appOutbound = outboundFor(appId) ?? new LarkOutbound({ client: appClient, baseUrl: resolved.baseUrl })
     const created = new LarkService({
       appId,
       botName: apps.get(appId)?.label ?? 'DSH 助手',
@@ -98,6 +109,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       imp,
       sessions,
       outbound: appOutbound,
+      impAppIdOf: id => apps.get(id)?.impAppId,
+      saveImpAppId: (id, impAppId) => { apps.setImpAppId(id, impAppId) },
       attachments: async input => {
         const saved = await downloadAttachment({ client: appClient, root: resolved.root, ...input })
         return { path: saved.path }
@@ -134,8 +147,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           const service = serviceFor(appId)
           if (service === undefined) return
           void service.ingest(message).then(result => {
-            log.logEvent(result.ok ? 'info' : 'warn', 'message-ingested',
-              `${message.chatId} ${message.messageId} ok=${String(result.ok)}`)
+            const detail = `${message.chatId} ${message.messageId} ok=${String(result.ok)}${result.error === undefined ? '' : ` error=${result.error}`} track=${result.trackId ?? '-'}`
+            log.logEvent(result.ok ? 'info' : 'warn', 'message-ingested', detail)
           })
         },
         onCardAction: raw => serviceFor(appId)?.handleCardAction(raw),
@@ -207,6 +220,21 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       }) as never,
     })
     log.logEvent('info', 'lark-api-ready', apiPath)
+
+    // 出向：全插件只注册一次（label 固定 lark），用 route.trackId 找回具体 chat 与所属应用。
+    const offResponse = imp.messages.onResponse(resolved.label, async (message, route) => {
+      const session = route === undefined ? undefined : sessions.byTrack(route.trackId)
+      if (session === undefined) return
+      const outbound = outboundFor(session.appId)
+      if (outbound === undefined) return
+      const target = { chatId: session.chatId }
+      if (message.text !== '') await outbound.sendText(target, message.text)
+      for (const path of message.attachments ?? []) {
+        if (/\.(png|jpe?g|gif|webp)$/i.test(path)) await outbound.sendImage(target, path)
+        else await outbound.sendFile(target, path)
+      }
+    })
+    host.effect?.(() => () => { offResponse() }, 'dsh-magica-imp-lark: responses')
     host.effect?.(() => () => {
       runtime.disconnectAll()
       for (const item of services.values()) item.dispose()
