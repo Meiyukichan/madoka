@@ -1,4 +1,4 @@
-﻿import { describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
@@ -50,14 +50,21 @@ describe('lark contexts', () => {
     assert.equal(nodes[0]?.text, 'You are in a direct message with snow.')
   })
 
-  it('renders a group context with chat name and mention rule', () => {
+  it('renders a group context as WeLink-style sub-tags', () => {
     const nodes = buildGroupContext(group)
     assert.equal(nodes[0]?.tag, 'lark_group')
     assert.equal(nodes[0]?.attrs?.name, 'lark')
-    assert.ok(nodes[0]?.lines?.some(line => line.includes('@-mentions you')));
-    assert.ok(nodes[0]?.lines?.some(line => line.includes('chatter as tasks')));
-    assert.ok(nodes[0]?.lines?.some(line => line.includes('come fast')));
-    assert.ok(!nodes[0]?.lines?.some(line => line.includes(String(nodes[0]?.attrs?.chat_id))))
+    const tags = (nodes[0]?.children ?? []).map(child => child.tag)
+    assert.deepEqual(tags, ['context', 'frequency', 'addressed', 'not_addressed', 'urgent', 'noise'])
+    const addressed = nodes[0]?.children?.find(child => child.tag === 'addressed')
+    assert.ok(addressed?.text?.includes('@-mentions you'))
+    const noise = nodes[0]?.children?.find(child => child.tag === 'noise')
+    assert.ok(noise?.text?.includes('chatter as tasks'))
+    const frequency = nodes[0]?.children?.find(child => child.tag === 'frequency')
+    assert.ok(frequency?.attrs?.hint?.includes('come fast'))
+    // chat_id 只在属性上出现一次，正文不重复。
+    const rendered = JSON.stringify(nodes)
+    assert.equal(rendered.split(String(nodes[0]?.attrs?.chat_id)).length - 1, 1)
   })
 
   it('chooses by chat type', () => {

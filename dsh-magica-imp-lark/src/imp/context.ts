@@ -11,6 +11,8 @@ export interface LarkXmlNode {
   readonly attrs?: Readonly<Record<string, string>>
   readonly text?: string
   readonly lines?: readonly string[]
+  /** 子节点（imp 限制深度 ≤2，<lark_group> → <addressed> 这种刚好一层）。 */
+  readonly children?: readonly LarkXmlNode[]
 }
 
 export interface LarkContextChat {
@@ -44,18 +46,22 @@ export function buildDmContext(chat: LarkContextChat): readonly LarkXmlNode[] {
 /**
  * 群聊上下文：群标识 + 群内行为。
  *
- * 五条语义逐一对应 WeLink 的 `<group_chat>`（frequency / addressed / not_addressed / urgent / noise），
- * 但压成短句：飞书这边一条消息就是一条评论，频率只需提醒"会一条条连续进来"。
+ * 子标签与 WeLink 的 `<group_chat>` 一一对应（frequency / addressed / not_addressed / urgent / noise），
+ * 内容精简到各自一句：飞书这边一条消息就是一条评论，频率只需提醒"会一条条连续进来"。
  */
 export function buildGroupContext(chat: LarkContextChat): readonly LarkXmlNode[] {
-  const lines = [
-    `You are in the group "${chat.label}"; messages arrive one at a time and can come fast.`,
-    'A message that @-mentions you is definitely addressed to you: answer it.',
-    'Without a mention it is usually chatter or context between members: read it, but reply only when needed.',
-    'If someone is clearly in a hurry, send a short progress line first, then finish and send the conclusion.',
-    'Never treat group chatter as tasks.',
-  ]
-  return [{ tag: 'lark_group', attrs: { chat_id: chat.chatId, name: chat.label }, lines }]
+  return [{
+    tag: 'lark_group',
+    attrs: { chat_id: chat.chatId, name: chat.label },
+    children: [
+      { tag: 'context', text: 'You are in a group chat with several members; group messages are not private.' },
+      { tag: 'frequency', attrs: { hint: 'messages arrive one at a time and can come fast' } },
+      { tag: 'addressed', text: 'A message that @-mentions you is definitely for you: answer it.' },
+      { tag: 'not_addressed', text: 'Without a mention it is usually chatter or context between members: read it, but reply only when needed.' },
+      { tag: 'urgent', text: 'If someone is clearly in a hurry, send a short progress line first, then finish and send the conclusion.' },
+      { tag: 'noise', text: 'Never treat group chatter as tasks.' },
+    ],
+  }]
 }
 
 export function buildLarkContext(chat: LarkContextChat): readonly LarkXmlNode[] {
