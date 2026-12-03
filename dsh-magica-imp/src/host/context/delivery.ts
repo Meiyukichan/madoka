@@ -204,8 +204,10 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
     if (payload?.status !== 'running') return
     const sessionId = payload.agent?.id
     if (typeof sessionId !== 'string') return
-    const last = lastInjected.get(sessionId) ?? 0
-    if (now() - last < throttleMs) return
+    // 从没注入过的会话不节流：续跑（resume）不一定会再发 `agent/created`，
+    // 等 60s 兜底就意味着第一轮跑在没有 persona 的情况下（§6.2 的"早于第一轮"）。
+    const injected = lastInjected.get(sessionId)
+    if (injected !== undefined && now() - injected < throttleMs) return
     deliver(sessionId, 'status')
   })
 
