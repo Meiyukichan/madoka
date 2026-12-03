@@ -113,7 +113,7 @@ function hasCharacterBody(text: string): boolean {
 
 export function disciplineXml(input: PersonaContextInput): string | undefined {
   if (input.disciplineRules.length === 0) return undefined
-  const head = `<discipline source="${escapeXmlAttr(input.disciplinePath)}" desc="${escapeXmlAttr('Discipline: built-in safety rules plus rules extracted from conversations; read the full file on demand')}">`
+  const head = `<discipline source="${escapeXmlAttr(input.disciplinePath)}" desc="${escapeXmlAttr('Discipline: built-in safety rules plus rules extracted from conversations; check before acting, read the full file on demand')}">`
   const rules = input.disciplineRules.map(rule => `<rule>${escapeXml(rule)}</rule>`).join('\n')
   return `${head}\n${rules}\n</discipline>`
 }
@@ -125,12 +125,12 @@ export function librariesXml(input: PersonaContextInput): string | undefined {
     parts.push(`<index path="${escapeXmlAttr(input.indexPath)}">${escapeXml(text)}</index>`)
   }
   if (input.personaDocs.length > 0) {
-    parts.push(libraryXml('persona', 'persona/', 'Read here to recall goals, identify a place or group, or deal with someone unfamiliar.', input.personaDocs))
+    parts.push(libraryXml('persona', 'persona/', 'Read here to recall goals, identify a place or group, or deal with someone unfamiliar; if unsure what exists, read index.md first.', input.personaDocs))
   }
   const skills = skillsXml(input)
   if (skills !== undefined) parts.push(skills)
   if (input.memoryDocs.length > 0) {
-    parts.push(libraryXml('memory', 'memory/', 'Read here to recall how you did something last time, what a thing is, what a repository contains, or to check past mistakes.', input.memoryDocs, MEMORY_MAX))
+    parts.push(libraryXml('memory', 'memory/', 'Read here to recall how you did something last time, what a thing is, what a repository contains, or to check past mistakes before acting; if unsure where to look, read index.md first.', input.memoryDocs, MEMORY_MAX))
   }
   if (parts.length === 0) return undefined
   return `<libraries>\n${parts.join('\n')}\n</libraries>`
