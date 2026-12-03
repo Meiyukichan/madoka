@@ -18,15 +18,48 @@ import { CURATOR_CONTEXT_SECTION, CURATOR_PROTOCOL_SECTION, SECTION_ORDER } from
 import { buildCuratorContext, curatorInstruction } from './context.ts'
 import type { CuratorRunResult, CuratorRunner, CuratorTarget } from './service.ts'
 
+/** 首轮唤醒语：会话起来后先待机，等这一拍的具名上下文。 */
+const CURATOR_IDLE_PROMPT = 'Standby. Wait for the distillation brief for this turn.'
+
+/** agent 作用域里我们只用到这两件事。 */
+interface AgentScopeLike {
+  get?: (name: string) => unknown
+  on?: (name: string, listener: (session: unknown, event: unknown) => void) => unknown
+}
+
+interface SystemPromptLike {
+  section?: (section: { name: string; order: number; text: string }) => unknown
+}
+
+const SECTION_ALREADY_REGISTERED = 'already registered'
+
 export interface CuratorOpenOptions {
   readonly sessionId?: string
   readonly cwd: string
   readonly title: string
   readonly ttlMs: number
+  /** 第一轮唤醒用的用户消息（照 castboard 的 `idlePrompt`）。 */
+  readonly prompt?: string
+  /** 静态 section：既作为首轮具名上下文，也挂进 agent 作用域的系统提示词。 */
   readonly sections: readonly { name: string; order: number; text: string }[]
   readonly agentOptions: Readonly<Record<string, unknown>>
   readonly contextPlugin: string
   readonly setup: (agentCtx: unknown) => void
+}
+
+/** 照 castboard 的 `ensureWorkSections`：挂在就用，重复注册等于已经挂过。 */
+function ensureSections(prompt: SystemPromptLike | undefined, sections: CuratorOpenOptions['sections']): number {
+  if (prompt?.section === undefined) return 0
+  let mounted = 0
+  for (const section of sections) {
+    try {
+      prompt.section({ name: section.name, order: section.order, text: section.text })
+      mounted += 1
+    } catch (error) {
+      if (!String(error).includes(SECTION_ALREADY_REGISTERED)) throw error
+    }
+  }
+  return mounted
 }
 
 export type CuratorOpen = (options: CuratorOpenOptions) => Promise<AgentSessionHandle>
@@ -50,6 +83,10 @@ export class CuratorSessionRunner implements CuratorRunner {
   private readonly options: CuratorSessionRunnerOptions
   private handle: AgentSessionHandle | undefined
   private opening: Promise<AgentSessionHandle> | undefined
+  /** 静态 protocol：首轮具名上下文 + agent 作用域 section（两处都挂，与 castboard 一致）。 */
+  private sections: CuratorOpenOptions['sections'] = []
+  /** 每轮重挂用的 agent 作用域系统提示词面。 */
+  private promptService: SystemPromptLike | undefined
 
   constructor(options: CuratorSessionRunnerOptions) {
     this.options = options
@@ -58,6 +95,12 @@ export class CuratorSessionRunner implements CuratorRunner {
   async run(target: CuratorTarget): Promise<CuratorRunResult> {
     try {
       const handle = await this.ensureHandle()
+      // 照 castboard：每轮先自愈重挂静态 section（系统提示词重注入后仍要在），再送本拍简报。
+      try {
+        ensureSections(this.promptService, this.sections)
+      } catch (error) {
+        this.options.log?.('warn', 'curator-section-remount-failed', String(error))
+      }
       const text = [curatorInstruction(target.channel), buildCuratorContext(target, this.options.scaffoldDir)].join('\n\n')
       const settlement = await handle.followupNamedContext([{ name: CURATOR_CONTEXT_SECTION, text }])
       if (settlement.completed && handle.waitForQuiescence !== undefined) {
@@ -105,10 +148,15 @@ export class CuratorSessionRunner implements CuratorRunner {
   private async openOnce(): Promise<AgentSessionHandle> {
     const open = this.options.open ?? defaultOpen(this.options.ctx)
     const sections = [{ name: CURATOR_PROTOCOL_SECTION, order: SECTION_ORDER.persona, text: this.options.protocolText }]
+    this.sections = sections
+    this.promptService = undefined
     const handle = await open({
       cwd: this.options.cwd,
       title: 'Curator',
       ttlMs: this.options.ttlMs ?? DEFAULT_TTL_MS,
+      // 照 castboard 的 `openWorkSession`：idlePrompt 起第一轮，静态内容既作为
+      // 首轮具名上下文传进去，又在 setup 里挂成 agent 作用域的 system prompt section。
+      prompt: CURATOR_IDLE_PROMPT,
       sections,
       agentOptions: {
         permission: 'workspace-write',
@@ -116,8 +164,18 @@ export class CuratorSessionRunner implements CuratorRunner {
       },
       contextPlugin: PLUGIN,
       setup: agentCtx => {
-        const scope = agentCtx as {
-          on?: (name: string, listener: (session: unknown, event: unknown) => void) => unknown
+        const scope = agentCtx as AgentScopeLike
+        try {
+          const prompt = scope.get?.('systemPrompt') as SystemPromptLike | undefined
+          if (prompt?.section === undefined) {
+            this.options.log?.('warn', 'curator-section-unavailable', 'agent 作用域拿不到 systemPrompt.section')
+          } else {
+            this.promptService = prompt
+            const mounted = ensureSections(prompt, sections)
+            if (mounted > 0) this.options.log?.('info', 'curator-section-mounted', CURATOR_PROTOCOL_SECTION)
+          }
+        } catch (error) {
+          this.options.log?.('warn', 'curator-section-failed', String(error))
         }
         if (typeof scope.on !== 'function') return
         try {
@@ -144,6 +202,9 @@ function defaultOpen(ctx: unknown): CuratorOpen {
       cwd: options.cwd,
       title: options.title,
       ttlMs: options.ttlMs,
+      ...(options.prompt === undefined ? {} : { prompt: options.prompt }),
+      // 与 castboard 相同：静态 section 首轮也作为具名上下文投一次（可见 + 耐久）。
+      context: options.sections.map(section => ({ name: section.name, text: section.text })),
       sections: options.sections,
       agentOptions: options.agentOptions,
       contextPlugin: options.contextPlugin,
