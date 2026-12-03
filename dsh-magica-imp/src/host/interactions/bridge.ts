@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 交互桥：把 castboard 的待决项翻译成事件送出去，把用户答复送回去。
  *
  * 策略（docs §7.6）：
@@ -89,6 +89,7 @@ export class InteractionBridge {
   private readonly deliverers = new Map<string, ImpInteractionDeliver>()
   private readonly known = new Map<string, { sessionId: string; kind: 'approval' | 'question'; at: number }>()
   private readonly ttlMs: number
+  private lastTickLog = 0
 
   constructor(options: InteractionBridgeOptions) {
     this.options = options
