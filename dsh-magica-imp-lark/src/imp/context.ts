@@ -23,13 +23,18 @@ export interface LarkContextChat {
 
 /** 单聊上下文：对端身份 + 回复规则。 */
 export function buildDmContext(chat: LarkContextChat): readonly LarkXmlNode[] {
+  // 正文里只提名字（人读得顺），`user=` 属性带完整「id name」（模型能对上评论里的发言人）。
+  const name = chat.userName?.trim() ?? ''
+  const id = chat.userId?.trim() ?? ''
+  const who = name !== '' ? name : id === '' ? '对方' : id
+  const user = name !== '' && id !== '' ? `${id} ${name}` : who
   const lines = [
-    `你在与 ${chat.userName ?? chat.userId ?? '对方'} 的单聊中。`,
+    `你在与 ${who} 的单聊中。`,
     '先给结论，再补最多两句理由；不确定就直说。',
     '需要读文件/跑命令时，派子 issue，不要在这个会话里直接做。',
     '不要回答非主人的私密问题。',
   ]
-  return [{ tag: 'lark_dm', attrs: { chat_id: chat.chatId, user: chat.userName ?? chat.userId ?? '' }, lines }]
+  return [{ tag: 'lark_dm', attrs: { chat_id: chat.chatId, user }, lines }]
 }
 
 /** 群聊上下文：群标识 + @ 规则。 */

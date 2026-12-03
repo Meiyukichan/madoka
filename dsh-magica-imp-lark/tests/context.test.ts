@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test'
+﻿import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
@@ -45,7 +45,9 @@ describe('lark contexts', () => {
   it('renders a dm context with user identity', () => {
     const nodes = buildDmContext(dm)
     assert.equal(nodes[0]?.tag, 'lark_dm')
-    assert.equal(nodes[0]?.attrs?.user, 'snow')
+    // user= 带完整「id name」；正文那句只写名字。
+    assert.equal(nodes[0]?.attrs?.user, 'ou_u snow')
+    assert.ok(nodes[0]?.lines?.[0]?.includes('你在与 snow 的单聊中'))
     assert.ok(nodes[0]?.lines?.some(line => line.includes('单聊')))
     assert.ok(nodes[0]?.lines?.some(line => line.includes('私密')))
   })
