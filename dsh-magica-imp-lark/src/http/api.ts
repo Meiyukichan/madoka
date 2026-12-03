@@ -1,7 +1,7 @@
 /**
- * 设置页用 HTTP API：真实读取/修改 lark 应用状态。
+ * 设置页用 HTTP API：真实读取/修改 lark 应用状态，并支持扫码建应用。
  *
- * 挂载：`ctx.webServer.register({ kind: 'prefix', path: '/plugins/@meiyukichan/dsh-magica-imp-lark/api' })`
+ * 挂载：`ctx.webServer.register({ kind: 'prefix', path: '/lark-api' })`。
  * 浏览器同源请求自带 cookie，无需额外鉴权。
  *
  * @module dsh-magica-imp-lark/http/api
@@ -11,22 +11,16 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { LarkAppsStore } from '../store/apps.ts'
 import type { SessionStore } from '../store/sessions.ts'
 import type { LarkRuntime } from '../runtime.ts'
+import type { AppRegistrar, RegistrationSnapshot } from '../lark/register-app.ts'
 
 export interface ApiDeps {
   readonly appId: string
   readonly apps: LarkAppsStore
   readonly sessions: SessionStore
   readonly runtime: LarkRuntime
+  readonly registrar: AppRegistrar
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
-  /** 创建 imp 助手应用；返回 impAppId / trackId。 */
-  readonly createAssistant?: (input: {
-    name?: string
-    persona?: string
-    skills?: readonly string[]
-  }) => Promise<{ ok: boolean; appId?: string; trackId?: string; error?: string }>
-  /** 绑定已有对话：chatId → imp track。 */
   readonly bindAssistant?: (chatId: string) => Promise<{ ok: boolean; trackId?: string; error?: string }>
-  /** 可用技能（name + description）。 */
   readonly listSkills?: () => Promise<readonly { name: string; description: string }[]>
 }
 
@@ -37,16 +31,17 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       const path = url.pathname.replace(/\/+$/, '')
       const method = req.method ?? 'GET'
       const body = method === 'POST' ? await readJson(req) : {}
+      const appId = deps.runtime.appId ?? deps.appId
 
       if (method === 'GET' && path.endsWith('/state')) {
-        return send(res, 200, state(deps))
+        return send(res, 200, state(deps, appId))
       }
       if (method === 'GET' && path.endsWith('/skills')) {
         const skills = deps.listSkills === undefined ? [] : await deps.listSkills()
         return send(res, 200, { ok: true, skills })
       }
       if (method === 'POST' && path.endsWith('/connect')) {
-        const ok = await deps.runtime.connect()
+        const ok = await deps.runtime.connect(appId)
         return send(res, ok ? 200 : 500, { ok, error: deps.runtime.lastError })
       }
       if (method === 'POST' && path.endsWith('/disconnect')) {
@@ -60,38 +55,43 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       if (method === 'POST' && path.endsWith('/edit')) {
         const label = typeof body['label'] === 'string' ? body['label'].trim() : ''
         if (label === '') return send(res, 400, { ok: false, error: 'label-required' })
-        const secret = deps.apps.secretOf(deps.appId)
+        const secret = deps.apps.secretOf(appId)
         if (secret === undefined) return send(res, 404, { ok: false, error: 'app-not-found' })
-        deps.apps.upsert({ appId: deps.appId, secret, label })
-        return send(res, 200, { ok: true, state: state(deps) })
+        deps.apps.upsert({ appId, secret, label })
+        return send(res, 200, { ok: true, state: state(deps, appId) })
       }
       if (method === 'POST' && path.endsWith('/allowlist')) {
         const ids = Array.isArray(body['ids']) ? body['ids'].map(String) : []
-        const secret = deps.apps.secretOf(deps.appId)
-        if (secret === undefined) return send(res, 404, { ok: false, error: 'app-not-found' })
-        deps.apps.setAllowlist(deps.appId, ids)
-        return send(res, 200, { ok: true, state: state(deps) })
+        if (deps.apps.get(appId) === undefined) return send(res, 404, { ok: false, error: 'app-not-found' })
+        deps.apps.setAllowlist(appId, ids)
+        return send(res, 200, { ok: true, state: state(deps, appId) })
       }
       if (method === 'POST' && path.endsWith('/delete')) {
         deps.runtime.disconnect()
-        deps.apps.remove(deps.appId)
-        for (const session of deps.sessions.list(deps.appId)) {
+        deps.apps.remove(appId)
+        for (const session in deps.sessions.list(appId)) void session
+        for (const session of deps.sessions.list(appId)) {
           deps.sessions.retire({ appId: session.appId, chatId: session.chatId })
         }
-        deps.log?.('info', 'lark-app-deleted', deps.appId)
+        deps.log?.('info', 'lark-app-deleted', appId)
         return send(res, 200, { ok: true })
+      }
+      if (method === 'POST' && path.endsWith('/assistant/create-start')) {
+        const snapshot = await deps.registrar.start({
+          ...(typeof body['name'] === 'string' && body['name'].trim() !== '' ? { name: body['name'].trim() } : {}),
+          ...(typeof body['persona'] === 'string' ? { persona: body['persona'] } : {}),
+          ...(Array.isArray(body['skills']) ? { skills: body['skills'].map(String) } : {}),
+        })
+        return send(res, 200, { ok: true, ...snapshot })
+      }
+      if (method === 'GET' && path.endsWith('/assistant/create-status')) {
+        const id = url.searchParams.get('id') ?? ''
+        const snapshot = deps.registrar.status(id)
+        if (snapshot === undefined) return send(res, 404, { ok: false, error: 'not-found' })
+        return send(res, 200, { ok: true, ...snapshot } as RegistrationSnapshot & { ok: true })
       }
       if (method === 'POST' && path.endsWith('/assistant')) {
         const action = body['action']
-        if (action === 'create') {
-          if (deps.createAssistant === undefined) return send(res, 501, { ok: false, error: 'unsupported' })
-          const created = await deps.createAssistant({
-            ...(typeof body['name'] === 'string' && body['name'].trim() !== '' ? { name: body['name'].trim() } : {}),
-            ...(typeof body['persona'] === 'string' ? { persona: body['persona'] } : {}),
-            ...(Array.isArray(body['skills']) ? { skills: body['skills'].map(String) } : {}),
-          })
-          return send(res, created.ok ? 200 : 500, created)
-        }
         if (action === 'bind') {
           const chatId = typeof body['chatId'] === 'string' ? body['chatId'].trim() : ''
           if (chatId === '') return send(res, 400, { ok: false, error: 'chatId-required' })
@@ -109,15 +109,17 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
   }
 }
 
-function state(deps: ApiDeps): Record<string, unknown> {
-  const app = deps.apps.get(deps.appId)
-  const sessions = deps.sessions.list(deps.appId)
+function state(deps: ApiDeps, appId: string): Record<string, unknown> {
+  const app = deps.apps.get(appId)
+  const sessions = deps.sessions.list(appId)
   return {
-    appId: deps.appId,
+    appId,
     label: app?.label ?? '飞书助手',
     connected: deps.runtime.connected,
     error: deps.runtime.lastError,
     allowlist: app?.allowlist ?? [],
+    persona: app?.persona ?? '',
+    skills: app?.skills ?? [],
     sessions: sessions.length,
     chats: sessions.slice(0, 20).map(session => ({ chatId: session.chatId, chatType: session.chatType, retired: session.retired })),
   }

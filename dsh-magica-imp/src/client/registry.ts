@@ -59,7 +59,10 @@ export function installAssistantRegistry(): () => void {
   const register = (id: string, meta: AssistantPanelMeta, component: AssistantPanelComponent): (() => void) => {
     const registry = state()
     const entry: AssistantEntry = { id, meta, component }
-    registry.entries.push(entry)
+    // 同一 id 只保留一个（apply 可能因 HMR/重载执行多次）。
+    const existing = registry.entries.findIndex(item => item.id === id)
+    if (existing >= 0) registry.entries.splice(existing, 1, entry)
+    else registry.entries.push(entry)
     for (const listener of registry.listeners) listener()
     return () => {
       const index = registry.entries.indexOf(entry)

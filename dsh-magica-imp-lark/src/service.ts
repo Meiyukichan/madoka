@@ -58,6 +58,8 @@ export interface LarkServiceOptions {
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   /** 白名单（空数组=不限制）；命中后只处理这些 open_id。 */
   readonly allowlist?: () => readonly string[]
+  /** 当前应用的助手档案（名称 / 人格 / 技能），用于首次建 imp 助手应用。 */
+  readonly profileOf?: (appId: string) => { name?: string; persona?: string; skills?: readonly string[] } | undefined
 }
 
 export interface IngestResult {
@@ -134,7 +136,17 @@ export class LarkService {
       return { appId: existing.impAppId, trackId: existing.impTrackId }
     }
 
-    const created = await this.options.imp.apps.create({ name: this.options.botName, templateId: this.options.templateId })
+    const profile = this.options.profileOf?.(this.options.appId)
+    const personaParts: string[] = []
+    if (profile?.persona !== undefined && profile.persona.trim() !== '') personaParts.push(profile.persona.trim())
+    const skills = profile?.skills ?? []
+    if (skills.length > 0) personaParts.push(`技能库：\n${skills.map(name => `- ${name}`).join('\n')}`)
+    const personaText = personaParts.join('\n\n')
+    const created = await this.options.imp.apps.create({
+      name: profile?.name ?? this.options.botName,
+      templateId: this.options.templateId,
+      ...(personaText === '' ? {} : { persona: personaText }),
+    })
     if (!created.ok) throw new Error(`imp app create failed: ${created.error}`)
     const label = this.options.label
     const track = this.options.imp.tracks.createTrack(created.app.appId, { label })

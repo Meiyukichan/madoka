@@ -130,6 +130,9 @@ const CSS = `
 .imp-lark-kvRow { display: flex; gap: 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font-size: 12px; line-height: 18px; }
 .imp-lark-kvKey { min-width: 120px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .imp-lark-kvValue { flex: 1; color: var(--dsw-alias-label-secondary); }
+.imp-lark-qr { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 14px; }
+.imp-lark-qrImage { border-radius: 10px; background: #fff; padding: 8px; }
+.imp-lark-qrHint, .imp-lark-qrState { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 `
 
 function installStyles(): void {
@@ -230,10 +233,40 @@ function LarkPanel(): React.ReactElement {
     setPicked(picked.includes(skillName) ? picked.filter(item => item !== skillName) : [...picked, skillName])
   }
 
-  const submitCreate = async (): Promise<void> => {
+  const [registration, setRegistration] = React.useState<{ id: string; qr?: string; state: string } | undefined>(undefined)
+
+  const pollCreate = async (id: string): Promise<void> => {
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 2_000))
+      try {
+        const status = await call(`/assistant/create-status?id=${encodeURIComponent(id)}`)
+        const state = String(status['state'] ?? 'pending')
+        setRegistration(previous => (previous === undefined ? previous : { ...previous, state }))
+        if (state === 'success') {
+          setNotice(`${copy.created} ✓`)
+          setRegistration(undefined)
+          setView('list')
+          setName('')
+          setPersona('')
+          setPicked([])
+          await refresh()
+          return
+        }
+        if (state === 'failed' || state === 'expired') {
+          setNotice(`${copy.failed}${String(status['error'] ?? state)}`)
+          return
+        }
+      } catch (error) {
+        setNotice(`${copy.failed}${error instanceof Error ? error.message : String(error)}`)
+        return
+      }
+    }
+  }
+
+  const startCreate = async (): Promise<void> => {
     try {
-      const result = await call('/assistant', {
-        action: 'create',
+      setNotice(undefined)
+      const result = await call('/assistant/create-start', {
         name: name.trim() === '' ? undefined : name.trim(),
         persona,
         skills: picked,
@@ -242,12 +275,10 @@ function LarkPanel(): React.ReactElement {
         setNotice(`${copy.failed}${String(result['error'] ?? 'unknown')}`)
         return
       }
-      setNotice(`${copy.created} ✓`)
-      setView('list')
-      setName('')
-      setPersona('')
-      setPicked([])
-      await refresh()
+      const id = String(result['id'] ?? '')
+      const qr = typeof result['qrDataUrl'] === 'string' ? result['qrDataUrl'] : undefined
+      setRegistration({ id, state: 'pending', ...(qr === undefined ? {} : { qr }) })
+      void pollCreate(id)
     } catch (error) {
       setNotice(`${copy.failed}${error instanceof Error ? error.message : String(error)}`)
     }
@@ -322,8 +353,16 @@ function LarkPanel(): React.ReactElement {
           React.createElement('button', {
             type: 'button',
             className: 'imp-lark-btn primary',
-            onClick: () => { void submitCreate() },
-          }, copy.qr))),
+            onClick: () => { void startCreate() },
+          }, copy.qr)),
+        registration === undefined
+          ? null
+          : React.createElement('div', { className: 'imp-lark-qr' },
+              registration.qr === undefined
+                ? React.createElement('div', { className: 'imp-lark-qrHint' }, '正在生成二维码…')
+                : React.createElement('img', { className: 'imp-lark-qrImage', src: registration.qr, alt: 'QR', width: 220, height: 220 }),
+              React.createElement('div', { className: 'imp-lark-qrState' },
+                registration.state === 'pending' ? '请用飞书扫码并确认' : registration.state))),
       notice === undefined ? null : React.createElement('div', { className: 'imp-lark-notice' }, notice))
   }
 

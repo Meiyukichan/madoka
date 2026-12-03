@@ -23,6 +23,7 @@ import { readJson } from './store/atomic.ts'
 import { larkTemplateDraft } from './imp/template.ts'
 import { startWsTransport } from './lark/ws.ts'
 import { LarkRuntime } from './runtime.ts'
+import { AppRegistrar } from './lark/register-app.ts'
 import { createApiHandler } from './http/api.ts'
 import { normalizeMessage } from './lark/normalize.ts'
 
@@ -98,16 +99,26 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           const id = appCredentials.appId
           return id === undefined ? [] : (apps.get(id)?.allowlist ?? [])
         },
+        profileOf: appId => {
+          const record = apps.get(appId)
+          return record === undefined
+            ? undefined
+            : {
+                ...(record.label === undefined ? {} : { name: record.label }),
+                ...(record.persona === undefined ? {} : { persona: record.persona }),
+                ...(record.skills === undefined ? {} : { skills: record.skills }),
+              }
+        },
       })
 
   const host = ctx as HostFace
   if (service !== undefined) {
-    // 助手类插件走长连接（实时、免公网回调）；运行时支持断开/重连，卸载即关闭。
+    // 助手类插件走长连接（实时、免公网回调）；运行时支持切换/断开/重连，卸载即关闭。
     const runtime = new LarkRuntime({
-      appId: appCredentials.appId ?? '',
-      createTransport: async () => startWsTransport({
-        appId: appCredentials.appId ?? '',
-        appSecret: appCredentials.secret ?? '',
+      resolveSecret: appId => apps.secretOf(appId),
+      createTransport: async (appId, secret) => startWsTransport({
+        appId,
+        appSecret: secret,
         loggerLevel: 'warn',
         onMessage: raw => {
           const message = normalizeMessage(raw as never)
@@ -121,53 +132,58 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       }),
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
     })
-    void runtime.connect().then(connected => {
-      if (connected) log.logEvent('info', 'lark-ws-ready', `label=${resolved.label}`)
+
+    // 扫码建应用（lark 自己的创建助手能力，不经过 imp）
+    const registrar = new AppRegistrar({
+      onCreated: async created => {
+        apps.upsert({
+          appId: created.appId,
+          secret: created.secret,
+          label: created.name ?? '飞书助手',
+          domain: resolved.domain,
+          ...(created.persona === undefined ? {} : { persona: created.persona }),
+          ...(created.skills === undefined ? {} : { skills: created.skills }),
+        })
+        await runtime.connect(created.appId)
+      },
+      log: (level, event, detail) => { log.logEvent(level, event, detail) },
     })
 
     if (appCredentials.appId !== undefined) {
-      const apiPath = '/lark-api'
-      host.webServer?.register?.({
-        kind: 'prefix',
-        path: apiPath,
-        handler: createApiHandler({
-          appId: appCredentials.appId,
-          apps,
-          sessions,
-          runtime,
-          log: (level, event, detail) => { log.logEvent(level, event, detail) },
-          createAssistant: async input => {
-            const skills = input.skills ?? []
-            const personaParts: string[] = []
-            if (input.persona !== undefined && input.persona.trim() !== '') personaParts.push(input.persona.trim())
-            if (skills.length > 0) personaParts.push(`技能库：\n${skills.map(name => `- ${name}`).join('\n')}`)
-            const created = await imp!.apps.create({
-              name: input.name ?? 'DSH 助手',
-              templateId: 'lark-assistant',
-              ...(personaParts.length === 0 ? {} : { persona: personaParts.join('\n\n') }),
-            })
-            if (!created.ok) return { ok: false, error: created.error }
-            const track = imp!.tracks.createTrack(created.app.appId, { label: resolved.label })
-            return { ok: true, appId: created.app.appId, trackId: track.trackId }
-          },
-          listSkills: async () => {
-            const skills = (ctx as HostFace).get?.('skills') as
-              | { list?: () => Promise<readonly { name: string; description: string }[]> }
-              | undefined
-            if (skills?.list === undefined) return []
-            const list = await skills.list()
-            return list.map(skill => ({ name: skill.name, description: skill.description }))
-          },
-          bindAssistant: async chatId => {
-            if (appCredentials.appId === undefined) return { ok: false, error: 'app-missing' }
-            const chat = sessions.get({ appId: appCredentials.appId, chatId })
-            if (chat === undefined) return { ok: false, error: 'chat-not-found' }
-            return { ok: true, trackId: chat.impTrackId }
-          },
-        }) as never,
+      void runtime.connect(appCredentials.appId).then(connected => {
+        if (connected) log.logEvent('info', 'lark-ws-ready', `label=${resolved.label}`)
       })
-      log.logEvent('info', 'lark-api-ready', apiPath)
     }
+
+    const apiPath = '/lark-api'
+    host.webServer?.register?.({
+      kind: 'prefix',
+      path: apiPath,
+      handler: createApiHandler({
+        appId: appCredentials.appId ?? '',
+        apps,
+        sessions,
+        runtime,
+        registrar,
+        log: (level, event, detail) => { log.logEvent(level, event, detail) },
+        listSkills: async () => {
+          const skills = (ctx as HostFace).get?.('skills') as
+            | { list?: () => Promise<readonly { name: string; description: string }[]> }
+            | undefined
+          if (skills?.list === undefined) return []
+          const list = await skills.list()
+          return list.map(skill => ({ name: skill.name, description: skill.description }))
+        },
+        bindAssistant: async chatId => {
+          const appId = runtime.appId ?? appCredentials.appId
+          if (appId === undefined) return { ok: false, error: 'app-missing' }
+          const chat = sessions.get({ appId, chatId })
+          if (chat === undefined) return { ok: false, error: 'chat-not-found' }
+          return { ok: true, trackId: chat.impTrackId }
+        },
+      }) as never,
+    })
+    log.logEvent('info', 'lark-api-ready', apiPath)
     host.effect?.(() => () => runtime.disconnect(), 'dsh-magica-imp-lark: runtime')
     host.provide?.('imp-lark', service)
 
