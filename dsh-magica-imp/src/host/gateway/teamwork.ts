@@ -116,6 +116,7 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
           fileName: name,
         }] as unknown as string,
       })
+      log?.('info', 'gateway-attachment-bound', `${input.commentId}: ok=${String(attached.ok)} file=${String(uploaded.data.fileId)}`)
       if (!attached.ok) {
         log?.('warn', 'gateway-attachment-bind-failed', `${attached.code}: ${attached.reason}`)
         return { ok: false, error: `${attached.code}: ${attached.reason}` }
