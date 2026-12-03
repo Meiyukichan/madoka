@@ -91,6 +91,25 @@ describe('installContextDelivery', () => {
     handle.dispose()
   })
 
+  it('injects through the agent carried by the agent/created payload', () => {
+    const { ctx, emit } = fakeCtx()
+    const injected: unknown[] = []
+    const events: string[] = []
+    const handle = installContextDelivery({
+      ctx,
+      isOurs: () => true,
+      build: persona,
+      log: (level, event) => { events.push(`${level}:${event}`) },
+    })
+    // 注册表里查不到也没关系：payload 里的 agent 就是活的。
+    const payloadAgent = { id: 's1', inject: (message: unknown) => { injected.push(message) } }
+    emit('agent/created', { agent: payloadAgent })
+    // persona 构建器产出两条（persona + protocol）。
+    assert.equal(injected.length, 2)
+    assert.deepEqual(events, ['info:context-installed'])
+    handle.dispose()
+  })
+
   it('refreshes the link table before deciding whether the session is ours', () => {
     const { ctx, agents, emit } = fakeCtx()
     agents.set('s1', agentOf('s1'))

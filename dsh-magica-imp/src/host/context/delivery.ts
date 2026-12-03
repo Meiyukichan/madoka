@@ -116,7 +116,11 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
     }
   }
 
-  const deliver = (sessionId: string, reason: 'created' | 'compaction' | 'status' = 'created'): boolean => {
+  const deliver = (
+    sessionId: string,
+    reason: 'created' | 'compaction' | 'status' = 'created',
+    agentHint?: ImpAgentFace,
+  ): boolean => {
     if (disposed) return false
     // 先对齐一次关系表：新会话的 link 行通常先于 agent 事件落盘。
     try {
@@ -138,7 +142,10 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
       return false
     }
 
-    const agent = registryOf()?.get?.(sessionId)
+    // `agent/created` 的 payload 里就带着活着的 agent：优先用它，避免"事件已到、注册表还查不到"的竞态。
+    const agent = agentHint !== undefined && typeof agentHint.inject === 'function'
+      ? agentHint
+      : registryOf()?.get?.(sessionId)
     if (agent === undefined || typeof agent.inject !== 'function') {
       log('warn', 'session-missing', `${sessionId}: 会话不在线，跳过注入`)
       return false
@@ -177,9 +184,9 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
   }
 
   on('agent/created', (...args) => {
-    const payload = args[0] as { agent?: { id?: unknown } } | undefined
+    const payload = args[0] as { agent?: ImpAgentFace & { id?: unknown } } | undefined
     const sessionId = payload?.agent?.id
-    if (typeof sessionId === 'string') deliver(sessionId)
+    if (typeof sessionId === 'string') deliver(sessionId, 'created', payload?.agent)
   })
 
   on('session/event', (...args) => {
