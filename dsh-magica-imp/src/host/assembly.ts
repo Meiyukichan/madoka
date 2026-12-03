@@ -426,8 +426,6 @@ function sectionsFor(
   })
   const protocol = buildProtocolXml({
     label,
-    // 根元素 label= 是**频道标签**（人看的），不是模板 label（§6.6）。
-    channelLabel: track.label,
     trackId: track.trackId,
     mainIssueId: track.issueId ?? '',
     issuesPath: 'issues.json',

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 渲染某个助手的 `imp_<label>_protocol`，与 `docs/plan-imp-sdk.md` §6.6 对照用。
  *
  * 用法：node tools/render-protocol.mjs <impAppId> [--track <trackId>]
@@ -35,7 +35,6 @@ if (track === undefined) {
 
 console.log(imp.buildProtocolXml({
   label,
-  channelLabel: track.label,
   trackId: track.trackId,
   mainIssueId: track.issueId ?? '',
   issuesPath: 'issues.json',
