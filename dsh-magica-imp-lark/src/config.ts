@@ -22,6 +22,11 @@ export interface LarkConfig {
   readonly maxAttachments?: number
   /** 单个附件大小上限（字节）；缺省 50MB。 */
   readonly maxAttachmentBytes?: number
+  /**
+   * 开发用：开放 `POST /lark-api/dev/inject`，让脚本把一条入向消息直接喂给 lark，
+   * 与飞书推送走同一条 ingest 链路。缺省关闭（`DSH_LARK_DEV_INJECT=1` 可打开）。
+   */
+  readonly devInject?: boolean
 }
 
 export interface ResolvedLarkConfig {
@@ -34,6 +39,7 @@ export interface ResolvedLarkConfig {
   readonly eventPath: string
   readonly maxAttachments: number
   readonly maxAttachmentBytes: number
+  readonly devInject: boolean
 }
 
 export const DEFAULT_DOMAIN: 'feishu' | 'lark' = 'feishu'
@@ -54,6 +60,7 @@ export function resolveConfig(config: LarkConfig = {}): ResolvedLarkConfig {
     eventPath: normalizePath(config.eventPath ?? DEFAULT_EVENT_PATH),
     maxAttachments: positive(config.maxAttachments, DEFAULT_MAX_ATTACHMENTS),
     maxAttachmentBytes: positive(config.maxAttachmentBytes, DEFAULT_MAX_ATTACHMENT_BYTES),
+    devInject: config.devInject ?? process.env['DSH_LARK_DEV_INJECT'] === '1',
   }
 }
 

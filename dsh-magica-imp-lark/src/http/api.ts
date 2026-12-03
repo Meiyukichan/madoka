@@ -34,6 +34,17 @@ export interface ApiDeps {
   readonly runtime: LarkRuntime
   readonly registrar: AppRegistrar
   readonly profiles?: ApiProfileFace
+  /** 开发用：`POST /dev/inject` 把一条入向消息喂给 ingest（缺省关闭）。 */
+  readonly devInject?: boolean
+  readonly inject?: (input: {
+    readonly appId?: string
+    readonly chatId: string
+    readonly chatType: 'p2p' | 'group'
+    readonly text: string
+    readonly messageId?: string
+    readonly senderId?: string
+    readonly senderName?: string
+  }) => Promise<{ ok: boolean; error?: string; trackId?: string; duplicate?: boolean }>
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   readonly bindAssistant?: (appId: string, chatId: string) => Promise<{ ok: boolean; trackId?: string; error?: string }>
   readonly listSkills?: () => Promise<readonly { name: string; description: string }[]>
@@ -134,6 +145,24 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
           return send(res, bound.ok ? 200 : 500, bound)
         }
         return send(res, 400, { ok: false, error: 'unknown-action' })
+      }
+      // 开发用：脚本把一条入向消息喂给 lark（与飞书推送同一条 ingest 链路）。
+      if (method === 'POST' && path.endsWith('/dev/inject')) {
+        if (deps.devInject !== true || deps.inject === undefined) {
+          return send(res, 404, { ok: false, error: 'dev-inject-disabled' })
+        }
+        const chatId = typeof body['chatId'] === 'string' ? body['chatId'].trim() : ''
+        if (chatId === '') return send(res, 400, { ok: false, error: 'chatId-required' })
+        const result = await deps.inject({
+          ...(appId === undefined ? {} : { appId }),
+          chatId,
+          chatType: body['chatType'] === 'group' ? 'group' : 'p2p',
+          text: typeof body['text'] === 'string' ? body['text'] : '',
+          ...(typeof body['messageId'] === 'string' ? { messageId: body['messageId'] } : {}),
+          ...(typeof body['senderId'] === 'string' ? { senderId: body['senderId'] } : {}),
+          ...(typeof body['senderName'] === 'string' ? { senderName: body['senderName'] } : {}),
+        })
+        return send(res, result.ok ? 200 : 500, result)
       }
       return send(res, 404, { ok: false, error: 'not-found' })
     })().catch(error => {

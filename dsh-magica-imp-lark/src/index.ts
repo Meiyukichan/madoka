@@ -224,6 +224,30 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         runtime,
         registrar,
         profiles,
+        devInject: resolved.devInject,
+        inject: async input => {
+          const target = input.appId ?? apps.list()[0]?.appId
+          const service = target === undefined ? undefined : serviceFor(target)
+          if (target === undefined || service === undefined) return { ok: false, error: 'no-app' }
+          const result = await service.ingest({
+            kind: 'message',
+            chatId: input.chatId,
+            chatType: input.chatType,
+            messageId: input.messageId ?? `dev-${String(Date.now())}`,
+            messageType: 'text',
+            senderId: input.senderId ?? 'ou_dev',
+            ...(input.senderName === undefined ? {} : { senderName: input.senderName }),
+            text: input.text,
+            attachments: [],
+            mentions: [],
+          })
+          return {
+            ok: result.ok,
+            ...(result.error === undefined ? {} : { error: result.error }),
+            ...(result.trackId === undefined ? {} : { trackId: result.trackId }),
+            ...(result.duplicate === true ? { duplicate: true } : {}),
+          }
+        },
         log: (level, event, detail) => { log.logEvent(level, event, detail) },
         listSkills: async () => {
           const skills = (ctx as HostFace).get?.('skills') as
