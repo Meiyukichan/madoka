@@ -119,7 +119,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       createTransport: async (appId, secret) => startWsTransport({
         appId,
         appSecret: secret,
-        loggerLevel: 'warn',
+        onLog: (level, message) => { log.logEvent(level, 'lark-sdk', message) },
         onMessage: raw => {
           const message = normalizeMessage(raw as never)
           if (message === undefined) return
