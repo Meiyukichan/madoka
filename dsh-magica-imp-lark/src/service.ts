@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Lark 服务：把飞书事件接到 imp 抽象上。
  *
  * 一个飞书 bot = 一个 imp app；一个 chat_id = 一个 imp track。
@@ -96,6 +96,8 @@ export interface LarkServiceOptions {
   readonly allowlist?: () => readonly string[]
   /** 群名（只影响 issue 标题；拿不到就算了）。 */
   readonly chatName?: (chatId: string) => Promise<string | undefined>
+  /** 群主 open_id（群聊的「主人」）；单聊没有。 */
+  readonly chatOwner?: (chatId: string) => Promise<string | undefined>
   /** 发消息的人的名字（通讯录，权限常缺）；拿不到就退回 open_id。 */
   readonly userName?: (openId: string) => Promise<string | undefined>
   /** 群/单聊成员名（im:chat.members:read 就够）；通讯录不可用时用它兜底。 */
@@ -137,6 +139,9 @@ export class LarkService {
 
       // 评论正文要用「名字 id」：名字来自通讯录（拿不到就退回 open_id）。
       const senderName = message.senderName?.trim() ?? await this.userNameOf(message.senderId, message.chatId)
+      // 身份补齐要放在**每条消息**上：已绑定的老会话不会再走 ensureBinding 的建单分支，
+      // 只在建单时补的话，早期写下的共享库账号名（`yukino`）永远改不回来。
+      await this.bindIdentity(binding.appId, { ...message, senderName: senderName ?? message.senderName })
       const attachments: { path: string; name?: string }[] = []
       if (message.attachments.length > 0) {
         this.log('info', 'attachments-received', `${message.chatId}: ${String(message.attachments.length)}`)
@@ -229,9 +234,6 @@ export class LarkService {
 
     // 频道标签进 issue 标题（`助手名 - 频道标签`）：群用真群名，单聊用对方名字。
     const label = await this.channelLabel(message)
-    // `<assistant bot>` 与「主人」：早期创建的助手这两栏是空的/写的是共享库账号，
-    // 这里用平台侧身份补齐（机器人=飞书 appId；主人=发消息的人 + open_id）。
-    await this.bindIdentity(impAppId, message)
     const track = this.options.imp.tracks.createTrack(impAppId, { label })
     this.sessions.upsert({
       appId: this.options.appId,
@@ -311,6 +313,23 @@ ame。
     const tracks = this.options.imp.tracks
     let changed = 0
     for (const session of this.sessions.list(this.options.appId)) {
+      // 单聊的名字可能没落盘（早期绑定或 dev 注入）：顺手补上，user= 才有 id name。
+      if (session.chatType === 'p2p' && (session.userName === undefined || session.userName.trim() === '')) {
+        const peer = [...(await this.options.chatMembers?.(session.chatId) ?? new Map<string, string>()).entries()][0]
+        if (peer !== undefined) {
+          this.sessions.upsert({
+            appId: session.appId,
+            chatId: session.chatId,
+            chatType: session.chatType,
+            label: session.label,
+            impAppId: session.impAppId,
+            impTrackId: session.impTrackId,
+            userId: peer[0],
+            userName: peer[1],
+          })
+          this.log('info', 'channel-renamed-peer', `${session.chatId}: ${peer[0]} → ${peer[1]}`)
+        }
+      }
       const label = session.chatType === 'group'
         ? (await this.options.chatName?.(session.chatId))?.trim()
         : '单聊'
@@ -333,12 +352,34 @@ ame。
     return changed
   }
 
+  /**
+   * 补齐 `<assistant bot>` / `<assistant owner>`（设计文档 §6.3.1）。
+   *
+   * - `bot` = 飞书 appId；
+   * - `owner` = **稳定的**主人身份：单聊是对端本人，群聊是群主（不是"谁最后发言"）。
+   *   `overwrite` 用来纠正早期写下的共享库账号名（`yukino`）。
+   */
   private async bindIdentity(impAppId: string, message: LarkInboundMessage): Promise<void> {
     const apps = this.options.imp.apps
     await apps.setBot?.(impAppId, this.options.appId).catch(() => undefined)
-    const name = message.senderName?.trim() ?? await this.userNameOf(message.senderId, message.chatId)
-    if (name === undefined || name.trim() === '') return
-    await apps.setOwner?.(impAppId, `${name.trim()} (${message.senderId})`, { overwrite: true }).catch(() => undefined)
+    if (message.chatType === 'group') {
+      const ownerId = await this.options.chatOwner?.(message.chatId)
+      if (ownerId !== undefined) await this.bindOwner(impAppId, ownerId, message.chatId)
+      return
+    }
+    await this.bindOwner(impAppId, message.senderId, message.chatId, message.senderName)
+  }
+
+  /** 写 `<assistant owner="名字 (open_id)">`；名字查不到就只写 id，绝不写空。 */
+  private async bindOwner(
+    impAppId: string,
+    openId: string,
+    chatId: string,
+    knownName?: string,
+  ): Promise<void> {
+    const name = knownName?.trim() ?? await this.userNameOf(openId, chatId)
+    const owner = name === undefined || name.trim() === '' ? openId : `${name.trim()} (${openId})`
+    await this.options.imp.apps.setOwner?.(impAppId, owner, { overwrite: true }).catch(() => undefined)
   }
 
   /**

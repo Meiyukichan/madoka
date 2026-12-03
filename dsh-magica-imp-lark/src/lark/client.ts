@@ -111,6 +111,17 @@ export class LarkClient {
     return names
   }
 
+  /** 群主 open_id（群聊的「主人」身份）；单聊没有群主，返回 undefined。 */
+  async chatOwner(chatId: string): Promise<string | undefined> {
+    try {
+      const data = await this.call<{ owner_id?: string; chat_mode?: string }>('GET', `/open-apis/im/v1/chats/${chatId}`)
+      const owner = data?.owner_id?.trim()
+      return owner === undefined || owner === '' ? undefined : owner
+    } catch {
+      return undefined
+    }
+  }
+
   async chatName(chatId: string): Promise<string | undefined> {
     try {
       const data = await this.call<{ name?: string; chat_mode?: string }>('GET', `/open-apis/im/v1/chats/${chatId}`)
