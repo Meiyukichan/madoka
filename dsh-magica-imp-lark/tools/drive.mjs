@@ -39,12 +39,27 @@ if (has('list')) {
   process.exit(0)
 }
 
+// 清掉没有真实平台应用托底的助手（测试残留）
+const removeId = argOf('remove')
+if (removeId !== undefined) {
+  const removed = await apps.remove(removeId, {})
+  console.log('remove →', JSON.stringify(removed))
+  process.exit(removed.ok ? 0 : 1)
+}
+
 const appId = argOf('app')
-const trackId = argOf('track')
+let trackId = argOf('track')
 const text = argOf('text') ?? '你好'
-if (appId === undefined || trackId === undefined) {
-  console.error('missing --app / --track（用 --list 查看）')
+if (appId === undefined || (trackId === undefined && !has('new-track'))) {
+  console.error('missing --app / --track（用 --list 查看；或加 --new-track 新建频道）')
   process.exit(2)
+}
+
+// 与 lark 首次收到消息时一致：没有频道就先建一个。
+if (has('new-track')) {
+  const created = tracks.createTrack(appId, { label: argOf('label') ?? '单聊自测' })
+  trackId = created.trackId
+  console.log(`new track ${trackId}`)
 }
 
 const gateway = imp.createTeamworkGateway({ log: write })

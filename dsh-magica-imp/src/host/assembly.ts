@@ -43,9 +43,49 @@ export type ToolSpec = ImpResponseSpec | ImpNoteSpec
 export const CASTBOARD_BASE_PATH = '/api/castboard'
 
 /**
- * 取 castboard 提供的进程内交互面；没有（或还没就位）就是 undefined，调用方退回 HTTP。
+ * 工作区标题对账（§4.8）：DSH 按 cwd 注册工作区，默认标题是目录名（appId）；
+ * 一个助手一个库目录，所以标题应当就是助手名。缺 workspace 服务时只记 info。
  */
-export function castboardClientOf(ctx: unknown): InteractionClient | undefined {
+export async function syncWorkspaceTitles(ctx: unknown, service: ImpService, log: EventLogger): Promise<number> {
+  const face = ctx as { get?: (name: string) => unknown } | undefined
+  let workspaces: readonly { path?: unknown; title?: unknown; setTitle?: (title: string) => Promise<void> }[] = []
+  try {
+    const workspace = face?.get?.('workspace') as { list?: () => readonly never[] } | undefined
+    if (typeof workspace?.list !== 'function') {
+      log.logEvent('info', 'workspace-title-skipped', '缺少可选服务: workspace')
+      return 0
+    }
+    workspaces = workspace.list()
+  } catch (error) {
+    log.logEvent('warn', 'workspace-title-skipped', error instanceof Error ? error.message : String(error))
+    return 0
+  }
+
+  let retitled = 0
+  for (const app of service.apps.list()) {
+    const target = normalizePath(app.libraryDir)
+    const hit = workspaces.find(item =>
+      typeof item.path === 'string' && normalizePath(item.path) === target && typeof item.setTitle === 'function')
+    if (hit === undefined || hit.title === app.name) continue
+    try {
+      await hit.setTitle?.(app.name)
+      retitled += 1
+      log.logEvent('info', 'workspace-retitled', `${String(hit.path)} → ${app.name}`)
+    } catch (error) {
+      log.logEvent('warn', 'workspace-retitle-failed', `${String(hit.path)}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return retitled
+}
+
+/** 路径比较：Windows 上大小写不敏感，分隔符统一。 */
+function normalizePath(value: string): string {
+  return value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+/**
+ * 取 castboard 提供的进程内交互面；没有（或还没就位）就是 undefined，调用方退回 HTTP。
+ */export function castboardClientOf(ctx: unknown): InteractionClient | undefined {
   const face = ctx as { get?: (name: string) => unknown } | undefined
   try {
     const service = face?.get?.('castboard') as CastboardInteractionsFace | undefined
@@ -101,6 +141,11 @@ export interface AssemblyHandle {
   start(): void
   /** 一次会话发现（测试直接调）。 */
   pollSessions(): ReturnType<LinkWatcher['poll']>
+  /**
+   * 工作区标题对账（§4.8）：DSH 工作区按 cwd 创建，默认标题是目录名（appId）；
+   * imp 负责把它改成助手名。缺 workspace 服务时只记 info。
+   */
+  syncWorkspaceTitles(): Promise<number>
   /** 一次馆长（测试直接调）。 */
   tickCurator(): Promise<TickSummary>
   dispose(): void
@@ -213,6 +258,10 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     ...(interactions === undefined ? {} : { interactions }),
     start() {
       watcher.start()
+      // §4.8：工作区标题对账（DSH 按目录名建的，改成助手名）。失败不影响其它功能。
+      void syncWorkspaceTitles(options.ctx, service, log).catch(error => {
+        log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
+      })
       if (options.curator !== false) {
         curatorTimer = setTimer(() => {
           void curator.tick().catch(error => {
@@ -236,6 +285,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       }
     },
     pollSessions: () => watcher.poll(),
+    syncWorkspaceTitles: () => syncWorkspaceTitles(options.ctx, service, log),
     tickCurator: () => curator.tick(),
     dispose() {
       watcher.stop()
