@@ -104,15 +104,16 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
         log?.('warn', 'gateway-file-upload-failed', `${uploaded.code}: ${uploaded.reason}`)
         return { ok: false, error: `${uploaded.code}: ${uploaded.reason}` }
       }
+      // `raw` 自己序列化：这里必须传**数组**；传 JSON 字符串会被服务端当成“不是数组”。
       const attached = await client.raw('/issues/attachments/batch', {
         method: 'POST',
-        body: JSON.stringify([{
+        body: [{
           targetType: 'comment',
           targetId: input.commentId,
           fileId: uploaded.data.fileId,
           role: 'assigner',
           fileName: name,
-        }]),
+        }],
       })
       if (!attached.ok) {
         log?.('warn', 'gateway-attachment-bind-failed', `${attached.code}: ${attached.reason}`)
