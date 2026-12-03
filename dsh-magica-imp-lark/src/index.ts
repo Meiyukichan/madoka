@@ -27,6 +27,7 @@ import { LarkRuntime } from './runtime.ts'
 import { AppRegistrar } from './lark/register-app.ts'
 import { mergeSkills, scanSkills } from './skills.ts'
 import { createApiHandler } from './http/api.ts'
+import type { ApiProfile, ApiProfileFace } from './http/api.ts'
 import { normalizeMessage } from './lark/normalize.ts'
 
 export const name = 'dsh-magica-imp-lark'
@@ -118,16 +119,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       },
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
       allowlist: () => apps.get(appId)?.allowlist ?? [],
-      profileOf: id => {
-        const record = apps.get(id)
-        return record === undefined
-          ? undefined
-          : {
-              ...(record.label === undefined ? {} : { name: record.label }),
-              ...(record.persona === undefined ? {} : { persona: record.persona }),
-              ...(record.skills === undefined ? {} : { skills: record.skills }),
-            }
-      },
+      nameOf: id => apps.get(id)?.label,
     })
     services.set(appId, created)
     return created
@@ -135,6 +127,49 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
 
   const host = ctx as HostFace
   if (imp !== undefined) {
+    const impApps = (imp as unknown as {
+      apps: {
+        create(input: { name: string; templateId: string; persona?: string }):
+          Promise<{ ok: true; app: { appId: string } } | { ok: false; error: string }>
+        readProfile?(impAppId: string): ApiProfile | undefined
+        updateProfile?(impAppId: string, patch: {
+          name?: string
+          persona?: string
+          skills?: readonly { name: string; description: string }[]
+        }): Promise<{ ok: boolean; error?: string }>
+      }
+    }).apps
+
+    /** 建 imp 助手并把「设定」写进 imp（lark 只保留飞书凭据）。 */
+    const provisionAssistant = async (created: { appId: string; name?: string; persona?: string; skills?: readonly string[] }): Promise<void> => {
+      const result = await impApps.create({
+        name: created.name ?? '飞书助手',
+        templateId: 'lark-assistant',
+        ...(created.persona === undefined || created.persona.trim() === '' ? {} : { persona: created.persona }),
+      })
+      if (!result.ok) {
+        log.logEvent('warn', 'lark-assistant-create-failed', `${created.appId}: ${result.error}`)
+        return
+      }
+      apps.setImpAppId(created.appId, result.app.appId)
+      const skills = created.skills ?? []
+      if (skills.length > 0) {
+        await impApps.updateProfile?.(result.app.appId, {
+          skills: skills.map(name => ({ name, description: '' })),
+        })
+      }
+      log.logEvent('info', 'lark-assistant-created', `${created.appId} → ${result.app.appId}`)
+    }
+
+    /** 助手设定：读写都走 imp（§4.5），lark 不存一份。 */
+    const profiles: ApiProfileFace = {
+      read: impAppId => impApps.readProfile?.(impAppId),
+      update: async (impAppId, patch) => {
+        if (impApps.updateProfile === undefined) return { ok: false, error: 'unsupported' }
+        const result = await impApps.updateProfile(impAppId, patch)
+        return result.ok ? { ok: true } : { ok: false, error: result.error }
+      },
+    }
     // 助手类插件走长连接（实时、免公网回调）；运行时支持切换/断开/重连，卸载即关闭。
     const runtime = new LarkRuntime({
       resolveSecret: appId => apps.secretOf(appId),
@@ -157,7 +192,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
     })
 
-    // 扫码建应用（lark 自己的创建助手能力，不经过 imp）
+    // 扫码建应用：飞书应用凭据留在 lark，助手的「设定」交给 imp（§4.5）。
     const registrar = new AppRegistrar({
       onCreated: async created => {
         apps.upsert({
@@ -165,9 +200,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           secret: created.secret,
           label: created.name ?? '飞书助手',
           domain: resolved.domain,
-          ...(created.persona === undefined ? {} : { persona: created.persona }),
-          ...(created.skills === undefined ? {} : { skills: created.skills }),
         })
+        await provisionAssistant(created)
         await runtime.connect(created.appId)
       },
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
@@ -188,6 +222,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         sessions,
         runtime,
         registrar,
+        profiles,
         log: (level, event, detail) => { log.logEvent(level, event, detail) },
         listSkills: async () => {
           const skills = (ctx as HostFace).get?.('skills') as

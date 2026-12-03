@@ -17,11 +17,7 @@ export interface LarkAppRecord {
   readonly label?: string
   readonly domain: 'feishu' | 'lark'
   readonly allowlist?: readonly string[]
-  /** 人格设定（创建助手时填写）。 */
-  readonly persona?: string
-  /** 技能名列表（技能库）。 */
-  readonly skills?: readonly string[]
-  /** 这个飞书助手在 imp 侧的助手应用 id（首次来消息时创建）。 */
+  /** 这个飞书助手在 imp 侧的助手应用 id（首次来消息时创建）；设定全在 imp，lark 不存。 */
   readonly impAppId?: string
   readonly secret: EncryptedValue
   readonly createdAt: number
@@ -67,8 +63,6 @@ export class LarkAppsStore {
     secret: string
     label?: string
     domain?: 'feishu' | 'lark'
-    persona?: string
-    skills?: readonly string[]
   }): LarkAppRecord {
     const now = Date.now()
     const previous = this.state[input.appId]
@@ -77,8 +71,6 @@ export class LarkAppsStore {
       ...((input.label ?? previous?.label) === undefined ? {} : { label: input.label ?? previous?.label }),
       domain: input.domain ?? previous?.domain ?? 'feishu',
       ...(previous?.allowlist === undefined ? {} : { allowlist: previous.allowlist }),
-      ...((input.persona ?? previous?.persona) === undefined ? {} : { persona: input.persona ?? previous?.persona }),
-      ...((input.skills ?? previous?.skills) === undefined ? {} : { skills: input.skills ?? previous?.skills }),
       ...(previous?.impAppId === undefined ? {} : { impAppId: previous.impAppId }),
       secret: encryptField(input.secret, this.key),
       createdAt: previous?.createdAt ?? now,

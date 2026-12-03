@@ -69,8 +69,8 @@ export interface LarkServiceOptions {
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   /** 白名单（空数组=不限制）；命中后只处理这些 open_id。 */
   readonly allowlist?: () => readonly string[]
-  /** 当前应用的助手档案（名称 / 人格 / 技能），用于首次建 imp 助手应用。 */
-  readonly profileOf?: (appId: string) => { name?: string; persona?: string; skills?: readonly string[] } | undefined
+  /** 首次为这个 chat 建 imp 助手时用的名字（飞书应用名）。 */
+  readonly nameOf?: (appId: string) => string | undefined
   /** 该飞书助手对应的 imp 应用 id（已创建过时）。 */
   readonly impAppIdOf?: (appId: string) => string | undefined
   /** 首次创建 imp 应用后持久化映射。 */
@@ -146,20 +146,14 @@ export class LarkService {
 
     let impAppId = this.options.impAppIdOf?.(this.options.appId) ?? existing?.impAppId
     if (impAppId === undefined) {
-      const profile = this.options.profileOf?.(this.options.appId)
-      const personaParts: string[] = []
-      if (profile?.persona !== undefined && profile.persona.trim() !== '') personaParts.push(profile.persona.trim())
-      const skills = profile?.skills ?? []
-      if (skills.length > 0) personaParts.push(`技能库：\n${skills.map(name => `- ${name}`).join('\n')}`)
-      const personaText = personaParts.join('\n\n')
+      // 设定（人格 / 技能）由 imp 持有；这里只给名字，缺省走模板人格。
       const created = await this.options.imp.apps.create({
-        name: profile?.name ?? this.options.botName,
+        name: this.options.nameOf?.(this.options.appId) ?? this.options.botName,
         templateId: this.options.templateId,
-        ...(personaText === '' ? {} : { persona: personaText }),
       })
       if (!created.ok) throw new Error(`imp app create failed: ${created.error}`)
       impAppId = created.app.appId
-      await this.options.saveImpAppId?.(this.options.appId, impAppId)
+      this.options.saveImpAppId?.(this.options.appId, impAppId)
     }
 
     const label = this.options.label

@@ -13,11 +13,27 @@ import type { SessionStore } from '../store/sessions.ts'
 import type { LarkRuntime } from '../runtime.ts'
 import type { AppRegistrar, RegistrationSnapshot } from '../lark/register-app.ts'
 
+export interface ApiProfile {
+  readonly name: string
+  readonly persona: string
+  readonly skills: readonly { readonly name: string; readonly description: string }[]
+}
+
+/** 助手设定的读写一律走 imp（§4.5）；lark 不自己存一份。 */
+export interface ApiProfileFace {
+  read(impAppId: string): ApiProfile | undefined
+  update(
+    impAppId: string,
+    patch: { name?: string; persona?: string; skills?: readonly { name: string; description: string }[] },
+  ): Promise<{ ok: boolean; error?: string }>
+}
+
 export interface ApiDeps {
   readonly apps: LarkAppsStore
   readonly sessions: SessionStore
   readonly runtime: LarkRuntime
   readonly registrar: AppRegistrar
+  readonly profiles?: ApiProfileFace
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   readonly bindAssistant?: (appId: string, chatId: string) => Promise<{ ok: boolean; trackId?: string; error?: string }>
   readonly listSkills?: () => Promise<readonly { name: string; description: string }[]>
@@ -33,7 +49,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       const appId = targetApp(deps, body, url)
 
       if (method === 'GET' && path.endsWith('/state')) {
-        return send(res, 200, state(deps))
+        return send(res, 200, await state(deps))
       }
       if (method === 'GET' && path.endsWith('/skills')) {
         const skills = deps.listSkills === undefined ? [] : await deps.listSkills()
@@ -61,14 +77,14 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         const secret = deps.apps.secretOf(appId)
         if (secret === undefined) return send(res, 404, { ok: false, error: 'app-not-found' })
         deps.apps.upsert({ appId, secret, label })
-        return send(res, 200, { ok: true, state: state(deps) })
+        return send(res, 200, { ok: true, state: await state(deps) })
       }
       if (method === 'POST' && path.endsWith('/allowlist')) {
         if (appId === undefined) return send(res, 404, { ok: false, error: 'no-app' })
         const ids = Array.isArray(body['ids']) ? body['ids'].map(String) : []
         if (deps.apps.get(appId) === undefined) return send(res, 404, { ok: false, error: 'app-not-found' })
         deps.apps.setAllowlist(appId, ids)
-        return send(res, 200, { ok: true, state: state(deps) })
+        return send(res, 200, { ok: true, state: await state(deps) })
       }
       if (method === 'POST' && path.endsWith('/delete')) {
         if (appId === undefined) return send(res, 404, { ok: false, error: 'no-app' })
@@ -80,19 +96,18 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       }
       if (method === 'POST' && path.endsWith('/assistant/update')) {
         if (appId === undefined) return send(res, 404, { ok: false, error: 'no-app' })
-        const secret = deps.apps.secretOf(appId)
-        if (secret === undefined) return send(res, 404, { ok: false, error: 'app-not-found' })
-        const label = typeof body['name'] === 'string' && body['name'].trim() !== ''
-          ? body['name'].trim()
-          : deps.apps.get(appId)?.label
-        deps.apps.upsert({
-          appId,
-          secret,
-          ...(label === undefined ? {} : { label }),
+        const record = deps.apps.get(appId)
+        if (record === undefined) return send(res, 404, { ok: false, error: 'app-not-found' })
+        if (record.impAppId === undefined) return send(res, 409, { ok: false, error: 'assistant-not-created' })
+        if (deps.profiles === undefined) return send(res, 501, { ok: false, error: 'unsupported' })
+
+        const updated = await deps.profiles.update(record.impAppId, {
+          ...(typeof body['name'] === 'string' && body['name'].trim() !== '' ? { name: body['name'].trim() } : {}),
           ...(typeof body['persona'] === 'string' ? { persona: body['persona'] } : {}),
-          ...(Array.isArray(body['skills']) ? { skills: body['skills'].map(String) } : {}),
+          ...(Array.isArray(body['skills']) ? { skills: skillsOf(body['skills']) } : {}),
         })
-        return send(res, 200, { ok: true, state: state(deps) })
+        if (!updated.ok) return send(res, 400, { ok: false, error: updated.error ?? 'update-failed' })
+        return send(res, 200, { ok: true, state: await state(deps) })
       }
       if (method === 'POST' && path.endsWith('/assistant/create-start')) {
         const snapshot = await deps.registrar.start({
@@ -134,18 +149,30 @@ function targetApp(deps: ApiDeps, body: Record<string, unknown>, url: URL): stri
   return fromBody ?? fromQuery ?? deps.apps.list()[0]?.appId
 }
 
-function state(deps: ApiDeps): Record<string, unknown> {
-  const assistants = deps.apps.list().map(app => ({
-    appId: app.appId,
-    label: app.label ?? '未命名应用',
-    connected: deps.runtime.isConnected(app.appId),
-    error: deps.runtime.errorOf(app.appId),
-    allowlist: app.allowlist ?? [],
-    persona: app.persona ?? '',
-    skills: app.skills ?? [],
-    sessions: deps.sessions.list(app.appId).length,
-  }))
+async function state(deps: ApiDeps): Promise<Record<string, unknown>> {
+  const assistants = deps.apps.list().map(app => {
+    const profile = app.impAppId === undefined ? undefined : deps.profiles?.read(app.impAppId)
+    return {
+      appId: app.appId,
+      impAppId: app.impAppId,
+      label: profile?.name ?? app.label ?? '未命名应用',
+      connected: deps.runtime.isConnected(app.appId),
+      error: deps.runtime.errorOf(app.appId),
+      allowlist: app.allowlist ?? [],
+      persona: profile?.persona ?? '',
+      skills: (profile?.skills ?? []).map(skill => skill.name),
+      sessions: deps.sessions.list(app.appId).length,
+    }
+  })
   return { assistants, activeAppId: deps.runtime.connectedIds()[0] }
+}
+
+/** 技能以名字存（`skills.json` 的 description 由 imp 侧维护）。 */
+function skillsOf(value: readonly unknown[]): { name: string; description: string }[] {
+  return value
+    .map(item => (typeof item === 'string' ? item.trim() : ''))
+    .filter(name => name !== '')
+    .map(name => ({ name, description: '' }))
 }
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
