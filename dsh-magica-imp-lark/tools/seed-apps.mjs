@@ -1,0 +1,21 @@
+/**
+ * 把仓库内的 .lark-app.json 种子化到 ~/.dsh/storages/lark/lark-apps.json（secret 加密）。
+ * 仅用于本地开发。
+ */
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+import { LarkAppsStore } from '../src/store/apps.ts'
+
+const here = new URL('.', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+const cred = JSON.parse(readFileSync(join(decodeURIComponent(here), '..', '.lark-app.json'), 'utf8'))
+const root = process.env['DSH_LARK_ROOT'] ?? join(homedir(), '.dsh', 'storages', 'lark')
+const apps = new LarkAppsStore(root)
+apps.upsert({
+  appId: cred.appId,
+  secret: cred.appSecret,
+  label: '飞书助手',
+  domain: 'feishu',
+})
+console.log('seeded', cred.appId, '->', root)

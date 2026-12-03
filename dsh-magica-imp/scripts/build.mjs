@@ -7,7 +7,7 @@
  *
  * @module dsh-magica-imp/scripts/build
  */
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 
@@ -39,6 +39,32 @@ function buildHost(bin, entry, outfile) {
   ])
 }
 
+/** client 半侧：loader 包装的 CJS 闭包工厂 → lib/client.js（externals 只留基线模块）。 */
+function buildClient(bin) {
+  const banner = `window.__ModuleLoader__.load({ id: "@meiyukichan/dsh-magica-imp", factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;\n`
+  const footer = `\nreturn module.exports; } });\n`
+  const bundle = join(LIB, 'client.bundle.mjs')
+  run('client', [
+    bin,
+    join(PKG_ROOT, 'src', 'client', 'index.ts'),
+    '--bundle',
+    '--format=cjs',
+    '--platform=browser',
+    '--target=es2022',
+    '--minify',
+    '--legal-comments=none',
+    `--outfile=${bundle}`,
+    '--external:react',
+    '--external:react/jsx-runtime',
+    '--external:react-dom',
+    '--external:@deepseek-ai/*',
+    '--log-level=warning',
+  ])
+  const body = readFileSync(bundle, 'utf8')
+  rmSync(bundle, { force: true })
+  writeFileSync(join(LIB, 'client.js'), `${banner}${body}${footer}`, 'utf8')
+}
+
 function declarations() {
   run('declarations', [tscBin(), '-p', 'tsconfig.dts.json'])
   if (!existsSync(join(LIB, 'types', 'index.d.ts'))) throw new Error('[build] 没生成 lib/types/index.d.ts')
@@ -52,7 +78,7 @@ function cleanup() {
 /** 断言 `lib/` 的产物形状。 */
 function assertShape() {
   const entries = readdirSync(LIB).sort()
-  const allowed = new Set(['index.js', 'sdk.js', 'types'])
+  const allowed = new Set(['index.js', 'sdk.js', 'client.js', 'types'])
   const unexpected = entries.filter(name => !allowed.has(name))
   if (unexpected.length > 0) throw new Error(`[build] lib/ 里出现多余产物：${unexpected.join(', ')}`)
   for (const required of ['index.js', 'sdk.js']) {
@@ -64,9 +90,11 @@ const bin = esbuildBin()
 cleanup()
 buildHost(bin, 'index.ts', 'index.js')
 buildHost(bin, 'sdk/index.ts', 'sdk.js')
+buildClient(bin)
 declarations()
 assertShape()
 
 const size = name => `${(statSync(join(LIB, name)).size / 1024).toFixed(1)} KiB`
 console.log(`[build] lib/index.js ${size('index.js')}`)
 console.log(`[build] lib/sdk.js   ${size('sdk.js')}`)
+console.log(`[build] lib/client.js ${size('client.js')}`)

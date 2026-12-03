@@ -275,7 +275,7 @@ function registerTools(
     respond: async (sessionId, message) => {
       const route = sessions.resolve(sessionId)
       if (route === undefined) return { ok: false, error: 'no-session' }
-      return await service.messages.deliverTo(route.label, message)
+      return await service.messages.deliverTo(route.label, message, route)
     },
   })
   add(wrap(response))

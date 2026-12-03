@@ -10,6 +10,7 @@ import type { EventLogger } from '@meiyukichan/dsh-magica-spellbook'
 import type { ResolvedConfig } from './config.ts'
 import { AppRegistry } from './apps/registry.ts'
 import { ChannelRegistry, type ImpDistillChannel, type ImpPersonaBlock } from './channels/registry.ts'
+import { IntegrationRegistry } from './integrations/registry.ts'
 import { IssueProjection } from './issues/projection.ts'
 import { MessageRouter } from './messages/router.ts'
 import type { MessageGateway } from './messages/types.ts'
@@ -32,6 +33,7 @@ export class ImpService {
   readonly tracks: TrackRegistry
   readonly messages: MessageRouter
   readonly channels: ChannelRegistry
+  readonly integrations: IntegrationRegistry
   /** 共享库客户端接上后才有投影。 */
   projection: IssueProjection | undefined
   private ready = false
@@ -58,6 +60,7 @@ export class ImpService {
       log: write,
     })
     this.channels = new ChannelRegistry()
+    this.integrations = new IntegrationRegistry()
   }
 
   /** 接入插件注册自定义通道；返回注销函数（失败抛错，让插件启动即发现问题）。 */

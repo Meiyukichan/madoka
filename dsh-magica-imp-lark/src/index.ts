@@ -1,0 +1,256 @@
+/**
+ * dsh-magica-imp-lark 宿主入口：解析配置、建客户端、挂 Webhook 路由。
+ *
+ * 目前是 P0–P3 的骨架：入向已接 imp.send；出向 deliverer 在绑定时注册。
+ * 后续补：模板发布、after 上下文、卡片、imp 设置页注册。
+ *
+ * @module dsh-magica-imp-lark
+ */
+import { createEventLogger } from '@meiyukichan/dsh-magica-spellbook'
+import { join } from 'node:path'
+
+import { resolveConfig, type LarkConfig } from './config.ts'
+import { downloadAttachment } from './store/attachments.ts'
+import { LarkClient } from './lark/client.ts'
+import { LarkOutbound } from './lark/outbound.ts'
+import { SessionStore } from './store/sessions.ts'
+import { ensureDir, writeJsonAtomic } from './store/atomic.ts'
+import { appsFile, logsDir } from './store/paths.ts'
+import { LarkService, type ImpFace } from './service.ts'
+import { LarkAppsStore } from './store/apps.ts'
+import { ContextInjector } from './imp/inject.ts'
+import { readJson } from './store/atomic.ts'
+import { larkTemplateDraft } from './imp/template.ts'
+import { startWsTransport } from './lark/ws.ts'
+import { LarkRuntime } from './runtime.ts'
+import { createApiHandler } from './http/api.ts'
+import { normalizeMessage } from './lark/normalize.ts'
+
+export const name = 'dsh-magica-imp-lark'
+export const inject = ['webServer']
+
+export type { LarkConfig }
+
+interface WebServerFace {
+  register?(route: { kind: 'prefix'; path: string; handler: (req: unknown, res: unknown) => void }): () => void
+}
+
+interface HostFace {
+  webServer?: WebServerFace
+  get?(name: string): unknown
+  on?(name: string, handler: (...args: unknown[]) => void): () => void
+  effect?(callback: () => unknown, label?: string): unknown
+  provide?(name: string, value: unknown): void
+}
+
+export function apply(ctx: unknown, config: LarkConfig = {}): void {
+  const resolved = resolveConfig(config)
+  const log = createEventLogger('lark', resolved.root)
+  for (const dir of [resolved.root, logsDir(resolved.root)]) ensureDir(dir)
+
+  if (resolved.appId === undefined || resolved.appSecret === undefined) {
+    log.logEvent('warn', 'lark-not-configured', '缺少 appId/appSecret，未启动长连接')
+  }
+
+  // 凭据单独存 lark-apps.json，secret 字段加密；config 传入时顺手写入
+  const apps = new LarkAppsStore(resolved.root)
+  if (resolved.appId !== undefined && resolved.appSecret !== undefined) {
+    apps.upsert({ appId: resolved.appId, secret: resolved.appSecret, label: resolved.label, domain: resolved.domain })
+  }
+  const remembered = resolved.appId === undefined ? apps.list()[0] : apps.get(resolved.appId)
+  const appCredentials = {
+    appId: resolved.appId ?? remembered?.appId,
+    secret: resolved.appSecret ?? (remembered === undefined ? undefined : apps.secretOf(remembered.appId)),
+  }
+
+  const client = appCredentials.appId === undefined || appCredentials.secret === undefined
+    ? undefined
+    : new LarkClient({ baseUrl: resolved.baseUrl, appId: appCredentials.appId, appSecret: appCredentials.secret })
+  const outbound = client === undefined ? undefined : new LarkOutbound({ client, baseUrl: resolved.baseUrl })
+  const sessions = new SessionStore(resolved.root)
+  void sessions.ready()
+
+  const imp = (ctx as HostFace).get?.('imp') as ImpFace | undefined
+  if (imp !== undefined) {
+    const templates = (imp as unknown as { templates?: { publish?: (draft: unknown) => Promise<unknown> } }).templates
+    void templates?.publish?.(larkTemplateDraft()).then(
+      () => { log.logEvent('info', 'lark-template-published', 'lark-assistant') },
+      (error: unknown) => { log.logEvent('warn', 'lark-template-failed', error instanceof Error ? error.message : String(error)) },
+    )
+  }
+  const service = client === undefined || outbound === undefined || imp === undefined
+    ? undefined
+    : new LarkService({
+        appId: appCredentials.appId ?? '',
+        botName: 'DSH 助手',
+        templateId: 'lark-assistant',
+        label: resolved.label,
+        imp,
+        sessions,
+        outbound,
+        attachments: async input => {
+          if (client === undefined) throw new Error('lark not configured')
+          const saved = await downloadAttachment({ client, root: resolved.root, ...input })
+          return { path: saved.path }
+        },
+        log: (level, event, detail) => { log.logEvent(level, event, detail) },
+        allowlist: () => {
+          const id = appCredentials.appId
+          return id === undefined ? [] : (apps.get(id)?.allowlist ?? [])
+        },
+      })
+
+  const host = ctx as HostFace
+  if (service !== undefined) {
+    // 助手类插件走长连接（实时、免公网回调）；运行时支持断开/重连，卸载即关闭。
+    const runtime = new LarkRuntime({
+      appId: appCredentials.appId ?? '',
+      createTransport: async () => startWsTransport({
+        appId: appCredentials.appId ?? '',
+        appSecret: appCredentials.secret ?? '',
+        loggerLevel: 'warn',
+        onMessage: raw => {
+          const message = normalizeMessage(raw as never)
+          if (message === undefined) return
+          void service.ingest(message).then(result => {
+            log.logEvent(result.ok ? 'info' : 'warn', 'message-ingested',
+              `${message.chatId} ${message.messageId} ok=${String(result.ok)}`)
+          })
+        },
+        onCardAction: raw => service.handleCardAction(raw),
+      }),
+      log: (level, event, detail) => { log.logEvent(level, event, detail) },
+    })
+    void runtime.connect().then(connected => {
+      if (connected) log.logEvent('info', 'lark-ws-ready', `label=${resolved.label}`)
+    })
+
+    if (appCredentials.appId !== undefined) {
+      const apiPath = '/lark-api'
+      host.webServer?.register?.({
+        kind: 'prefix',
+        path: apiPath,
+        handler: createApiHandler({
+          appId: appCredentials.appId,
+          apps,
+          sessions,
+          runtime,
+          log: (level, event, detail) => { log.logEvent(level, event, detail) },
+          createAssistant: async () => {
+            const created = await imp!.apps.create({ name: 'DSH 助手', templateId: 'lark-assistant' })
+            if (!created.ok) return { ok: false, error: created.error }
+            const track = imp!.tracks.createTrack(created.app.appId, { label: resolved.label })
+            return { ok: true, appId: created.app.appId, trackId: track.trackId }
+          },
+          bindAssistant: async chatId => {
+            if (appCredentials.appId === undefined) return { ok: false, error: 'app-missing' }
+            const chat = sessions.get({ appId: appCredentials.appId, chatId })
+            if (chat === undefined) return { ok: false, error: 'chat-not-found' }
+            return { ok: true, trackId: chat.impTrackId }
+          },
+        }) as never,
+      })
+      log.logEvent('info', 'lark-api-ready', apiPath)
+    }
+    host.effect?.(() => () => runtime.disconnect(), 'dsh-magica-imp-lark: runtime')
+    host.provide?.('imp-lark', service)
+
+    // 注册到 imp 的接入方列表（设置页展示）
+    const integrations = (imp as unknown as {
+      integrations?: {
+        register?: (item: unknown) => (() => void) | undefined
+      }
+    }).integrations
+    if (integrations?.register !== undefined && appCredentials.appId !== undefined) {
+      const appId = appCredentials.appId
+      const dispose = integrations.register({
+        id: 'lark',
+        label: { zh: '飞书', en: 'Lark' },
+        description: { zh: '飞书单聊/群聊助手', en: 'Lark direct and group assistant' },
+        capabilities: ['p2p', 'group', 'attachments', 'cards'],
+        async status() {
+          return { state: 'ready' as const, detail: appId }
+        },
+        async listAccounts() {
+          const chats = sessions.list(appId).length
+          return [{ id: appId, label: 'DSH 助手', detail: `${String(chats)} 个对话` }]
+        },
+      })
+      if (dispose !== undefined) {
+        host.effect?.(() => () => dispose(), 'dsh-magica-imp-lark: integration')
+      }
+    }
+
+    // after 上下文：会话出现 / 压缩后注入；同一 section 去重，压缩后重投
+    const agents = (ctx as HostFace).get?.('agents') as { get?(id: string): { inject?(message: unknown): void } | undefined } | undefined
+    const impRoot = (imp as unknown as { config?: { root?: string } }).config?.root
+    const readLinks = (): { links?: Record<string, { assigneeSessionId?: string }> } | undefined =>
+      impRoot === undefined ? undefined : readJson(join(impRoot, 'castboard-link.json'))
+    const injector = new ContextInjector({
+      agents: {
+        get: (sessionId: string) => {
+          const agent = agents?.get?.(sessionId)
+          return agent?.inject === undefined ? undefined : { inject: (message: unknown) => agent.inject?.(message) }
+        },
+      },
+      resolveSession: async trackId => {
+        const session = sessions.byTrack(trackId, appCredentials.appId ?? '')
+        if (session === undefined) return undefined
+        const track = (imp as unknown as { tracks?: { getTrack?: (appId: string, trackId: string) => { issueId?: string } | undefined } })
+          .tracks?.getTrack?.(session.impAppId, trackId)
+        const issueId = track?.issueId
+        if (issueId === undefined || issueId === '') return undefined
+        const sessionId = readLinks()?.links?.[issueId]?.assigneeSessionId
+        return sessionId === undefined || sessionId === '' ? undefined : { sessionId }
+      },
+      chatOfTrack: trackId => {
+        const session = sessions.byTrack(trackId, appCredentials.appId ?? '')
+        return session === undefined
+          ? undefined
+          : {
+              chatId: session.chatId,
+              chatType: session.chatType,
+              label: session.label,
+              ...(session.userName === undefined ? {} : { userName: session.userName }),
+              ...(session.userId === undefined ? {} : { userId: session.userId }),
+            }
+      },
+      label: resolved.label,
+      log: (level, event, detail) => { log.logEvent(level, event, detail) },
+    })
+    const injectAll = (): void => {
+      for (const session of sessions.list(appCredentials.appId ?? '')) {
+        void injector.injectForTrack(session.impTrackId).catch(() => undefined)
+      }
+    }
+    host.on?.('agent/created', injectAll)
+    host.on?.('session/event', (event: unknown) => {
+      const type = (event as { type?: string } | undefined)?.type
+      if (type === 'compaction/end') {
+        injector.clear()
+        injectAll()
+      }
+    })
+    host.effect?.(() => () => {
+      service.dispose()
+      log.logEvent('info', 'lark-stopped', '插件卸载')
+    }, 'dsh-magica-imp-lark: service')
+  } else {
+    log.logEvent('warn', 'lark-disabled', '缺少 imp 服务或飞书凭据，未挂路由')
+  }
+
+  // 记录本机飞书应用（只存 appId，不写 secret）
+  if (resolved.appId !== undefined) {
+    writeJsonAtomic(appsFile(resolved.root), {
+      version: 1,
+      apps: { [resolved.appId]: { appId: resolved.appId, domain: resolved.domain, label: resolved.label, updatedAt: new Date().toISOString() } },
+    })
+  }
+}
+
+/** 供测试与调试：返回存储根。 */
+export function storageRoot(config: LarkConfig = {}): string {
+  return resolveConfig(config).root
+}
+
+export { join as _join }

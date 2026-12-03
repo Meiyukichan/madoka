@@ -20,6 +20,8 @@ import { cleanStaleLocks } from './host/storage/lock.ts'
 import { partnerRoot, scaffoldDir, templatesDir } from './host/storage/paths.ts'
 
 export const name = 'dsh-magica-imp'
+/** 工具注册表是硬依赖：装配时要 `ctx.tools.register`。 */
+export const inject = ['tools']
 
 export type { ImpConfig }
 

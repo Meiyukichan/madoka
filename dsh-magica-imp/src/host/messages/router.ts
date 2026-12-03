@@ -24,7 +24,7 @@ export interface MessageRouterOptions {
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
 }
 
-export type ImpDeliver = (message: ImpOutboundMessage) => Promise<ImpDeliveryResult> | ImpDeliveryResult
+export type ImpDeliver = (message: ImpOutboundMessage, route?: ImpRoute) => Promise<ImpDeliveryResult> | ImpDeliveryResult
 
 export interface ImpRoute {
   readonly label: string
@@ -63,12 +63,12 @@ export class MessageRouter {
   }
 
   /** 按 label 投递；没有投递器时明确报错，不静默吞。 */
-  async deliverTo(label: string, message: ImpOutboundMessage): Promise<ImpDeliveryResult> {
+  async deliverTo(label: string, message: ImpOutboundMessage, route?: ImpRoute): Promise<ImpDeliveryResult> {
     if (message.silent === true) return { ok: true }
     const deliver = this.deliverers.get(label)
     if (deliver === undefined) return { ok: false, error: 'no-handler' }
     try {
-      return await deliver(message)
+      return await deliver(message, route)
     } catch (error) {
       this.log('warn', 'response-undeliverable', `${label}: ${errorText(error)}`)
       return { ok: false, error: 'delivery-failed' }

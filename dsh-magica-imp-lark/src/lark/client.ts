@@ -1,0 +1,73 @@
+/**
+ * 飞书 API 客户端：tenant_access_token 缓存 + 通用 JSON 调用。
+ *
+ * @module dsh-magica-imp-lark/lark/client
+ */
+export interface LarkClientOptions {
+  readonly baseUrl: string
+  readonly appId: string
+  readonly appSecret: string
+  readonly fetchImpl?: typeof fetch
+  readonly now?: () => number
+}
+
+export interface LarkResponse<T = unknown> {
+  readonly code: number
+  readonly msg: string
+  readonly data?: T
+}
+
+export class LarkClient {
+  private readonly options: LarkClientOptions
+  private token: string | undefined
+  private expiresAt = 0
+
+  constructor(options: LarkClientOptions) {
+    this.options = options
+  }
+
+  /** 取 token；提前 2 分钟过期，避免边界失效。token 字段在响应顶层（不在 data 里）。 */
+  async tenantToken(): Promise<string> {
+    const now = this.options.now ?? (() => Date.now())
+    if (this.token !== undefined && now() < this.expiresAt) return this.token
+    const body = await this.request('POST', '/open-apis/auth/v3/tenant_access_token/internal',
+      { app_id: this.options.appId, app_secret: this.options.appSecret }, false) as unknown as {
+      code: number
+      msg: string
+      tenant_access_token?: string
+      expire?: number
+    }
+    if (body.code !== 0 || body.tenant_access_token === undefined) {
+      throw new Error(`lark token failed: ${String(body.code)} ${body.msg}`)
+    }
+    this.token = body.tenant_access_token
+    this.expiresAt = now() + (Number(body.expire ?? 3600) - 120) * 1000
+    return this.token
+  }
+
+  /** 调一个 open-apis 接口，返回 `{code,msg,data}`。 */
+  async request<T>(
+    method: string,
+    path: string,
+    payload?: unknown,
+    withToken = true,
+  ): Promise<LarkResponse<T>> {
+    const headers: Record<string, string> = { 'content-type': 'application/json; charset=utf-8' }
+    if (withToken) headers.authorization = `Bearer ${await this.tenantToken()}`
+    const response = await (this.options.fetchImpl ?? fetch)(`${this.options.baseUrl}${path}`, {
+      method,
+      headers,
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+      signal: AbortSignal.timeout(20_000),
+    })
+    const body = await response.json() as LarkResponse<T>
+    return body
+  }
+
+  /** 业务调用：非 0 code 直接抛错，简化上层。 */
+  async call<T>(method: string, path: string, payload?: unknown): Promise<T | undefined> {
+    const body = await this.request<T>(method, path, payload)
+    if (body.code !== 0) throw new Error(`lark api ${path} failed: ${body.code} ${body.msg}`)
+    return body.data
+  }
+}

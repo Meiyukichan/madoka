@@ -23,6 +23,9 @@
       "default": "./lib/sdk.js"
     },
     "./package.json": "./package.json",
+    "./client": {
+      "default": "./lib/client.js"
+    },
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "files": [
@@ -34,6 +37,9 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
     }
   },
   "scripts": {

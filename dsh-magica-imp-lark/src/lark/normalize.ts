@@ -1,0 +1,150 @@
+/**
+ * 飞书事件 → 内部消息模型。
+ *
+ * 只依赖事件体本身，不碰网络与存储，便于单测。
+ *
+ * @module dsh-magica-imp-lark/lark/normalize
+ */
+
+export type LarkChatType = 'p2p' | 'group'
+
+export interface LarkAttachmentRef {
+  readonly kind: 'image' | 'file'
+  /** 图片的 image_key 或文件的 file_key。 */
+  readonly key: string
+  readonly name?: string
+}
+
+export interface LarkInboundMessage {
+  readonly kind: 'message'
+  readonly chatId: string
+  readonly chatType: LarkChatType
+  readonly messageId: string
+  readonly messageType: string
+  readonly senderId: string
+  readonly senderName?: string
+  readonly text: string
+  readonly attachments: readonly LarkAttachmentRef[]
+  readonly mentions: readonly { readonly key: string; readonly id?: string; readonly name?: string }[]
+}
+
+export interface LarkMention {
+  readonly key?: string
+  readonly id?: { readonly open_id?: string }
+  readonly name?: string
+}
+
+/** 把 `@_user_N` 与 `<at>` 统一成 `@名字`。 */
+export function renderMentions(text: string, mentions: readonly LarkMention[] = []): string {
+  const nameOf = (key: string): string => {
+    const hit = mentions.find(item => item.key === key)
+    return hit?.name ?? key
+  }
+  return text
+    .replace(/<at\s+user_id="([^"]*)"\s*>(.*?)<\/at>/g, (_match, _id: string, name: string) => {
+      return name === '' ? '@' : `@${name}`
+    })
+    .replace(/@_user_\d+/g, key => `@${nameOf(key)}`)
+}
+
+interface MessagePayload {
+  readonly message?: {
+    readonly message_id?: string
+    readonly chat_id?: string
+    readonly chat_type?: string
+    readonly message_type?: string
+    readonly content?: string
+    readonly mentions?: readonly LarkMention[]
+  }
+  readonly sender?: { readonly sender_id?: { readonly open_id?: string; readonly user_id?: string } }
+}
+
+interface ContentJson {
+  readonly text?: string
+  readonly title?: string
+  readonly content?: readonly (readonly { readonly tag?: string; readonly text?: string; readonly href?: string; readonly image_key?: string }[])[]
+  readonly files?: readonly { readonly file_key?: string; readonly file_name?: string }[]
+  readonly image_key?: string
+  readonly file_key?: string
+  readonly file_name?: string
+}
+
+export function normalizeMessage(payload: MessagePayload): LarkInboundMessage | undefined {
+  const message = payload.message
+  if (message?.message_id === undefined || message.chat_id === undefined) return undefined
+  const chatType: LarkChatType = message.chat_type === 'group' ? 'group' : 'p2p'
+  const messageType = message.message_type ?? 'text'
+  const content = parseContent(message.content)
+  const mentions = message.mentions ?? []
+  const senderId = payload.sender?.sender_id?.open_id ?? payload.sender?.sender_id?.user_id ?? 'unknown'
+
+  return {
+    kind: 'message',
+    chatId: message.chat_id,
+    chatType,
+    messageId: message.message_id,
+    messageType,
+    senderId,
+    ...(senderNameFromMentions(mentions, senderId) === undefined ? {} : { senderName: senderNameFromMentions(mentions, senderId) }),
+    text: textOf(content, messageType, mentions),
+    attachments: attachmentsOf(content, messageType),
+    mentions: mentions.map(item => ({
+      key: item.key ?? '',
+      ...(item.id?.open_id === undefined ? {} : { id: item.id.open_id }),
+      ...(item.name === undefined ? {} : { name: item.name }),
+    })),
+  }
+}
+
+function senderNameFromMentions(mentions: readonly LarkMention[], senderId: string): string | undefined {
+  return mentions.find(item => item.id?.open_id === senderId)?.name
+}
+
+function parseContent(content: string | undefined): ContentJson {
+  if (content === undefined) return {}
+  try {
+    return JSON.parse(content) as ContentJson
+  } catch {
+    return {}
+  }
+}
+
+function textOf(content: ContentJson, messageType: string, mentions: readonly LarkMention[]): string {
+  if (typeof content.text === 'string') return renderMentions(content.text, mentions)
+  if (messageType === 'post') {
+    const lines: string[] = []
+    if (typeof content.title === 'string' && content.title !== '') lines.push(content.title)
+    for (const line of content.content ?? []) {
+      const parts: string[] = []
+      for (const item of line ?? []) {
+        if (item.tag === 'text' && item.text !== undefined) parts.push(item.text)
+        if (item.tag === 'a' && item.text !== undefined) parts.push(`${item.text}(${item.href ?? ''})`)
+      }
+      if (parts.length > 0) lines.push(parts.join(''))
+    }
+    return renderMentions(lines.join('\n'), mentions)
+  }
+  if (typeof content.title === 'string') return renderMentions(content.title, mentions)
+  return ''
+}
+
+function attachmentsOf(content: ContentJson, messageType: string): readonly LarkAttachmentRef[] {
+  const result: LarkAttachmentRef[] = []
+  if (messageType === 'image' && typeof content.image_key === 'string') {
+    result.push({ kind: 'image', key: content.image_key })
+  }
+  if ((messageType === 'file' || messageType === 'media') && typeof content.file_key === 'string') {
+    result.push({ kind: 'file', key: content.file_key, ...(content.file_name === undefined ? {} : { name: content.file_name }) })
+  }
+  if (messageType === 'post') {
+    for (const line of content.content ?? []) {
+      for (const item of line ?? []) {
+        if (item.tag === 'img' && item.image_key !== undefined) result.push({ kind: 'image', key: item.image_key })
+      }
+    }
+    for (const file of content.files ?? []) {
+      if (file.file_key !== undefined) result.push({ kind: 'file', key: file.file_key, ...(file.file_name === undefined ? {} : { name: file.file_name }) })
+    }
+  }
+  return result
+}

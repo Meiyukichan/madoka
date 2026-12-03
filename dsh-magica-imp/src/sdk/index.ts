@@ -99,6 +99,8 @@ export type {
   InteractionPollSummary,
 } from '../host/interactions/bridge.ts'
 export { ChannelRegistry } from '../host/channels/registry.ts'
+export { IntegrationRegistry } from '../host/integrations/registry.ts'
+export type { ImpIntegration, ImpIntegrationAccount, LocalizedText } from '../host/integrations/registry.ts'
 export type {
   ChannelRegisterResult,
   ImpChannelSummary,

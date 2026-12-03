@@ -1,0 +1,5 @@
+- insert:
+    - id: dsh-magica-imp-lark
+      name: '@meiyukichan/dsh-magica-imp-lark'
+      config:
+        label: lark
