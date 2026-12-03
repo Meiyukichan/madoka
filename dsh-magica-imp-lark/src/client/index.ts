@@ -90,9 +90,8 @@ const en = {
   noApp: 'No assistant app yet — use "Create assistant" below to scan and create one.',
 }
 
-interface ApiState {
+interface AssistantState {
   readonly appId: string
-  readonly hasApp: boolean
   readonly label: string
   readonly connected: boolean
   readonly error?: string
@@ -100,6 +99,11 @@ interface ApiState {
   readonly persona?: string
   readonly skills?: readonly string[]
   readonly sessions: number
+}
+
+interface ApiState {
+  readonly assistants: readonly AssistantState[]
+  readonly activeAppId?: string
 }
 
 interface SkillInfo {
@@ -184,10 +188,11 @@ function LarkPanel(): React.ReactElement {
   const lang = (globalThis.document?.documentElement?.lang ?? globalThis.navigator?.language ?? 'zh').toLowerCase()
   const copy = lang.startsWith('zh') ? zh : en
   const [state, setState] = React.useState<ApiState | undefined>(undefined)
-  const [menuOpen, setMenuOpen] = React.useState(false)
+  const [menuFor, setMenuFor] = React.useState<string | undefined>(undefined)
   const [notice, setNotice] = React.useState<string | undefined>(undefined)
   const [view, setView] = React.useState<'list' | 'create' | 'qr'>('list')
   const [mode, setMode] = React.useState<'create' | 'edit'>('create')
+  const [editTarget, setEditTarget] = React.useState<string | undefined>(undefined)
   const [name, setName] = React.useState('')
   const [persona, setPersona] = React.useState('')
   const [skills, setSkills] = React.useState<readonly SkillInfo[]>([])
@@ -197,14 +202,14 @@ function LarkPanel(): React.ReactElement {
   const skillRef = React.useRef<HTMLDivElement | null>(null)
 
   React.useEffect(() => {
-    if (!menuOpen) return undefined
+    if (menuFor === undefined) return undefined
     const onDown = (event: Event): void => {
       const target = event.target
-      if (menuRef.current !== null && target instanceof Node && !menuRef.current.contains(target)) setMenuOpen(false)
+      if (menuRef.current !== null && target instanceof Node && !menuRef.current.contains(target)) setMenuFor(undefined)
     }
     document.addEventListener('pointerdown', onDown)
     return () => { document.removeEventListener('pointerdown', onDown) }
-  }, [menuOpen])
+  }, [menuFor])
 
   React.useEffect(() => {
     if (!skillOpen) return undefined
@@ -248,20 +253,22 @@ function LarkPanel(): React.ReactElement {
     void loadSkills()
   }
 
-  const openEdit = (): void => {
+  const openEdit = (appId: string): void => {
+    const target = (state?.assistants ?? []).find(item => item.appId === appId)
     setNotice(undefined)
-    setMenuOpen(false)
+    setMenuFor(undefined)
+    setEditTarget(appId)
     setMode('edit')
-    setName(state?.label ?? '')
-    setPersona(state?.persona ?? '')
-    setPicked(state?.skills ?? [])
+    setName(target?.label ?? '')
+    setPersona(target?.persona ?? '')
+    setPicked(target?.skills ?? [])
     setRegistration(undefined)
     setView('create')
     void loadSkills()
   }
 
   const run = async (label: string, path: string, body?: unknown): Promise<void> => {
-    setMenuOpen(false)
+    setMenuFor(undefined)
     try {
       const result = await call(path, body)
       if (result['ok'] === false) {
@@ -275,17 +282,15 @@ function LarkPanel(): React.ReactElement {
     }
   }
 
-  const edit = (): void => {
-    openEdit()
-  }
-  const allowlist = (): void => {
-    const next = globalThis.prompt?.(copy.allowlistPrompt, (state?.allowlist ?? []).join(','))
+  const allowlist = (appId: string): void => {
+    const target = (state?.assistants ?? []).find(item => item.appId === appId)
+    const next = globalThis.prompt?.(copy.allowlistPrompt, (target?.allowlist ?? []).join(','))
     if (next === null || next === undefined) return
-    void run(copy.menu[3] ?? '', '/allowlist', { ids: next.split(',').map(item => item.trim()).filter(item => item !== '') })
+    void run(copy.menu[3] ?? '', '/allowlist', { appId, ids: next.split(',').map(item => item.trim()).filter(item => item !== '') })
   }
-  const remove = (): void => {
+  const remove = (appId: string): void => {
     if (globalThis.confirm?.('删除飞书应用与全部会话绑定？') !== true) return
-    void run(copy.menu[4] ?? '', '/delete')
+    void run(copy.menu[4] ?? '', '/delete', { appId })
   }
   const bind = (): void => {
     const chatId = globalThis.prompt?.(copy.bindPrompt, '')
@@ -330,6 +335,7 @@ function LarkPanel(): React.ReactElement {
   const submitEdit = async (): Promise<void> => {
     try {
       const result = await call('/assistant/update', {
+        appId: editTarget,
         name: name.trim() === '' ? undefined : name.trim(),
         persona,
         skills: picked,
@@ -468,49 +474,54 @@ function LarkPanel(): React.ReactElement {
       notice === undefined ? null : React.createElement('div', { className: 'imp-lark-notice' }, notice))
   }
 
-  const connected = state?.connected === true
-  const hasApp = state?.hasApp === true
+  const assistants = state?.assistants ?? []
+  const online = assistants.filter(item => item.connected).length
+
+  const renderCard = (assistant: AssistantState): React.ReactElement => React.createElement(
+    'div',
+    { className: 'imp-lark-card', key: assistant.appId },
+    React.createElement('div', { className: 'imp-lark-body' },
+      React.createElement('div', { className: 'imp-lark-row' },
+        React.createElement('span', { className: 'imp-lark-name' }, assistant.label),
+        React.createElement('span', { className: assistant.connected ? 'imp-lark-badge' : 'imp-lark-badge off' },
+          React.createElement('span', { className: 'imp-lark-dot' }),
+          assistant.connected ? copy.connected : copy.disconnected)),
+      React.createElement('div', { className: 'imp-lark-meta' },
+        `${copy.channel} · ${copy.online(assistant.sessions)}${assistant.error === undefined ? '' : ` · ${assistant.error}`}`)),
+    React.createElement('div', { className: 'imp-lark-menuWrap', ref: menuFor === assistant.appId ? menuRef : undefined },
+      React.createElement('button', {
+        type: 'button',
+        className: 'imp-lark-more',
+        'aria-label': 'more',
+        'aria-expanded': menuFor === assistant.appId,
+        onClick: () => { setMenuFor(menuFor === assistant.appId ? undefined : assistant.appId) },
+      }, '···'),
+      menuFor === assistant.appId
+        ? React.createElement('div', { className: 'imp-lark-menu' },
+            React.createElement('button', { type: 'button', className: 'imp-lark-menuItem', onClick: () => { openEdit(assistant.appId) } }, copy.menu[0]),
+            React.createElement('button', {
+              type: 'button',
+              className: 'imp-lark-menuItem',
+              onClick: () => { void run(copy.menu[1] ?? '', '/disconnect', { appId: assistant.appId }) },
+            }, copy.menu[1]),
+            React.createElement('button', {
+              type: 'button',
+              className: 'imp-lark-menuItem',
+              onClick: () => { void run(copy.menu[2] ?? '', '/reconnect', { appId: assistant.appId }) },
+            }, copy.menu[2]),
+            React.createElement('button', { type: 'button', className: 'imp-lark-menuItem', onClick: () => { allowlist(assistant.appId) } }, copy.menu[3]),
+            React.createElement('button', { type: 'button', className: 'imp-lark-menuItem danger', onClick: () => { remove(assistant.appId) } }, copy.menu[4]))
+        : null))
+
   return React.createElement('div', null,
     head,
-    hasApp
-      ? React.createElement('div', { className: 'imp-lark-card' },
-          React.createElement('div', { className: 'imp-lark-body' },
-            React.createElement('div', { className: 'imp-lark-row' },
-              React.createElement('span', { className: 'imp-lark-name' }, state?.label ?? copy.title),
-              React.createElement('span', { className: connected ? 'imp-lark-badge' : 'imp-lark-badge off' },
-                React.createElement('span', { className: 'imp-lark-dot' }),
-                connected ? copy.connected : copy.disconnected)),
-            React.createElement('div', { className: 'imp-lark-meta' },
-              `${copy.channel} · ${copy.online(state?.sessions ?? 0)}${state?.error === undefined ? '' : ` · ${state.error}`}`)),
-          React.createElement('div', { className: 'imp-lark-menuWrap', ref: menuRef },
-        React.createElement('button', {
-          type: 'button',
-          className: 'imp-lark-more',
-          'aria-label': 'more',
-          'aria-expanded': menuOpen,
-          onClick: () => { setMenuOpen(!menuOpen) },
-        }, '···'),
-        menuOpen
-          ? React.createElement('div', { className: 'imp-lark-menu' },
-              React.createElement('button', { type: 'button', className: 'imp-lark-menuItem', onClick: edit }, copy.menu[0]),
-              React.createElement('button', {
-                type: 'button',
-                className: 'imp-lark-menuItem',
-                onClick: () => { void run(copy.menu[1] ?? '', '/disconnect') },
-              }, copy.menu[1]),
-              React.createElement('button', {
-                type: 'button',
-                className: 'imp-lark-menuItem',
-                onClick: () => { void run(copy.menu[2] ?? '', '/reconnect') },
-              }, copy.menu[2]),
-              React.createElement('button', { type: 'button', className: 'imp-lark-menuItem', onClick: allowlist }, copy.menu[3]),
-              React.createElement('button', { type: 'button', className: 'imp-lark-menuItem danger', onClick: remove }, copy.menu[4]))
-          : null))
-      : React.createElement('div', { className: 'imp-lark-empty' }, copy.noApp),
+    assistants.length === 0
+      ? React.createElement('div', { className: 'imp-lark-empty' }, copy.noApp)
+      : React.createElement('div', { className: 'imp-lark-list' }, assistants.map(renderCard)),
     React.createElement('div', { className: 'imp-lark-actions' },
       React.createElement('button', { type: 'button', className: 'imp-lark-btn primary', onClick: openCreate }, copy.create),
       React.createElement('button', { type: 'button', className: 'imp-lark-btn', onClick: bind }, copy.bind),
-      React.createElement('span', { className: 'imp-lark-online' }, copy.apps(connected ? 1 : 0))),
+      React.createElement('span', { className: 'imp-lark-online' }, `${String(online)} / ${String(assistants.length)} 在线`)),
     notice === undefined ? null : React.createElement('div', { className: 'imp-lark-notice' }, notice))
 }
 

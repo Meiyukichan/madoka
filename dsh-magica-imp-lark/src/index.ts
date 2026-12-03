@@ -80,40 +80,47 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       (error: unknown) => { log.logEvent('warn', 'lark-template-failed', error instanceof Error ? error.message : String(error)) },
     )
   }
-  const service = client === undefined || outbound === undefined || imp === undefined
-    ? undefined
-    : new LarkService({
-        appId: appCredentials.appId ?? '',
-        botName: 'DSH 助手',
-        templateId: 'lark-assistant',
-        label: resolved.label,
-        imp,
-        sessions,
-        outbound,
-        attachments: async input => {
-          if (client === undefined) throw new Error('lark not configured')
-          const saved = await downloadAttachment({ client, root: resolved.root, ...input })
-          return { path: saved.path }
-        },
-        log: (level, event, detail) => { log.logEvent(level, event, detail) },
-        allowlist: () => {
-          const id = appCredentials.appId
-          return id === undefined ? [] : (apps.get(id)?.allowlist ?? [])
-        },
-        profileOf: appId => {
-          const record = apps.get(appId)
-          return record === undefined
-            ? undefined
-            : {
-                ...(record.label === undefined ? {} : { name: record.label }),
-                ...(record.persona === undefined ? {} : { persona: record.persona }),
-                ...(record.skills === undefined ? {} : { skills: record.skills }),
-              }
-        },
-      })
+  // 每个飞书应用一个 service（凭据、出向、附件都按应用隔离）。
+  const services = new Map<string, LarkService>()
+  const serviceFor = (appId: string): LarkService | undefined => {
+    if (imp === undefined) return undefined
+    const existing = services.get(appId)
+    if (existing !== undefined) return existing
+    const secret = apps.secretOf(appId)
+    if (secret === undefined) return undefined
+    const appClient = new LarkClient({ baseUrl: resolved.baseUrl, appId, appSecret: secret })
+    const appOutbound = new LarkOutbound({ client: appClient, baseUrl: resolved.baseUrl })
+    const created = new LarkService({
+      appId,
+      botName: apps.get(appId)?.label ?? 'DSH 助手',
+      templateId: 'lark-assistant',
+      label: resolved.label,
+      imp,
+      sessions,
+      outbound: appOutbound,
+      attachments: async input => {
+        const saved = await downloadAttachment({ client: appClient, root: resolved.root, ...input })
+        return { path: saved.path }
+      },
+      log: (level, event, detail) => { log.logEvent(level, event, detail) },
+      allowlist: () => apps.get(appId)?.allowlist ?? [],
+      profileOf: id => {
+        const record = apps.get(id)
+        return record === undefined
+          ? undefined
+          : {
+              ...(record.label === undefined ? {} : { name: record.label }),
+              ...(record.persona === undefined ? {} : { persona: record.persona }),
+              ...(record.skills === undefined ? {} : { skills: record.skills }),
+            }
+      },
+    })
+    services.set(appId, created)
+    return created
+  }
 
   const host = ctx as HostFace
-  if (service !== undefined) {
+  if (imp !== undefined) {
     // 助手类插件走长连接（实时、免公网回调）；运行时支持切换/断开/重连，卸载即关闭。
     const runtime = new LarkRuntime({
       resolveSecret: appId => apps.secretOf(appId),
@@ -124,12 +131,14 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         onMessage: raw => {
           const message = normalizeMessage(raw as never)
           if (message === undefined) return
+          const service = serviceFor(appId)
+          if (service === undefined) return
           void service.ingest(message).then(result => {
             log.logEvent(result.ok ? 'info' : 'warn', 'message-ingested',
               `${message.chatId} ${message.messageId} ok=${String(result.ok)}`)
           })
         },
-        onCardAction: raw => service.handleCardAction(raw),
+        onCardAction: raw => serviceFor(appId)?.handleCardAction(raw),
       }),
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
     })
@@ -150,9 +159,9 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
     })
 
-    if (appCredentials.appId !== undefined) {
-      void runtime.connect(appCredentials.appId).then(connected => {
-        if (connected) log.logEvent('info', 'lark-ws-ready', `label=${resolved.label}`)
+    for (const app of apps.list()) {
+      void runtime.connect(app.appId).then(connected => {
+        if (connected) log.logEvent('info', 'lark-ws-ready', app.appId)
       })
     }
 
@@ -161,7 +170,6 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       kind: 'prefix',
       path: apiPath,
       handler: createApiHandler({
-        appId: appCredentials.appId ?? '',
         apps,
         sessions,
         runtime,
@@ -191,9 +199,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           )
           return merged.map(skill => ({ name: skill.name, description: skill.description }))
         },
-        bindAssistant: async chatId => {
-          const appId = runtime.appId ?? appCredentials.appId
-          if (appId === undefined) return { ok: false, error: 'app-missing' }
+        bindAssistant: async (appId, chatId) => {
           const chat = sessions.get({ appId, chatId })
           if (chat === undefined) return { ok: false, error: 'chat-not-found' }
           return { ok: true, trackId: chat.impTrackId }
@@ -201,8 +207,13 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       }) as never,
     })
     log.logEvent('info', 'lark-api-ready', apiPath)
-    host.effect?.(() => () => runtime.disconnect(), 'dsh-magica-imp-lark: runtime')
-    host.provide?.('imp-lark', service)
+    host.effect?.(() => () => {
+      runtime.disconnectAll()
+      for (const item of services.values()) item.dispose()
+    }, 'dsh-magica-imp-lark: runtime')
+    const firstAppId = apps.list()[0]?.appId ?? appCredentials.appId
+    const primary = firstAppId === undefined ? undefined : serviceFor(firstAppId)
+    if (primary !== undefined) host.provide?.('imp-lark', primary)
 
     // 注册到 imp 的接入方列表（设置页展示）
     const integrations = (imp as unknown as {
@@ -281,7 +292,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       }
     })
     host.effect?.(() => () => {
-      service.dispose()
+      for (const item of services.values()) item.dispose()
       log.logEvent('info', 'lark-stopped', '插件卸载')
     }, 'dsh-magica-imp-lark: service')
   } else {

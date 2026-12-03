@@ -1,5 +1,5 @@
 /**
- * lark 应用运行时：按 appId 建立/关闭长连接，支持切换与重连。
+ * lark 应用运行时：每个应用一条长连接（多助手并存）。
  *
  * @module dsh-magica-imp-lark/runtime
  */
@@ -15,66 +15,81 @@ export interface LarkRuntimeOptions {
 
 export class LarkRuntime {
   private readonly options: LarkRuntimeOptions
-  private active: { appId: string; transport: LarkTransport } | undefined
-  private connecting: Promise<boolean> | undefined
-  private error: string | undefined
+  private readonly active = new Map<string, LarkTransport>()
+  private readonly connecting = new Map<string, Promise<boolean>>()
+  private readonly errors = new Map<string, string>()
 
   constructor(options: LarkRuntimeOptions) {
     this.options = options
   }
 
-  get appId(): string | undefined {
-    return this.active?.appId
+  isConnected(appId: string): boolean {
+    return this.active.has(appId)
   }
 
-  get connected(): boolean {
-    return this.active !== undefined
+  errorOf(appId: string): string | undefined {
+    return this.errors.get(appId)
   }
 
-  get lastError(): string | undefined {
-    return this.error
+  connectedIds(): string[] {
+    return [...this.active.keys()]
   }
 
   async connect(appId: string): Promise<boolean> {
-    if (this.active?.appId === appId) return true
-    if (this.active !== undefined) this.disconnect()
-    this.connecting ??= (async () => {
+    if (this.active.has(appId)) return true
+    const inflight = this.connecting.get(appId)
+    if (inflight !== undefined) return await inflight
+    const promise = (async () => {
       try {
         const secret = this.options.resolveSecret(appId)
         if (secret === undefined) {
-          this.error = `no secret for ${appId}`
+          this.errors.set(appId, `no secret for ${appId}`)
           return false
         }
         const transport = await this.options.createTransport(appId, secret)
-        this.active = { appId, transport }
-        this.error = undefined
+        this.active.set(appId, transport)
+        this.errors.delete(appId)
         this.options.log?.('info', 'lark-connected', appId)
         return true
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error)
-        this.options.log?.('warn', 'lark-connect-failed', this.error)
+        const message = error instanceof Error ? error.message : String(error)
+        this.errors.set(appId, message)
+        this.options.log?.('warn', 'lark-connect-failed', `${appId}: ${message}`)
         return false
       } finally {
-        this.connecting = undefined
+        this.connecting.delete(appId)
       }
     })()
-    return await this.connecting
+    this.connecting.set(appId, promise)
+    return await promise
   }
 
-  disconnect(): void {
-    const active = this.active
-    this.active = undefined
+  disconnect(appId: string): void {
+    const transport = this.active.get(appId)
+    if (transport === undefined) return
+    this.active.delete(appId)
     try {
-      active?.transport.close()
-      if (active !== undefined) this.options.log?.('info', 'lark-disconnected', active.appId)
+      transport.close()
+      this.options.log?.('info', 'lark-disconnected', appId)
     } catch (error) {
       this.options.log?.('warn', 'lark-disconnect-failed', error instanceof Error ? error.message : String(error))
     }
   }
 
-  async reconnect(): Promise<boolean> {
-    const appId = this.active?.appId
-    this.disconnect()
-    return appId === undefined ? false : await this.connect(appId)
+  disconnectAll(): void {
+    for (const appId of [...this.active.keys()]) this.disconnect(appId)
+  }
+
+  /** 只保留一条活动连接（当前实现按应用切换，避免同一服务的多应用路由歧义）。 */
+  async connectOnly(appId: string): Promise<boolean> {
+    for (const other of [...this.active.keys()]) {
+      if (other !== appId) this.disconnect(other)
+    }
+    return await this.connect(appId)
+  }
+
+  async reconnect(appId: string): Promise<boolean> {
+    this.disconnect(appId)
+    return await this.connectOnly(appId)
   }
 }
