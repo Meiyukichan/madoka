@@ -1,4 +1,4 @@
-/**
+﻿/**
  * dsh-magica-imp host 入口：解析配置、落盘目录、装配服务。
  *
  * host-only：没有 `client` 半边，也没有 HTTP 管理面（设置由接入插件自己的页面负责）。
@@ -92,6 +92,27 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
       void handle.syncWorkspaceTitles().catch(error => {
         log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
       })
+    })
+  }
+
+  // §6.3：正式会话由 castboard 创建，人设/协作规则跟它的 `castboard-task-protocol` 走同一条路——
+  // 作为 prompt section 随会话创建交给 agent（进系统提示词、压缩后自动回来，第一轮就在）。
+  const injectForSections = (ctx as {
+    inject?: (names: readonly string[], callback: (scope: unknown) => void) => unknown
+  }).inject
+  if (typeof injectForSections === 'function') {
+    injectForSections.call(ctx, ['castboard'], scope => {
+      const castboard = (scope as { castboard?: { contexts?: { register?: (provider: unknown) => () => void } } }).castboard
+      const register = castboard?.contexts?.register
+      if (castboard?.contexts === undefined || typeof register !== 'function') {
+        log.logEvent('info', 'castboard-contexts-unavailable', 'castboard 未提供 contexts 注册面')
+        return
+      }
+      const contexts = castboard.contexts
+      const off = register.call(contexts, (input: { issueId?: string }) =>
+        handle.taskContextsOf(input?.issueId))
+      log.logEvent('info', 'castboard-contexts-registered', '正式会话将带上 imp 的 persona/protocol')
+      face.effect?.(() => () => { off() }, 'dsh-magica-imp: castboard contexts')
     })
   }
 

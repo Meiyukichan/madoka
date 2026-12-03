@@ -16,7 +16,7 @@ import { installContextDelivery, type ContextDeliveryHandle } from './context/de
 import { buildPersonaXml } from './context/persona-context.ts'
 import { loadPersonaContext, readDisciplineRules } from './context/persona-source.ts'
 import { buildProtocolXml } from './context/protocol-context.ts'
-import { personaSectionOf, protocolSectionOf } from './context/sections.ts'
+import { SECTION_ORDER, personaSectionOf, protocolSectionOf } from './context/sections.ts'
 import { Curator, type TickSummary } from './curator/service.ts'
 import { CuratorSessionRunner } from './curator/session-runner.ts'
 import { defaultChannels, type CuratorChannel } from './curator/schema.ts'
@@ -144,6 +144,11 @@ export interface AssemblyHandle {
   start(): void
   /** 一次会话发现（测试直接调）。 */
   pollSessions(): ReturnType<LinkWatcher['poll']>
+  /**
+   * 给 castboard 的**正式会话**准备的具名上下文（按 issue 反查助手/频道）。
+   * castboard 把它们并进 `StartSessionOptions.context` → 第一轮就有（与它的 task-protocol 同路）。
+   */
+  taskContextsOf(issueId: string | undefined): readonly { name: string; text: string; form?: 'instructions' }[]
   /**
    * 工作区标题对账（§4.8）：DSH 工作区按 cwd 创建，默认标题是目录名（appId）；
    * imp 负责把它改成助手名。缺 workspace 服务时只记 info。
@@ -306,6 +311,16 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       }
     },
     pollSessions: () => watcher.poll(),
+    taskContextsOf: (issueId) => {
+      if (issueId === undefined) return []
+      const found = service.tracks.trackOfIssue(issueId)
+      if (found === undefined) return []
+      const app = service.apps.get(found.appId)
+      const label = app === undefined ? undefined : service.templates.get(app.templateId)?.label
+      if (label === undefined) return []
+      return sectionsFor(service, { appId: found.appId, trackId: found.track.trackId, label })
+        .map(item => ({ name: item.name, text: item.text, form: 'instructions' as const }))
+    },
     syncWorkspaceTitles: () => syncWorkspaceTitles(options.ctx, service, log),
     tickCurator: () => curator.tick(),
     dispose() {
@@ -334,6 +349,20 @@ function buildSessionContext(
 ): readonly { name: string; text: string }[] {
   const route = sessions.resolve(sessionId)
   if (route === undefined) return []
+  return sectionsFor(service, route)
+}
+
+/**
+ * 一条会话（助手 + 频道）的具名上下文：before → persona → protocol → after。
+ *
+ * 同一份结果有两处消费者：①注入（`agents.get(sessionId).inject`）；②作为 **prompt section**
+ * 交给 castboard 的正式会话（`StartSessionOptions.sections`），与它自己的
+ * `castboard-task-protocol` 走同一条路，这样第一轮就在系统提示词里、压缩后自动回来。
+ */
+function sectionsFor(
+  service: ImpService,
+  route: { readonly appId: string; readonly trackId: string; readonly label: string },
+): readonly { name: string; text: string; order?: number }[] {
   const app = service.apps.get(route.appId)
   const track = service.tracks.getTrack(route.appId, route.trackId)
   if (app === undefined || track === undefined) return []
@@ -365,10 +394,10 @@ function buildSessionContext(
     now: Date.now(),
   }, label)
   return [
-    ...rendered.before.map(item => ({ name: item.name, text: item.text })),
-    { name: personaSectionOf(label), text: persona },
-    { name: protocolSectionOf(label), text: protocol },
-    ...rendered.after.map(item => ({ name: item.name, text: item.text })),
+    ...rendered.before.map(item => ({ name: item.name, text: item.text, order: SECTION_ORDER.before })),
+    { name: personaSectionOf(label), text: persona, order: SECTION_ORDER.persona },
+    { name: protocolSectionOf(label), text: protocol, order: SECTION_ORDER.protocol },
+    ...rendered.after.map(item => ({ name: item.name, text: item.text, order: SECTION_ORDER.after })),
   ]
 }
 

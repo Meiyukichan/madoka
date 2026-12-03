@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 入向 `send()` 与出向 `onResponse()`。
  *
  * 入向只做四件事：去重 → 保证主 issue → 写一条 `role:'assigner'` 的评论 → 记 `lastTurnAt`。
@@ -48,6 +48,7 @@ export class MessageRouter {
   private readonly deliverers = new Map<string, ImpDeliver>()
   private readonly downloaders = new Map<string, ImpAttachmentDownloader>()
   private readonly capabilities = new Map<string, ImpPlatformCapabilities>()
+  private readonly ingestListeners = new Set<(appId: string, trackId: string) => void>()
   private resolver: ((sessionId: string) => ImpRoute | undefined) | undefined
   private labelOfResolver: ((appId: string) => string | undefined) | undefined
   private gateway: MessageGateway | undefined
@@ -83,6 +84,19 @@ export class MessageRouter {
   }
 
   /** 平台能力探测（可选；没注册就当全部不支持）。 */
+  /**
+   * 入向写完之后的通知：装配层用它「先注入上下文，再让 castboard 投递」。
+   *
+   * 为什么需要：正式会话由 castboard 创建并投递，imp 在**投递前**把 persona/protocol
+   * 排进会话（`agents.get(sessionId).inject`），第一轮就能看到；只靠 agent 事件会晚一拍。
+   */
+  onIngested(listener: (appId: string, trackId: string) => void): () => void {
+    this.ingestListeners.add(listener)
+    return () => {
+      this.ingestListeners.delete(listener)
+    }
+  }
+
   setCapabilities(label: string, capabilities: ImpPlatformCapabilities): () => void {
     this.capabilities.set(label, capabilities)
     return () => {
@@ -205,6 +219,14 @@ export class MessageRouter {
     this.tracks.touchTurn(input.appId, input.trackId)
     if (input.msgId !== undefined) this.tracks.markSeen(input.appId, input.trackId, input.msgId, input.at)
     this.log('info', 'message-ingested', `${input.appId}/${input.trackId} ${issueId} ${commentId}`)
+    // 先让装配层把上下文注入会话，再交给 castboard 投递（castboard 的 inbox 是 5s 一拍）。
+    for (const listener of this.ingestListeners) {
+      try {
+        listener(input.appId, input.trackId)
+      } catch (error) {
+        this.log('warn', 'ingest-listener-failed', errorText(error))
+      }
+    }
     return {
       ok: true,
       issueId,
