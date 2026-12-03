@@ -61,7 +61,7 @@ export class ImpService {
       maxAttachments: config.maxAttachments,
       log: write,
     })
-    this.channels = new ChannelRegistry()
+    this.channels = new ChannelRegistry(write)
     this.integrations = new IntegrationRegistry()
     this.contexts = new ContextRegistry(write)
   }
@@ -100,7 +100,16 @@ export class ImpService {
 
   markReady(): void {
     this.ready = true
-    this.log.logEvent('info', 'imp-ready', `root=${this.config.root}`)
+    const apps = this.apps.list()
+    const tracks = apps.reduce((sum, app) => sum + this.tracks.tracksOf(app.appId).length, 0)
+    this.log.logEvent('info', 'imp-ready',
+      `root=${this.config.root} templates=${String(this.templates.list().length)} apps=${String(apps.length)} tracks=${String(tracks)}`)
+  }
+
+  /** 装配后调用：缺可选服务时降级并记 `imp-degraded`（§6 日志清单）。 */
+  reportDegraded(missing: readonly string[]): void {
+    if (missing.length === 0) return
+    this.log.logEvent('warn', 'imp-degraded', `缺少可选服务: ${missing.join(', ')}`)
   }
 
   status(): ImpStatus {

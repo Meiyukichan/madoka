@@ -102,7 +102,7 @@ describe('installContextDelivery', () => {
     })
 
     emit('agent/created', { agent: { id: 'gone' } })
-    assert.deepEqual(events, ['warn:persona-inject-skipped'])
+    assert.deepEqual(events, ['warn:session-missing'])
     handle.dispose()
   })
 

@@ -111,7 +111,7 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
     }
   }
 
-  const deliver = (sessionId: string): boolean => {
+  const deliver = (sessionId: string, reason: 'created' | 'compaction' | 'status' = 'created'): boolean => {
     if (disposed) return false
     if (!options.isOurs(sessionId)) return false
     let messages: readonly ImpContextMessage[] | undefined
@@ -125,13 +125,18 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
 
     const agent = registryOf()?.get?.(sessionId)
     if (agent === undefined || typeof agent.inject !== 'function') {
-      log('warn', 'persona-inject-skipped', `${sessionId}: 会话不在线`)
+      log('warn', 'session-missing', `${sessionId}: 会话不在线，跳过注入`)
       return false
     }
     try {
       for (const message of messages) agent.inject(buildContextMessage(message))
       lastInjected.set(sessionId, now())
-      log('info', 'context-injected', `${sessionId}: ${messages.map(m => m.name).join(', ')}`)
+      const sections = messages.map(m => m.name).join(', ')
+      if (reason === 'created') {
+        log('info', 'context-installed', `${sessionId}: ${sections}`)
+      } else {
+        log('info', 'context-reinjected', `${reason} ${sessionId}: ${sections}`)
+      }
       return true
     } catch (error) {
       log('warn', 'context-inject-failed', `${sessionId}: ${errorText(error)}`)
@@ -169,7 +174,7 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
     if (event?.type !== 'compaction/end') return
     const session = args[0] as { id?: unknown } | undefined
     const sessionId = typeof session?.id === 'string' ? session.id : undefined
-    if (sessionId !== undefined) deliver(sessionId)
+    if (sessionId !== undefined) deliver(sessionId, 'compaction')
   })
 
   on('agent/status', (...args) => {
@@ -179,7 +184,7 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
     if (typeof sessionId !== 'string') return
     const last = lastInjected.get(sessionId) ?? 0
     if (now() - last < throttleMs) return
-    deliver(sessionId)
+    deliver(sessionId, 'status')
   })
 
   return {

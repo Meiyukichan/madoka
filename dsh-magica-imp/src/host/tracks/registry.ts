@@ -161,11 +161,12 @@ export class TrackRegistry {
         // §4.4 条件 3：已经有过往返、但关系表里找不到会话 → 换单（issue 和会话任一坏了就换）。
         const hasHistory = track.lastTurnAt !== undefined
         if (hasHistory && this.sessionOf !== undefined && this.sessionOf(track.issueId) === undefined) {
-          this.log('info', 'issue-session-gone', `${track.issueId}: rotate`)
+          this.log('warn', 'session-missing', `${appId}/${trackId} ${track.issueId}: 换单`)
           reusable = false
         }
       }
       if (reusable) {
+        this.log('info', 'issue-reused', `${appId}/${trackId} ${track.issueId}`)
         return { ok: true, result: { issueId: track.issueId, created: false, previousIssueIds: track.previousIssueIds } }
       }
     }
@@ -184,7 +185,10 @@ export class TrackRegistry {
       permission: 'read-only',
       cwd: app.libraryDir,
     })
-    if (!submitted.ok) return { ok: false, error: 'issue-failed', detail: submitted.error }
+    if (!submitted.ok) {
+      this.log('warn', 'issue-ensure-failed', `${appId}/${trackId}: ${submitted.error}`)
+      return { ok: false, error: 'issue-failed', detail: submitted.error }
+    }
 
     const previous = track.issueId === undefined
       ? track.previousIssueIds
@@ -196,8 +200,11 @@ export class TrackRegistry {
       updatedAt: this.now(),
     }
     this.writeTrack(appId, updated)
-    this.log('info', track.issueId === undefined ? 'issue-created' : 'issue-rotated',
-      `${appId}/${trackId} → ${submitted.issueId}`)
+    if (track.issueId === undefined) {
+      this.log('info', 'issue-created', `${appId}/${trackId} ${submitted.issueId}`)
+    } else {
+      this.log('warn', 'issue-rotated', `${appId}/${trackId} ${track.issueId} → ${submitted.issueId}`)
+    }
     return { ok: true, result: { issueId: submitted.issueId, created: true, previousIssueIds: previous } }
   }
 

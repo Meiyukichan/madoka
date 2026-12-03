@@ -66,6 +66,11 @@ export class ChannelRegistry {
   private readonly channels = new Map<string, ImpDistillChannel>()
   private readonly blocks = new Map<string, ImpPersonaBlock>()
   private readonly listeners = new Set<() => void>()
+  private readonly log: ((level: 'info' | 'warn', event: string, detail: string) => void) | undefined
+
+  constructor(log?: (level: 'info' | 'warn', event: string, detail: string) => void) {
+    this.log = log
+  }
 
   /** 通道/扩展块变化时通知（装配层据此重建 `imp_note` 描述）。 */
   onChange(listener: () => void): () => void {
@@ -160,7 +165,8 @@ export class ChannelRegistry {
           if (content === undefined) return []
           if (!TAG.test(content.tag)) return []
           return [{ tag: content.tag, attrs: content.attrs, hint: content.hint, lines: content.lines }]
-        } catch {
+        } catch (error) {
+          this.log?.('warn', 'persona-block-failed', `${block.id}/${ctx.appId}: ${errorText(error)}`)
           return []
         }
       })
@@ -171,7 +177,8 @@ export class ChannelRegistry {
     return this.channelsFor(ctx.label).flatMap(channel => {
       try {
         return channel.renderProtocol?.(ctx) ?? []
-      } catch {
+      } catch (error) {
+        this.log?.('warn', 'channel-context-failed', `${channel.id}: ${errorText(error)}`)
         return []
       }
     })
@@ -183,7 +190,8 @@ export class ChannelRegistry {
     if (channel === undefined) return []
     try {
       return channel.renderContext?.(ctx) ?? []
-    } catch {
+    } catch (error) {
+      this.log?.('warn', 'channel-context-failed', `${channel.id}: ${errorText(error)}`)
       return []
     }
   }
@@ -244,4 +252,8 @@ function validateChannel(
 function safePath(path: string): boolean {
   if (path === '' || path.startsWith('/') || path.includes('\\') || path.includes('..')) return false
   return /^[A-Za-z0-9._/-]+$/.test(path)
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }

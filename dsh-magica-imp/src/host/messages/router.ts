@@ -108,7 +108,13 @@ export class MessageRouter {
     const deliver = this.deliverers.get(label)
     if (deliver === undefined) return { ok: false, error: 'no-handler' }
     try {
-      return await deliver(message, route)
+      const result = await deliver(message, route)
+      if (result.ok) {
+        this.log('info', 'response-delivered', `${route?.trackId ?? label} ${result.deliveredTo ?? '-'}`)
+      } else {
+        this.log('warn', 'response-undeliverable', `${label}: ${result.error ?? 'unknown'}`)
+      }
+      return result
     } catch (error) {
       this.log('warn', 'response-undeliverable', `${label}: ${errorText(error)}`)
       return { ok: false, error: 'delivery-failed' }
@@ -133,6 +139,7 @@ export class MessageRouter {
 
     const ensured = await this.tracks.ensureIssue(input.appId, input.trackId)
     if (!ensured.ok) {
+      this.log('warn', 'message-ingest-failed', `${input.appId}/${input.trackId} issue: ${ensured.error}`)
       return {
         ok: false,
         error: ensured.error === 'issue-failed' ? 'issue-failed' : ensured.error === 'app-not-found' ? 'app-not-found' : 'track-not-found',
@@ -157,7 +164,7 @@ export class MessageRouter {
         authorType: 'agent',
       })
       if (!comment.ok) {
-        this.log('warn', 'message-ingest-failed', `${issueId}: ${comment.error}`)
+        this.log('warn', 'message-ingest-failed', `${input.appId}/${input.trackId} comment: ${comment.error}`)
         return { ok: false, error: 'comment-failed', detail: comment.error }
       }
       commentId = comment.commentId
@@ -181,7 +188,7 @@ export class MessageRouter {
     }
 
     this.tracks.touchTurn(input.appId, input.trackId)
-    this.log('info', 'message-ingested', `${input.appId}/${input.trackId} → ${issueId}`)
+    this.log('info', 'message-ingested', `${input.appId}/${input.trackId} ${issueId} ${commentId}`)
     return {
       ok: true,
       issueId,

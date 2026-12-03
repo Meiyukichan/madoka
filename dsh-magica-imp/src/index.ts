@@ -81,4 +81,15 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
 
   handle.service.markReady()
   handle.start()
+
+  // 可选服务缺失时降级（不阻断启动）：agents 用于上下文注入，workspace 用于技能发现。
+  const optional = ['agents', 'workspace'] as const
+  const missing = optional.filter(name => {
+    try {
+      return (ctx as { get?: (key: string) => unknown }).get?.(name) === undefined
+    } catch {
+      return true
+    }
+  })
+  handle.service.reportDegraded(missing)
 }

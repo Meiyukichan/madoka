@@ -108,7 +108,11 @@ export class ContextRegistry {
       rendered.push(xml)
     }
     if (rendered.length === 0) return undefined
-    const truncated = charLength(rendered.join('\n')) >= MAX_TOTAL || nodes.length > MAX_NODES
+    const size = charLength(rendered.join('\n'))
+    const truncated = size >= MAX_TOTAL || nodes.length > MAX_NODES
+    if (truncated) {
+      this.log?.('info', 'context-truncated', `${id}: ${String(size)} 字 / ${String(nodes.length)} 节点`)
+    }
     const attrs = truncated ? ` truncated="true"` : ''
     return `<${tag}${attrs}>\n${rendered.join('\n')}\n</${tag}>`
   }
