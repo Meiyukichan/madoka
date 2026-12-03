@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -40,6 +40,10 @@ export type ToolSpec = ImpResponseSpec | ImpNoteSpec
 
 /** castboard 在本进程 web 服务上的挂载前缀（`dsh-magica-castboard` 写死的常量）。 */
 export const CASTBOARD_BASE_PATH = '/api/castboard'
+
+/** 工作区标题重试：拍数与间隔（DSH 的工作区比助手表晚登记，启动那拍必然扑空）。 */
+export const TITLE_RETRY_MS = 15_000
+export const MAX_TITLE_RETRIES = 4
 
 /**
  * 工作区标题对账（§4.8）：DSH 按 cwd 注册工作区，默认标题是目录名（appId）；
@@ -318,14 +322,33 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     start() {
       running = true
       watcher.start()
+      /**
+       * 工作区标题重试：DSH 的工作区是**会话第一次运行时**才登记的，比助手表晚。
+       * 启动那次对账必然扑空（测2 就卡在这），所以助手表变化后补几拍，抓到就停。
+       */
+      let titleRetries = 0
+      const scheduleTitleRetries = (): void => {
+        if (titleRetries >= MAX_TITLE_RETRIES) return
+        every(async () => {
+          if (titleRetries >= MAX_TITLE_RETRIES) return
+          titleRetries += 1
+          try {
+            const renamed = await syncWorkspaceTitles(options.ctx, service, log)
+            if (renamed > 0) titleRetries = MAX_TITLE_RETRIES
+          } catch (error) {
+            log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
+          }
+        }, TITLE_RETRY_MS, 'workspace-title')
+      }
       // §4.8：工作区标题对账（DSH 按目录名建的，改成助手名）。
-      // 助手表一变就重跑一次（建助手 / 改名 / 绑主人），不搞定时重试。
       const offApps = service.apps.onChange(() => {
         void syncWorkspaceTitles(options.ctx, service, log).catch(error => {
           log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
         })
+        scheduleTitleRetries()
       })
       disposers.push(offApps)
+      scheduleTitleRetries()
       if (options.curator !== false) {
         curatorTimer = setTimer(() => {
           void curator.tick().catch(error => {
