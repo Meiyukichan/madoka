@@ -185,7 +185,9 @@ describe('installContextDelivery', () => {
       build: () => {
         throw new Error('boom')
       },
-      log: (_level, event) => { events.push(event) },
+      log: (_level, event) => {
+        if (!event.startsWith('context-listen')) events.push(event)
+      },
     })
 
     assert.doesNotThrow(() => {
