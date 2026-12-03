@@ -348,6 +348,11 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
         scheduleTitleRetries()
       })
       disposers.push(offApps)
+      // 每次加载先立刻试一次：进程重启时工作区已经登记过，这一拍通常就能改名成功；
+      // 新助手的工作区还没出现时，交给下面的重试。
+      void syncWorkspaceTitles(options.ctx, service, log).catch(error => {
+        log.logEvent('warn', 'workspace-title-failed', error instanceof Error ? error.message : String(error))
+      })
       scheduleTitleRetries()
       if (options.curator !== false) {
         curatorTimer = setTimer(() => {
