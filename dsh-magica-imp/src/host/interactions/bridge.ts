@@ -113,6 +113,10 @@ export class InteractionBridge {
       return { requested: 0, closed: 0, denied: 0, expired: 0 }
     }
 
+    if (items.length > 0) {
+      const oursCount = items.filter(item => this.options.sessions.isOurs(item.sessionId)).length
+      this.log('info', 'interaction-seen', `items=${String(items.length)} ours=${String(oursCount)}`)
+    }
     let requested = 0
     let closed = 0
     let denied = 0
