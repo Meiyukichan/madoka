@@ -97,6 +97,15 @@ export function revertToTodo(task: TaskRecord, now: number): boolean {
  * first write. `keepStatus` is for auxiliary rounds: outcome only, no card status, no
  * system comments.
  */
+
+/**
+ * 同一张卡连续失败到这个次数就自动终止（不再退回待办）。
+ *
+ * 没有上限时调度器会「起会话 → 失败 → 退回待办 → 再起会话」无限循环，
+ * UI 上表现为一屏自动冒出来的会话（实测踩过）。
+ */
+export const MAX_FAILED_ATTEMPTS = 3
+
 export async function applySettlement(
   store: TaskStore,
   executionId: string,
@@ -145,6 +154,23 @@ export async function applySettlement(
         const cancelled = plan.outcome === 'cancelled'
         const reason = plan.error ?? '执行已取消'
         const abandoned = task.status === 'abandoned'
+        // 失败不许无限重试：一张卡连续失败到阈值就停在这里，否则调度器会
+        // 「起会话 → 失败 → 退回待办 → 再起会话」刷屏（实测把 UI 刷出一屏会话）。
+        const failedBefore = task.executions.filter(entry => entry.outcome === 'failed').length
+        if (!cancelled && !abandoned && failedBefore >= MAX_FAILED_ATTEMPTS) {
+          task.status = 'canceled'
+          task.updatedAt = now
+          task.updatedBy = { kind: 'system' }
+          delete task.claimedBy
+          delete task.claimedAt
+          push({
+            body: normalizeBody(`[系统] 连续失败 ${String(failedBefore)} 次，任务已自动终止：${reason}`),
+            systemKey: 'sys.execFailedFinal',
+            systemParams: { error: reason, attempts: String(failedBefore) },
+            createdAt: now,
+          })
+          return [task]
+        }
         revertToTodo(task, now)
         task.updatedBy = { kind: 'system' }
         if (abandoned) {
