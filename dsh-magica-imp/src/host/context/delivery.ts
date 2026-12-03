@@ -259,8 +259,10 @@ export function installContextDelivery(options: ContextDeliveryOptions): Context
         }
       }, { global: true })
       if (typeof off === 'function') offs.push(off as () => void)
-    } catch {
-      // 宿主不支持该事件：退化为只能手动 deliver
+      log('info', 'context-listen-armed', name)
+    } catch (error) {
+      // 监听装不上就等于永远不会注入：必须说出来，不能静默。
+      log('warn', 'context-listen-failed', `${name}: ${errorText(error)}`)
     }
   }
 
