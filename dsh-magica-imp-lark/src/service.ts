@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Lark 服务：把飞书事件接到 imp 抽象上。
  *
  * 一个飞书 bot = 一个 imp app；一个 chat_id = 一个 imp track。
@@ -80,6 +80,8 @@ export interface LarkServiceOptions {
   readonly allowlist?: () => readonly string[]
   /** 群名（只影响 issue 标题；拿不到就算了）。 */
   readonly chatName?: (chatId: string) => Promise<string | undefined>
+  /** 发消息的人的名字（通讯录）；拿不到就退回 open_id。 */
+  readonly userName?: (openId: string) => Promise<string | undefined>
   /** 首次为这个 chat 建 imp 助手时用的名字（飞书应用名）。 */
   readonly nameOf?: (appId: string) => string | undefined
   /** 该飞书助手对应的 imp 应用 id（已创建过时）。 */
@@ -115,6 +117,8 @@ export class LarkService {
       }
       const binding = await this.ensureBinding(message)
 
+      // 评论正文要用「名字 id」：名字来自通讯录（拿不到就退回 open_id）。
+      const senderName = message.senderName?.trim() ?? await this.userNameOf(message.senderId)
       const attachments: { path: string; name?: string }[] = []
       for (const attachment of message.attachments) {
         try {
@@ -137,7 +141,7 @@ export class LarkService {
           trackId,
           author: {
             account: message.senderId,
-            ...(message.senderName === undefined ? {} : { displayName: message.senderName }),
+            ...(senderName === undefined ? {} : { displayName: senderName }),
           },
           ...(message.text === '' ? {} : { text: message.text }),
           ...(attachments.length === 0 ? {} : { attachments }),
@@ -215,6 +219,21 @@ export class LarkService {
   dispose(): void {}
 
   /** 频道标签：群 → 真群名；单聊 → 对方名字；都拿不到就退回 chatId 尾号（只影响标题）。 */
+  private readonly nameCache = new Map<string, string | undefined>()
+
+  /** 通讯录名字，按 open_id 缓存；失败也缓存，避免每条消息都打一次接口。 */
+  private async userNameOf(openId: string): Promise<string | undefined> {
+    if (this.nameCache.has(openId)) return this.nameCache.get(openId)
+    let name: string | undefined
+    try {
+      name = await this.options.userName?.(openId)
+    } catch {
+      name = undefined
+    }
+    this.nameCache.set(openId, name)
+    return name
+  }
+
   private async channelLabel(message: LarkInboundMessage): Promise<string> {
     if (message.chatType === 'group') {
       const name = await this.options.chatName?.(message.chatId)

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 消息协议的单测：入向只管写评论、出向按 label 投递、工具参数与渲染。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -291,7 +291,8 @@ describe('body helpers', () => {
       text: '你好',
       at: new Date(2026, 11, 2, 9, 5).getTime(),
     }, 0)
-    assert.equal(body, '[老板 09:05] 你好')
+    // 评论作者字段只能记桥的账号，所以正文里带「名字 id」。
+    assert.equal(body, '[老板 r1 09:05] 你好')
     assert.equal(formatClock(new Date(2026, 0, 1, 7, 3).getTime()), '07:03')
   })
 })

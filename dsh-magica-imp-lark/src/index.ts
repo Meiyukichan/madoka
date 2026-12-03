@@ -1,4 +1,4 @@
-/**
+﻿/**
  * dsh-magica-imp-lark 宿主入口：解析配置、建客户端、挂 Webhook 路由。
  *
  * 目前是 P0–P3 的骨架：入向已接 imp.send；出向 deliverer 在绑定时注册。
@@ -155,6 +155,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       allowlist: () => apps.get(appId)?.allowlist ?? [],
       nameOf: id => apps.get(id)?.label,
       chatName: chatId => appClient.chatName(chatId),
+      userName: openId => appClient.userName(openId),
     })
     services.set(appId, created)
     return created

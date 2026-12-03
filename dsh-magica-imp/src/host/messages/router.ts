@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 入向 `send()` 与出向 `onResponse()`。
  *
  * 入向只做四件事：去重 → 保证主 issue → 写一条 `role:'assigner'` 的评论 → 记 `lastTurnAt`。
@@ -275,7 +275,11 @@ export function splitBody(body: string, limit = MAX_COMMENT_CHARS): string[] {
 /** `[发言人 HH:mm] 正文`；正文为空但有附件时写"发送了 N 个附件"（§7.3 ⑤）。 */
 export function composeBody(input: ImpInboundMessage, now: number): string {
   const at = input.at ?? now
-  const speaker = input.author.displayName?.trim() || input.author.account
+  // 评论的作者字段是共享库账号（桥的身份，服务端不接受自定义 author），
+  // 真正的说话人只能写进正文：`名字 id` —— 只写 id 人认不出，只写名字又对不上号。
+  const name = input.author.displayName?.trim() ?? ''
+  const account = input.author.account
+  const speaker = name === '' || name === account ? account : `${name} ${account}`
   const stamp = formatClock(at)
   const text = input.text?.trim() ?? ''
   if (text !== '') return `[${speaker} ${stamp}] ${text}`
