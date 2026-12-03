@@ -122,6 +122,42 @@ export class LarkClient {
     }
   }
 
+  /** 机器人身份（/bot/v3/info，不需要额外权限）：open_id 就是平台侧的 bot id。 */
+  async botInfo(): Promise<{ openId?: string; name?: string }> {
+    try {
+      // 这个接口的 `bot` 在响应**顶层**（不在 `data` 里），所以不能走 `call()`。
+      const body = await this.request('GET', '/open-apis/bot/v3/info') as unknown as {
+        bot?: { open_id?: string; app_name?: string }
+      }
+      const openId = body.bot?.open_id?.trim()
+      const name = body.bot?.app_name?.trim()
+      return {
+        ...(openId === undefined || openId === '' ? {} : { openId }),
+        ...(name === undefined || name === '' ? {} : { name }),
+      }
+    } catch {
+      return {}
+    }
+  }
+
+  /**
+   * 应用所有者（/application/v6/applications/:app_id）。
+   * 需要 `application:application:self_manage` 或 `admin:app.info:readonly`；没开权限返回 undefined。
+   */
+  async appOwner(): Promise<string | undefined> {
+    try {
+      const data = await this.call<{ app?: { owner?: { owner_id?: string }; owner_id?: string } }>(
+        'GET',
+        `/open-apis/application/v6/applications/${this.options.appId}?lang=zh_cn`,
+      )
+      const owner = data?.app?.owner?.owner_id ?? data?.app?.owner_id
+      const trimmed = owner?.trim()
+      return trimmed === undefined || trimmed === '' ? undefined : trimmed
+    } catch {
+      return undefined
+    }
+  }
+
   async chatName(chatId: string): Promise<string | undefined> {
     try {
       const data = await this.call<{ name?: string; chat_mode?: string }>('GET', `/open-apis/im/v1/chats/${chatId}`)

@@ -155,6 +155,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       allowlist: () => apps.get(appId)?.allowlist ?? [],
       nameOf: id => apps.get(id)?.label,
       chatName: chatId => appClient.chatName(chatId),
+      botInfo: () => appClient.botInfo(),
+      appOwner: () => appClient.appOwner(),
       userName: openId => appClient.userName(openId),
       chatMembers: chatId => appClient.chatMembers(chatId),
     })
@@ -181,6 +183,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         return
       }
       apps.setImpAppId(created.appId, result.app.appId)
+      // 建助手当下就能拿到的平台身份（机器人 open_id / 应用所有者）。
+      await serviceFor(created.appId)?.syncAssistantIdentity(result.app.appId).catch(() => undefined)
       const skills = created.skills ?? []
       if (skills.length > 0) {
         await impApps.updateProfile?.(result.app.appId, {
@@ -251,6 +255,10 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       void runtime.connect(app.appId).then(async connected => {
         if (!connected) return
         log.logEvent('info', 'lark-ws-ready', app.appId)
+        // 建助手时就能拿到的平台身份（bot open_id / 应用所有者）先写一遍。
+        if (app.impAppId !== undefined) {
+          await serviceFor(app.appId)?.syncAssistantIdentity(app.impAppId).catch(() => undefined)
+        }
         // 群名可能被用户在飞书里改过：每次加载都重新对一次频道标签与 issue 标题。
         await serviceFor(app.appId)?.refreshChannelLabels().then(changed => {
           if (changed > 0) log.logEvent('info', 'lark-labels-refreshed', `${app.appId}: ${String(changed)}`)

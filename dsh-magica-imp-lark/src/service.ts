@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Lark 服务：把飞书事件接到 imp 抽象上。
  *
  * 一个飞书 bot = 一个 imp app；一个 chat_id = 一个 imp track。
@@ -96,6 +96,10 @@ export interface LarkServiceOptions {
   readonly allowlist?: () => readonly string[]
   /** 群名（只影响 issue 标题；拿不到就算了）。 */
   readonly chatName?: (chatId: string) => Promise<string | undefined>
+  /** 机器人身份（/bot/v3/info）。 */
+  readonly botInfo?: () => Promise<{ openId?: string; name?: string }>
+  /** 应用所有者 open_id（需要应用管理权限；拿不到返回 undefined）。 */
+  readonly appOwner?: () => Promise<string | undefined>
   /** 发消息的人的名字（通讯录，权限常缺）；拿不到就退回 open_id。 */
   readonly userName?: (openId: string) => Promise<string | undefined>
   /** 群/单聊成员名（im:chat.members:read 就够）；通讯录不可用时用它兜底。 */
@@ -361,6 +365,21 @@ ame。
     const apps = this.options.imp.apps
     await apps.setBot?.(impAppId, this.options.appId).catch(() => undefined)
     await this.bindOwner(impAppId, message.senderId, message.chatId, message.senderName)
+  }
+
+  /**
+   * 建助手/加载时把平台侧身份一次性写进 imp（不依赖任何一条消息）：
+   * - ot = 机器人 open_id（/bot/v3/info，人人可调）；
+   * - owner = 应用所有者（/application/v6/applications/:id，需要 pplication:application:self_manage；
+   *   没开权限时拿不到，留给首条消息的发送者兜底）。
+   */
+  async syncAssistantIdentity(impAppId: string): Promise<{ bot?: string; owner?: string }> {
+    const bot = await this.options.botInfo?.() ?? {}
+    if (bot.openId !== undefined) await this.options.imp.apps.setBot?.(impAppId, bot.openId).catch(() => undefined)
+    const ownerId = await this.options.appOwner?.()
+    if (ownerId !== undefined) await this.bindOwner(impAppId, ownerId, '')
+    this.log('info', 'assistant-identity', `${impAppId}: bot=${bot.openId ?? '-'} owner=${ownerId ?? '-'}`)
+    return { ...(bot.openId === undefined ? {} : { bot: bot.openId }), ...(ownerId === undefined ? {} : { owner: ownerId }) }
   }
 
   /** 写 `<assistant owner="名字 (open_id)">`；名字查不到就只写 id，绝不写空。 */
