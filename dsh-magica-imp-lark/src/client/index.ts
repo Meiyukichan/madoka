@@ -34,6 +34,7 @@ const zh = {
   bindPrompt: '要绑定的 chat_id（oc_…）',
   failed: '操作失败：',
   wizardIntro: '为新助手应用命名，然后在飞书中扫码创建：',
+  editIntro: '修改助手名称、人格与技能库，确定后立即生效。',
   nameLabel: '助手名称',
   namePlaceholder: '例如：我的助手',
   personaLabel: '人格设定（可选）',
@@ -43,6 +44,8 @@ const zh = {
   skillsEmpty: '暂无可用技能',
   back: '返回',
   qr: '生成二维码',
+  confirm: '确定',
+  saved: '已保存',
   created: '助手已创建',
   noApp: '还没有创建助手应用，点击下方「创建助手」扫码创建。',
 }
@@ -61,6 +64,7 @@ const en = {
   bindPrompt: 'chat_id to bind (oc_…)',
   failed: 'Failed: ',
   wizardIntro: 'Name the new assistant app, then scan the QR code in Lark:',
+  editIntro: 'Edit the assistant name, persona and skill library. Saved immediately.',
   nameLabel: 'Assistant name',
   namePlaceholder: 'e.g. My assistant',
   personaLabel: 'Persona (optional)',
@@ -70,6 +74,8 @@ const en = {
   skillsEmpty: 'No skills available',
   back: 'Back',
   qr: 'Generate QR code',
+  confirm: 'Confirm',
+  saved: 'Saved',
   created: 'Assistant created',
   noApp: 'No assistant app yet — use "Create assistant" below to scan and create one.',
 }
@@ -81,6 +87,8 @@ interface ApiState {
   readonly connected: boolean
   readonly error?: string
   readonly allowlist: readonly string[]
+  readonly persona?: string
+  readonly skills?: readonly string[]
   readonly sessions: number
 }
 
@@ -166,6 +174,7 @@ function LarkPanel(): React.ReactElement {
   const [menuOpen, setMenuOpen] = React.useState(false)
   const [notice, setNotice] = React.useState<string | undefined>(undefined)
   const [view, setView] = React.useState<'list' | 'create'>('list')
+  const [mode, setMode] = React.useState<'create' | 'edit'>('create')
   const [name, setName] = React.useState('')
   const [persona, setPersona] = React.useState('')
   const [skills, setSkills] = React.useState<readonly SkillInfo[]>([])
@@ -217,6 +226,23 @@ function LarkPanel(): React.ReactElement {
 
   const openCreate = (): void => {
     setNotice(undefined)
+    setMode('create')
+    setName('')
+    setPersona('')
+    setPicked([])
+    setRegistration(undefined)
+    setView('create')
+    void loadSkills()
+  }
+
+  const openEdit = (): void => {
+    setNotice(undefined)
+    setMenuOpen(false)
+    setMode('edit')
+    setName(state?.label ?? '')
+    setPersona(state?.persona ?? '')
+    setPicked(state?.skills ?? [])
+    setRegistration(undefined)
     setView('create')
     void loadSkills()
   }
@@ -237,8 +263,7 @@ function LarkPanel(): React.ReactElement {
   }
 
   const edit = (): void => {
-    const next = globalThis.prompt?.(copy.editPrompt, state?.label ?? '')
-    if (next !== null && next !== undefined && next.trim() !== '') void run(copy.menu[0] ?? '', '/edit', { label: next.trim() })
+    openEdit()
   }
   const allowlist = (): void => {
     const next = globalThis.prompt?.(copy.allowlistPrompt, (state?.allowlist ?? []).join(','))
@@ -289,6 +314,25 @@ function LarkPanel(): React.ReactElement {
     }
   }
 
+  const submitEdit = async (): Promise<void> => {
+    try {
+      const result = await call('/assistant/update', {
+        name: name.trim() === '' ? undefined : name.trim(),
+        persona,
+        skills: picked,
+      })
+      if (result['ok'] === false) {
+        setNotice(`${copy.failed}${String(result['error'] ?? 'unknown')}`)
+        return
+      }
+      setNotice(`${copy.saved} ✓`)
+      setView('list')
+      await refresh()
+    } catch (error) {
+      setNotice(`${copy.failed}${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   const startCreate = async (): Promise<void> => {
     try {
       setNotice(undefined)
@@ -318,7 +362,7 @@ function LarkPanel(): React.ReactElement {
     return React.createElement('div', null,
       head,
       React.createElement('div', { className: 'imp-lark-wizard' },
-        React.createElement('p', { className: 'imp-lark-wizardIntro' }, copy.wizardIntro),
+        React.createElement('p', { className: 'imp-lark-wizardIntro' }, mode === 'edit' ? copy.editIntro : copy.wizardIntro),
         React.createElement('label', { className: 'imp-lark-field' },
           React.createElement('span', { className: 'imp-lark-fieldLabel' }, copy.nameLabel),
           React.createElement('input', {
@@ -378,8 +422,8 @@ function LarkPanel(): React.ReactElement {
           React.createElement('button', {
             type: 'button',
             className: 'imp-lark-btn primary',
-            onClick: () => { void startCreate() },
-          }, copy.qr)),
+            onClick: () => { void (mode === 'edit' ? submitEdit() : startCreate()) },
+          }, mode === 'edit' ? copy.confirm : copy.qr)),
         registration === undefined
           ? null
           : React.createElement('div', { className: 'imp-lark-qr' },

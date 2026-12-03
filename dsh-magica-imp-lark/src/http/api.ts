@@ -76,6 +76,21 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         deps.log?.('info', 'lark-app-deleted', appId)
         return send(res, 200, { ok: true })
       }
+      if (method === 'POST' && path.endsWith('/assistant/update')) {
+        const secret = deps.apps.secretOf(appId)
+        if (secret === undefined) return send(res, 404, { ok: false, error: 'app-not-found' })
+        const label = typeof body['name'] === 'string' && body['name'].trim() !== ''
+          ? body['name'].trim()
+          : deps.apps.get(appId)?.label
+        deps.apps.upsert({
+          appId,
+          secret,
+          ...(label === undefined ? {} : { label }),
+          ...(typeof body['persona'] === 'string' ? { persona: body['persona'] } : {}),
+          ...(Array.isArray(body['skills']) ? { skills: body['skills'].map(String) } : {}),
+        })
+        return send(res, 200, { ok: true, state: state(deps, appId) })
+      }
       if (method === 'POST' && path.endsWith('/assistant/create-start')) {
         const snapshot = await deps.registrar.start({
           ...(typeof body['name'] === 'string' && body['name'].trim() !== '' ? { name: body['name'].trim() } : {}),
