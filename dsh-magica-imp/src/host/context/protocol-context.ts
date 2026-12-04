@@ -86,7 +86,7 @@ export function relayXml(): string {
   return [
     '<relay>',
     '<incoming>Questions and conclusions from child issues are commented back to your main issue automatically.</incoming>',
-    '<answer>When a child issue asks a question or requests permission: reply on its issue when you can judge; when you cannot, ask the user with imp_response and forward the answer back.</answer>',
+    '<answer>When a child issue asks a question or requests permission: decide it yourself and reply on its issue — read the request carefully first, and for permission requests weigh the risk against the task. Only when you truly cannot decide, ask the user with ask_user_question and forward the answer back.</answer>',
     '<report>When a child issue reports a conclusion, relay it with imp_response; do not redo the work yourself.</report>',
     '</relay>',
   ].join('\n')
