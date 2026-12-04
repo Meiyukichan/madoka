@@ -13,6 +13,13 @@ import type { InteractionQuestionAnswerItem } from '../../shared/interaction-pro
 
 export type InteractionKind = 'approval' | 'question'
 
+/**
+ * 外部来源（助手宿主）的 id 前缀。
+ *
+ * 认领方生成 id 时就带上它；这里据此把答复路由回认领方，而不是交给 spellbook 的 face。
+ */
+export const EXTERNAL_ID_PREFIX = 'native:'
+
 /** 关闭结果；`answered` 表示有人答过，具体是否 apply 仍以 source host 为准。 */
 export type InteractionOutcome = 'answered' | 'cancelled' | 'expired' | 'reporting_disabled' | 'unknown'
 
@@ -60,8 +67,25 @@ export interface InteractionFace {
   cancelQuestion?: (input: { id: string; sessionId: string }) => Promise<void>
 }
 
+/**
+ * 同包内其它子系统（助手宿主）认领的待决项。
+ *
+ * 一份数据、多个入口：这些条目与 `face` 的条目合并进同一份 `cache`，于是会话内卡片、
+ * 交互总览、侧栏徽标、飞书卡片看到的是同一批东西；应答也走同一组方法，谁先答谁生效
+ * （`settle()` 把 cache 里那条删掉，另一边下一拍自然消失）。
+ */
+export interface ExternalInteractionSource {
+  /** 当前认领的待决项（提问）。 */
+  list(): Promise<readonly PendingInteraction[]>
+  /** 回答一条；`false` 表示已经不在待决表里（别处答掉了）。 */
+  answer(id: string, answer: string, selected?: readonly string[]): Promise<boolean>
+  cancel(id: string): Promise<boolean>
+}
+
 export interface InteractionDeps {
   face?: InteractionFace
+  /** 助手宿主认领的待决项；与 `face` 并列，缺省表示没有。 */
+  external?: ExternalInteractionSource
   now: () => number
   /** Fallback used to attach interactions to cards when they carry no taskId. */
   taskIdOfSession?: (sessionId: string) => string | undefined
@@ -96,17 +120,19 @@ export class InteractionService {
    */
   async refreshResult(): Promise<InteractionRefresh> {
     const face = this.deps.face
-    if (face === undefined) {
+    const external = this.deps.external
+    if (face === undefined && external === undefined) {
       // No authority at all: do not keep showing a snapshot nobody can answer.
       this.cache = []
       return { items: this.cache, ok: false }
     }
     try {
-      const [approvals, questions] = await Promise.all([
-        face.listPendingApprovals?.() ?? Promise.resolve([]),
-        face.listPendingQuestions?.() ?? Promise.resolve([]),
+      const [approvals, questions, claimed] = await Promise.all([
+        face?.listPendingApprovals?.() ?? Promise.resolve([]),
+        face?.listPendingQuestions?.() ?? Promise.resolve([]),
+        external?.list() ?? Promise.resolve([]),
       ])
-      this.cache = [...approvals, ...questions]
+      this.cache = [...approvals, ...questions, ...claimed]
         .map(item => ({
           ...item,
           taskId: item.taskId ?? this.deps.taskIdOfSession?.(item.sessionId),
@@ -165,6 +191,13 @@ export class InteractionService {
   async answerQuestion(id: string, answer: string, selected?: readonly string[]): Promise<boolean> {
     const target = this.cache.find(item => item.id === id && item.kind === 'question')
     if (target === undefined) return false
+    // 助手宿主认领的提问：它自己握着答案通道，转给它结算。
+    const external = this.deps.external
+    if (external !== undefined && this.isExternal(id)) {
+      const accepted = await external.answer(id, answer, selected)
+      if (accepted) this.settle(id, 'answered')
+      return accepted
+    }
     const face = this.deps.face
     if (face?.answerQuestion === undefined) return false
     await face.answerQuestion({
@@ -175,6 +208,15 @@ export class InteractionService {
     })
     this.settle(id, 'answered')
     return true
+  }
+
+  /**
+   * 这条 id 是不是外部来源的。
+   *
+   * 认领方已经写好了前缀（助手宿主用 `native:`），这里只比对；没有外部来源时恒为 false。
+   */
+  private isExternal(id: string): boolean {
+    return this.deps.external !== undefined && id.startsWith(EXTERNAL_ID_PREFIX)
   }
 
   /**
@@ -229,6 +271,12 @@ export class InteractionService {
   async cancelQuestion(id: string): Promise<boolean> {
     const target = this.cache.find(item => item.id === id && item.kind === 'question')
     if (target === undefined) return false
+    const external = this.deps.external
+    if (external !== undefined && this.isExternal(id)) {
+      const accepted = await external.cancel(id)
+      if (accepted) this.settle(id, 'cancelled')
+      return accepted
+    }
     const face = this.deps.face
     if (face?.cancelQuestion === undefined) return false
     await face.cancelQuestion({ id, sessionId: target.sessionId })

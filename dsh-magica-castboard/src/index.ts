@@ -46,7 +46,7 @@ import { InteractionCoordinator } from './host/exec/interaction-coordinator.ts'
 import { InteractionBridge } from './host/exec/interaction-bridge.ts'
 import { InteractionProjection } from './host/exec/interaction-projection.ts'
 import { InteractionReporter } from './host/exec/interaction-reporter.ts'
-import { InteractionService, type InteractionFace, type InteractionOutcome, type PendingInteraction } from './host/exec/interactions.ts'
+import { InteractionService, type ExternalInteractionSource, type InteractionFace, type InteractionOutcome, type PendingInteraction } from './host/exec/interactions.ts'
 import { CASTBOARD_SERVICE, createInteractionsFace } from './host/exec/interaction-face.ts'
 import { backfillTaskSources } from './host/exec/source-backfill.ts'
 import { createRouter, type ConnectionGuard, type Route } from './host/http/router.ts'
@@ -272,6 +272,8 @@ export interface PluginConfig {
 
 export interface RuntimeOptions {
   root?: string
+  /** 助手宿主认领的待决项：并入看板的待决表，让两边看到同一份数据。 */
+  externalInteractions?: ExternalInteractionSource
   instanceId?: string
   /** Current device instance (`ipv4:3080`), resolved by the teamwork SDK. */
   deviceInstance?: string
@@ -770,6 +772,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     now: clock,
     taskIdOfSession: sessionId => tasks.taskIdOfSession(sessionId),
     face: createRuntimeInteractionFace(options.ctx),
+    // 助手宿主认领的待决项（同包内直接注入）：一份数据，DSH 侧与 IM 侧共用。
+    ...(options.externalInteractions === undefined ? {} : { external: options.externalInteractions }),
   })
   interactionsRef.current = interactions
 
@@ -2006,6 +2010,8 @@ async function ensureDataPlane(): Promise<{ reason: string; configPath?: string 
 export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
   let runtime: CastboardRuntime | undefined
   let workspaceRegistry: WorkspaceRegistryLike | undefined
+  /** 助手宿主认领的待决项（`applyAssistant` 装配完才有）。 */
+  let assistantInteractions: ExternalInteractionSource | undefined
   const routeDisposers: (() => void)[] = []
 
   // 助手宿主（原 dsh-magica-imp）与看板同一个插件：服务名仍是 `'imp'`，IM 接入插件靠它拿能力。
@@ -2016,6 +2022,8 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
       castboardInteractions: () => runtime === undefined
         ? undefined
         : createCastboardInteractionSource(() => runtime?.interactions),
+      // 助手认领的提问也进 castboard 那份待决表：DSH 侧与 IM 侧共用一份数据。
+      publishInteractions: source => { assistantInteractions = source },
     })
   } catch (error) {
     note('warn', 'assistant-apply-failed', errorText(error))
@@ -2053,6 +2061,7 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
     runtime = await createRuntime({
       ...(config.root === undefined ? {} : { root: config.root }),
       ctx,
+      ...(assistantInteractions === undefined ? {} : { externalInteractions: assistantInteractions }),
       ...(sessions === undefined ? {} : { sessions }),
       ...(faces === undefined ? {} : { faces }),
       ...(faces?.mineInstance === undefined ? {} : { deviceInstance: faces.mineInstance }),

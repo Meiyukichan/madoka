@@ -27,6 +27,8 @@ import { syncScaffold } from './scaffold.ts'
 import { ensureDir } from './storage/atomic.ts'
 import { cleanStaleLocks } from './storage/lock.ts'
 import { partnerRoot, scaffoldDir, templatesDir } from './storage/paths.ts'
+import { createExternalInteractionSource } from './interactions/external-source.ts'
+import type { ExternalInteractionSource } from '../exec/interactions.ts'
 
 export type { ImpConfig }
 
@@ -34,6 +36,13 @@ export type { ImpConfig }
 export interface AssistantDeps {
   /** 交互来源：延迟求值，runtime 建好之后才有。 */
   readonly castboardInteractions?: () => InteractionClient | undefined
+  /**
+   * 把「助手认领的待决项」交给 castboard，并入它那份 `InteractionService.cache`。
+   *
+   * 这样问答在 DSH 侧（会话卡片 / 交互总览 / 侧栏徽标）与 IM 侧都能看到、都能答，
+   * 谁先答谁生效。
+   */
+  readonly publishInteractions?: (source: ExternalInteractionSource) => void
 }
 
 /**
@@ -155,6 +164,9 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
 
   handle.service.markReady()
   handle.start()
+
+  // 把助手认领的待决项交给 castboard：一份数据，DSH 侧与 IM 侧共用（谁先答谁生效）。
+  deps.publishInteractions?.(createExternalInteractionSource(handle.nativeInteractions))
 
   // §4.8：workspaceRegistry 可能比 imp 晚就绪（castboard 也是用 ctx.inject 等它），
   // 服务一出现就把工作区标题对账成助手名；之后助手表再变由 assembly 的 onChange 兜住。

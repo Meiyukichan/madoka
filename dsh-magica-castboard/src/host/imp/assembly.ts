@@ -184,6 +184,8 @@ export interface AssemblyHandle {
   readonly sessions: SessionRegistry
   /** 交互桥；没传 client 时为 undefined。 */
   readonly interactions?: InteractionBridge
+  /** 助手自己认领的那一路交互（注入 castboard 的待决表，让 DSH 侧也看得到）。 */
+  readonly nativeInteractions: InteractionClient
   /** 触发器：关系表轮询 + 馆长定时器 + 交互轮询。 */
   start(): void
   /** 一次会话发现（测试直接调）。 */
@@ -407,6 +409,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     service,
     sessions,
     ...(interactions === undefined ? {} : { interactions }),
+    /** 助手自己认领的那一路（提问/审批），注入 castboard 的 InteractionService 用。 */
+    nativeInteractions: nativeQuestions.client,
     start() {
       running = true
       watcher.start()
