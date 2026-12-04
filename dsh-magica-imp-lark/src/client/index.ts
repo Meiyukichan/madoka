@@ -130,6 +130,8 @@ const CSS = `
 .imp-lark-menuItem { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; font: inherit; font-size: 13px; line-height: 20px; text-align: left; color: var(--dsw-alias-label-primary); background: transparent; cursor: pointer; }
 .imp-lark-menuItem:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .imp-lark-menuItem.danger { color: var(--dsw-alias-state-error); }
+/* 助手列表：卡片之间留出间距，底部与操作按钮区也留一点空隙。 */
+.imp-lark-list { display: flex; flex-direction: column; gap: 10px; }
 .imp-lark-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .imp-lark-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 112px; padding: 6px 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); cursor: pointer; white-space: nowrap; }
 .imp-lark-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }

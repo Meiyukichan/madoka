@@ -37,7 +37,9 @@ const CSS = `
   display: flex; align-items: center; gap: 22px;
   margin: 0 0 16px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l1);
-  overflow-x: auto;
+  /* 标签很少时会溢出，但 Windows 仍会为可滚动容器画一条滚动条轨道（表现为一条竖线）；
+     标签放不下时换行，而不是滚动。 */
+  flex-wrap: wrap;
 }
 .imp-tab {
   position: relative; margin-bottom: -1px; padding: 6px 0 9px;
