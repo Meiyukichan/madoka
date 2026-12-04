@@ -102,7 +102,6 @@ test('不是我们的会话一律不投，也不挂监听', () => {
   assert.equal(reinjector.attach('s-x'), false)
   assert.equal(preSteps.length, 0)
   assert.equal(sessionEvents.length, 0)
-  assert.equal(reinjector.reinjectAll('重建'), 0)
 })
 
 test('卸载后监听全部撤销', () => {

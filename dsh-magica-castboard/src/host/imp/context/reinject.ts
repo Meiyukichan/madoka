@@ -10,6 +10,10 @@
  * 为什么是「每会话一次 + 压缩重投」：消息是历史，不重复投；压缩会把它 shadow 掉，所以
  * `compaction/end` 之后必须重新组装（不能复用旧消息对象，id 要新）。
  *
+ * **为什么不用管「系统提示词重新注入」**：这一档是历史消息，系统提示词重建只换提示词，
+ * 历史一条不动。之前那种「重建后就没了」是档位 ①（`systemPrompt.section`）的症状，
+ * 换成档位 ③ 之后这个场景自然不存在，不需要额外监听 `system-prompt/change`。
+ *
  * 只处理 imp 自己的助手会话（`routeOf` 判白名单），普通任务会话一律不碰。
  *
  * @module dsh-magica-imp/host/context/reinject
@@ -86,21 +90,13 @@ export class ContextReinjector {
   }
 
   /**
-   * 重新组装并投一次（压缩后调用；会话还没 attach 时会补一次 attach）。
+   * 压缩后重投。仅测试与显式调用使用——生产路径由 `attach` 里挂的
+   * `session/event` 监听触发，不需要外部再调一次。
    *
    * @returns 是否投出。
    */
   onCompaction(sessionId: string): boolean {
     return this.reinject(sessionId, '压缩完成')
-  }
-
-  /** 全部会话重新投一次（供宿主全量重建后自愈；只认助手会话）。 */
-  reinjectAll(reason: string): number {
-    let count = 0
-    for (const sessionId of [...this.sessions.keys()]) {
-      if (this.reinject(sessionId, reason)) count += 1
-    }
-    return count
   }
 
   dispose(): void {

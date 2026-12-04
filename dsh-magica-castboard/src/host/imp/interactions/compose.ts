@@ -30,21 +30,28 @@ export function composeInteractionClients(
     async list() {
       const merged: InteractionRecord[] = []
       const seen = new Set<string>()
+      let read = 0
       for (const client of clients) {
+        // 未就绪的来源直接跳过：它既不贡献条目，也不代表"没有待决项"。
+        if (client.ready?.() === false) continue
         let items: readonly InteractionRecord[] = []
         try {
           items = await client.list()
         } catch (error) {
-          // 一个来源不可用（例如 castboard 尚未就绪）不影响另一个来源的待决项。
+          // 单个来源失败：记日志并继续，让其它来源仍能贡献条目。
           options.log?.('warn', 'interaction-source-failed', error instanceof Error ? error.message : String(error))
           continue
         }
+        read += 1
         for (const item of items) {
           if (seen.has(item.id)) continue
           seen.add(item.id)
           merged.push(item)
         }
       }
+      // 一个来源都没读到：这**不能**当成空表，否则桥会把已推出去的卡片判成已处理。
+      // 抛错让桥跳过这一拍（它 catch 后不做任何结算）。
+      if (read === 0 && clients.length > 0) throw new Error('no interaction source is readable')
       return merged
     },
 

@@ -14,7 +14,11 @@ import type { InteractionClient } from './bridge.ts'
 /**
  * 把 castboard 的交互服务包成 imp 认识的客户端。
  *
- * 服务稍后就绪也没关系：每次调用都重新取（`InteractionService` 在 runtime 建好后才有）。
+ * 两个细节都不能省：
+ * - `list()` 用 **`refresh()`**：`InteractionService.list()` 只是上一次刷新的快照，
+ *   看板面板没在刷的时候会是空的，卡片就永远推不出去；
+ * - `ready()`：runtime 建好之前服务还不存在，这时**不能**当成「没有待决项」，
+ *   否则桥会把已经推出去的卡片判成已处理（用户点了没反应）。
  *
  * @param service - 延迟求值：取当前的交互服务（未就绪返回 undefined）。
  * @returns imp 用的交互客户端。
@@ -23,13 +27,13 @@ export function createCastboardInteractionSource(
   service: () => InteractionService | undefined,
 ): InteractionClient {
   const face = {
-    // 服务未就绪时给空列表：调用方据此认为"暂时没有待决项"，下一拍再取。
-    list: async () => service()?.list() ?? [],
+    list: async () => await (service()?.refresh() ?? []),
     answerApproval: async (id: string, approved: boolean, note?: string) =>
       await (service()?.answerApproval(id, approved, note) ?? false),
     answerQuestion: async (id: string, answer: string, selected?: readonly string[]) =>
       await (service()?.answerQuestion(id, answer, selected) ?? false),
     cancelQuestion: async (id: string) => await (service()?.cancelQuestion(id) ?? false),
   }
-  return createServiceInteractionClient(face as never)
+  const client = createServiceInteractionClient(face as never)
+  return { ...client, ready: () => service() !== undefined }
 }

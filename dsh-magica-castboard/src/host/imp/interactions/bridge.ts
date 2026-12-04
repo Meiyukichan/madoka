@@ -44,10 +44,17 @@ export interface InteractionClient {
   /**
    * 这条 id 是不是本来源发出来的。
    *
-   * 多个来源可以并起来用（castboard 的待决表 + DSH 原生的待决投影）：id 互不相干，
+   * 多个来源可以并起来用（宿主自己的待决表 + 其它来源）：id 互不相干，
    * 组合器靠它把答复路由回正确的来源。省略表示「兜底来源」，认领别人没认领的 id。
    */
   readonly owns?: (id: string) => boolean
+  /**
+   * 本来源现在是否可读。
+   *
+   * **未就绪 ≠ 没有待决项**：混为一谈会让桥把已经推出去的卡片判成「已处理」，
+   * 于是用户点了没反应。未就绪的来源由组合器直接跳过，一个就绪的都没有时整拍跳过。
+   */
+  readonly ready?: () => boolean
 }
 
 export interface ImpInteractionEvent {
