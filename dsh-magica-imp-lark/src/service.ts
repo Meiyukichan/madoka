@@ -398,16 +398,22 @@ ame。
    * 卡片回调 → imp 的交互桥（§7.5）：lark 只翻译「卡片 → 答复」，不自己存状态。
    * 返回一张结果卡，交给 WS 回调原地更新。
    */
+  /**
+   * 卡片回调：返回 **{ toast, card: { type: 'raw', data } }**。
+   *
+   * 飞书只认这个包装：直接把卡片当响应体会被忽略（卡片不变、按钮不消失），
+   * 这正是之前「点了没反应」的原因（见 docs/dm-assistant-report.md 踩坑 #4）。
+   */
   async handleCardAction(raw: unknown): Promise<Record<string, unknown> | undefined> {
     const parsed = parseCardAction(raw)
     if (parsed.kind === 'unknown') return undefined
 
     const interactions = this.options.imp.interactions
     if (interactions === undefined) {
-      return answeredCard({ title: '⚠️ 未接交互桥', lines: ['imp 未提供 interactions，答复无法回传。'] })
+      return cardResponse('⚠️ 未接交互桥', ['imp 未提供 interactions，答复无法回传。']) 
     }
     if (parsed.interactionId === undefined) {
-      return answeredCard({ title: '⚠️ 卡片过期', lines: ['这张卡片没有关联的交互，可能已关闭。'] })
+      return cardResponse('⚠️ 卡片过期', ['这张卡片没有关联的交互，可能已关闭。'])
     }
 
     const outcome = parsed.kind === 'approve'
@@ -428,11 +434,23 @@ ame。
       if (parsed.custom !== undefined) lines.push(`自定义：${parsed.custom}`)
       if (parsed.choices.length > 0) lines.push(`选择：${parsed.choices.join('、')}`)
     }
-    return answeredCard({ title: '✅ 已收到', lines: lines.length === 0 ? ['已收到。'] : lines })
+    return cardResponse('✅ 已收到', lines.length === 0 ? ['已收到。'] : lines)
   }
 
   private log(level: 'info' | 'warn', event: string, detail: string): void {
     this.options.log?.(level, event, detail)
+  }
+}
+
+/**
+ * 卡片回调的响应信封：飞书要求 `{ toast, card: { type: 'raw', data } }`，
+ * 只返回卡片本体不会更新（点了没反应、按钮不消失）。
+ */
+function cardResponse(title: string, lines: readonly string[]): Record<string, unknown> {
+  const text = title.replace(/^[^\p{L}\p{N}]+/u, '').trim()
+  return {
+    toast: { type: 'success', content: text === '' ? '已收到' : text },
+    card: { type: 'raw', data: answeredCard({ title, lines }) },
   }
 }
 
