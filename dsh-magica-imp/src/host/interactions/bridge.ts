@@ -125,25 +125,28 @@ export class InteractionBridge {
     let denied = 0
     let expired = 0
 
+    // 审批一律拒绝，且**不看归属**：castboard 的待决列表只包含它自己管的会话，
+    // 而 `sessions.isOurs` 依赖 imp 的会话路由——审批可能先于会话登记到达，
+    // 那时被 `isOurs` 过滤掉，就会一直挂在面板上（真机现象：侧栏「待交互」常亮）。
+    for (const item of items) {
+      if (item.kind !== 'approval') continue
+      try {
+        await this.options.client.answerApproval(item.id, false, 'Rejected: assistant sessions are read-only. Dispatch a child issue to write files or run commands.')
+        denied += 1
+        this.log('warn', 'escalation-denied', `${item.toolName}: ${item.reason ?? ''} session=${item.sessionId} ours=${String(this.options.sessions.isOurs(item.sessionId))}`)
+      } catch (error) {
+        this.log('warn', 'interaction-answer-failed', `${item.id}: ${errorText(error)}`)
+      }
+    }
+
     const ours = new Map<string, InteractionRecord>()
     for (const item of items) {
+      if (item.kind === 'approval') continue
       if (!this.options.sessions.isOurs(item.sessionId)) continue
       ours.set(item.id, item)
     }
 
     for (const [id, item] of ours) {
-      // 助手的执行会话是只读的：任何提权/审批都直接拒绝（要写就派子 issue）。
-      // 放在 `known` 判断**之前**，且不写入 `known`：审批从不投递，也就不需要去重。
-      if (item.kind === 'approval') {
-        try {
-          await this.options.client.answerApproval(id, false, 'Rejected: assistant sessions are read-only. Dispatch a child issue to write files or run commands.')
-          denied += 1
-          this.log('warn', 'escalation-denied', `${item.toolName}: ${item.reason ?? ''}`)
-        } catch (error) {
-          this.log('warn', 'interaction-answer-failed', `${id}: ${errorText(error)}`)
-        }
-        continue
-      }
       // `known` 只服务提问：去重投递 + pending 消失时补发 closed。
       if (this.known.has(id)) continue
       const delivered = await this.deliver(item, 'requested')
