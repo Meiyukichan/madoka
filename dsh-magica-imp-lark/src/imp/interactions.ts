@@ -45,6 +45,9 @@ interface RawCardAction {
   readonly context?: { readonly open_message_id?: string; readonly open_chat_id?: string }
   readonly open_message_id?: string
   readonly action?: {
+    /** 1.0 表单提交时只有 
+ame（比如 submit），没有 alue。 */
+    readonly name?: string
     readonly value?: Record<string, unknown>
     readonly form_value?: Record<string, unknown>
     readonly option?: unknown
@@ -98,6 +101,11 @@ export function parseCardAction(raw: unknown): ParsedCardAction {
       ...(custom === undefined || custom.trim() === '' ? {} : { custom }),
       choices: [...new Set([...explicit, ...choices])],
     }
+  }
+
+  // 1.0 表单提交：没有 value，只有 name + form_value。
+  if (action.name !== undefined && action.name !== '' && Object.keys(form).length > 0) {
+    return { ...base, kind: 'pick', submit: true, formValues: form, choices: [] }
   }
 
   return { ...base, kind: 'unknown', choices: [] }

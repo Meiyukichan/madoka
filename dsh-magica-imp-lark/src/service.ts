@@ -411,7 +411,8 @@ ame。
     } catch {
       this.log('warn', 'card-raw', '(unserializable)')
     }
-    const parsed = parseCardAction(raw)
+    const parsedRaw = parseCardAction(raw)
+    let parsed = parsedRaw
     if (parsed.kind === 'unknown') {
       this.log('warn', 'card-unknown', String((raw as { action?: { value?: unknown } })?.action?.value))
       return undefined
@@ -421,19 +422,23 @@ ame。
     if (interactions === undefined) {
       return cardResponse('⚠️ 未接交互桥', ['imp 未提供 interactions，答复无法回传。'])
     }
-    if (parsed.interactionId === undefined) {
+    // 1.0 表单提交的回调没有 interaction_id，用 message_id 反查。
+    const resolvedId: string | undefined = parsed.interactionId
+      ?? (parsed.messageId === undefined ? undefined : this.cards.get(parsed.messageId))
+    if (resolvedId === undefined) {
       return cardResponse('⚠️ 卡片过期', ['这张卡片没有关联的交互，可能已关闭。'])
     }
+    const interactionId: string = resolvedId
 
     // 多选：点选项只改选中态并重绘卡片（不答复交互）；点「提交」才真正回填。
     if (parsed.kind === 'pick' && (parsed.toggle !== undefined || parsed.submit === true)) {
-      const question = this.questions.get(parsed.interactionId)
+      const question = this.questions.get(interactionId)
       if (question === undefined) return cardResponse('⚠️ 卡片过期', ['这张卡片没有关联的交互，可能已关闭。'])
-      const selected = new Set(this.selections.get(parsed.interactionId) ?? [])
+      const selected = new Set(this.selections.get(interactionId) ?? [])
       if (parsed.toggle !== undefined) {
         if (selected.has(parsed.toggle)) selected.delete(parsed.toggle)
         else selected.add(parsed.toggle)
-        this.selections.set(parsed.interactionId, selected)
+        this.selections.set(interactionId, selected)
       }
       // checker 表单提交：chk_<index>: true → 选项 label。
       for (const [key, value] of Object.entries(parsed.formValues ?? {})) {
@@ -447,18 +452,18 @@ ame。
           card: { type: 'raw', data: questionCard({ ...question, selected: [...selected] }) },
         }
       }
-      const outcome = await interactions.answer({ interactionId: parsed.interactionId, selected: [...selected] })
-      this.log('info', 'card-answered', `pick ${parsed.interactionId} → ${outcome}`)
-      this.questions.delete(parsed.interactionId)
-      this.selections.delete(parsed.interactionId)
+      const outcome = await interactions.answer({ interactionId, selected: [...selected] })
+      this.log('info', 'card-answered', `pick ${interactionId} → ${outcome}`)
+      this.questions.delete(interactionId)
+      this.selections.delete(interactionId)
       if (outcome !== 'answered') return cardResponse('⚠️ 已过期', [`答复未生效（${outcome}）。`])
       return cardResponse('✅ 已收到', selected.size === 0 ? ['已收到。'] : [`选择：${[...selected].join('、')}`])
     }
 
     const outcome = parsed.kind === 'approve'
-      ? await interactions.answer({ interactionId: parsed.interactionId, approved: parsed.decision !== 'reject' })
+      ? await interactions.answer({ interactionId, approved: parsed.decision !== 'reject' })
       : await interactions.answer({
-          interactionId: parsed.interactionId,
+          interactionId,
           ...answerOf(parsed),
         })
     this.log('info', 'card-answered', `${parsed.kind} ${parsed.interactionId} → ${outcome}`)
@@ -476,12 +481,19 @@ ame。
     return cardResponse('✅ 已收到', lines.length === 0 ? ['已收到。'] : lines)
   }
 
+  /** 记下发出卡片的 message_id，提交回调只能用它对回交互。 */
+  rememberCard(messageId: string, interactionId: string): void {
+    if (messageId !== '') this.cards.set(messageId, interactionId)
+  }
+
   /** 记下刚发出去的提问卡：多选重绘与提交需要原题面。 */
   rememberQuestion(input: QuestionCardInput): void {
     this.questions.set(input.interactionId, input)
     this.selections.set(input.interactionId, new Set())
   }
 
+  /** 卡片 message_id → interactionId：1.0 表单提交的回调里没有 interaction_id，只能靠它反查。 */
+  private readonly cards = new Map<string, string>()
   private readonly questions = new Map<string, QuestionCardInput>()
   private readonly selections = new Map<string, Set<string>>()
 
