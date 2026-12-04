@@ -8,7 +8,7 @@
  */
 import type { LarkInboundMessage } from './lark/normalize.ts'
 import type { LarkOutbound } from './lark/outbound.ts'
-import { answeredCard, questionCard, type QuestionCardInput } from './lark/cards.ts'
+import { answeredCard, type QuestionCardInput } from './lark/cards.ts'
 import { parseCardAction } from './imp/interactions.ts'
 import { SessionStore } from './store/sessions.ts'
 
@@ -430,27 +430,16 @@ ame。
     }
     const interactionId: string = resolvedId
 
-    // 多选：点选项只改选中态并重绘卡片（不答复交互）；点「提交」才真正回填。
-    if (parsed.kind === 'pick' && (parsed.toggle !== undefined || parsed.submit === true)) {
+    // 多选：客户端管勾选态，提交时一次性回传 `form_value`（`chk_<index>`），
+    // 这里把它翻译回选项文字再答复交互。
+    if (parsed.kind === 'pick' && parsed.submit === true) {
       const question = this.questions.get(interactionId)
       if (question === undefined) return cardResponse('⚠️ 卡片过期', ['这张卡片没有关联的交互，可能已关闭。'])
-      const selected = new Set(this.selections.get(interactionId) ?? [])
-      if (parsed.toggle !== undefined) {
-        if (selected.has(parsed.toggle)) selected.delete(parsed.toggle)
-        else selected.add(parsed.toggle)
-        this.selections.set(interactionId, selected)
-      }
-      // checker 表单提交：chk_<index>: true → 选项 label。
+      const selected = new Set<string>()
       for (const [key, value] of Object.entries(parsed.formValues ?? {})) {
         if (value !== true || !key.startsWith('chk_')) continue
         const option = question.options[Number(key.slice(4))]
         if (option !== undefined) selected.add(option.label)
-      }
-      if (parsed.submit !== true) {
-        return {
-          toast: { type: 'info', content: selected.size === 0 ? '还未选择' : `已选 ${String(selected.size)} 项` },
-          card: { type: 'raw', data: questionCard({ ...question, selected: [...selected] }) },
-        }
       }
       const outcome = await interactions.answer({ interactionId, selected: [...selected] })
       this.log('info', 'card-answered', `pick ${interactionId} → ${outcome}`)
@@ -489,7 +478,6 @@ ame。
   /** 记下刚发出去的提问卡：多选重绘与提交需要原题面。 */
   rememberQuestion(input: QuestionCardInput): void {
     this.questions.set(input.interactionId, input)
-    this.selections.set(input.interactionId, new Set())
   }
 
   /** 卡片 message_id → interactionId：1.0 表单提交的回调里没有 interaction_id，只能靠它反查。 */

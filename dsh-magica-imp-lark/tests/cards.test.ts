@@ -4,25 +4,29 @@ import assert from 'node:assert/strict'
 import { answeredCard, approvalCard, questionCard } from '../src/lark/cards.ts'
 
 function elementsOf(card: Record<string, unknown>): Array<Record<string, unknown>> {
-  return (card.elements ?? []) as Array<Record<string, unknown>>
+  return ((card.body as { elements?: Array<Record<string, unknown>> } | undefined)?.elements) ?? []
 }
 
-/** 卡片里所有按钮的 `value`（1.0 里按钮在 `action.actions` 内）。 */
+/** 递归收集所有按钮的 `behaviors[].value`（2.0 按钮可能在 form 里）。 */
 function buttonValues(card: Record<string, unknown>): Array<Record<string, unknown>> {
-  const values: Array<Record<string, unknown>> = []
-  for (const element of elementsOf(card)) {
-    const actions = (element.actions ?? []) as Array<{ value?: Record<string, unknown> }>
-    for (const action of actions) if (action.value !== undefined) values.push(action.value)
+  const out: Array<Record<string, unknown>> = []
+  const walk = (elements: readonly Record<string, unknown>[]): void => {
+    for (const element of elements) {
+      const behaviors = element.behaviors as Array<{ value?: Record<string, unknown> }> | undefined
+      for (const behavior of behaviors ?? []) if (behavior.value !== undefined) out.push(behavior.value)
+      const nested = element.elements as readonly Record<string, unknown>[] | undefined
+      if (Array.isArray(nested)) walk(nested)
+    }
   }
-  return values
+  walk(elementsOf(card))
+  return out
 }
 
-test('cards are 1.0 (top-level elements, no schema 2.0)', () => {
+test('cards are 2.0 (schema + body.elements)', () => {
   const card = questionCard({ interactionId: 'int-1', title: '选一个', question: '做哪件？', options: [{ label: 'A', value: 'A' }] })
-  assert.equal(card.schema, undefined)
-  assert.ok(Array.isArray(card.elements))
-  assert.equal(card.body, undefined)
+  assert.equal(card.schema, '2.0')
   assert.deepEqual((card.config as { update_multi: boolean }).update_multi, true)
+  assert.ok(elementsOf(card).length > 0)
 })
 
 test('single-select buttons carry the interaction id and the choice', () => {
@@ -33,7 +37,6 @@ test('single-select buttons carry the interaction id and the choice', () => {
     options: [{ label: 'A 选项', value: 'A' }, { label: 'B 选项', value: 'B' }],
   })
   const values = buttonValues(card)
-  assert.equal(values.length, 2)
   assert.deepEqual(values.map(value => value['choice']), ['A', 'B'])
   assert.ok(values.every(value => value['interaction_id'] === 'int-1' && value['action'] === 'imp_pick'))
 })
@@ -47,12 +50,12 @@ test('multi-select renders a checker form with a submit button', () => {
     multiple: true,
   })
   const json = JSON.stringify(card)
-  // 1.0 客户端实测只有 form + checker + submit 这组能渲染出勾选框。
   assert.ok(json.includes('"tag":"checker"'))
   assert.ok(json.includes('"name":"chk_0"'))
-  assert.ok(json.includes('"name":"chk_1"'))
   assert.ok(json.includes('"form_action_type":"submit"'))
-  assert.ok(json.includes('"submit":true'))
+  const values = buttonValues(card)
+  assert.equal(values.at(-1)?.['submit'], true)
+  assert.equal(values.at(-1)?.['interaction_id'], 'int-2')
 })
 
 test('approval card has three decisions', () => {
