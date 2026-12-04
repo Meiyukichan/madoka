@@ -1856,7 +1856,7 @@ const resolution = ensureAgentExecutor(ctx, 'dsh')     // 缺执行器 → 馆�
 const handle = await resolution.executor.start({
   sessionId: savedSessionId,                           // undefined = 新建
   cwd: join(impRoot, 'partner'),
-  title: 'Curator',
+  title: '我的助手馆长',
   ttlMs: 2 * 60 * 60_000,
   prompt: IDLE_PROMPT,
   contextPlugin: '@meiyukichan/dsh-magica-imp',

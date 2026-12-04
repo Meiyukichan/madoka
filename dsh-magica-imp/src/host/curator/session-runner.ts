@@ -164,7 +164,7 @@ export class CuratorSessionRunner implements CuratorRunner {
     const handle = await open({
       ...(resumeSessionId === undefined || resumeSessionId === '' ? {} : { sessionId: resumeSessionId }),
       cwd: this.options.cwd,
-      title: 'Curator',
+      title: '我的助手馆长',
       ttlMs: this.options.ttlMs ?? DEFAULT_TTL_MS,
       // 照 castboard 的 `openWorkSession`：idlePrompt 起第一轮，静态内容既作为
       // 首轮具名上下文传进去，又在 setup 里挂成 agent 作用域的 system prompt section。
