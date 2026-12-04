@@ -51,6 +51,7 @@ export class TrackRegistry {
   private sessionOf: ((issueId: string) => string | undefined) | undefined
   private hasLink: ((issueId: string) => boolean) | undefined
   private isArchivedSession: ((sessionId: string) => boolean) | undefined
+  private renameSession: ((issueId: string, title: string) => void) | undefined
   private readonly now: () => number
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
   private gateway: IssueGateway | undefined
@@ -82,6 +83,17 @@ export class TrackRegistry {
 
   setIsArchivedSession(isArchivedSession: (sessionId: string) => boolean): void {
     this.isArchivedSession = isArchivedSession
+  }
+
+  /**
+   * 装配后注入「把新标题同步到会话」。
+   *
+   * 为什么需要：`retitle` 改的是共享库里的 **issue 标题**，而用户在 DSH 侧栏看到的是
+   * **会话标题**（建会话时按当时的 issue 标题钉住，之后不会自己变）。群名改了却只改 issue，
+   * 侧栏就一直是旧群名。
+   */
+  setRenameSession(rename: (issueId: string, title: string) => void): void {
+    this.renameSession = rename
   }
 
   ready(): void {
@@ -330,6 +342,8 @@ export class TrackRegistry {
     const title = `${app.name} - ${track.label}`
     const result = await gateway.retitle(track.issueId, title)
     if (!result.ok) return { ok: false, error: result.error, ...(result.detail === undefined ? {} : { detail: result.detail }) }
+    // issue 标题改完，还要把会话标题一起改：侧栏显示的是后者。
+    this.renameSession?.(track.issueId, title)
     this.log('info', 'issue-retitled', `${appId}/${trackId} ${track.issueId}`)
     return { ok: true, title }
   }

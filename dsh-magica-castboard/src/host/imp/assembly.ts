@@ -108,6 +108,41 @@ function normalizePath(value: string): string {
 }
 
 /**
+ * 把新标题同步到 DSH 的会话标题（侧栏那一行）。
+ *
+ * `retitle` 改的是共享库 issue 标题；会话标题在建会话时钉住，之后不会跟着变，
+ * 所以群名改了必须在这里补一次。取不到会话/服务时静默跳过——标题是外观，不该影响主链路。
+ *
+ * @param ctx - 插件 ctx。
+ * @param sessionId - 会话 id。
+ * @param title - 新标题。
+ * @param log - 日志出口。
+ */
+function renameSessionTitle(
+  ctx: unknown,
+  sessionId: string,
+  title: string,
+  log: { logEvent: (level: 'info' | 'warn', event: string, detail: string) => void },
+): void {
+  try {
+    const face = ctx as { get?: (name: string) => unknown }
+    const agents = face.get?.('agents') as
+      | { get?: (id: string) => { session?: unknown } | undefined }
+      | undefined
+    const agent = agents?.get?.(sessionId)
+    if (agent?.session === undefined) return
+    const titles = face.get?.('sessionTitle') as
+      | { rename?: (session: unknown, title: string) => unknown }
+      | undefined
+    if (titles?.rename === undefined) return
+    titles.rename(agent.session, title)
+    log.logEvent('info', 'session-retitled', `${sessionId}: ${title}`)
+  } catch (error) {
+    log.logEvent('warn', 'session-retitle-failed', `${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/**
  * 取某个会话的 agent 作用域 ctx（挂提问接管、补段落都要用）。
  *
  * @param ctx - 插件 ctx。
@@ -255,6 +290,12 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   service.tracks.setSessionOf(issueId => sessions.sessionOf(issueId))
   // 会话被归档 = 被关掉：DSH 的 workspaceRegistry.archivedSessionIds 是唯一事实源。
   service.tracks.setIsArchivedSession(sessionId => archivedSessionIdsOf(options.ctx).has(sessionId))
+  // 群名/频道标签变了要重写 issue 标题，**也**要改会话标题（侧栏显示后者）。
+  service.tracks.setRenameSession((issueId, title) => {
+    const sessionId = sessions.sessionOf(issueId)
+    if (sessionId === undefined) return
+    renameSessionTitle(options.ctx, sessionId, title, log)
+  })
   // §7.2：`sessionId → 助手频道` 的解析也归 imp（接入插件不必自己查关系表）。
   service.messages.setSessionResolver(sessionId => sessions.resolve(sessionId))
   // §7.1：出向/附件回调都按模板 label 注册，一个平台一份。
