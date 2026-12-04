@@ -14,27 +14,52 @@ afterEach(() => {
   roots = []
 })
 
+/**
+ * 假 imp：桩掉契约里用不到的方法，测试只覆盖自己关心的那几个。
+ *
+ * 契约（`ImpService`）是完整能力面，所以桩必须补全——这正是 SDK 的价值：接入方少实现
+ * 一个方法，编译期就会报错，而不是等到运行时才发现能力缺失。
+ */
+function fakeApps(): ImpFace['apps'] {
+  return {
+    async create() {
+      return { ok: true, app: { appId: 'app-1' } }
+    },
+    list: () => [],
+    get: () => undefined,
+    byName: () => undefined,
+    onChange: () => () => undefined,
+  }
+}
+
+function fakeTracks(label = 'lark'): ImpFace['tracks'] {
+  return {
+    createTrack(_appId, input) {
+      return { trackId: `track-${input.label ?? label}` }
+    },
+    relabel() {},
+    async retitle() {
+      return { ok: true }
+    },
+    getTrack() {
+      return undefined
+    },
+    tracksOf: () => [],
+    trackOfIssue: () => undefined,
+    allIssueIds: () => [],
+    hasSeen: () => false,
+    markSeen: () => false,
+    touchTurn() {},
+    removeApp() {},
+  }
+}
+
 function fakeImp(overrides: Partial<ImpFace> = {}) {
   const sends: unknown[] = []
   const deliverers = new Map<string, (message: { text: string; attachments?: readonly string[] }, route?: { label: string; appId: string; trackId: string }) => Promise<{ ok: boolean; deliveredTo?: string; error?: string }> | { ok: boolean; deliveredTo?: string; error?: string }>()
   const imp: ImpFace = {
-    apps: {
-      async create() {
-        return { ok: true, app: { appId: 'app-1' } }
-      },
-    },
-    tracks: {
-      createTrack(_appId, input) {
-        return { trackId: `track-${input.label}` }
-      },
-      relabel() {},
-      async retitle() {
-        return { ok: true }
-      },
-      getTrack() {
-        return undefined
-      },
-    },
+    apps: fakeApps(),
+    tracks: fakeTracks(),
     messages: {
       async send(input) {
         sends.push(input)
@@ -123,10 +148,9 @@ describe('LarkService', () => {
       imp: {
         ...imp,
         tracks: {
-          createTrack: (_appId, input) => ({ trackId: `track-${input.label}` }),
+          ...fakeTracks(),
           relabel: (appId, trackId, label) => { relabels.push({ appId, trackId, label }) },
           async retitle(_appId, trackId) { retitles.push(trackId); return { ok: true } },
-          getTrack: () => undefined,
         },
       },
       sessions: new SessionStore(root),
@@ -145,10 +169,9 @@ describe('LarkService', () => {
       imp: {
         ...imp,
         tracks: {
-          createTrack: (_appId, input) => ({ trackId: `track-${input.label}` }),
+          ...fakeTracks(),
           relabel: (appId, trackId, label) => { relabels.push({ appId, trackId, label }) },
           async retitle(_appId, trackId) { retitles.push(trackId); return { ok: true } },
-          getTrack: () => undefined,
         },
       },
       sessions: store,
@@ -237,7 +260,8 @@ describe('LarkService', () => {
       attachments: async input => ({ path: `/tmp/${input.key}` }),
     })
     await service.ingest(message({ messageType: 'image', text: '', attachments: [{ kind: 'image', key: 'img_1' }] }))
-    const sent = sends[0] as { attachments: Array<{ path: string }> }
-    assert.deepEqual(sent.attachments, [{ path: '/tmp/img_1' }])
+    const sent = sends[0] as { attachments: Array<{ kind: string; path: string }> }
+    // imp 按 `kind` 区分图片与文件：这里必须一起带过去。
+    assert.deepEqual(sent.attachments, [{ kind: 'image', path: '/tmp/img_1' }])
   })
 })

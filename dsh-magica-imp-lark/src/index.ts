@@ -13,6 +13,8 @@ import { resolveConfig, type LarkConfig } from './config.ts'
 import { downloadAttachment } from './store/attachments.ts'
 import { LarkClient } from './lark/client.ts'
 import { listChatHistory } from './lark/history.ts'
+import { IMP_SDK_VERSION } from '@meiyukichan/dsh-magica-imp'
+
 import { LarkOutbound } from './lark/outbound.ts'
 import { SessionStore } from './store/sessions.ts'
 import { ensureDir, writeJsonAtomic } from './store/atomic.ts'
@@ -77,8 +79,13 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
 
   const imp = (ctx as HostFace).get?.('imp') as ImpFace | undefined
   if (imp !== undefined) {
-    const templates = (imp as unknown as { templates?: { publish?: (draft: unknown) => Promise<unknown> } }).templates
-    void templates?.publish?.(larkTemplateDraft()).then(
+    // 版本握手：编译期由 SDK 的类型保证签名一致，运行时再确认装的是同一代实现。
+    const version = (imp as { sdkVersion?: unknown }).sdkVersion
+    if (version !== IMP_SDK_VERSION) {
+      log.logEvent('warn', 'imp-sdk-mismatch',
+        `imp.sdkVersion=${String(version)} 期望 ${String(IMP_SDK_VERSION)}：接口可能有破坏性变更`)
+    }
+    void imp.templates?.publish(larkTemplateDraft()).then(
       () => { log.logEvent('info', 'lark-template-published', 'lark-assistant') },
       (error: unknown) => { log.logEvent('warn', 'lark-template-failed', error instanceof Error ? error.message : String(error)) },
     )

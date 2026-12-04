@@ -7,7 +7,7 @@
  * @module dsh-magica-imp
  */
 import { createEventLogger } from '@meiyukichan/dsh-magica-spellbook'
-import { IMP_SDK_VERSION, type ImpService as ImpServiceContract } from '@meiyukichan/dsh-magica-imp-sdk'
+import { IMP_SDK_VERSION, type ImpService as ImpServiceContract } from '@meiyukichan/dsh-magica-imp'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { DefineToolOptions, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { join } from 'node:path'

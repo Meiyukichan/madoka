@@ -15,9 +15,6 @@
     # This is still agent-dsh's own plugin row, not a castboard subpath.
     - id: dsh-magica-agent-dsh
       name: '@meiyukichan/dsh-magica-agent-dsh'
-    # imp is a hard requirement (castboard injects its `imp` service): the sessions
-    # castboard creates carry imp's persona and protocol. Loaded the same way as
-    # agent-dsh, so installing castboard alone is enough. imp declares no config
-    # here on purpose; its settings come from the schema defaults.
-    - id: '@meiyukichan/dsh-magica-imp'
-      name: '@meiyukichan/dsh-magica-imp'
+    # The assistant host (formerly a separate `dsh-magica-imp` plugin) now lives inside
+    # this package and is served from its `apply`, so there is no second plugin row.
+    # IM adapters (imp-lark etc.) still read `ctx.get('imp')`; that service is provided here.

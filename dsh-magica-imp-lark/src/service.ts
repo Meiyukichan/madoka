@@ -6,74 +6,22 @@
  *
  * @module dsh-magica-imp-lark/service
  */
+import type { ImpInteractionFace, ImpService } from '@meiyukichan/dsh-magica-imp'
+
 import type { LarkInboundMessage } from './lark/normalize.ts'
 import type { LarkOutbound } from './lark/outbound.ts'
 import { answeredCard, type QuestionCardInput } from './lark/cards.ts'
 import { parseCardAction } from './imp/interactions.ts'
 import { SessionStore, type LarkSession } from './store/sessions.ts'
 
-export interface ImpInteractionFace {
-  answer(input: {
-    interactionId: string
-    approved?: boolean
-    answer?: string
-    selected?: readonly string[]
-  }): Promise<'answered' | 'not-found' | 'invalid'>
-  cancel(interactionId: string): Promise<'cancelled' | 'not-found'>
-}
-
-export interface ImpFace {
-  readonly apps: {
-    create(input: {
-      name: string
-      templateId: string
-      persona?: string
-      /** `<assistant bot="…">` 用的机器人身份：接入插件传平台侧 id。 */
-      account: { bot: string; owner: string }
-    }): Promise<{ ok: true; app: { appId: string } } | { ok: false; error: string }>
-    /** 补齐 `<assistant bot>`：早期创建的助手没有这一栏，绑定时补上。 */
-    setBot?(appId: string, bot: string): Promise<void>
-    /** 绑定主人：IM 里是「飞书用户名 (open_id)」；`overwrite` 用来纠正旧的共享库账号名。 */
-    setOwner?(appId: string, owner: string, options?: { overwrite?: boolean }): Promise<void>
-    /** 读助手设定（名字 / 人格 / 技能），设置面板回填用。 */
-    readProfile?(appId: string): { name: string; persona: string; skills: readonly { name: string; description: string }[] } | undefined
-    /** 改助手设定。 */
-    updateProfile?(appId: string, patch: {
-      name?: string
-      persona?: string
-      skills?: readonly { name: string; description: string }[]
-    }): Promise<{ ok: boolean; error?: string }>
-  }
-  readonly tracks: {
-    createTrack(appId: string, input: { label: string }): { trackId: string }
-    /** 读频道游标（`lastMsgAt`），补历史时当起点。 */
-    getTrack(appId: string, trackId: string): { trackId: string; lastMsgAt?: number } | undefined
-    /** 只改频道标签（不动 issue）。 */
-    relabel(appId: string, trackId: string, label: string): void
-    /** 用 `助手名 - 频道标签` 重写 issue 标题。 */
-    retitle(appId: string, trackId: string): Promise<{ ok: boolean; error?: string }>
-  }
-  readonly messages: {
-    send(input: {
-      appId: string
-      trackId: string
-      author: { account: string; displayName?: string }
-      text?: string
-      attachments?: readonly { path: string; name?: string }[]
-      msgId?: string
-      /** 平台时间戳（毫秒）：去重游标与历史回填都用它。 */
-      at?: number
-    }): Promise<{ ok: boolean; duplicate?: boolean; warnings?: readonly string[] }>
-    onResponse(
-      label: string,
-      deliver: (
-        message: { text: string; attachments?: readonly string[] },
-        route?: { label: string; appId: string; trackId: string },
-      ) => Promise<{ ok: boolean; deliveredTo?: string; error?: string }> | { ok: boolean; deliveredTo?: string; error?: string },
-    ): () => void
-  }
-  readonly interactions?: ImpInteractionFace
-}
+/**
+ * imp 的能力面：**只从 SDK 取**，本包不再手抄一份。
+ *
+ * 手抄的代价是签名漂移不会有任何编译错误，只能等运行时静默降级；改成 `import type`
+ * 之后，imp 一改签名这里就编译不过。
+ */
+export type { ImpInteractionFace } from '@meiyukichan/dsh-magica-imp'
+export type ImpFace = ImpService
 
 export interface LarkServiceOptions {
   readonly appId: string
@@ -155,7 +103,8 @@ export class LarkService {
       // 身份补齐要放在**每条消息**上：已绑定的老会话不会再走 ensureBinding 的建单分支，
       // 只在建单时补的话，早期写下的共享库账号名（`yukino`）永远改不回来。
       await this.bindIdentity(binding.appId, { ...message, senderName: senderName ?? message.senderName })
-      const attachments: { path: string; name?: string }[] = []
+      // imp 按 `kind` 区分图片与文件，这里必须带上；以前手写接口允许省略，等于把种类丢了。
+      const attachments: { kind: 'image' | 'file'; path: string; name?: string }[] = []
       if (message.attachments.length > 0) {
         this.log('info', 'attachments-received', `${message.chatId}: ${String(message.attachments.length)}`)
       }
@@ -164,7 +113,7 @@ export class LarkService {
           // 开发注入的附件直接给本地路径（\key\` 就是路径）；真实消息才走飞书下载。
           const localPath = (attachment as { path?: string }).path
           if (localPath !== undefined) {
-            attachments.push({ path: localPath, ...(attachment.name === undefined ? {} : { name: attachment.name }) })
+            attachments.push({ kind: attachment.kind, path: localPath, ...(attachment.name === undefined ? {} : { name: attachment.name }) })
             continue
           }
           const saved = await this.options.attachments({
@@ -174,7 +123,7 @@ export class LarkService {
             kind: attachment.kind,
             ...(attachment.name === undefined ? {} : { name: attachment.name }),
           })
-          attachments.push({ path: saved.path, ...(attachment.name === undefined ? {} : { name: attachment.name }) })
+          attachments.push({ kind: attachment.kind, path: saved.path, ...(attachment.name === undefined ? {} : { name: attachment.name }) })
         } catch (error) {
           this.log('warn', 'attachment-failed', error instanceof Error ? error.message : String(error))
         }

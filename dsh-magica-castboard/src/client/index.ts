@@ -22,6 +22,7 @@ import type { ModelCatalogView, PromptCompletions, WorkspaceRow } from './data/i
 import { BoardStore } from './data/state/index.ts'
 import { Lanes } from './features/board/page.tsx'
 import { NS, en, zh } from './labels/index.ts'
+import { apply as applyAssistantSettings } from './imp/index.ts'
 
 /** client 插件名。 */
 export const name = '@meiyukichan/dsh-magica-castboard/client'
@@ -226,6 +227,14 @@ export function apply(ctx: Context): void {
 
   client.effect(() => installPanelStyles(), 'dsh-magica-castboard: styles')
   client.effect(() => client.locale.register(NS, { zh, en }), 'dsh-magica-castboard: dictionaries')
+
+  // 助手设置页（原 dsh-magica-imp 的 client 半侧）：每个 IM 接入方贡献一个标签页。
+  // 接入方通过 `globalThis` 上的约定注册面板，所以这里只管把容器挂上去。
+  try {
+    applyAssistantSettings(client as never)
+  } catch {
+    // 设置页挂不上不影响看板本身
+  }
 
   // 项目列表：优先订阅（服务就绪即首帧），再在每次拉取时兜底读快照。
   const bindWorkspaces = (scope: Ctx): void => {
