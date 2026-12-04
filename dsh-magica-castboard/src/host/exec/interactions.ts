@@ -65,6 +65,14 @@ export interface InteractionDeps {
   now: () => number
   /** Fallback used to attach interactions to cards when they carry no taskId. */
   taskIdOfSession?: (sessionId: string) => string | undefined
+  /**
+   * 这条待决项是不是「我们自己的」：按 issue → link.assigneeSessionId → sessionId 比对，
+   * 与 reporter 的 `reportable()` 同一套规则。
+   *
+   * 没有它，imp 只能用自己的会话路由判断归属；审批常常先于会话登记到达，
+   * 会被误判成别人的、一直挂在面板上。缺省视为自己的（保留旧行为）。
+   */
+  ownsInteraction?: (item: { sessionId: string; taskId?: string }) => boolean
 }
 
 export class InteractionService {
@@ -98,10 +106,14 @@ export class InteractionService {
         face.listPendingApprovals?.() ?? Promise.resolve([]),
         face.listPendingQuestions?.() ?? Promise.resolve([]),
       ])
-      this.cache = [...approvals, ...questions].map(item => ({
-        ...item,
-        taskId: item.taskId ?? this.deps.taskIdOfSession?.(item.sessionId),
-      }))
+      this.cache = [...approvals, ...questions]
+        .map(item => ({
+          ...item,
+          taskId: item.taskId ?? this.deps.taskIdOfSession?.(item.sessionId),
+        }))
+        // 只保留「这条 issue 的执行会话就是它」的待决项：
+        // 归属判错会让别的会话的审批被当成我们的（面板常亮 / 被误拒）。
+        .filter(item => this.deps.ownsInteraction?.(item) ?? true)
       return { items: this.cache, ok: true }
     } catch {
       // Keep the last snapshot on a failed read (do not blank the UI), but report failure.
