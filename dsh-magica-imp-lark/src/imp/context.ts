@@ -60,6 +60,8 @@ export function buildGroupContext(chat: LarkContextChat): readonly LarkXmlNode[]
       { tag: 'not_addressed', text: 'Without a mention it is usually chatter or context between members: read it, but reply only when needed.' },
       { tag: 'urgent', text: 'If someone is clearly in a hurry, send a short progress line first, then finish and send the conclusion.' },
       { tag: 'noise', text: 'Never treat group chatter as tasks.' },
+      // 群里可能还有别的助手 App：允许私聊互通，但先要 main issue id，再在对方 issue 上用 assigner 评论对齐。
+      { tag: 'peers', text: 'Other assistant apps may share this group. You may DM them, but ask for their main issue id first; align in private by commenting there with role=assigner.' },
     ],
   }]
 }
