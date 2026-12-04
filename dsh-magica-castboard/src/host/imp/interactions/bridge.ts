@@ -197,7 +197,7 @@ export class InteractionBridge {
     answer?: string
     selected?: readonly string[]
   }): Promise<'answered' | 'not-found' | 'invalid'> {
-    const record = this.known.get(input.interactionId)
+    const record = await this.recordOf(input.interactionId)
     if (record === undefined) return 'not-found'
     try {
       if (record.kind === 'approval') {
@@ -215,8 +215,30 @@ export class InteractionBridge {
     }
   }
 
+  /**
+   * 取一条待决项；内存里没有时**先向服务端重拉一次**。
+   *
+   * `known` 只记「本进程投递过」的条目，插件重载 / DSH 重启后是空的，而飞书上的旧卡片
+   * 按钮仍然可以点。只在内存里找会让这种点击立刻变成 `not-found`（用户看到「已过期」），
+   * 哪怕服务端这条提问还好好挂着。
+   *
+   * @param interactionId - 交互 id。
+   * @returns 待决项；服务端也没有时为 undefined。
+   */
+  private async recordOf(interactionId: string): Promise<{ sessionId: string; kind: 'approval' | 'question'; at: number } | undefined> {
+    const cached = this.known.get(interactionId)
+    if (cached !== undefined) return cached
+    const items = await this.options.client.list().catch(() => undefined)
+    const found = items?.find(item => item.id === interactionId)
+    if (found === undefined) return undefined
+    const entry = { sessionId: found.sessionId, kind: found.kind, at: Date.now() }
+    this.known.set(found.id, entry)
+    this.log('info', 'interaction-recovered', interactionId)
+    return entry
+  }
+
   async cancel(interactionId: string): Promise<'cancelled' | 'not-found'> {
-    const record = this.known.get(interactionId)
+    const record = await this.recordOf(interactionId)
     if (record === undefined) return 'not-found'
     try {
       if (record.kind === 'question') await this.options.client.cancelQuestion(interactionId)
