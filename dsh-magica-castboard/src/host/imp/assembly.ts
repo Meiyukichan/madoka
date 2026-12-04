@@ -130,11 +130,18 @@ function renameSessionTitle(
       | { get?: (id: string) => { session?: unknown } | undefined }
       | undefined
     const agent = agents?.get?.(sessionId)
-    if (agent?.session === undefined) return
+    if (agent?.session === undefined) {
+      // 会话没在运行（进程刚起、还没恢复）：记下来，重启后靠恢复流程再试。
+      log.logEvent('warn', 'session-retitle-skipped', `${sessionId}: agent or session is not live`)
+      return
+    }
     const titles = face.get?.('sessionTitle') as
       | { rename?: (session: unknown, title: string) => unknown }
       | undefined
-    if (titles?.rename === undefined) return
+    if (titles?.rename === undefined) {
+      log.logEvent('warn', 'session-retitle-skipped', `${sessionId}: sessionTitle service is unavailable`)
+      return
+    }
     titles.rename(agent.session, title)
     log.logEvent('info', 'session-retitled', `${sessionId}: ${title}`)
   } catch (error) {
@@ -293,7 +300,11 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   // 群名/频道标签变了要重写 issue 标题，**也**要改会话标题（侧栏显示后者）。
   service.tracks.setRenameSession((issueId, title) => {
     const sessionId = sessions.sessionOf(issueId)
-    if (sessionId === undefined) return
+    if (sessionId === undefined) {
+      // 关系表里还没有这条 issue 的会话（群刚建、会话还没起）：记下来，别静默。
+      log.logEvent('warn', 'session-retitle-skipped', `${issueId}: no session in the link table`)
+      return
+    }
     renameSessionTitle(options.ctx, sessionId, title, log)
   })
   // §7.2：`sessionId → 助手频道` 的解析也归 imp（接入插件不必自己查关系表）。
