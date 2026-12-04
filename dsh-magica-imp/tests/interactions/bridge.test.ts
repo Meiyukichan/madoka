@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 交互桥单测：提权自动拒绝、其它审批/提问投递、消失即 closed、超时取消、答复转发。
  */
 import { describe, it } from 'node:test'
@@ -67,15 +67,22 @@ describe('InteractionBridge', () => {
     assert.match('escalate sandbox to workspace-write', ESCALATION_REASON)
   })
 
-  it('delivers ordinary approvals and questions', async () => {
-    const { client } = fakeClient([approval('a2', 'run this command?'), question('q1')])
+  it('denies approvals outright and only delivers questions', async () => {
+    // 助手会话是只读的：审批一律自动拒绝（要写就派子 issue），不给用户弹卡。
+    const { client, calls } = fakeClient([
+      approval('a2', 'run this command?'),
+      approval('a3', 'please allow workspace-write'),
+      question('q1'),
+    ])
     const events: string[] = []
     const bridge = new InteractionBridge({ client, sessions: sessions(), now: () => 2_000 })
     bridge.onInteraction('qq', event => { events.push(`${event.event}:${event.interaction.kind}`) })
 
     const summary = await bridge.poll()
-    assert.equal(summary.requested, 2)
-    assert.deepEqual(events.sort(), ['requested:approval', 'requested:question'])
+    assert.equal(summary.requested, 1)
+    assert.equal(summary.denied, 2)
+    assert.deepEqual(events, ['requested:question'])
+    assert.equal(calls.filter(call => call.startsWith('approval:')).length, 2)
   })
 
   it('forwards question options and keeps the body to the question itself', async () => {
@@ -119,17 +126,16 @@ describe('InteractionBridge', () => {
   })
 
   it('forwards answers and rejects unknown ids', async () => {
-    const { client, calls } = fakeClient([question('q1'), approval('a1', 'check')])
+    // 审批在 poll 阶段就被拒绝，不会进入可答复集合；这里只验证提问的答复路径。
+    const { client, calls } = fakeClient([question('q1')])
     const bridge = new InteractionBridge({ client, sessions: sessions(), now: () => 2_000 })
     bridge.onInteraction('qq', () => undefined)
     await bridge.poll()
 
     assert.equal(await bridge.answer({ interactionId: 'q1', selected: ['A'] }), 'answered')
-    assert.equal(await bridge.answer({ interactionId: 'a1', approved: true }), 'answered')
     assert.equal(await bridge.answer({ interactionId: 'nope', answer: 'x' }), 'not-found')
     assert.equal(await bridge.answer({ interactionId: 'q1', answer: '' }), 'invalid')
     assert.ok(calls.some(call => call.startsWith('question:q1::A')))
-    assert.ok(calls.some(call => call.startsWith('approval:a1:true')))
   })
 
   it('cancels a question and reports cancelled', async () => {

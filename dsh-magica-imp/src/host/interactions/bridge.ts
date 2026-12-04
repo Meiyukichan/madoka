@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 交互桥：把 castboard 的待决项翻译成事件送出去，把用户答复送回去。
  *
  * 策略（docs §7.6）：
@@ -136,7 +136,10 @@ export class InteractionBridge {
 
     for (const [id, item] of ours) {
       if (this.known.has(id)) continue
-      if (item.kind === 'approval' && ESCALATION_REASON.test(item.reason ?? '')) {
+      // 助手的执行会话是只读的：任何提权/审批都直接拒绝（要写就派子 issue）。
+      // 早先只拦「escalate sandbox to …」的英文原因，真机上原因常是别的话术，
+      // 结果审批一路挂到用户在 DSH 里点「允许一次」——那正是要避免的。
+      if (item.kind === 'approval') {
         try {
           await this.options.client.answerApproval(id, false, 'Rejected: assistant sessions are read-only. Dispatch a child issue to write files or run commands.')
           denied += 1
