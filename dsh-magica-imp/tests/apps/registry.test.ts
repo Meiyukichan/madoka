@@ -1,7 +1,7 @@
 /**
  * 助手注册表的单测：创建事务、幂等、名字唯一、模板缺失、改名、删除保留库。
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -11,7 +11,7 @@ import { AppRegistry } from '../../src/host/apps/registry.ts'
 import { syncScaffold } from '../../src/host/scaffold.ts'
 import { TemplateRegistry } from '../../src/host/templates/registry.ts'
 import { ensureDir } from '../../src/host/storage/atomic.ts'
-import { appDir, scaffoldDir, templatesDir } from '../../src/host/storage/paths.ts'
+import { appDir, partnerRoot, scaffoldDir, templatesDir } from '../../src/host/storage/paths.ts'
 
 const PKG_SCAFFOLD = join(import.meta.dirname, '..', '..', 'resources', 'scaffold')
 
@@ -65,6 +65,21 @@ describe('create', () => {
     // `_template.md` 不复制
     assert.equal(existsSync(join(dir, 'memory', 'topics', '_template.md')), false)
     assert.equal(apps.byName('知识管家')?.appId, result.app.appId)
+    // 临时目录用完即清：新建成功后不留 `.staging`。
+    assert.equal(existsSync(join(partnerRoot(root), '.staging')), false)
+  })
+
+  it('removes the staging directory when the library cannot be moved into place', async () => {
+    // 最终目录已被占用 → 改名这一步必然失败，验证失败出口也清掉 `.staging`。
+    const appId = 'app-occupied'
+    ensureDir(appDir(root, appId))
+    const before = readdirSync(partnerRoot(root)).sort()
+    const result = await apps.create(makeApp({ appId }))
+    assert.equal(result.ok, false)
+    if (result.ok) return
+    assert.equal(result.error, 'staging-failed')
+    assert.equal(existsSync(join(partnerRoot(root), '.staging')), false)
+    assert.deepEqual(readdirSync(partnerRoot(root)).sort(), before)
   })
 
   it('is idempotent by name (case-insensitive)', async () => {

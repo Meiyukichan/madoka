@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 助手注册表：整表一个文件 + 短锁 + 原子写；创建走"staging → rename"事务。
  *
  * 创建顺序（docs §4.6）：
@@ -262,12 +262,17 @@ export class AppRegistry {
     }
 
     const staged = join(partnerRoot(this.root), '.staging', `${appId}-${randomUUID()}`)
+    // 临时目录用完即清：成功时 staged 已被改名移走，失败时先删 staged；两种情况都不留 `.staging`。
+    const clearStaging = (): void => {
+      rmSync(staged, { recursive: true, force: true })
+      rmSync(join(partnerRoot(this.root), '.staging'), { recursive: true, force: true })
+    }
     let copied: readonly string[]
     try {
       ensureDir(staged)
       copied = copyScaffoldContent(scaffoldDir(this.root), staged)
     } catch (error) {
-      rmSync(staged, { recursive: true, force: true })
+      clearStaging()
       return { ok: false, error: 'staging-failed', detail: errorText(error) }
     }
 
@@ -281,8 +286,9 @@ export class AppRegistry {
 
     try {
       renameSync(staged, appDir(this.root, appId))
+      clearStaging()
     } catch (error) {
-      rmSync(staged, { recursive: true, force: true })
+      clearStaging()
       return { ok: false, error: 'staging-failed', detail: errorText(error) }
     }
 
