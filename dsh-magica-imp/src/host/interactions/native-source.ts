@@ -11,6 +11,7 @@
  * @module dsh-magica-imp/host/interactions/native-source
  */
 import type { InteractionClient, InteractionQuestion, InteractionRecord } from './bridge.ts'
+import { claimWaterfallOnScopes } from './scopes.ts'
 
 interface NativeQuestionItem {
   readonly id: string
@@ -97,40 +98,42 @@ export function createNativeQuestionSource(options: NativeClientOptions): Native
 
   const isAssistantSession = (sessionId: string): boolean => options.sessionIds().includes(sessionId)
 
-  const listenerFor = (expected: string): QuestionListener => async (request, next) => {
-    const sessionId = request?.agent?.session?.id ?? expected
-    // 不是助手会话（普通任务卡片、开发会话）：不认领，原样交给下一个 answerer。
-    if (disposed || !isAssistantSession(sessionId)) return await next()
-    // blocking 提问不带 callId：用「会话 + 序号」做稳定 id，同一批只登记一次。
-    const seq = (claimed.get(sessionId) ?? 0) + 1
-    claimed.set(sessionId, seq)
-    const id = encodeId(sessionId, String(seq))
-    const questions: InteractionQuestion[] = request.questions.map(item => ({
-      id: item.id,
-      question: item.question,
-      ...(item.options === undefined ? {} : { options: item.options }),
-      ...(item.multiSelect === undefined ? {} : { multiSelect: item.multiSelect }),
-    }))
-    log?.('info', 'native-question-claimed', `${sessionId}: ${String(questions.length)} 个问题`)
-    return await new Promise<NativeAnswer>((resolve, reject) => {
-      pending.set(id, {
-        id,
-        sessionId,
-        since: now(),
-        questions,
-        settle: value => {
-          pending.delete(id)
-          resolve(value)
-        },
-        fail: error => {
-          pending.delete(id)
-          reject(error)
-        },
+  const claims = claimWaterfallOnScopes({
+    event: 'user-questions/request',
+    sessionIds: options.sessionIds,
+    sessionOf: request => (request as NativeRequest | undefined)?.agent?.session?.id,
+    log,
+    handle: async (request, _next, sessionId) => {
+      const message = request as NativeRequest
+      // blocking 提问不带 callId：用「会话 + 序号」做稳定 id，同一批只登记一次。
+      const seq = (claimed.get(sessionId) ?? 0) + 1
+      claimed.set(sessionId, seq)
+      const id = encodeId(sessionId, String(seq))
+      const questions: InteractionQuestion[] = message.questions.map(item => ({
+        id: item.id,
+        question: item.question,
+        ...(item.options === undefined ? {} : { options: item.options }),
+        ...(item.multiSelect === undefined ? {} : { multiSelect: item.multiSelect }),
+      }))
+      log?.('info', 'native-question-claimed', `${sessionId}: ${String(questions.length)} 个问题`)
+      return await new Promise<NativeAnswer>((resolve, reject) => {
+        pending.set(id, {
+          id,
+          sessionId,
+          since: now(),
+          questions,
+          settle: value => {
+            pending.delete(id)
+            resolve(value)
+          },
+          fail: error => {
+            pending.delete(id)
+            reject(error)
+          },
+        })
       })
-    })
-  }
-
-  const off = undefined as (() => void) | undefined
+    },
+  })
 
   const client: InteractionClient = {
     owns: id => id.startsWith(PREFIX),
@@ -173,52 +176,13 @@ export function createNativeQuestionSource(options: NativeClientOptions): Native
 
   return {
     client,
-
-    attach(sessionId, agentCtx) {
-      if (disposed || watched.has(sessionId)) return false
-      if (!isAssistantSession(sessionId)) return false
-      const on = (agentCtx as { on?: (name: string, fn: QuestionListener) => (() => void) | undefined } | undefined)?.on
-      if (typeof on !== 'function') return false
-      const off = on('user-questions/request', listenerFor(sessionId))
-      if (off === undefined) return false
-      watched.set(sessionId, off)
-      log?.('info', 'native-questions-attached', sessionId)
-      return true
-    },
-
-    attachGlobal(hostCtx) {
-      if (disposed) return false
-      if (globalOff !== undefined) return false
-      const on = (hostCtx as {
-        on?: (name: string, fn: QuestionListener, options?: { global?: boolean }) => (() => void) | undefined
-      } | undefined)?.on
-      if (typeof on !== 'function') return false
-      // `global` 无视上下文过滤：根作用域本来就在所有 agent 作用域之上，再加这一条兜住过滤差异。
-      const off = on('user-questions/request', listenerFor(''), { global: true })
-      if (off === undefined) return false
-      globalOff = off
-      log?.('info', 'native-questions-attached-global', '根作用域兜底已挂')
-      return true
-    },
+    attach: claims.attach,
+    attachGlobal: claims.attachGlobal,
 
     dispose() {
-      disposed = true
       for (const entry of [...pending.values()]) entry.fail(new Error('imp is shutting down'))
       pending.clear()
-      try {
-        globalOff?.()
-      } catch {
-        // 已随作用域回收
-      }
-      globalOff = undefined
-      for (const off of watched.values()) {
-        try {
-          off()
-        } catch {
-          // 已随作用域回收
-        }
-      }
-      watched.clear()
+      claims.dispose()
     },
   }
 }

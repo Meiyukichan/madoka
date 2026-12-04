@@ -22,6 +22,7 @@ import { defaultChannels, type CuratorChannel } from './curator/schema.ts'
 import { InteractionBridge, type InteractionClient } from './interactions/bridge.ts'
 import { createHttpInteractionClient } from './interactions/client.ts'
 import { composeInteractionClients } from './interactions/compose.ts'
+import { createApprovalDenier } from './interactions/approval-source.ts'
 import { createNativeQuestionSource } from './interactions/native-source.ts'
 import {
   createPreferringInteractionClient,
@@ -212,13 +213,13 @@ export interface AssemblyHandle {
   /** imp 已知的全部会话 id（系统提示词重建时逐个补挂段落）。 */
   sessionIds(): readonly string[]
   /**
-   * 在该助手会话的 agent 作用域上挂提问接管。
+   * 在该助手会话的 agent 作用域上挂交互认领（提问 + 审批）。
    *
    * 事件是 scope-filtered 的，只有作用域内的监听才稳定收得到；会话一出现调一次即可，幂等。
    *
-   * @returns 这次是否新挂上。
+   * @returns 这次是否新挂上了至少一项。
    */
-  attachQuestionBridge(sessionId: string): boolean
+  attachInteractionBridges(sessionId: string): boolean
 
   /** 一次馆长（测试直接调）。 */
   tickCurator(): Promise<TickSummary>
@@ -317,17 +318,26 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
         fallback: httpInteractions,
         onChange: (source: InteractionSource) => log.logEvent('info', 'interaction-source', source),
       })
+  // 助手会话范围：imp 自己的 track 反查（link 表全量里还有普通任务会话，不能碰）。
+  const assistantSessions = (): readonly string[] => service.tracks.allIssueIds()
+    .map(issueId => sessions.sessionOf(issueId))
+    .filter((sessionId): sessionId is string => sessionId !== undefined)
+
   // 两个来源并起来：
-  // - imp 自己接管 `user-questions/request`（只认助手会话）——不管这一轮是谁驱动的都成立；
-  // - castboard / agent-dsh 的待决表——它们的会话与审批仍走那边。
+  // - imp 自己认领 `user-questions/request`（只认助手会话）——不管这一轮是谁驱动的都成立；
+  // - castboard / agent-dsh 的待决表——它们的会话仍走那边。
   const nativeQuestions = createNativeQuestionSource({
-    sessionIds: () => service.tracks.allIssueIds()
-      .map(issueId => sessions.sessionOf(issueId))
-      .filter((sessionId): sessionId is string => sessionId !== undefined),
+    sessionIds: assistantSessions,
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
-  // 根作用域兜底：会话还没被看见就提问时 agent 作用域那份还没挂上，这条能接住。
+  // 审批没有待决投影，只能自己当 answerer；结果恒为拒绝，与 agent-dsh 抢到也无差别。
+  const approvalDenier = createApprovalDenier({
+    sessionIds: assistantSessions,
+    log: (level, event, detail) => { log.logEvent(level, event, detail) },
+  })
+  // 根作用域兜底：会话还没被看见就发请求时，agent 作用域那份还没挂上，这两条能接住。
   nativeQuestions.attachGlobal(options.ctx)
+  approvalDenier.attachGlobal(options.ctx)
   const interactionsClient: InteractionClient = composeInteractionClients([
     nativeQuestions.client,
     ...(castboardClient === undefined ? [] : [castboardClient]),
@@ -492,7 +502,12 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     sessionIds: () => service.tracks.allIssueIds()
       .map(issueId => sessions.sessionOf(issueId))
       .filter((sessionId): sessionId is string => sessionId !== undefined),
-    attachQuestionBridge: (sessionId) => nativeQuestions.attach(sessionId, agentCtxOf(options.ctx, sessionId)),
+    attachInteractionBridges: (sessionId) => {
+      const agentCtx = agentCtxOf(options.ctx, sessionId)
+      const asked = nativeQuestions.attach(sessionId, agentCtx)
+      const approval = approvalDenier.attach(sessionId, agentCtx)
+      return asked || approval
+    },
     tickCurator: () => curator.tick(),
     dispose() {
       running = false
@@ -500,6 +515,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       timerHandles.clear()
       watcher.stop()
       nativeQuestions.dispose()
+      approvalDenier.dispose()
       for (const off of disposers.splice(0)) {
         try {
           off()

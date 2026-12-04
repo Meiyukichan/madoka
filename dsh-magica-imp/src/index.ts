@@ -134,7 +134,7 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
       // 助手会话一出现就做两件事：挂段落自查（每轮补段）、挂提问接管（飞书收得到）。
       // 两者内部都用 routeOf / track 过滤，普通任务会话不会被监听。
       reinjector.ensureSectionsWatch(session.id)
-      handle.attachQuestionBridge(session.id)
+      handle.attachInteractionBridges(session.id)
       if (event.type !== 'compaction/end') return
       reinjector.onCompaction(session.id)
       reinjector.remountSections(session.id)
