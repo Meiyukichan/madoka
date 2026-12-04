@@ -132,18 +132,21 @@ export function SidebarIcon({ size = 18, active, store, t }: {
     }
 
     /**
-     * Keep the row order `glyph → shell label → counts → hint`.
+     * Keep the row order `glyph → shell label → hint → counts`.
      *
      * React owns the glyph/title and re-inserts the title when the sidebar expands; our
      * siblings are appended by hand, so without this the title can land after the counts
      * ("0 | 2 | 0 任务面板"). Re-appending moves the siblings to the end in order.
+     * The hint sits before the counts: the counts strip carries `margin-left:auto` and
+     * hugs the right edge, so anything appended after it ends up at the far right.
      */
     const order = (): void => {
-      if (hint === null && strip === null) return
-      const children = host.children
-      const stripSeat = children.length - (hint === null ? 1 : 2)
-      if (strip !== null && children[stripSeat] !== strip) host.append(strip)
-      if (hint !== null && host.lastElementChild !== hint) host.append(hint)
+      // 先把数字条放回行尾，再把徽标插到它前面：结果固定是「标题 → 徽标 → 数字」。
+      if (strip !== null && host.lastElementChild !== strip) host.append(strip)
+      if (hint !== null && hint.nextElementSibling !== strip) {
+        if (strip !== null) host.insertBefore(hint, strip)
+        else host.append(hint)
+      }
     }
 
     sync()
