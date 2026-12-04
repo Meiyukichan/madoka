@@ -814,10 +814,26 @@ export class BoardStore {
     const fresh = this.answeredAt.size === 0
       ? [...list]
       : list.filter(item => !this.answeredAt.has(interactionKey(item)))
+    // 弹窗是否该关，只看**新列表**里还有没有它负责的会话。
+    //
+    // 这一步必须放在「集合没变就返回」之前：应答后那条本来就已经不在列表里时，集合不变，
+    // 早退会把清 target 一起跳过 —— 表现就是「点了应答，弹窗还留在那儿」。
+    const target = this.state.interactionTarget
+    if (target !== undefined && this.targetHasNoInteraction(target, fresh)) {
+      this.patchState({ interactionTarget: undefined })
+    }
     if (sameInteractionSet(fresh, this.state.interactions)) return
     this.patchState({ interactions: fresh })
-    const target = this.state.interactionTarget
-    if (target !== undefined && this.interactionsFor(target).length === 0) this.patchState({ interactionTarget: undefined })
+  }
+
+  /** 某个卡片（`interactionTarget`）在新列表里是否已经没有任何待决交互。 */
+  private targetHasNoInteraction(taskId: string, list: readonly InteractionView[]): boolean {
+    const task = this.state.tasks.find(item => item.id === taskId)
+    if (task === undefined) return true
+    const sessions = [task.lastSessionId, isSessionId(task.claimedBy) ? task.claimedBy : undefined]
+      .filter((id): id is string => id !== undefined && id !== '')
+    if (sessions.length === 0) return true
+    return !list.some(item => sessions.includes(item.sessionId))
   }
 
   interactionsFor(taskId: string): InteractionView[] {
