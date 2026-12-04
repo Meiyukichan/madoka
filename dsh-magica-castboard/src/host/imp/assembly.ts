@@ -233,6 +233,8 @@ export interface AssemblyHandle {
   start(): void
   /** 一次会话发现（测试直接调）。 */
   pollSessions(): ReturnType<LinkWatcher['poll']>
+  /** 会话跑起来之后补一次标题（群名变更时会话常常还没起）。 */
+  syncSessionTitle(sessionId: string): boolean
   /**
   /**
    * 给 castboard 的**正式会话**准备的具名上下文（按 issue 反查助手/频道）。
@@ -529,6 +531,24 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       }
     },
     pollSessions: () => watcher.poll(),
+    /**
+     * 把「此会话应有的标题」同步到 DSH 的会话标题。
+     *
+     * 为什么需要独立入口：群名变更时（`syncChatLabel`）会话往往**还没起**，那一刻拿不到 agent，
+     * 标题只能等会话真正运行起来再补——由 `agent/created` 调用这里。
+     *
+     * @param sessionId - 会话 id。
+     * @returns 是否找到并尝试了同步。
+     */
+    syncSessionTitle: (sessionId: string): boolean => {
+      const route = sessions.resolve(sessionId)
+      if (route === undefined) return false
+      const app = service.apps.get(route.appId)
+      const track = service.tracks.getTrack(route.appId, route.trackId)
+      if (app === undefined || track === undefined) return false
+      renameSessionTitle(options.ctx, sessionId, `${app.name} - ${track.label}`, log)
+      return true
+    },
     taskContextsOf: (issueId) => {
       if (issueId === undefined) return []
       const found = service.tracks.trackOfIssue(issueId)
