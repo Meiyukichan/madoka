@@ -51,7 +51,6 @@ function settlementOf(value: Awaited<AgentSessionHandle['firstTurn']>): TurnSett
 function handleOf(
   agent: AgentSessionHandle,
   resolution: { actual: string; fellBack: boolean },
-  remountSections?: () => number,
 ): SessionHandle {
   return {
     id: agent.id,
@@ -62,7 +61,6 @@ function handleOf(
     followUp: text => agent.followup(text).then(settlementOf),
     followupNamedContext: entries =>
       agent.followupNamedContext(entries as never).then(settlementOf),
-    ...(remountSections === undefined ? {} : { remountSections }),
     ...(agent.injectContext === undefined
       ? {}
       : { injectContext: (entries: readonly ContextEntry[]) => agent.injectContext?.(entries as never) ?? false }),
@@ -123,39 +121,13 @@ interface PromptSectionLike {
 }
 
 /**
- * Keep a session's agent-scoped prompt sections across system-prompt rebuilds.
- *
- * Sections are registered in the agent scope when the session is created, and a
- * rebuild of that scope's system prompt drops them. `section()` throws on a
- * duplicate name, which is the only supported way to tell that one is still there.
- * The remounter is driven by events (`system-prompt/change`, `compaction/end`), never
- * per turn: see `ExecutionService.remountSections`.
+ * A custom `setup` is recorded in the session ledger (`customSetup: true`), and resuming
+ * then requires passing one again. Sessions created while this package still mounted the
+ * assistant prompt sections carry that flag, so a no-op setup stays here on purpose:
+ * dropping it would make those sessions unresumable. The assistant's own context is
+ * delivered by the IM plugin on the agent scope, not from here.
  */
-function sectionRemounter(input: StartSessionOptions): {
-  setup: (agentCtx: unknown) => void
-  remount: () => number
-} {
-  const sections = input.sections ?? []
-  let prompt: PromptSectionLike | undefined
-  return {
-    setup: agentCtx => {
-      prompt = (agentCtx as { systemPrompt?: PromptSectionLike }).systemPrompt
-    },
-    remount: (): number => {
-      if (prompt?.section === undefined) return 0
-      let mounted = 0
-      for (const section of sections) {
-        try {
-          prompt.section({ name: section.name, order: section.order ?? 120, text: section.text })
-          mounted += 1
-        } catch {
-          // already registered: the section survived, nothing to do
-        }
-      }
-      return mounted
-    },
-  }
-}
+const KEEP_CUSTOM_SETUP = (): undefined => undefined
 
 async function workspaceOf(
   input: StartSessionOptions,
@@ -175,7 +147,6 @@ export function createAgentSessions(options: AgentSessionsOptions): SessionsFace
   const start = async (input: StartSessionOptions): Promise<SessionHandle> => {
     const resolution = resolveAgentExecutor(options.ctx, input.task.agent ?? options.defaultAgent?.())
     const workspace = await workspaceOf(input, options)
-    const remounter = sectionRemounter(input)
     const agentOptions: AgentStartOptions = {
       ...startOptions(input, resolution),
       ...(workspace === undefined
@@ -186,10 +157,10 @@ export function createAgentSessions(options: AgentSessionsOptions): SessionsFace
             // being resolved inside the session.
             humanInteraction: true,
           }),
-      setup: remounter.setup,
+      setup: KEEP_CUSTOM_SETUP,
     }
     const handle = await resolution.executor.start(agentOptions)
-    return handleOf(handle, resolution, remounter.remount)
+    return handleOf(handle, resolution)
   }
 
   return {
@@ -199,15 +170,14 @@ export function createAgentSessions(options: AgentSessionsOptions): SessionsFace
       if (resolution.executor.resume === undefined) throw new Error(`agent "${resolution.actual}" does not support resume`)
       const workspace = await workspaceOf(input, options)
       if (workspace === undefined) throw new Error('续跑正式会话需要 workspaceId / workspacePath')
-      const remounter = sectionRemounter(input)
       const handle = await resolution.executor.resume({
         ...startOptions(input, resolution),
         workspace,
         sessionId: input.sessionId,
         humanInteraction: true,
-        setup: remounter.setup,
+        setup: KEEP_CUSTOM_SETUP,
       })
-      return handleOf(handle, resolution, remounter.remount)
+      return handleOf(handle, resolution)
     },
     startDetached: async input => {
       const resolution = resolveAgentExecutor(options.ctx, options.defaultAgent?.())

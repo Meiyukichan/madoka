@@ -1502,9 +1502,6 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
 
     // Sessions are released when a card leaves in-progress or in-review; the sweep catches missed changes after a restart.
     ownerDisposers.push({ dispose: execution.watchReleases() })
-    // Assistant sessions carry imp's prompt sections; put them back when the system
-    // prompt is rebuilt or a compaction lands (never per turn, never for other cards).
-    ownerDisposers.push({ dispose: execution.watchPromptSections() })
     const sweep = setInterval(() => {
       void execution.sweepSessions().catch(error => noteAny('warn', 'session-sweep-failed', error))
     }, 30_000)

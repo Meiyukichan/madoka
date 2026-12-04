@@ -122,29 +122,19 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
     routeOf: sessionId => handle.routeOfSession(sessionId),
     render: sessionId => handle.contextsOfSession(sessionId),
     agentOf: sessionId => (runtime.get?.('agents') as AgentsFace | undefined)?.get(sessionId),
-    sessionIds: () => handle.sessionIds(),
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
   face.effect?.(() => {
-    // 系统提示词段落挂在 agent 作用域上，一重建就没了：由 imp 自己补挂（不依赖 castboard）。
-    // - `compaction/end`：压缩重建了提示词，补挂段落并补投一次具名上下文；
-    // - `system-prompt/change`：宿主的全局重建通知，逐个会话补挂段落。
-    const offEvent = runtime.on?.('session/event', (session: { id?: string }, event: { type?: string }) => {
+    // 助手会话第一次出现时：投一次上下文（档位 ③，界面上显示为「上下文注入 · <名字>」），
+    // 并挂上该会话的提问/审批认领。压缩后的重投由 reinjector 自己在本会话作用域上监听。
+    const offEvent = runtime.on?.('session/event', (session: { id?: string }) => {
       if (session.id === undefined) return
-      // 助手会话一出现就做两件事：挂段落自查（每轮补段）、挂提问接管（飞书收得到）。
-      // 两者内部都用 routeOf / track 过滤，普通任务会话不会被监听。
-      reinjector.ensureSectionsWatch(session.id)
+      // 两者内部都用 routeOf / track 过滤，普通任务会话不会被碰。
+      reinjector.attach(session.id)
       handle.attachInteractionBridges(session.id)
-      if (event.type !== 'compaction/end') return
-      reinjector.onCompaction(session.id)
-      reinjector.remountSections(session.id)
-    }, GLOBAL_LISTENER)
-    const offChange = runtime.on?.('system-prompt/change', () => {
-      reinjector.remountAllSessions()
     }, GLOBAL_LISTENER)
     return () => {
       offEvent?.()
-      offChange?.()
       reinjector.dispose()
     }
   }, 'dsh-magica-imp: context-reinject')
@@ -165,38 +155,9 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
     })
   }
 
-  // 正式会话是 castboard 建的，imp 的 persona/protocol 走**两条腿**（与 castboard 的
-  // work-session 一致）：①建会话时作具名上下文（首轮可见）；②作系统提示词 section
-  // （压缩/重建后自动回来）。两条腿内容相同，重复只在首轮一次——这是 castboard 的既定取舍。
-  if (typeof inject === 'function') {
-    inject.call(ctx, ['castboard'], scope => {
-      const castboard = (scope as {
-        castboard?: {
-          contexts?: { register?: (provider: unknown) => () => void }
-          sections?: { register?: (provider: unknown) => () => void }
-        }
-      }).castboard
-      const provider = (input: { issueId?: string }) => handle.taskContextsOf(input?.issueId)
-      const disposers: Array<() => void> = []
-      const contexts = castboard?.contexts
-      if (contexts !== undefined && typeof contexts.register === 'function') {
-        disposers.push(contexts.register(provider))
-        log.logEvent('info', 'castboard-contexts-registered', '正式会话首轮带上 imp 的 persona/protocol')
-      } else {
-        log.logEvent('info', 'castboard-contexts-unavailable', 'castboard 未提供 contexts 注册面')
-      }
-      const sections = castboard?.sections
-      if (sections !== undefined && typeof sections.register === 'function') {
-        disposers.push(sections.register(provider))
-        log.logEvent('info', 'castboard-sections-registered', '正式会话的系统提示词带上 imp 的 persona/protocol')
-      } else {
-        log.logEvent('info', 'castboard-sections-unavailable', 'castboard 未提供 sections 注册面')
-      }
-      face.effect?.(() => () => {
-        for (const off of disposers) off()
-      }, 'dsh-magica-imp: castboard contexts')
-    })
-  }
+  // 上下文不再向 castboard 注册任何 provider：助手会话可能不是它建的（DSH 自己恢复），
+  // 依赖「建会话时传进来」就一定会漏。改由 imp 自己在会话的 agent 作用域上投递（见上方
+  // `reinjector.attach`），首轮之外不依赖任何建会话方。
 
   // 可选服务缺失时降级（不阻断启动）：agents 用于上下文注入，缺了就只能手动 deliver。
   // workspace 在 apply 阶段还没注册，imp 也不依赖它，所以不参与判定。
