@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 提问接管：与审批同构，但有三处关键差异（照抄审批必踩）：
  * ① **失败一律 reject**（审批是 resolve 闭集）—— 否则 `ask_user_question` 会把空答案当正常结果；
  * ② `request.agent` 是**可选**的 —— 认不出会话只能 `next()`；
@@ -61,6 +61,14 @@ const LOG_PLUGIN = 'dsh-magica-spellbook'
 let sharedLogger: EventLogger | null = null
 let loggerOverride: EventLogger | null = null
 let activeAnswerers = 0
+/**
+ * 第一次装监听时解析出的日志根目录。
+ *
+ * 共享实例会在最后一个监听拆掉时被回收；之后重建的那一次拿不到 ctx（`eventLog` 没有参数），
+ * 只能退回默认策略——实测会落到另一处、原日志文件从此不再增长，排查时等于没有日志。
+ * 根目录是进程级事实，记住它，重建时照旧。
+ */
+let logRoot: string | undefined
 
 /** 用宿主的 `dshHomePath` 解析日志根目录；拿不到就交给 logger 的默认策略（`$DSH_HOME`）。 */
 function logRootFrom(ctx: unknown): string | undefined {
@@ -76,13 +84,16 @@ function logRootFrom(ctx: unknown): string | undefined {
 
 /** 首次安装时把日志实例钉在宿主 home 下（而不是只依赖进程环境变量）。 */
 function ensureLogger(ctx: unknown): void {
+  // 装监听时 ctx 一定在：重新解析，让换 profile / 换 home 的场景也能跟上。
+  const resolved = logRootFrom(ctx)
+  if (resolved !== undefined) logRoot = resolved
   if (loggerOverride !== null || sharedLogger !== null) return
-  sharedLogger = createEventLogger(LOG_PLUGIN, logRootFrom(ctx))
+  sharedLogger = createEventLogger(LOG_PLUGIN, logRoot)
 }
 
 function eventLog(): EventLogger {
   if (loggerOverride !== null) return loggerOverride
-  sharedLogger ??= createEventLogger(LOG_PLUGIN)
+  sharedLogger ??= createEventLogger(LOG_PLUGIN, logRoot)
   return sharedLogger
 }
 
