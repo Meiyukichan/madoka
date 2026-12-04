@@ -1,19 +1,17 @@
 /**
- * DSH 原生提问来源：直接读会话投影、直接调用原生应答接口。
+ * DSH 原生提问来源：imp 自己当 answerer，不依赖 castboard / agent-dsh。
  *
- * 为什么需要第二个来源：助手会话有两种驱动方式。
- * - castboard / agent-dsh 驱动的轮次 → 待决项在它们的表里（`service-client` 那一路）；
- * - **DSH 自己恢复的会话**（重启后从侧栏点开）→ 没有那层包装，提问只留在 DSH 原生服务里。
+ * 为什么不能读投影：`userQuestions` 投影只记录 **timed** 模式的提问
+ * （投影里 `timed: false` 时 `active` 永远为空），助手用的是 blocking 模式，读不到。
  *
- * 原生服务的待决提问记录在会话投影 `userQuestions` 上（任何驱动方式都会写），
- * 答复走公开的 `userQuestions.answer(agent, callId, answer)`。这样不管这一轮是谁起的，
- * 提问都能推到飞书，答复也能回到会话。
+ * 正确入口是 waterfall 事件 `user-questions/request`：返回答案即认领，调用 `next()` 就让给
+ * 下一个 answerer。imp 只认领**助手（IM）会话**的请求，其余原样放行；已经有人接管时这条
+ * 监听根本不会被调用，所以与 agent-dsh 天然不冲突。
  *
  * @module dsh-magica-imp/host/interactions/native-source
  */
 import type { InteractionClient, InteractionQuestion, InteractionRecord } from './bridge.ts'
 
-/** 原生提问项（结构类型，不 import DSH 的实现）。 */
 interface NativeQuestionItem {
   readonly id: string
   readonly question: string
@@ -23,141 +21,171 @@ interface NativeQuestionItem {
   readonly multiSelect?: boolean
 }
 
-interface NativePending {
-  readonly callId: string
+interface NativeRequest {
   readonly questions: readonly NativeQuestionItem[]
+  readonly agent?: { readonly session?: { readonly id?: string } }
 }
 
-/** `ctx.get('sessionProjections')` 的窄面：按会话读投影状态。 */
-interface ProjectionsFace {
-  stateOf?(session: unknown, name: string): { readonly questions?: { readonly active?: readonly NativePending[] } } | undefined
+interface NativeAnswer {
+  readonly answers: readonly { readonly id: string; readonly selected: string[]; readonly custom?: string }[]
 }
 
-/** `ctx.get('userQuestions')` 的窄面：只需要回答这一条。 */
-interface QuestionsFace {
-  answer?(agent: unknown, callId: string, answer: {
-    answers: readonly { id: string; selected: string[]; custom?: string }[]
-  }): boolean
-}
+/** `user-questions/request` 的 waterfall 监听签名。 */
+type QuestionListener = (request: NativeRequest, next: () => Promise<NativeAnswer>) => Promise<NativeAnswer>
 
-interface AgentsFace {
-  get?(sessionId: string): { readonly session?: unknown } | undefined
+interface Pending {
+  readonly id: string
+  readonly sessionId: string
+  readonly since: number
+  readonly questions: readonly InteractionQuestion[]
+  readonly settle: (answer: NativeAnswer) => void
+  readonly fail: (error: Error) => void
 }
 
 export interface NativeClientOptions {
-  readonly ctx: unknown
-  /** 只查这些会话（imp 已知的助手会话）。 */
+  /** 只接管这些会话（助手会话）；其它会话原样交给下一个 answerer。 */
   readonly sessionIds: () => readonly string[]
   readonly now?: () => number
-  readonly log?: (level: 'warn', event: string, detail: string) => void
+  readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
 }
 
 const PREFIX = 'native:'
 
-/** `native:<sessionId>:<callId>`：与 castboard 的 uuid 不会撞。 */
 function encodeId(sessionId: string, callId: string): string {
   return `${PREFIX}${sessionId}:${callId}`
 }
 
-function decodeId(id: string): { sessionId: string; callId: string } | undefined {
-  if (!id.startsWith(PREFIX)) return undefined
-  const rest = id.slice(PREFIX.length)
-  const cut = rest.indexOf(':')
-  if (cut <= 0) return undefined
-  return { sessionId: rest.slice(0, cut), callId: rest.slice(cut + 1) }
+export interface NativeQuestionSource {
+  readonly client: InteractionClient
+  /**
+   * 在某个会话的 **agent 作用域**上挂提问接管。
+   *
+   * 事件是 scope-filtered 的（`ctx.waterfall(scopeTarget(agent, agent), ...)`），作用域内的
+   * 监听者才稳定收得到——agent-dsh 也是挂在 agent 作用域上。会话一出现调一次即可，幂等。
+   *
+   * @returns 这次是否新挂上。
+   */
+  attach(sessionId: string, agentCtx: unknown): boolean
+  dispose(): void
 }
 
-export function createNativeInteractionClient(options: NativeClientOptions): InteractionClient {
+/**
+ * 挂上提问接管，返回给交互桥用的来源。
+ *
+ * @param options - 助手会话清单、日志、时钟。
+ * @returns 交互来源（含 attach / dispose）。
+ */
+export function createNativeQuestionSource(options: NativeClientOptions): NativeQuestionSource {
   const now = options.now ?? (() => Date.now())
-  // 投影不带时间：第一次见到某条提问的时刻记下来，超时取消才有依据。
-  const firstSeen = new Map<string, number>()
+  const log = options.log
+  const pending = new Map<string, Pending>()
+  const claimed = new Map<string, number>()
+  const watched = new Map<string, () => void>()
+  let disposed = false
 
-  const service = <T>(name: string): T | undefined => {
-    try {
-      return (options.ctx as { get?: (key: string) => unknown } | undefined)?.get?.(name) as T | undefined
-    } catch {
-      return undefined
-    }
+  const isAssistantSession = (sessionId: string): boolean => options.sessionIds().includes(sessionId)
+
+  const listenerFor = (expected: string): QuestionListener => async (request, next) => {
+    const sessionId = request?.agent?.session?.id ?? expected
+    // 不是助手会话（普通任务卡片、开发会话）：不认领，原样交给下一个 answerer。
+    if (disposed || !isAssistantSession(sessionId)) return await next()
+    // blocking 提问不带 callId：用「会话 + 序号」做稳定 id，同一批只登记一次。
+    const seq = (claimed.get(sessionId) ?? 0) + 1
+    claimed.set(sessionId, seq)
+    const id = encodeId(sessionId, String(seq))
+    const questions: InteractionQuestion[] = request.questions.map(item => ({
+      id: item.id,
+      question: item.question,
+      ...(item.options === undefined ? {} : { options: item.options }),
+      ...(item.multiSelect === undefined ? {} : { multiSelect: item.multiSelect }),
+    }))
+    log?.('info', 'native-question-claimed', `${sessionId}: ${String(questions.length)} 个问题`)
+    return await new Promise<NativeAnswer>((resolve, reject) => {
+      pending.set(id, {
+        id,
+        sessionId,
+        since: now(),
+        questions,
+        settle: value => {
+          pending.delete(id)
+          resolve(value)
+        },
+        fail: error => {
+          pending.delete(id)
+          reject(error)
+        },
+      })
+    })
   }
 
-  /** 某个会话当前的原生待决提问（投影为空就是没有）。 */
-  const pendingOf = (sessionId: string): readonly NativePending[] => {
-    const agent = service<AgentsFace>('agents')?.get?.(sessionId)
-    if (agent?.session === undefined) return []
-    const projections = service<ProjectionsFace>('sessionProjections')
-    if (projections?.stateOf === undefined) return []
-    return projections.stateOf(agent.session, 'userQuestions')?.questions?.active ?? []
-  }
+  const off = undefined as (() => void) | undefined
 
-  const agentOf = (sessionId: string): unknown => service<AgentsFace>('agents')?.get?.(sessionId)
-
-  return {
+  const client: InteractionClient = {
     owns: id => id.startsWith(PREFIX),
 
     async list() {
-      const out: InteractionRecord[] = []
-      const live = new Set<string>()
-      for (const sessionId of options.sessionIds()) {
-        for (const pending of pendingOf(sessionId)) {
-          const id = encodeId(sessionId, pending.callId)
-          live.add(id)
-          if (!firstSeen.has(id)) firstSeen.set(id, now())
-          const questions: InteractionQuestion[] = pending.questions.map(item => ({
-            id: item.id,
-            question: item.question,
-            ...(item.options === undefined ? {} : { options: item.options }),
-            ...(item.multiSelect === undefined ? {} : { multiSelect: item.multiSelect }),
-          }))
-          out.push({
-            kind: 'question',
-            id,
-            sessionId,
-            since: firstSeen.get(id) ?? now(),
-            questions,
-          })
-        }
-      }
-      // 已经不在投影里的：忘掉它的首次时间，避免长期占用。
-      for (const id of [...firstSeen.keys()]) {
-        if (!live.has(id)) firstSeen.delete(id)
-      }
-      return out
+      return [...pending.values()].map(entry => ({
+        kind: 'question' as const,
+        id: entry.id,
+        sessionId: entry.sessionId,
+        since: entry.since,
+        questions: entry.questions,
+      })) satisfies InteractionRecord[]
     },
 
     async answerApproval(id) {
-      // 原生审批不在本来源（这里是提问投影）；组合器不会把审批路由过来。
       throw new Error(`native questions source cannot answer approval ${id}`)
     },
 
     async answerQuestion(id, answer, selected) {
-      const decoded = decodeId(id)
-      if (decoded === undefined) throw new Error(`unreadable native interaction id: ${id}`)
-      const agent = agentOf(decoded.sessionId)
-      if (agent === undefined) throw new Error(`session ${decoded.sessionId} is not live`)
-      const questions = service<QuestionsFace>('userQuestions')
-      if (questions?.answer === undefined) throw new Error('no native user-questions service')
-
-      // 原生要求「每个问题恰好回答一次」：用户选的答在第一个问题上（飞书卡片按单问题呈现），
+      const entry = pending.get(id)
+      if (entry === undefined) throw new Error(`question ${id} is no longer pending`)
+      // 原生要求「每个问题恰好回答一次」：用户的选择落在第一个问题上（飞书卡片按单问题呈现），
       // 其余问题给空选择，不替用户编答案。
-      const pending = pendingOf(decoded.sessionId).find(item => item.callId === decoded.callId)
-      const items = pending?.questions ?? []
-      if (items.length === 0) throw new Error(`question ${decoded.callId} is no longer pending`)
-      const answers = items.map((item, index) => (index === 0
-        ? {
-            id: item.id,
-            selected: [...(selected ?? [])],
-            ...((answer ?? '') === '' ? {} : { custom: answer }),
-          }
-        : { id: item.id, selected: [] }))
-
-      const ok = questions.answer(agent, decoded.callId, { answers })
-      if (!ok) throw new Error(`native answer rejected for ${decoded.callId}`)
-      firstSeen.delete(id)
+      entry.settle({
+        answers: entry.questions.map((item, index) => (index === 0
+          ? {
+              id: item.id ?? '',
+              selected: [...(selected ?? [])],
+              ...((answer ?? '') === '' ? {} : { custom: answer }),
+            }
+          : { id: item.id ?? '', selected: [] })),
+      })
+      log?.('info', 'native-question-answered', id)
     },
 
     async cancelQuestion(id) {
-      // 原生没有「取消提问」的入口：让它自然超时，这里只忘掉首次时间。
-      firstSeen.delete(id)
+      pending.get(id)?.fail(new Error('cancelled'))
+    },
+  }
+
+  return {
+    client,
+
+    attach(sessionId, agentCtx) {
+      if (disposed || watched.has(sessionId)) return false
+      if (!isAssistantSession(sessionId)) return false
+      const on = (agentCtx as { on?: (name: string, fn: QuestionListener) => (() => void) | undefined } | undefined)?.on
+      if (typeof on !== 'function') return false
+      const off = on('user-questions/request', listenerFor(sessionId))
+      if (off === undefined) return false
+      watched.set(sessionId, off)
+      log?.('info', 'native-questions-attached', sessionId)
+      return true
+    },
+
+    dispose() {
+      disposed = true
+      for (const entry of [...pending.values()]) entry.fail(new Error('imp is shutting down'))
+      pending.clear()
+      for (const off of watched.values()) {
+        try {
+          off()
+        } catch {
+          // 已随作用域回收
+        }
+      }
+      watched.clear()
     },
   }
 }

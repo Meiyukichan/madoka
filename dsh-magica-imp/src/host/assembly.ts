@@ -22,7 +22,7 @@ import { defaultChannels, type CuratorChannel } from './curator/schema.ts'
 import { InteractionBridge, type InteractionClient } from './interactions/bridge.ts'
 import { createHttpInteractionClient } from './interactions/client.ts'
 import { composeInteractionClients } from './interactions/compose.ts'
-import { createNativeInteractionClient } from './interactions/native-source.ts'
+import { createNativeQuestionSource } from './interactions/native-source.ts'
 import {
   createPreferringInteractionClient,
   createServiceInteractionClient,
@@ -103,6 +103,24 @@ function archivedSessionIdsOf(ctx: unknown): ReadonlySet<string> {
 /** 路径比较：Windows 上大小写不敏感，分隔符统一。 */
 function normalizePath(value: string): string {
   return value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+/**
+ * 取某个会话的 agent 作用域 ctx（挂提问接管、补段落都要用）。
+ *
+ * @param ctx - 插件 ctx。
+ * @param sessionId - 会话 id。
+ * @returns agent 作用域 ctx；会话不活跃时 undefined。
+ */
+function agentCtxOf(ctx: unknown, sessionId: string): unknown {
+  try {
+    const agents = (ctx as { get?: (name: string) => unknown }).get?.('agents') as
+      | { get?: (id: string) => { ctx?: unknown } | undefined }
+      | undefined
+    return agents?.get?.(sessionId)?.ctx
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -193,6 +211,14 @@ export interface AssemblyHandle {
   }[]
   /** imp 已知的全部会话 id（系统提示词重建时逐个补挂段落）。 */
   sessionIds(): readonly string[]
+  /**
+   * 在该助手会话的 agent 作用域上挂提问接管。
+   *
+   * 事件是 scope-filtered 的，只有作用域内的监听才稳定收得到；会话一出现调一次即可，幂等。
+   *
+   * @returns 这次是否新挂上。
+   */
+  attachQuestionBridge(sessionId: string): boolean
 
   /** 一次馆长（测试直接调）。 */
   tickCurator(): Promise<TickSummary>
@@ -291,14 +317,17 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
         fallback: httpInteractions,
         onChange: (source: InteractionSource) => log.logEvent('info', 'interaction-source', source),
       })
-  // 两个来源并起来：castboard/agent-dsh 的待决表，加 DSH 原生的提问投影。
-  // 前者只覆盖「castboard 驱动的轮次」，后者覆盖「DSH 自己恢复的会话」，缺一个就会时灵时不灵。
+  // 两个来源并起来：
+  // - imp 自己接管 `user-questions/request`（只认助手会话）——不管这一轮是谁驱动的都成立；
+  // - castboard / agent-dsh 的待决表——它们的会话与审批仍走那边。
+  const nativeQuestions = createNativeQuestionSource({
+    sessionIds: () => service.tracks.allIssueIds()
+      .map(issueId => sessions.sessionOf(issueId))
+      .filter((sessionId): sessionId is string => sessionId !== undefined),
+    log: (level, event, detail) => { log.logEvent(level, event, detail) },
+  })
   const interactionsClient: InteractionClient = composeInteractionClients([
-    createNativeInteractionClient({
-      ctx: options.ctx,
-      sessionIds: () => sessions.ids(),
-      log: (level, event, detail) => { log.logEvent(level, event, detail) },
-    }),
+    nativeQuestions.client,
     ...(castboardClient === undefined ? [] : [castboardClient]),
   ], {
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
@@ -461,12 +490,14 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     sessionIds: () => service.tracks.allIssueIds()
       .map(issueId => sessions.sessionOf(issueId))
       .filter((sessionId): sessionId is string => sessionId !== undefined),
+    attachQuestionBridge: (sessionId) => nativeQuestions.attach(sessionId, agentCtxOf(options.ctx, sessionId)),
     tickCurator: () => curator.tick(),
     dispose() {
       running = false
       for (const handle of timerHandles) clearTimer(handle)
       timerHandles.clear()
       watcher.stop()
+      nativeQuestions.dispose()
       for (const off of disposers.splice(0)) {
         try {
           off()

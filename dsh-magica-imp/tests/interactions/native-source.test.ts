@@ -1,14 +1,14 @@
 /**
- * 两个交互来源并起来用：castboard 的待决表 + DSH 原生的提问投影。
+ * imp 自己接管 `user-questions/request`：挂在助手会话的 agent 作用域上，其它会话不碰。
  *
- * 助手会话有两种驱动方式，各自只会写其中一边；并起来才能"不管谁驱动都收得到"。
+ * 这条路径不依赖 castboard / agent-dsh，所以「重启后从侧栏点开的会话」也能推到飞书。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { InteractionClient, InteractionRecord } from '../../src/host/interactions/bridge.ts'
 import { composeInteractionClients } from '../../src/host/interactions/compose.ts'
-import { createNativeInteractionClient } from '../../src/host/interactions/native-source.ts'
+import { createNativeQuestionSource } from '../../src/host/interactions/native-source.ts'
 
 const question = (id: string, sessionId: string): InteractionRecord => ({
   kind: 'question',
@@ -34,8 +34,7 @@ test('合并两个来源的待决项', async () => {
     stub(async () => [question('native:a:1', 's-1')], calls, id => id.startsWith('native:')),
     stub(async () => [question('uuid-2', 's-2')], calls),
   ])
-  const items = await client.list()
-  assert.deepEqual(items.map(item => item.id), ['native:a:1', 'uuid-2'])
+  assert.deepEqual((await client.list()).map(item => item.id), ['native:a:1', 'uuid-2'])
 })
 
 test('答复按来源路由，不串台', async () => {
@@ -56,8 +55,7 @@ test('一个来源拉取失败不影响另一个', async () => {
     stub(async () => { throw new Error('castboard down') }, calls, id => id.startsWith('native:')),
     stub(async () => [question('uuid-2', 's-2')], calls),
   ], { log: (_level, event) => { logs.push(event) } })
-  const items = await client.list()
-  assert.deepEqual(items.map(item => item.id), ['uuid-2'])
+  assert.deepEqual((await client.list()).map(item => item.id), ['uuid-2'])
   assert.deepEqual(logs, ['interaction-source-failed'])
 })
 
@@ -70,73 +68,74 @@ test('同一条记录被两个来源报出来时只留一份', async () => {
   assert.equal((await client.list()).length, 1)
 })
 
-/** 造一个只读懂我们用法的最小宿主：agents / sessionProjections / userQuestions。 */
-function host(options: { sessions: readonly string[]; active: Record<string, unknown[]> }) {
-  const answered: Array<{ callId: string; answers: unknown }> = []
-  const projections = {
-    stateOf: (session: { id: string }) => ({ questions: { active: options.active[session.id] ?? [] } }),
-  }
-  const agents = {
-    get: (sessionId: string) => (options.sessions.includes(sessionId) ? { session: { id: sessionId } } : undefined),
-  }
-  const questions = {
-    answer: (_agent: unknown, callId: string, answer: unknown) => {
-      answered.push({ callId, answers: answer })
-      return true
+/** 一个会话的 agent 作用域：只提供 `on`，记录注册进来的提问监听。 */
+function agentScope() {
+  const listeners: Array<(request: unknown, next: () => Promise<unknown>) => Promise<unknown>> = []
+  return {
+    listeners,
+    ctx: {
+      on: (name: string, listener: (request: unknown, next: () => Promise<unknown>) => Promise<unknown>) => {
+        assert.equal(name, 'user-questions/request')
+        listeners.push(listener)
+        return () => { listeners.splice(listeners.indexOf(listener), 1) }
+      },
     },
   }
-  const ctx = {
-    get: (name: string) => (name === 'agents' ? agents : name === 'sessionProjections' ? projections : name === 'userQuestions' ? questions : undefined),
-  }
-  return { ctx, answered }
 }
 
-test('原生来源：从会话投影读出待决提问', async () => {
-  const { ctx } = host({
-    sessions: ['s-im'],
-    active: { 's-im': [{ callId: 'call-1', questions: [{ id: 'q1', question: '今晚吃啥', options: [{ label: '在家做' }] }] }] },
-  })
-  const client = createNativeInteractionClient({ ctx, sessionIds: () => ['s-im'], now: () => 100 })
-  const items = await client.list()
+function source(assistantSessions: readonly string[]) {
+  return createNativeQuestionSource({ sessionIds: () => assistantSessions, now: () => 100 })
+}
+
+const ask = (sessionId: string) => ({
+  agent: { session: { id: sessionId } },
+  questions: [{ id: 'q1', question: '今晚吃啥', options: [{ label: '在家做' }, { label: '点外卖' }] }],
+})
+
+test('助手会话的提问由 imp 认领，并列进待决表', async () => {
+  const bridge = source(['s-im'])
+  const scope = agentScope()
+  assert.equal(bridge.attach('s-im', scope.ctx), true)
+  assert.equal(bridge.attach('s-im', scope.ctx), false, 'idempotent: one listener per session')
+
+  const answer = scope.listeners[0]!(ask('s-im'), async () => { throw new Error('must not delegate') })
+  const items = await bridge.client.list()
   assert.equal(items.length, 1)
-  assert.equal(items[0]?.id, 'native:s-im:call-1')
   assert.equal(items[0]?.sessionId, 's-im')
-  assert.deepEqual(items[0]?.kind === 'question' ? items[0].questions[0]?.options : undefined, [{ label: '在家做' }])
+  assert.equal(items[0]?.kind === 'question' ? items[0].questions[0]?.question : undefined, '今晚吃啥')
+
+  await bridge.client.answerQuestion(items[0]!.id, undefined, ['在家做'])
+  assert.deepEqual(await answer, { answers: [{ id: 'q1', selected: ['在家做'] }] })
+  assert.deepEqual(await bridge.client.list(), [])
 })
 
-test('原生来源：不碰没在清单里的会话', async () => {
-  const { ctx } = host({
-    // 投影里有一条普通任务会话的提问，但它不在助手会话清单里。
-    sessions: ['s-normal'],
-    active: { 's-normal': [{ callId: 'call-9', questions: [{ id: 'q1', question: 'x' }] }] },
-  })
-  const client = createNativeInteractionClient({ ctx, sessionIds: () => [], now: () => 100 })
-  assert.deepEqual(await client.list(), [])
+test('普通任务会话不挂监听', () => {
+  const bridge = source(['s-im'])
+  const scope = agentScope()
+  assert.equal(bridge.attach('s-normal', scope.ctx), false)
+  assert.equal(scope.listeners.length, 0)
 })
 
-test('原生来源：答复走原生 answer，并补齐每个问题的答案', async () => {
-  const { ctx, answered } = host({
-    sessions: ['s-im'],
-    active: { 's-im': [{ callId: 'call-1', questions: [{ id: 'q1', question: 'a' }, { id: 'q2', question: 'b' }] }] },
-  })
-  const client = createNativeInteractionClient({ ctx, sessionIds: () => ['s-im'], now: () => 100 })
-  await client.answerQuestion('native:s-im:call-1', undefined, ['在家做'])
-  assert.deepEqual(answered, [{
-    callId: 'call-1',
-    answers: { answers: [{ id: 'q1', selected: ['在家做'] }, { id: 'q2', selected: [] }] },
-  }])
+test('多问题时补齐每个问题的答案，其余留空不编造', async () => {
+  const bridge = source(['s-im'])
+  const scope = agentScope()
+  bridge.attach('s-im', scope.ctx)
+  const answer = scope.listeners[0]!({
+    agent: { session: { id: 's-im' } },
+    questions: [{ id: 'q1', question: 'a' }, { id: 'q2', question: 'b' }],
+  }, async () => { throw new Error('must not delegate') })
+  const [item] = await bridge.client.list()
+  await bridge.client.answerQuestion(item!.id, undefined, ['在家做'])
+  assert.deepEqual(await answer, { answers: [{ id: 'q1', selected: ['在家做'] }, { id: 'q2', selected: [] }] })
 })
 
-test('原生来源：超时基准取第一次见到的时刻，不是每拍重算', async () => {
-  let clock = 1000
-  const { ctx } = host({
-    sessions: ['s-im'],
-    active: { 's-im': [{ callId: 'call-1', questions: [{ id: 'q1', question: 'a' }] }] },
-  })
-  const client = createNativeInteractionClient({ ctx, sessionIds: () => ['s-im'], now: () => clock })
-  const first = await client.list()
-  clock = 9000
-  const second = await client.list()
-  assert.equal(first[0]?.kind === 'question' ? first[0].since : undefined, 1000)
-  assert.equal(second[0]?.kind === 'question' ? second[0].since : undefined, 1000)
+test('卸载时把还挂着的提问全部结束掉', async () => {
+  const bridge = source(['s-im'])
+  const scope = agentScope()
+  bridge.attach('s-im', scope.ctx)
+  const answer = scope.listeners[0]!(ask('s-im'), async () => { throw new Error('must not delegate') })
+  const settled = answer.catch(error => error)
+  bridge.dispose()
+  assert.match(String(await settled), /shutting down/)
+  assert.equal(scope.listeners.length, 0)
 })
