@@ -1,4 +1,4 @@
-﻿/**
+/**
  * dsh-magica-imp-lark 宿主入口：解析配置、建客户端、挂 Webhook 路由。
  *
  * 目前是 P0–P3 的骨架：入向已接 imp.send；出向 deliverer 在绑定时注册。
@@ -170,7 +170,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     const impApps = imp.apps
 
     /** 建 imp 助手并把「设定」写进 imp（lark 只保留飞书凭据）。 */
-    const provisionAssistant = async (created: { appId: string; name?: string; persona?: string; skills?: readonly string[] }): Promise<void> => {
+    const provisionAssistant = async (created: { appId: string; name?: string; persona?: string; skills?: readonly { name: string; description: string }[] }): Promise<void> => {
       const result = await impApps.create({
         name: created.name ?? '飞书助手',
         templateId: 'lark-assistant',
@@ -188,7 +188,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       const skills = created.skills ?? []
       if (skills.length > 0) {
         await impApps.updateProfile?.(result.app.appId, {
-          skills: skills.map(name => ({ name, description: '' })),
+          // 设置页选技能时描述已经拿到了，直接写入；之前这里写死空串，助手拿到的是「只有名字」的技能库。
+          skills: skills.map(skill => ({ name: skill.name, description: skill.description.trim() })),
         })
       }
       log.logEvent('info', 'lark-assistant-created', `${created.appId} → ${result.app.appId}`)

@@ -15,7 +15,8 @@ import QRCode from 'qrcode'
 export interface CreateAssistantInput {
   readonly name?: string
   readonly persona?: string
-  readonly skills?: readonly string[]
+  /** 名字与描述一起带：`skills.json` 需要 `{ name, description }`，描述不能等到蒸馏才补。 */
+  readonly skills?: readonly { readonly name: string; readonly description: string }[]
 }
 
 export type RegistrationState = 'pending' | 'success' | 'failed' | 'expired'
@@ -54,7 +55,7 @@ export interface AppRegistrarOptions {
     secret: string
     name?: string
     persona?: string
-    skills?: readonly string[]
+    skills?: readonly { name: string; description: string }[]
   }) => Promise<void> | void
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
 }

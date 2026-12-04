@@ -332,13 +332,18 @@ function LarkPanel(): React.ReactElement {
     }
   }
 
+  /** 提交时把选中的技能补上描述：`skills.json` 需要 `{ name, description }`。 */
+  const pickedSkills = (): SkillInfo[] => picked
+    .map(name => skills.find(skill => skill.name === name))
+    .filter((skill): skill is SkillInfo => skill !== undefined)
+
   const submitEdit = async (): Promise<void> => {
     try {
       const result = await call('/assistant/update', {
         appId: editTarget,
         name: name.trim() === '' ? undefined : name.trim(),
         persona,
-        skills: picked,
+        skills: pickedSkills(),
       })
       if (result['ok'] === false) {
         setNotice(`${copy.failed}${String(result['error'] ?? 'unknown')}`)
@@ -358,7 +363,7 @@ function LarkPanel(): React.ReactElement {
       const result = await call('/assistant/create-start', {
         name: name.trim() === '' ? undefined : name.trim(),
         persona,
-        skills: picked,
+        skills: pickedSkills(),
       })
       if (result['ok'] === false) {
         setNotice(`${copy.failed}${String(result['error'] ?? 'unknown')}`)

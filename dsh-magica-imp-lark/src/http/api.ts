@@ -128,7 +128,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         const snapshot = await deps.registrar.start({
           ...(typeof body['name'] === 'string' && body['name'].trim() !== '' ? { name: body['name'].trim() } : {}),
           ...(typeof body['persona'] === 'string' ? { persona: body['persona'] } : {}),
-          ...(Array.isArray(body['skills']) ? { skills: body['skills'].map(String) } : {}),
+          ...(Array.isArray(body['skills']) ? { skills: skillsOf(body['skills']) } : {}),
         })
         return send(res, 200, { ok: true, ...snapshot })
       }
@@ -211,12 +211,21 @@ async function state(deps: ApiDeps): Promise<Record<string, unknown>> {
   return { assistants, activeAppId: deps.runtime.connectedIds()[0] }
 }
 
-/** 技能以名字存（`skills.json` 的 description 由 imp 侧维护）。 */
-function skillsOf(value: readonly unknown[]): { name: string; description: string }[] {
+/**
+ * 技能带描述一起存：设置页列出技能时已经有 description，创建/更新助手时原样写入 `skills.json`。
+ * 旧客户端可能仍只传名字，那种情况描述留空。
+ */
+export function skillsOf(value: readonly unknown[]): { name: string; description: string }[] {
   return value
-    .map(item => (typeof item === 'string' ? item.trim() : ''))
-    .filter(name => name !== '')
-    .map(name => ({ name, description: '' }))
+    .map(item => {
+      if (typeof item === 'string') return item.trim() === '' ? undefined : { name: item.trim(), description: '' }
+      if (item === null || typeof item !== 'object') return undefined
+      const record = item as { name?: unknown; description?: unknown }
+      const name = typeof record.name === 'string' ? record.name.trim() : ''
+      const description = typeof record.description === 'string' ? record.description.trim() : ''
+      return name === '' ? undefined : { name, description }
+    })
+    .filter((skill): skill is { name: string; description: string } => skill !== undefined)
 }
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
