@@ -133,19 +133,18 @@ export class InteractionBridge {
 
     for (const [id, item] of ours) {
       // 助手的执行会话是只读的：任何提权/审批都直接拒绝（要写就派子 issue）。
-      // 放在 `known` 判断**之前**：旧版本已经投递过卡片的审批（known 里有记录）
-      // 也要补拒绝，否则它会一直挂在会话里等人点「允许一次」。
+      // 放在 `known` 判断**之前**，且不写入 `known`：审批从不投递，也就不需要去重。
       if (item.kind === 'approval') {
         try {
           await this.options.client.answerApproval(id, false, 'Rejected: assistant sessions are read-only. Dispatch a child issue to write files or run commands.')
           denied += 1
-          this.known.delete(id)
           this.log('warn', 'escalation-denied', `${item.toolName}: ${item.reason ?? ''}`)
         } catch (error) {
           this.log('warn', 'interaction-answer-failed', `${id}: ${errorText(error)}`)
         }
         continue
       }
+      // `known` 只服务提问：去重投递 + pending 消失时补发 closed。
       if (this.known.has(id)) continue
       const delivered = await this.deliver(item, 'requested')
       if (!delivered) continue
