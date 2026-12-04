@@ -109,8 +109,9 @@ export interface IssueGateway {
    */
   abandon?(issueId: string): Promise<{ ok: true } | { ok: false; error: string }>
   /**
-   * 可选：共享库认定的「主人账号」。
-   * 助手应用没显式配 `account.owner` 时用它兜底——否则建单会因为 assignee 为空直接失败。
+   * 可选：共享库认定的「本机登录账号」。
+   * 建 issue 时的 assignee 只能是它——`account.owner` 是展示用的「名字 (open_id)」，
+   * 不是共享库账号。拿不到时建单直接失败（`owner-account-missing`）。
    */
   ownerAccount?(): string | undefined
   /**

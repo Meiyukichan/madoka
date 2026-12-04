@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 消息协议的单测：入向只管写评论、出向按 label 投递、工具参数与渲染。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -32,6 +32,8 @@ const app = {
 }
 
 const gateway: MessageGateway = {
+  // 建单的 assignee 只认共享库登录账号（本机 owner）。
+  ownerAccount: () => 'yukino',
   async submit() {
     return { ok: true, issueId: 'issue-1' }
   },

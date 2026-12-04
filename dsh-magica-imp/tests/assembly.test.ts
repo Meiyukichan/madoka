@@ -102,6 +102,8 @@ describe('assemble', () => {
 
     // 把 issueId 写进 tracks：通过 ensureIssue + 假 gateway
     handle.service.useGateway({
+      // 建单的 assignee 只认共享库登录账号（本机 owner）。
+      ownerAccount: () => 'yukino',
       async submit() {
         return { ok: true, issueId: 'issue-1' }
       },

@@ -197,15 +197,13 @@ export class TrackRegistry {
 
     const title = `${app.name} - ${track.label}`
     const issueId = randomUUID()
-    // 主人账号：助手应用自己配的优先；没配就用共享库当前登录账号（castboard 也是拿
-    // client.accountId 当自己的身份），并**回写**到 app 记录，避免每次建单再猜。
-    const configuredOwner = app.account.owner.trim()
-    const assignee = configuredOwner === '' ? gateway.ownerAccount?.() ?? '' : configuredOwner
+    // assignee 只能是共享库账号。`account.owner` 是给协议展示用的「名字 (open_id)」，
+    // 不是共享库账号，拿它建单会被共享库拒绝（account_not_found）。
+    const assignee = gateway.ownerAccount?.() ?? ''
     if (assignee === '') {
       this.log('warn', 'issue-ensure-failed', `${appId}/${trackId}: owner-account-missing`)
       return { ok: false, error: 'issue-failed', detail: 'owner-account-missing' }
     }
-    if (configuredOwner === '') await this.apps.setOwner(appId, assignee)
     // 派给哪台机器 / 谁发起的：与 castboard 一致，用「本机实例」`ip:port`。
     // 配置（`device` / `DSH_IMP_DEVICE`）优先；否则问共享库；`127.0.0.1:0` 这类占位值
     // 没有任何实例会认领，按 castboard 的规矩补成 `:3080`。

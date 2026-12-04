@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 助手频道账本的单测：建频道、主 issue 复用/换代、去重游标、持久化。
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -34,6 +34,8 @@ const gateway: IssueGateway = {
     abandoned.push(issueId)
     return { ok: true as const }
   },
+  // assignee 只认共享库登录账号（本机 owner），与 app.account.owner 无关。
+  ownerAccount: () => 'yukino',
 }
 
 const app = {
@@ -96,7 +98,8 @@ describe('ensureIssue', () => {
     assert.equal(outcome.result.issueId, 'issue-1')
     assert.equal(outcome.result.created, true)
     assert.equal(submitted[0]?.title, '知识管家 - 测试群')
-    assert.equal(submitted[0]?.assignee, 'r1')
+    // assignee 是共享库登录账号（yukino），不是 app.account.owner 里的展示值 r1。
+    assert.equal(submitted[0]?.assignee, 'yukino')
     assert.equal(submitted[0]?.assigneeInstance, '127.0.0.1:3939')
     assert.equal(submitted[0]?.source, 'im')
     // castboard 的 remoteInputOf 同时写 sourceInstance（发起机器），两处同值。
@@ -218,13 +221,14 @@ describe('ensureIssue', () => {
     assert.equal(tracks.hasSeen('app-1', trackId, '101'), false)
   })
 
-  it('falls back to the shared-library account when the app has no owner', async () => {
+  it('uses the shared-library account as assignee, never the display owner', async () => {
+    // account.owner 是展示用的「名字 (open_id)」，拿它建单会被共享库拒绝（account_not_found）。
     const tracks = new TrackRegistry({
       root,
-      apps: { get: id => (id === 'app-1' ? { ...app, account: { bot: '', owner: '' } } : undefined), setOwner: async () => undefined },
+      apps: { get: id => (id === 'app-1' ? app : undefined), setOwner: async () => undefined },
       device: () => '127.0.0.1:3939',
     })
-    tracks.setGateway({ ...gateway, ownerAccount: () => 'yukino' })
+    tracks.setGateway(gateway)
     const { trackId } = tracks.createTrack('app-1')
     const ensured = await tracks.ensureIssue('app-1', trackId)
     assert.equal(ensured.ok, true)
@@ -237,7 +241,7 @@ describe('ensureIssue', () => {
       apps: { get: id => (id === 'app-1' ? { ...app, account: { bot: '', owner: '' } } : undefined), setOwner: async () => undefined },
       device: () => '127.0.0.1:3939',
     })
-    tracks.setGateway(gateway)
+    tracks.setGateway({ ...gateway, ownerAccount: undefined })
     const { trackId } = tracks.createTrack('app-1')
     const ensured = await tracks.ensureIssue('app-1', trackId)
     assert.deepEqual(ensured, { ok: false, error: 'issue-failed', detail: 'owner-account-missing' })
