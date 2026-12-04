@@ -1,0 +1,11 @@
+/** 类型检查：源码 + 测试 + 脚本。 */
+import { spawnSync } from 'node:child_process'
+
+import { PKG_ROOT, tscBin } from './deps.mjs'
+
+const result = spawnSync(process.execPath, [tscBin(), '-p', 'tsconfig.json', '--noEmit'], {
+  stdio: 'inherit',
+  cwd: PKG_ROOT,
+})
+if (result.error !== undefined) throw result.error
+process.exit(result.status ?? 1)

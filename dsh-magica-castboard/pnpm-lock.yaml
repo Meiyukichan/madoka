@@ -11,9 +11,9 @@ importers:
       '@meiyukichan/dsh-magica-agent-dsh':
         specifier: link:../dsh-magica-agent-dsh
         version: link:../dsh-magica-agent-dsh
-      '@meiyukichan/dsh-magica-imp':
-        specifier: link:../dsh-magica-imp
-        version: link:../dsh-magica-imp
+      '@meiyukichan/dsh-magica-imp-sdk':
+        specifier: link:../dsh-magica-imp-sdk
+        version: link:../dsh-magica-imp-sdk
       '@meiyukichan/dsh-magica-spellbook':
         specifier: link:../dsh-magica-spellbook
         version: link:../dsh-magica-spellbook

@@ -37,6 +37,8 @@ import { ensureAgentExecutors, getAgentExecutor, listAgentExecutors } from '@mei
 
 import { AcceptanceRunner } from './host/exec/acceptance-runner.ts'
 import { ExecutionService, type SessionsFace } from './host/exec/engine.ts'
+import { applyAssistant } from './host/imp/apply.ts'
+import { createCastboardInteractionSource } from './host/imp/interactions/castboard-service.ts'
 import { TaskContextRegistry, TaskSectionRegistry } from './host/exec/task-contexts.ts'
 import { createAgentInteractionFace } from './host/exec/agent-interactions.ts'
 import { createAgentSessions } from './host/exec/agent-sessions.ts'
@@ -107,12 +109,12 @@ export const name = '@meiyukichan/dsh-magica-castboard'
 /**
  * Host tools and the board/system prompt are required capabilities, not late options.
  *
- * `imp` is required too: the sessions castboard creates must carry imp's persona and
- * protocol, and imp registers those context providers only after the `castboard`
- * service appears. Waiting for `imp` here means castboard never starts (and never
- * creates a session) before imp is up, so that registration always wins the race.
+ * `imp` is intentionally **not** injected: the assistant's persona/protocol is delivered
+ * by the IM plugin on the session's agent scope, so the board no longer needs imp's
+ * service. It is still loaded alongside the board (see `cordis.patch.yml`), but the board
+ * never waits for it.
  */
-export const inject = ['tools', 'systemPrompt', 'imp'] as const
+export const inject = ['tools', 'systemPrompt'] as const
 
 export { ROUTE_PREFIX }
 
@@ -264,6 +266,8 @@ interface ClientLike {
 
 export interface PluginConfig {
   root?: string
+  /** 助手宿主（原 dsh-magica-imp）的配置。 */
+  imp?: import('./host/imp/config.ts').ImpConfig
 }
 
 export interface RuntimeOptions {
@@ -2003,6 +2007,19 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
   let runtime: CastboardRuntime | undefined
   let workspaceRegistry: WorkspaceRegistryLike | undefined
   const routeDisposers: (() => void)[] = []
+
+  // 助手宿主（原 dsh-magica-imp）与看板同一个插件：服务名仍是 `'imp'`，IM 接入插件靠它拿能力。
+  // 只依赖 tools / systemPrompt / workspaceRegistry，与看板的数据面无关，所以立即装配；
+  // 交互来源延迟求值（runtime 建好之后才有）。
+  try {
+    applyAssistant(ctx, config.imp ?? {}, {
+      castboardInteractions: () => runtime === undefined
+        ? undefined
+        : createCastboardInteractionSource(() => runtime?.interactions),
+    })
+  } catch (error) {
+    note('warn', 'assistant-apply-failed', errorText(error))
+  }
 
   try {
     ctx.inject(['workspaceRegistry'], scope => {
