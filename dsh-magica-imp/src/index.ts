@@ -12,11 +12,11 @@ import type { DefineToolOptions, ParameterSchemaSpec, ValueSchemaSpec } from '@d
 import { join } from 'node:path'
 
 import { assemble } from './host/assembly.ts'
-import { ContextReinjector, type AgentInjector } from './host/context/reinject.ts'
+import { ContextReinjector, type AgentScope } from './host/context/reinject.ts'
 
 /** 宿主 agents 服务的窄面：只要按会话取 agent。 */
 interface AgentsFace {
-  get(sessionId: string): AgentInjector | undefined
+  get(sessionId: string): AgentScope | undefined
 }
 import { createTeamworkGateway } from './host/gateway/teamwork.ts'
 import type { ImpConfig } from './host/config.ts'

@@ -1,14 +1,16 @@
 ﻿/**
- * 具名上下文的重投（§6.5）：**imp 自己的策略**，不依赖 castboard 的会话生命周期。
+ * 具名上下文的重投（§6.5），照抄 WeLink 的成熟机制：**运行时追加到 `agent/pre-step`**。
  *
- * 「具名上下文」是历史消息，压缩会被摘要掉、系统提示词重建后也会与 section 不同步。
- * 所以 imp 盯自己的会话，只在两个时机重投一次：
+ * 为什么不用宿主的 `injectContext`：会话不是我们建的（castboard 建），拿到的 agent 未必
+ * 暴露注入面；WeLink 的做法是拿 **agent 作用域的 ctx**，在 `agent/pre-step` 瀑布上以
+ * `prepend: true` 注册监听，`await next()` 之后再追加消息 —— 于是必然排在
+ * skill-catalog / runtime-context / castboard 那些之后，且只对**下一个进入的 step** 生效。
  *
- * - `agent-created`：会话第一次被拉起（含进程重启后的冷拉起），每会话每进程一次；
- * - `compaction-end`：上下文被压缩掉的当下，每次压缩一次。
+ * 时机：
+ * - `agent-created`：会话第一次被拉起（含进程重启后的冷拉起）；
+ * - `compaction-end`：压缩结束（agent scope 上的 `session/event`），重投一次。
  *
- * 投递用宿主 agent 的 `injectContext`（插件上下文消息原语）：追加到当前轮的下一步，
- * 不新开一轮，也不是 steer 那种"插话"。注入被拒（这一轮还没跑起来）就不记账，下次再试。
+ * 同一个会话同一次原因只投一次：先占位再投，拿不到 agent ctx 就撤占位、等下次事件重试。
  *
  * @module dsh-magica-imp/host/context/reinject
  */
@@ -20,28 +22,60 @@ export interface ReinjectEntry {
   readonly order?: number
 }
 
-/** 宿主 agent 的注入面（只取用得到的部分，便于测试）。 */
-export interface AgentInjector {
-  readonly injectContext?: (entries: readonly ReinjectEntry[]) => boolean
+/** 一条 `agent/pre-step` 消费的插件上下文消息（shape 对齐 spellbook 的 `MessageSourceMap`）。 */
+export interface PluginContextMessage {
+  readonly role: 'user'
+  readonly content: readonly { readonly type: 'text'; readonly text: string }[]
+  readonly source: {
+    readonly kind: string
+    readonly form: 'snapshot'
+    readonly sections: readonly { readonly name: string; readonly text: string }[]
+  }
+}
+
+export interface PreStepDecision {
+  readonly kind?: string
+  readonly messages?: readonly unknown[]
+}
+
+export type PreStepListener = (payload: unknown, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>
+
+/** 宿主 agent 的窄面：只需要它的作用域 ctx。 */
+export interface AgentScope {
+  readonly ctx?: {
+    readonly on?: (name: string, listener: PreStepListener, options?: { prepend?: boolean }) => (() => void) | undefined
+  }
 }
 
 export type ReinjectReason = 'agent-created' | 'compaction-end'
 
 export interface ReinjectOptions {
-  /** 会话 → 我们的路由；返回 undefined 表示不是我们的会话。 */
+  /** 会话 → 我们的路由；undefined 表示不是我们的会话。 */
   readonly routeOf: (sessionId: string) => { readonly appId: string; readonly trackId: string } | undefined
   /** 按会话渲染上下文（每次重算，含 bot/owner/issueId/群名等动态值）。 */
   readonly render: (sessionId: string) => readonly ReinjectEntry[]
-  /** 宿主 agent 查询（`ctx.get('agents')?.get(sessionId)`）。 */
-  readonly agentOf: (sessionId: string) => AgentInjector | undefined
+  /** 宿主 agent（`agents.get(sessionId)`）。 */
+  readonly agentOf: (sessionId: string) => AgentScope | undefined
   readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
+}
+
+/** 一条具名上下文 → 一条插件上下文消息：`kind` 就是 section 名，GUI 里一行一个。 */
+export function toPluginMessage(entry: ReinjectEntry): PluginContextMessage {
+  return {
+    role: 'user',
+    content: [{ type: 'text', text: entry.text }],
+    source: {
+      kind: entry.name,
+      form: 'snapshot',
+      sections: [{ name: entry.name, text: entry.text }],
+    },
+  }
 }
 
 export class ContextReinjector {
   private readonly options: ReinjectOptions
-  /** 已投递的键：`<session>:agent-created` 或 `<session>:compaction:<n>`。 */
+  /** 已投递的会话键：`<session>:<reason>:<turn>`。 */
   private readonly delivered = new Set<string>()
-  /** 每个会话收到的压缩次数。 */
   private readonly compactions = new Map<string, number>()
 
   constructor(options: ReinjectOptions) {
@@ -61,31 +95,44 @@ export class ContextReinjector {
   }
 
   private deliver(sessionId: string, reason: ReinjectReason, turnKey: string): boolean {
-    const key = `${sessionId}:${reason === 'compaction-end' ? `compaction:${turnKey}` : 'agent-created'}`
+    const key = `${sessionId}:${reason}:${turnKey}`
     if (this.delivered.has(key)) return false
-
     if (this.options.routeOf(sessionId) === undefined) return false
+
     const entries = this.options.render(sessionId)
     if (entries.length === 0) return false
 
-    const inject = this.options.agentOf(sessionId)?.injectContext
-    if (inject === undefined) {
-      this.options.log('warn', 'context-reinject-skipped', `${sessionId}: 宿主没有 injectContext`)
+    const ctx = this.options.agentOf(sessionId)?.ctx
+    if (ctx?.on === undefined) {
+      // agent ctx 还没就绪：不占位，等下一次事件。
+      this.options.log('info', 'context-reinject-deferred', `${sessionId}: ${reason}（agent ctx 未就绪）`)
       return false
     }
+
+    // 先占位再投（WeLink 同样做法），保证同一会话不会被并发投两次。
+    this.delivered.add(key)
+    const batch = entries.map(toPluginMessage)
+    const listener: PreStepListener = async (_payload, next) => {
+      const decision = await next()
+      // 没真正进入的 step（reject）不消费，留给下一个 step。
+      if (decision.kind === 'reject' || batch.length === 0) return decision
+      const messages = batch.splice(0)
+      return { ...decision, messages: [...(decision.messages ?? []), ...messages] }
+    }
     try {
-      // 这一轮还没跑起来时宿主会拒绝：不记账，留给下一个时机。
-      if (inject(entries) !== true) {
-        this.options.log('info', 'context-reinject-deferred', `${sessionId}: ${reason}`)
+      const off = ctx.on('agent/pre-step', listener, { prepend: true })
+      if (off === undefined) {
+        this.delivered.delete(key)
+        this.options.log('warn', 'context-reinject-skipped', `${sessionId}: agent ctx 不支持 agent/pre-step`)
         return false
       }
+      this.options.log('info', 'context-reinjected',
+        `${sessionId}: ${reason} ${entries.map(entry => entry.name).join('、')}`)
+      return true
     } catch (error) {
+      this.delivered.delete(key)
       this.options.log('warn', 'context-reinject-failed', `${sessionId}: ${String(error)}`)
       return false
     }
-    this.delivered.add(key)
-    this.options.log('info', 'context-reinjected',
-      `${sessionId}: ${reason} ${entries.map(entry => entry.name).join('、')}`)
-    return true
   }
 }
