@@ -30,8 +30,9 @@ describe('cards', () => {
     })
     assert.equal(card.schema, '2.0')
     assert.deepEqual((card.config as { update_multi: boolean }).update_multi, true)
-    assert.ok(tags(card).includes('button'))
+    // 单选按钮放在 `form` 里（与调通的 send-card 样例同构），不再裸放 body.elements。
     assert.ok(tags(card).includes('form'))
+    assert.ok(JSON.stringify(card).includes('"tag":"button"'))
   })
 
   it('builds a multi-select card with checkers', () => {
