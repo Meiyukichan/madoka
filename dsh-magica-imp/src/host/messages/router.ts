@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 入向 `send()` 与出向 `onResponse()`。
  *
  * 入向只做四件事：去重 → 保证主 issue → 写一条 `role:'assigner'` 的评论 → 记 `lastTurnAt`。
@@ -171,13 +171,25 @@ export class MessageRouter {
 
     const body = composeBody(input, this.now())
     const chunks = splitBody(body)
+    // 附件先下载到本地：写评论时把它们一起传进去（gateway 会**先挂附件、再写评论**，
+    // 与 castboard 的评论工具同序；评论一旦可见，castboard 的 inbox 就能同步到附件）。
+    const warnings: string[] = []
+    const attachmentPaths: string[] = []
+    for (const attachment of attachments) {
+      if (attachment.kind === 'link') continue
+      const path = attachment.path ?? await this.download(this.labelOf(input.appId, track.label), attachment, warnings)
+      if (path !== undefined) attachmentPaths.push(path)
+    }
     let commentId: string | undefined
     for (const chunk of chunks) {
+      const last = chunk === chunks[chunks.length - 1]
       const comment = await gateway.addComment({
         issueId,
         body: chunk,
         role: 'assigner',
         authorType: 'agent',
+        // 附件挂在最后一段评论上：gateway 先挂附件、再写评论。
+        ...(last && attachmentPaths.length > 0 ? { attachments: attachmentPaths } : {}),
       })
       if (!comment.ok) {
         this.log('warn', 'message-ingest-failed', `${input.appId}/${input.trackId} comment: ${comment.error}`)
@@ -190,18 +202,6 @@ export class MessageRouter {
       this.log('info', 'comment-split', `${issueId}: ${String(chunks.length)} 段（正文超过 ${String(MAX_COMMENT_CHARS)} 字）`)
     }
 
-    const warnings: string[] = []
-    for (const attachment of attachments) {
-      // link 只留在正文里（不下载、不上传）。
-      if (attachment.kind === 'link') continue
-      const path = attachment.path ?? await this.download(this.labelOf(input.appId, track.label), attachment, warnings)
-      if (path === undefined) continue
-      const uploaded = await gateway.uploadAttachment({ issueId, commentId, path })
-      if (!uploaded.ok) {
-        warnings.push(`附件上传失败：${attachment.name ?? path}`)
-        this.log('warn', 'attachment-upload-failed', `${path}: ${uploaded.error}`)
-      }
-    }
 
     this.tracks.touchTurn(input.appId, input.trackId)
     if (input.msgId !== undefined) this.tracks.markSeen(input.appId, input.trackId, input.msgId, input.at)

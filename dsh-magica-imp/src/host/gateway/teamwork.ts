@@ -93,9 +93,15 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
     },
 
     async addComment(input) {
-      // commentId 必须是我们自己生成的那一个：附件要挂到「同一条评论」上，
-      // 之前这里回的是新 randomUUID()，附件就挂到了一个不存在的评论上（真机踩过）。
+      // commentId 必须是我们自己生成的那一个：附件要挂到「同一条评论」上。
       const commentId = randomUUID()
+      // 顺序与 castboard 的评论工具一致：**附件先就绪，评论后可见**。
+      // 服务端允许先给一个还不存在的 commentId 挂附件（实测 200），
+      // 这样 castboard 的 inbox 一发现评论就能同步到附件；反过来就会漏（真机踩过）。
+      for (const path of input.attachments ?? []) {
+        const bound = await attachFile(client, log, commentId, path)
+        if (!bound.ok) return { ok: false, error: bound.error }
+      }
       const result = await client.castboardAddIssueComments(input.issueId, [{
         commentId,
         content: input.body,
@@ -111,39 +117,47 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
       return { ok: true, commentId }
     },
 
-    /**
-     * 两步挂附件，照抄 castboard 的 `attachArtifact`（`src/index.ts`）：
-     * ① `file.upload` 拿 fileId；② `issueAttachmentAdd([{ targetType, targetId, fileId, fileName, role }])`。
-     *
-     * 不用 `client.raw`：SDK 的批量口就是同一个端点，但会正确处理 body 序列化与错误信封。
-     */
+    /** 单独挂附件（正文分段等场景仍走这条）；写评论时优先用 `addComment({ attachments })`。 */
     async uploadAttachment(input) {
-      const [{ readFileSync }, { basename }] = await Promise.all([import('node:fs'), import('node:path')])
-      let data: Buffer
-      try {
-        data = readFileSync(input.path)
-      } catch (error) {
-        return { ok: false, error: `read-failed: ${error instanceof Error ? error.message : String(error)}` }
-      }
-      const name = basename(input.path)
-      const uploaded = await client.file.upload({ name, data })
-      if (!uploaded.ok) {
-        log?.('warn', 'gateway-file-upload-failed', `${uploaded.code}: ${uploaded.reason}`)
-        return { ok: false, error: `${uploaded.code}: ${uploaded.reason}` }
-      }
-      const attached = await client.issue.attachment.add([{
-        targetType: 'comment',
-        targetId: input.commentId,
-        fileId: uploaded.data.fileId,
-        fileName: name,
-        role: 'assigner',
-      }])
-      if (!attached.ok) {
-        log?.('warn', 'gateway-attachment-bind-failed', `${input.commentId}: ${attached.code}: ${attached.reason}`)
-        return { ok: false, error: `${attached.code}: ${attached.reason}` }
-      }
-      log?.('info', 'gateway-attachment-bound', `${input.commentId}: file=${String(uploaded.data.fileId)}`)
-      return { ok: true }
+      return await attachFile(client, log, input.commentId, input.path)
     },
   }
+}
+
+/**
+ * 两步挂附件，照抄 castboard 的 `attachArtifact`（`src/index.ts`）：
+ * ① `file.upload` 拿 fileId；② `issue.attachment.add([{ targetType:'comment', … }])`。
+ */
+async function attachFile(
+  client: CastboardClient,
+  log: ((level: 'info' | 'warn', event: string, detail: string) => void) | undefined,
+  commentId: string,
+  path: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const [{ readFileSync }, { basename }] = await Promise.all([import('node:fs'), import('node:path')])
+  let data: Buffer
+  try {
+    data = readFileSync(path)
+  } catch (error) {
+    return { ok: false, error: `read-failed: ${error instanceof Error ? error.message : String(error)}` }
+  }
+  const name = basename(path)
+  const uploaded = await client.file.upload({ name, data })
+  if (!uploaded.ok) {
+    log?.('warn', 'gateway-file-upload-failed', `${uploaded.code}: ${uploaded.reason}`)
+    return { ok: false, error: `${uploaded.code}: ${uploaded.reason}` }
+  }
+  const attached = await client.issue.attachment.add([{
+    targetType: 'comment',
+    targetId: commentId,
+    fileId: uploaded.data.fileId,
+    fileName: name,
+    role: 'assigner',
+  }])
+  if (!attached.ok) {
+    log?.('warn', 'gateway-attachment-bind-failed', `${commentId}: ${attached.code}: ${attached.reason}`)
+    return { ok: false, error: `${attached.code}: ${attached.reason}` }
+  }
+  log?.('info', 'gateway-attachment-bound', `${commentId}: file=${String(uploaded.data.fileId)}`)
+  return { ok: true }
 }

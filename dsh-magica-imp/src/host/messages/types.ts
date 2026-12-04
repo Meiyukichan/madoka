@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 消息协议的类型：入向 / 出向 / 投递结果。
  *
  * imp 不碰平台：附件在本机给路径，没给路径就由接入插件下载后给路径。
@@ -98,6 +98,13 @@ export interface MessageGateway extends IssueGateway {
     /** 必须是 `assigner`：这样评论才会被投给 assignee 会话。 */
     readonly role: 'assigner'
     readonly authorType: 'agent'
+    /**
+     * 先挂到「即将写入」的评论 id 上的本地文件。
+     *
+     * 顺序与 castboard 的评论工具一致：附件就绪后才让评论可见，否则它的 inbox 同步不到
+     * （评论先落库、附件晚一步挂上时，<issue_comments> 里就只有正文没有附件）。
+     */
+    readonly attachments?: readonly string[]
   }): Promise<{ ok: true; commentId: string } | { ok: false; error: string }>
 
   uploadAttachment(input: {

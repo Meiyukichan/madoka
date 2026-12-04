@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 消息协议的单测：入向只管写评论、出向按 label 投递、工具参数与渲染。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -41,6 +41,10 @@ const gateway: MessageGateway = {
   async addComment(input) {
     if (failComment) return { ok: false, error: 'boom' }
     comments.push({ ...input })
+    // 附件随评论一起传进来：gateway 内部「先挂附件、再写评论」（与 castboard 评论工具同序）。
+    for (const path of input.attachments ?? []) {
+      uploads.push({ issueId: input.issueId, commentId: `comment-${String(comments.length)}`, path })
+    }
     return { ok: true, commentId: `comment-${String(comments.length)}` }
   },
   async uploadAttachment(input) {
