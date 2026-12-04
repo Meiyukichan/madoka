@@ -128,6 +128,30 @@ export class ContextReinjector {
   }
 
   /**
+   * 会话恢复时重新检查一遍（`agent/created`，`source` 为 resume / startup）。
+   *
+   * 会话恢复会让宿主重建系统提示词——这是「该检查一次」的时刻。判据仍是历史：
+   * 缺就补，不缺就不动，所以恢复多少次都不会重复。
+   *
+   * @returns 是否补投了内容。
+   */
+  recheck(sessionId: string): boolean {
+    if (this.options.routeOf(sessionId) === undefined) return false
+    const delivery = this.sessions.get(sessionId)
+    if (delivery === undefined) return this.attach(sessionId)
+    const agent = this.options.agentOf(sessionId)
+    if (agent === undefined) return false
+    const entries = this.options.render(sessionId)
+    const already = deliveredKinds(agent)
+    const missing = entries.filter(entry => !already.has(entry.name))
+    if (missing.length === 0) return false
+    delivery.handle.push(missing)
+    this.options.log('info', 'imp-context-restored',
+      `${sessionId}: ${missing.map(entry => entry.name).join('、')}`)
+    return true
+  }
+
+  /**
    * 压缩后重投。仅测试与显式调用使用——生产路径由 `attach` 里挂的
    * `session/event` 监听触发，不需要外部再调一次。
    *

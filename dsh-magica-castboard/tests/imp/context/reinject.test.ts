@@ -135,6 +135,28 @@ test('压缩后即使历史里有也重投（压缩会把它们 shadow 掉）', 
   assert.equal((decision.messages ?? []).length, 2)
 })
 
+test('会话恢复时重新检查：历史缺就补（recheck）', async () => {
+  // 第一次只有 persona，协议与频道上下文缺失。
+  const { reinjector, logs, preSteps } = make({ history: ['imp-lark-persona'] })
+  reinjector.attach('s-1')
+  await preSteps[0]!({}, continueStep)
+  logs.length = 0
+
+  // 再次恢复：历史仍然缺那两条 → 补一次。
+  assert.equal(reinjector.recheck('s-1'), true)
+  assert.ok(logs.includes('info:imp-context-restored'))
+  const decision = await preSteps[0]!({}, continueStep)
+  const kinds = ((decision.messages ?? []) as Array<{ source?: { kind: string } }>).map(m => m.source?.kind)
+  assert.deepEqual(kinds, ['imp-lark-protocol'])
+})
+
+test('会话恢复但历史齐全时不补（不会重复）', () => {
+  const { reinjector, preSteps } = make({ history: ['imp-lark-persona', 'imp-lark-protocol'] })
+  reinjector.attach('s-1')
+  assert.equal(preSteps.length, 1)
+  assert.equal(reinjector.recheck('s-1'), false)
+})
+
 test('卸载后监听全部撤销', () => {
   const { reinjector, preSteps, sessionEvents } = make()
   reinjector.attach('s-1')

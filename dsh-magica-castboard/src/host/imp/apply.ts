@@ -156,8 +156,24 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
       reinjector.attach(session.id)
       handle.attachInteractionBridges(session.id)
     }, GLOBAL_LISTENER)
+    /**
+     * 会话恢复（`agent/created`，`source` 为 `resume` / `startup`）会让宿主重建系统提示词，
+     * 这是「再检查一次」的确切时机：历史里缺就补，不缺就不动。
+     *
+     * 没有所谓「系统提示词注入完成」事件——`system-prompt/change` 是 Section 注册/注销时触发的，
+     * `system-prompt/assemble` 每步都会跑；绑它们只会变成每个 step 重投一次。
+     */
+    const offCreated = runtime.on?.('agent/created', (payload: {
+      agent?: { session?: { id?: string } }
+      source?: string
+    }) => {
+      const sessionId = payload?.agent?.session?.id
+      if (sessionId === undefined) return
+      reinjector.recheck(sessionId)
+    }, GLOBAL_LISTENER)
     return () => {
       offEvent?.()
+      offCreated?.()
       reinjector.dispose()
     }
   }, 'dsh-magica-imp: context-reinject')
