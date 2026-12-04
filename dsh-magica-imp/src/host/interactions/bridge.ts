@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 交互桥：把 castboard 的待决项翻译成事件送出去，把用户答复送回去。
  *
  * 策略（docs §7.6）：
@@ -137,7 +137,10 @@ export class InteractionBridge {
 
     for (const item of approvals) {
       try {
-        await this.options.client.answerApproval(item.id, false, 'Rejected: assistant sessions are read-only. Dispatch a child issue to write files or run commands.')
+        // DSH 的审批答复只有 `allowed-once | rejected | cancelled | unavailable`，
+        // **没有拒绝理由通道**：传说明也到不了模型（它看到的是 DSH 的默认文案）。
+        // 「助手会话只读、要写就派子 issue」这条纪律由 protocol 的 <permission> 承担。
+        await this.options.client.answerApproval(item.id, false)
         denied += 1
         this.log('warn', 'escalation-denied', `${item.toolName}: ${item.reason ?? ''}`)
       } catch (error) {
