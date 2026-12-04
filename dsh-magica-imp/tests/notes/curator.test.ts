@@ -142,7 +142,28 @@ describe('curator', () => {
     assert.equal(summary.succeeded, 1)
     assert.equal(summary.failed, 2)
     assert.equal(curator.status().queues['app-1']?.memory?.consumed, 1)
-    assert.equal(curator.status().queues['app-1']?.persona, undefined)
+    // 没写出文件的通道：游标不动，但记下这次失败，重启后计数保留。
+    assert.deepEqual(curator.status().queues['app-1']?.persona, { consumed: 0, attempts: 1 })
+  })
+
+  it('keeps the failure count across a restart', async () => {
+    // 失败次数记在台账里：重启后接着数，三次就停车；记在内存里的话每次重启都会清零。
+    appendNote(root, 'app-1', entry({ channel: 'memory' }))
+    mkdirSync(appDir(root, 'app-1'), { recursive: true })
+    const apps = { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] }
+    const templates = { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never }
+    const failing = { async run() { return { completed: false, error: 'boom' } } }
+
+    const first = new Curator({ root, apps, templates, channels: defaultChannels(), runner: failing, now: () => clock })
+    await first.tick()
+    await first.tick()
+    assert.equal(first.status().queues['app-1']?.memory?.attempts, 2)
+
+    // 重启：新的 Curator 实例从台账读回计数，第三次失败就停车。
+    const second = new Curator({ root, apps, templates, channels: defaultChannels(), runner: failing, now: () => clock })
+    const summary = await second.tick()
+    assert.equal(summary.parked, 1)
+    assert.equal(second.status().queues['app-1']?.memory?.attempts, undefined, 'parking resets the count')
   })
 
   it('parks a batch after three consecutive failures and advances', async () => {

@@ -8,6 +8,11 @@ export const CURATOR_VERSION = 1 as const
 export interface QueueCursor {
   /** 已消费的行数；处理成功才推进。 */
   readonly consumed: number
+  /**
+   * 当前这批连续失败了几次。记在台账里而不是内存：重启后计数要保留，
+   * 否则每重启一次就把「连续失败 3 次停车」的计数清零（与 castboard 肖像会话的 `attempts` 同义）。
+   */
+  readonly attempts?: number
 }
 
 export interface CuratorFile {

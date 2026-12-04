@@ -25,6 +25,7 @@ import {
   channelApplies,
   type CuratorChannel,
   type CuratorFile,
+  type QueueCursor,
 } from './schema.ts'
 
 export interface CuratorTarget {
@@ -80,10 +81,6 @@ export interface TickSummary {
   readonly compacted: number
 }
 
-interface FailureRecord {
-  attempts: number
-}
-
 export class Curator {
   private readonly root: string
   private readonly apps: Pick<AppRegistry, 'list'>
@@ -94,7 +91,6 @@ export class Curator {
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
   private readonly maxTurnsPerTick: number
   private ledger: CuratorFile
-  private readonly failures = new Map<string, FailureRecord>()
   private inFlight = false
 
   constructor(options: CuratorOptions) {
@@ -221,19 +217,17 @@ export class Curator {
     }
 
     const changed = diffSnapshot(before, snapshot(targets))
-    const key = `${appId}/${channel.id}`
-    const failures = this.failures.get(key) ?? { attempts: 0 }
+    const attempts = this.attemptsOf(appId, channel.id) + 1
 
     if (result.completed && changed) {
-      this.failures.delete(key)
+      this.setAttempts(appId, channel.id, 0)
       this.setConsumed(appId, channel.id, total)
       rmSync(batch, { force: true })
       this.log('info', 'curator-done', `${appId}/${channel.id} ${String(lines.length)} 条`)
       return { turn: true, ok: true, parked: false, compacted: false }
     }
 
-    failures.attempts += 1
-    this.failures.set(key, failures)
+    this.setAttempts(appId, channel.id, attempts)
     this.ledger = {
       ...this.ledger,
       failureCount: this.ledger.failureCount + 1,
@@ -241,11 +235,11 @@ export class Curator {
     }
     this.log('warn', result.completed ? 'curator-noop' : 'curator-failed', `${appId}/${channel.id}: ${result.completed ? '没有文件变化' : (result.error ?? 'unknown')}`)
 
-    if (failures.attempts >= (channel.maxAttempts ?? DEFAULT_MAX_ATTEMPTS)) {
-      this.failures.delete(key)
+    if (attempts >= (channel.maxAttempts ?? DEFAULT_MAX_ATTEMPTS)) {
       this.park(batch, appId, channel.id)
+      this.setAttempts(appId, channel.id, 0)
       this.setConsumed(appId, channel.id, total)
-      this.log('warn', 'curator-parked', `${appId}/${channel.id} 连续失败 ${String(failures.attempts)} 次`)
+      this.log('warn', 'curator-parked', `${appId}/${channel.id} 连续失败 ${String(attempts)} 次`)
       return { turn: true, ok: false, parked: true, compacted: false }
     }
 
@@ -278,8 +272,26 @@ export class Curator {
   }
 
   private setConsumed(appId: string, channel: string, consumed: number): void {
-    const byApp: Record<string, { consumed: number }> = { ...(this.ledger.queues[appId] ?? {}) }
-    byApp[channel] = { consumed }
+    this.writeCursor(appId, channel, { consumed })
+  }
+
+  /** 当前这批的连续失败次数；记在台账里，重启后保留。 */
+  private attemptsOf(appId: string, channel: string): number {
+    return this.ledger.queues[appId]?.[channel]?.attempts ?? 0
+  }
+
+  private setAttempts(appId: string, channel: string, attempts: number): void {
+    this.writeCursor(appId, channel, { attempts })
+  }
+
+  /** 改写一个通道的游标记录（已消费行数 + 失败次数），其余字段保持不变。 */
+  private writeCursor(appId: string, channel: string, patch: { consumed?: number; attempts?: number }): void {
+    const byApp: Record<string, QueueCursor> = { ...(this.ledger.queues[appId] ?? {}) }
+    const current = byApp[channel] ?? { consumed: 0 }
+    const next = { ...current, ...patch }
+    // 成功或停车后计数归零：不写 `attempts`，台账里就不留这个字段。
+    if (next.attempts === 0) delete next.attempts
+    byApp[channel] = next
     this.ledger = { ...this.ledger, queues: { ...this.ledger.queues, [appId]: byApp } }
     this.save()
   }
