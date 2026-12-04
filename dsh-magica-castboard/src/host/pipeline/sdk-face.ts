@@ -565,6 +565,8 @@ export async function createSdkFaces(options: {
         const page = await call<{
           items: readonly {
             id: string
+            /** 客户端生成的评论 UUID；id 只是自增行号。 */
+            commentId?: string
             content: string
             createdAt?: string
             commentAt?: string
@@ -582,7 +584,8 @@ export async function createSdkFaces(options: {
         )
         const items: RemoteComment[] = page.items.map(item => ({
           issueId: item.issueId ?? '',
-          commentId: String(item.id),
+          // 用 UUID 而不是自增行号：附件按 commentId 挂载，取错字段就永远查不到附件。
+          commentId: String(item.commentId ?? item.id),
           body: item.content,
           // `commentAt` is when the comment happened; `createdAt` is when the row landed.
           createdAt: parseCloudTime(item.commentAt) ?? parseCloudTime(item.createdAt) ?? Date.now(),
