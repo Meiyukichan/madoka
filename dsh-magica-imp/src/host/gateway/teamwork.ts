@@ -1,4 +1,4 @@
-/**
+﻿/**
  * imp 的默认共享库网关：直接用 teamwork SDK 建 issue / 写评论 / 查状态。
  *
  * 设计（docs/plan-imp-sdk.md §共享库客户端）：核心机制在 imp 内；
@@ -93,8 +93,11 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
     },
 
     async addComment(input) {
+      // commentId 必须是我们自己生成的那一个：附件要挂到「同一条评论」上，
+      // 之前这里回的是新 randomUUID()，附件就挂到了一个不存在的评论上（真机踩过）。
+      const commentId = randomUUID()
       const result = await client.castboardAddIssueComments(input.issueId, [{
-        commentId: randomUUID(),
+        commentId,
         content: input.body,
         commentRole: 'assigner',
         commentAuthorType: 'agent',
@@ -105,10 +108,15 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
       }
       const failed = result.data.failed[0]
       if (failed !== undefined) return { ok: false, error: `${failed.code}: ${failed.reason}` }
-      return { ok: true, commentId: randomUUID() }
+      return { ok: true, commentId }
     },
 
-    // 两步上传（与 castboard 的 sdk-face 一致）：先传文件拿 fileId，再挂到评论。
+    /**
+     * 两步挂附件，照抄 castboard 的 `attachArtifact`（`src/index.ts`）：
+     * ① `file.upload` 拿 fileId；② `issueAttachmentAdd([{ targetType, targetId, fileId, fileName, role }])`。
+     *
+     * 不用 `client.raw`：SDK 的批量口就是同一个端点，但会正确处理 body 序列化与错误信封。
+     */
     async uploadAttachment(input) {
       const [{ readFileSync }, { basename }] = await Promise.all([import('node:fs'), import('node:path')])
       let data: Buffer
@@ -123,21 +131,18 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
         log?.('warn', 'gateway-file-upload-failed', `${uploaded.code}: ${uploaded.reason}`)
         return { ok: false, error: `${uploaded.code}: ${uploaded.reason}` }
       }
-      const attached = await client.raw('/issues/attachments/batch', {
-        method: 'POST',
-        body: jsonBody([{
-          targetType: 'comment',
-          targetId: input.commentId,
-          fileId: uploaded.data.fileId,
-          role: 'assigner',
-          fileName: name,
-        }]),
-      })
-      log?.('info', 'gateway-attachment-bound', `${input.commentId}: ok=${String(attached.ok)} file=${String(uploaded.data.fileId)}`)
+      const attached = await client.issue.attachment.add([{
+        targetType: 'comment',
+        targetId: input.commentId,
+        fileId: uploaded.data.fileId,
+        fileName: name,
+        role: 'assigner',
+      }])
       if (!attached.ok) {
-        log?.('warn', 'gateway-attachment-bind-failed', `${attached.code}: ${attached.reason}`)
+        log?.('warn', 'gateway-attachment-bind-failed', `${input.commentId}: ${attached.code}: ${attached.reason}`)
         return { ok: false, error: `${attached.code}: ${attached.reason}` }
       }
+      log?.('info', 'gateway-attachment-bound', `${input.commentId}: file=${String(uploaded.data.fileId)}`)
       return { ok: true }
     },
   }
