@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Full capability schemas for the four castboard gateways.
  *
  * `defineTool` only accepts a flat property map, so the gateways register these
@@ -39,7 +39,8 @@ const tool = (branches: readonly Schema[]): Schema => ({ oneOf: [...branches] })
 const arrayOrJsonString = (itemSchema: Schema, description: string): Schema => ({
   oneOf: [
     { type: 'array', description, items: itemSchema },
-    { type: 'string', description: `${description} Tolerated fallback: a JSON string holding the same array.` },
+    // 容错分支：描述只写「仅在不得已时」，避免模型以为字符串是推荐写法。
+    { type: 'string', description: 'Fallback only: the same array encoded as a JSON string; prefer the array form.' },
   ],
 })
 
@@ -196,7 +197,7 @@ export const CASTBOARD_ISSUE_SCHEMA = tool([
           ref: string('Short alias for this issue inside the batch.'),
           dependsOn: stringArray('Issues that must finish before this issue may enter planning.', 'A ref from this batch or an existing issue UUID.'),
         },
-    }, 'Issues to create, 1..20 per call. Pass a real array, not a stringified one.'),
+    }, 'Issues to create, 1..20 per call, as a JSON array of objects — not a JSON-encoded string.'),
     taskId: string('Optional assigner task id; usually inferred from the calling session.'),
   }, ['issues']),
   branch('state', 'Read one issue record and its materialized issue attachments.', {
