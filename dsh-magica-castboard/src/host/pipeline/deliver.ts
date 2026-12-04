@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Comment delivery: which session a new comment should wake, and how.
  *
  * Delivery always goes **across**: the side that wrote the comment already has the content; only the other side needs
@@ -366,6 +366,13 @@ export class CommentDeliverer {
    */
   private async ensureCommentAttachments(anchorId: string, comments: readonly ThreadComment[]): Promise<void> {
     const sync = this.deps.syncCommentAttachments
+    // 临时定位日志：附件到底有没有被同步、同步后能不能渲染。定位完删掉。
+    this.log('info', 'deliver.attachments-begin', {
+      anchorId,
+      sync: sync !== undefined,
+      render: this.deps.commentAttachments !== undefined,
+      comments: comments.map(comment => ({ id: comment.id, origin: comment.origin })),
+    })
     if (sync === undefined || !isIssueAnchor(anchorId)) return
     for (const comment of comments) {
       if (comment.origin === 'local') continue
@@ -375,6 +382,14 @@ export class CommentDeliverer {
         // The comment itself is already persisted; do not lose it because one file failed.
         this.log('warn', 'deliver.comment-attachments-failed', { anchorId, commentId: comment.id, error: errorText(error) })
       }
+      // 临时定位日志：同步之后再读一次，看渲染侧能拿到几条（ready 行）。
+      const ready = this.deps.commentAttachments?.(anchorId, comment.id) ?? []
+      this.log('info', 'deliver.attachments-after-sync', {
+        anchorId,
+        commentId: comment.id,
+        ready: ready.length,
+        names: ready.map(item => item.name),
+      })
     }
   }
 
