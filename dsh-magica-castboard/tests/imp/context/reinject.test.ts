@@ -16,7 +16,7 @@ const entries: readonly DeliveryEntry[] = [
 ]
 
 /** 假 agent 作用域：记录 `agent/pre-step` 与 `session/event` 监听，可手动触发。 */
-function make(options: { ours?: boolean } = {}) {
+function make(options: { ours?: boolean; history?: readonly string[] } = {}) {
   const logs: string[] = []
   const preSteps: Array<(payload: unknown, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>> = []
   const sessionEvents: Array<(session: unknown, event: unknown) => void> = []
@@ -32,10 +32,15 @@ function make(options: { ours?: boolean } = {}) {
       return () => { sessionEvents.splice(sessionEvents.indexOf(listener as never), 1) }
     },
   }
+  // 历史里已有的上下文消息（用来模拟「插件重载 / DSH 重启后历史仍在」）。
+  const history = (options.history ?? []).map(kind => ({
+    type: 'user/message',
+    data: { source: { kind, form: 'snapshot' } },
+  }))
   const reinjector = new ContextReinjector({
     routeOf: sessionId => (options.ours === false ? undefined : { appId: 'app-1', trackId: sessionId }),
     render: () => entries,
-    agentOf: () => ({ ctx }),
+    agentOf: () => ({ ctx, session: { snapshotEvents: () => history } }),
     log: (level, event) => { logs.push(`${level}:${event}`) },
   })
   return { reinjector, logs, preSteps, sessionEvents }
@@ -102,6 +107,32 @@ test('不是我们的会话一律不投，也不挂监听', () => {
   assert.equal(reinjector.attach('s-x'), false)
   assert.equal(preSteps.length, 0)
   assert.equal(sessionEvents.length, 0)
+})
+
+test('历史里已经有这些上下文时不再重复投（重载/重启后的幂等）', async () => {
+  const { reinjector, logs, preSteps } = make({ history: ['imp-lark-persona', 'imp-lark-protocol'] })
+  assert.equal(reinjector.attach('s-1'), true, '仍然算挂上了（压缩监听需要装）')
+  assert.ok(logs.includes('info:imp-context-present'))
+  assert.ok(!logs.includes('info:imp-context-delivered'))
+  const decision = await preSteps[0]!({}, continueStep)
+  assert.equal((decision.messages ?? []).length, 0, '一条都不该重复投')
+})
+
+test('历史里只缺一条时只补那一条', async () => {
+  const made = make({ history: ['imp-lark-persona'] })
+  made.reinjector.attach('s-1')
+  const decision = await made.preSteps[0]!({}, continueStep)
+  const messages = (decision.messages ?? []) as Array<{ source?: { kind: string } }>
+  assert.deepEqual(messages.map(m => m.source?.kind), ['imp-lark-protocol'])
+})
+
+test('压缩后即使历史里有也重投（压缩会把它们 shadow 掉）', async () => {
+  const { reinjector, preSteps, sessionEvents } = make({ history: ['imp-lark-persona', 'imp-lark-protocol'] })
+  reinjector.attach('s-1')
+  await preSteps[0]!({}, continueStep)
+  sessionEvents[0]!({}, { type: 'compaction/end', data: {} })
+  const decision = await preSteps[0]!({}, continueStep)
+  assert.equal((decision.messages ?? []).length, 2)
 })
 
 test('卸载后监听全部撤销', () => {

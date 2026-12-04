@@ -36,13 +36,39 @@ export type {
 /** 兼容旧名：一条要注入的具名条目。 */
 export type ReinjectEntry = DeliveryEntry
 
+/** 宿主 agent 的窄面：作用域 ctx + 读历史用的 session。 */
+export interface AgentWithHistory extends AgentScope {
+  readonly session?: {
+    /** 会话全部事件（含已被压缩 shadow 的）。 */
+    readonly snapshotEvents?: () => readonly unknown[]
+  }
+}
+
+/** 会话历史里已经投过的上下文 kind（用来避免重载后重复投递）。 */
+function deliveredKinds(agent: AgentWithHistory | undefined): Set<string> {
+  const kinds = new Set<string>()
+  let events: readonly unknown[] = []
+  try {
+    events = agent?.session?.snapshotEvents?.() ?? []
+  } catch {
+    return kinds
+  }
+  for (const event of events) {
+    const record = event as { type?: unknown; data?: { source?: { kind?: unknown } } }
+    if (record.type !== 'user/message') continue
+    const kind = record.data?.source?.kind
+    if (typeof kind === 'string' && kind !== '') kinds.add(kind)
+  }
+  return kinds
+}
+
 export interface ReinjectOptions {
   /** 会话 → 我们的路由；undefined 表示不是我们的会话。 */
   readonly routeOf: (sessionId: string) => { readonly appId: string; readonly trackId: string } | undefined
   /** 按会话渲染上下文（每次重算，含 bot/owner/issueId/群名等动态值）。 */
   readonly render: (sessionId: string) => readonly DeliveryEntry[]
   /** 宿主 agent（`agents.get(sessionId)`）。 */
-  readonly agentOf: (sessionId: string) => AgentScope | undefined
+  readonly agentOf: (sessionId: string) => AgentWithHistory | undefined
   readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
 }
 
@@ -61,11 +87,16 @@ export class ContextReinjector {
   }
 
   /**
-   * 会话出现时调用：装投递器、立刻投一次、并挂上压缩重投。
+   * 会话出现时调用：装投递器、必要时投一次、并挂上压缩重投。
    *
-   * 幂等——同一会话重复调用不会再投第二遍。
+   * **幂等判据是历史，不是内存**：上下文是普通历史消息，插件重载 / DSH 重启之后它还在，
+   * 用「本进程投过没有」判断会导致每重载一次就再投一遍（实测）。
    *
-   * @returns 这次是否真的投出去了（非本会话 / agent 未就绪 / 没有内容时为 false，下次事件会重试）。
+   * - 历史里已经有这些 `source.kind` → 不投，只挂压缩监听；
+   * - 没有（新会话）→ 投一次；
+   * - 压缩后 → 无条件重投（压缩会把它们 shadow 掉，这是唯一必须补的场景）。
+   *
+   * @returns 这次是否真的投出去了（非本会话 / agent 未就绪 / 已有则为 false）。
    */
   attach(sessionId: string): boolean {
     if (this.sessions.has(sessionId)) return false
@@ -76,7 +107,16 @@ export class ContextReinjector {
     if (entries.length === 0) return false
 
     const handle = installContextDelivery(agent.ctx, [])
-    handle.push(entries)
+    // 历史里已经投过就不重复投：重载/重启后这份内容本来就在会话里。
+    const already = deliveredKinds(agent)
+    const missing = entries.filter(entry => !already.has(entry.name))
+    if (missing.length === 0) {
+      this.options.log('info', 'imp-context-present', `${sessionId}: ${entries.map(entry => entry.name).join('、')}`)
+    } else {
+      handle.push(missing)
+      this.options.log('info', 'imp-context-delivered',
+        `${sessionId}: ${missing.map(entry => entry.name).join('、')}`)
+    }
     // 压缩把上下文消息 shadow 掉：在本会话的 agent 作用域上监听，重投一次。
     const offCompaction = agent.ctx.on('session/event', ((_session: unknown, event: unknown): void => {
       if ((event as { type?: unknown } | undefined)?.type !== 'compaction/end') return
@@ -84,8 +124,6 @@ export class ContextReinjector {
       this.reinject(sessionId, '压缩完成')
     }) as never)
     this.sessions.set(sessionId, { handle, offCompaction })
-    this.options.log('info', 'imp-context-delivered',
-      `${sessionId}: ${entries.map(entry => entry.name).join('、')}`)
     return true
   }
 
