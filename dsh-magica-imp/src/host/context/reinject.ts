@@ -1,4 +1,6 @@
-﻿/**
+﻿import { randomUUID } from 'node:crypto'
+
+/**
  * 具名上下文的重投（§6.5），照抄 WeLink 的成熟机制：**运行时追加到 `agent/pre-step`**。
  *
  * 为什么不用宿主的 `injectContext`：会话不是我们建的（castboard 建），拿到的 agent 未必
@@ -24,6 +26,7 @@ export interface ReinjectEntry {
 
 /** 一条 `agent/pre-step` 消费的插件上下文消息（shape 对齐 spellbook 的 `MessageSourceMap`）。 */
 export interface PluginContextMessage {
+  readonly id: string
   readonly role: 'user'
   readonly content: readonly { readonly type: 'text'; readonly text: string }[]
   readonly source: {
@@ -59,9 +62,10 @@ export interface ReinjectOptions {
   readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
 }
 
-/** 一条具名上下文 → 一条插件上下文消息：`kind` 就是 section 名，GUI 里一行一个。 */
-export function toPluginMessage(entry: ReinjectEntry): PluginContextMessage {
+/** 一条具名上下文 → 一条插件上下文消息：`kind` = section 名，**每条都不一样**才不会被 snapshot 语义互相取代。 */
+export function toPluginMessage(entry: ReinjectEntry, id: string): PluginContextMessage {
   return {
+    id,
     role: 'user',
     content: [{ type: 'text', text: entry.text }],
     source: {
@@ -111,7 +115,8 @@ export class ContextReinjector {
 
     // 先占位再投（WeLink 同样做法），保证同一会话不会被并发投两次。
     this.delivered.add(key)
-    const batch = entries.map(toPluginMessage)
+    // 一条 entry 一条消息、id 各异：宿主逐条 append，kind 不同才不会被 snapshot 互相作废。
+    const batch = entries.map(entry => toPluginMessage(entry, randomUUID()))
     const listener: PreStepListener = async (_payload, next) => {
       const decision = await next()
       // 没真正进入的 step（reject）不消费，留给下一个 step。
