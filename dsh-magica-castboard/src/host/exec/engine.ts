@@ -300,8 +300,6 @@ export class ExecutionService {
   private readonly pool = new SessionPool()
   /** Comments already delivered in references (anchor → max createdAt; 0 = none). */
   private readonly seededUntil = new Map<string, number>()
-  /** At most one retry per task for a transient turn that never started. */
-  private readonly transientRetries = new Map<string, number>()
   private readonly pendingTurns = new Set<Promise<unknown>>()
   private disposed = false
 
@@ -316,7 +314,6 @@ export class ExecutionService {
   dispose(): void {
     this.disposed = true
     this.pool.disposeAll()
-    this.transientRetries.clear()
     this.seededUntil.clear()
   }
 
@@ -437,9 +434,9 @@ export class ExecutionService {
   /**
    * Wake a disposed session because new comments arrived on the source issue.
    *
-   * It runs as an auxiliary, transient turn: card status is untouched (terminal cards
-   * still accept delivery) and the handle is disposed afterwards, never retained —
-   * otherwise the next comment would be captured by the retention rule forever.
+   * It runs as an ordinary auxiliary turn: card status is untouched (terminal cards
+   * still accept delivery) and the session is retained like any other, so interaction
+   * answerers stay installed across wakes.
    */
   async wakeForComment(
     taskId: string,
@@ -462,7 +459,6 @@ export class ExecutionService {
         taskId,
         'issue-comment',
         undefined,
-        true,
         true,
         context,
         context,
@@ -596,7 +592,7 @@ export class ExecutionService {
       form: 'notice' as const,
       summary: 'Task dispatch request',
     }]
-    return await this.start(taskId, 'issue-dispatch', undefined, true, false, context, context)
+    return await this.start(taskId, 'issue-dispatch', undefined, true, context, context)
   }
 
   /**
@@ -644,7 +640,6 @@ export class ExecutionService {
         'acceptance',
         ACCEPTANCE_ROUND_INSTRUCTION,
         true,
-        false,
         context,
         context,
       )
@@ -800,7 +795,6 @@ export class ExecutionService {
    *
    * @param followUpText - user message for an appended turn; omitted = new session.
    * @param assist - auxiliary turn; leaves card status alone.
-   * @param transient - dispose after the turn; never retained.
    * @param extraContext - extra named context for this turn (also delivered on resume).
    */
   private async start(
@@ -808,7 +802,6 @@ export class ExecutionService {
     trigger: ExecutionRecord['trigger'],
     followUpText?: string,
     assist = false,
-    transient = false,
     extraContext?: readonly ContextEntry[],
     /** Wake the retained session with these named contexts instead of a user message. */
     namedContext?: readonly ContextEntry[],
@@ -870,7 +863,6 @@ export class ExecutionService {
           hostInstanceId: this.deps.hostInstanceId,
           ...(this.deps.hostPid !== undefined ? { hostPid: this.deps.hostPid } : {}),
           ...(assist ? { assist: true } : {}),
-          ...(transient ? { transient: true } : {}),
         })
         if (!assist) {
           target.status = 'in_progress'
@@ -1154,12 +1146,10 @@ export class ExecutionService {
 
     // ⑤ Settlement observation: `kind` is the only truth about the outcome (see `settlePlan`).
     this.pool.registerRun(executionId, handle)
-    if (!transient) {
-      try {
-        await this.pool.retain(taskId, sessionId, handle)
-      } catch (error) {
-        note('warn', 'session-retain-failed', `${sessionId}: ${errorText(error)}`)
-      }
+    try {
+      await this.pool.retain(taskId, sessionId, handle)
+    } catch (error) {
+      note('warn', 'session-retain-failed', `${sessionId}: ${errorText(error)}`)
     }
     /** Machine-readable reason when the turn did not start (`SESSION_LIVE`, etc.). */
     let settlementErrorCode: string | undefined
@@ -1174,7 +1164,7 @@ export class ExecutionService {
           note(
             'warn',
             'settlement-no-turn-end',
-            `${taskId}（${trigger}${transient ? '/瞬态' : ''}）: errorCode=${state?.errorCode ?? '-'} error=${state?.error ?? '-'}`,
+            `${taskId}（${trigger}）: errorCode=${state?.errorCode ?? '-'} error=${state?.error ?? '-'}`,
           )
         }
         const landed = await applySettlement(
@@ -1208,31 +1198,6 @@ export class ExecutionService {
       .finally(async () => {
         try {
           this.pool.finishRun(executionId)
-          if (transient) {
-            // The acceptance context lives in the memory `next-step` queue and dies with
-            // the session, while the persisted `acceptanceInjectedAt` would block
-            // re-injection — clear the marker before disposing.
-            await this.dropStaleAcceptanceMarker(taskId).catch((error: unknown) => {
-              note('warn', 'acceptance-marker-reset-failed', `${taskId}: ${errorText(error)}`)
-            })
-            if (live === undefined) {
-              note('info', 'session-released', `${sessionId}：瞬态轮结束（未进常驻池）`)
-              await handle.dispose().catch((error: unknown) => {
-                note('warn', 'session-release-failed', `${sessionId}: ${errorText(error)}`)
-              })
-            } else {
-              // Reused a handle from the pool: its retention is governed by card status,
-              // not by this turn.
-              note('info', 'comment-turn-kept-session', `${sessionId}：复用池内句柄，本轮结束不释放`)
-            }
-            await this.retryTransientIfUnread(
-              taskId,
-              executionId,
-              () => this.start(taskId, trigger, followUpText, assist, transient, extraContext, namedContext),
-              settlementErrorCode,
-            )
-            return
-          }
           const settledTask = this.deps.tasks.get(taskId)
           if (settledTask === undefined || settledTask.trashedAt !== undefined) {
             await this.releaseSession(sessionId, handle, settledTask === undefined ? '任务已不存在' : '任务已删除')
@@ -1253,63 +1218,6 @@ export class ExecutionService {
     this.pendingTurns.add(settled)
     void settled.finally(() => { this.pendingTurns.delete(settled) })
     return { ok: true, executionId, sessionId }
-  }
-
-  /**
-   * Clear an injected acceptance marker whose context went away with the session.
-   *
-   * It qualifies when `acceptanceInjectedAt` is set but no acceptance round ever
-   * succeeded — the context vanished before it was read, so the next settlement must
-   * inject it again.
-   */
-  private async dropStaleAcceptanceMarker(taskId: string): Promise<void> {
-    await this.deps.tasks.mutate('task-updated', (ledger) => {
-      const task = ledger.tasks.find(record => record.id === taskId)
-      if (task === undefined || task.acceptanceInjectedAt === undefined) return undefined
-      const ran = task.executions.some(execution => execution.trigger === 'acceptance' && execution.outcome === 'succeeded')
-      if (ran) return undefined
-      delete task.acceptanceInjectedAt
-      task.updatedAt = this.deps.now()
-      task.updatedBy = { kind: 'system' }
-      note('info', 'acceptance-marker-reset', `${taskId}: 瞬态轮收掉了会话，标记清掉等下次结算重投`)
-      return [task]
-    })
-  }
-
-  /**
-   * Retry once when a transient turn failed to start (the comment is still in the stream).
-   *
-   * Only "no turn/end observed" qualifies: the resume did not drive, which says nothing
-   * about the content, so a retry is meaningful. One retry per task avoids a hot loop
-   * while the session stays unavailable; `SESSION_LIVE` means resume would hit the same
-   * wall, so give up at once.
-   */
-  private async retryTransientIfUnread(
-    taskId: string,
-    executionId: string,
-    retry: () => Promise<unknown>,
-    errorCode?: string,
-  ): Promise<void> {
-    const settled = this.deps.tasks.get(taskId)?.executions.find(entry => entry.id === executionId)
-    const noTurnEnd = settled?.outcome === 'failed' && (settled.error ?? '').includes('turn/end')
-    if (!noTurnEnd) {
-      this.transientRetries.delete(taskId)
-      return
-    }
-    if (errorCode === 'SESSION_LIVE') {
-      this.transientRetries.delete(taskId)
-      note('warn', 'transient-wake-session-live', `${taskId}: 会话仍活着（SESSION_LIVE），不重试`)
-      return
-    }
-    const used = this.transientRetries.get(taskId) ?? 0
-    if (used >= 1) {
-      this.transientRetries.delete(taskId)
-      note('warn', 'transient-wake-gave-up', `${taskId}: 重试后仍未跑起来，放弃（评论仍在 JSONL 里）`)
-      return
-    }
-    this.transientRetries.set(taskId, used + 1)
-    note('warn', 'transient-wake-retry', `${taskId}: 上一轮没观察到 turn/end，重试一次`)
-    await retry()
   }
 
   // ───────────────────────────────────────────────────────────────────────────
