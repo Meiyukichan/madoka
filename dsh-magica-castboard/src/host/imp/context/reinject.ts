@@ -96,9 +96,11 @@ export class ContextReinjector {
    * - 没有（新会话）→ 投一次；
    * - 压缩后 → 无条件重投（压缩会把它们 shadow 掉，这是唯一必须补的场景）。
    *
+   * @param sessionId - 会话 id。
+   * @param options - `force` 跳过历史判断（会话恢复时用，保证恢复后上下文一定在）。
    * @returns 这次是否真的投出去了（非本会话 / agent 未就绪 / 已有则为 false）。
    */
-  attach(sessionId: string): boolean {
+  attach(sessionId: string, options: { readonly force?: boolean } = {}): boolean {
     if (this.sessions.has(sessionId)) return false
     if (this.options.routeOf(sessionId) === undefined) return false
     const agent = this.options.agentOf(sessionId)
@@ -108,7 +110,8 @@ export class ContextReinjector {
 
     const handle = installContextDelivery(agent.ctx, [])
     // 历史里已经投过就不重复投：重载/重启后这份内容本来就在会话里。
-    const already = deliveredKinds(agent)
+    // 会话恢复（force）例外：用户要的是「恢复后这一轮确实有」，见 `recheck`。
+    const already = options.force === true ? new Set<string>() : deliveredKinds(agent)
     const missing = entries.filter(entry => !already.has(entry.name))
     if (missing.length === 0) {
       this.options.log('info', 'imp-context-present', `${sessionId}: ${entries.map(entry => entry.name).join('、')}`)
@@ -128,26 +131,25 @@ export class ContextReinjector {
   }
 
   /**
-   * 会话恢复时重新检查一遍（`agent/created`，`source` 为 resume / startup）。
+   * 会话恢复时**强制重投一次**（`agent/created`）。
    *
-   * 会话恢复会让宿主重建系统提示词——这是「该检查一次」的时刻。判据仍是历史：
-   * 缺就补，不缺就不动，所以恢复多少次都不会重复。
+   * 为什么这里不看历史：会话恢复会让宿主重建系统提示词，用户要的是「恢复后这一轮确实有」，
+   * 而历史判断只能说明「投过」，不能说明「当前生效」。恢复是低频事件（点开会话、进程重启），
+   * 宁可再投一次——`snapshot` 语义下后写的同 kind 取代先写的，模型以最新为准。
    *
-   * @returns 是否补投了内容。
+   * 普通轮次走 `attach` 的历史判断，所以不会每轮堆积。
+   *
+   * @returns 是否投出。
    */
   recheck(sessionId: string): boolean {
     if (this.options.routeOf(sessionId) === undefined) return false
-    const delivery = this.sessions.get(sessionId)
-    if (delivery === undefined) return this.attach(sessionId)
-    const agent = this.options.agentOf(sessionId)
-    if (agent === undefined) return false
     const entries = this.options.render(sessionId)
-    const already = deliveredKinds(agent)
-    const missing = entries.filter(entry => !already.has(entry.name))
-    if (missing.length === 0) return false
-    delivery.handle.push(missing)
+    if (entries.length === 0) return false
+    const delivery = this.sessions.get(sessionId)
+    if (delivery === undefined) return this.attach(sessionId, { force: true })
+    delivery.handle.push(entries)
     this.options.log('info', 'imp-context-restored',
-      `${sessionId}: ${missing.map(entry => entry.name).join('、')}`)
+      `${sessionId}: ${entries.map(entry => entry.name).join('、')}`)
     return true
   }
 

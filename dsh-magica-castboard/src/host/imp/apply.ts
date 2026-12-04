@@ -169,6 +169,8 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
     }) => {
       const sessionId = payload?.agent?.session?.id
       if (sessionId === undefined) return
+      // 记录触发频率与来源：这条日志能直接回答「会不会每轮都投」。
+      log.logEvent('info', 'imp-context-recheck', `${sessionId}: ${payload.source ?? 'unknown'}`)
       reinjector.recheck(sessionId)
     }, GLOBAL_LISTENER)
     return () => {
