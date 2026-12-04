@@ -299,7 +299,6 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
 
   /** 装配期注册的监听器，卸载时统一注销。 */
   const disposers: Array<() => void> = []
-  let curatorTimer: unknown
   let interactionTimer: unknown
   let projectionTimer: unknown
   const setTimer = options.setTimer ?? ((run, ms) => setTimeout(() => { void run() }, ms))
@@ -314,7 +313,13 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   let running = false
   /** 周期任务派出去的定时器句柄：卸载时要全部清掉（否则测试里 clearTimer 次数对不上）。 */
   const timerHandles = new Set<unknown>()
-  const every = (run: () => void | Promise<void>, ms: number, label = 'timer'): void => {
+  /**
+   * 周期任务：跑完后自动续下一拍。
+   *
+   * `firstMs` 是首拍延迟，之后每 `ms` 一拍——馆长启动后先跑一次，再按间隔重复
+   * （与 castboard 肖像会话「启动补跑 + 每批结束再排」同义）。
+   */
+  const every = (run: () => void | Promise<void>, ms: number, label = 'timer', firstMs: number = ms): void => {
     if (!running) return
     let handle: unknown
     handle = setTimer(() => {
@@ -340,7 +345,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
           clearTimer(guard)
           every(run, ms, label)
         })
-    }, ms)
+    }, firstMs)
     timerHandles.add(handle)
   }
   const clearTimer = options.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>))
@@ -393,11 +398,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       void syncTitles()
       scheduleTitleRetries()
       if (options.curator !== false) {
-        curatorTimer = setTimer(() => {
-          void curator.tick().catch(error => {
-            log.logEvent('warn', 'curator-tick-failed', error instanceof Error ? error.message : String(error))
-          })
-        }, config.distillIntervalMs)
+        // 启动后先蒸馏一次（首拍延迟），之后每小时一拍；用 `every` 保证每拍结束后会续下一拍。
+        every(async () => { await curator.tick() }, config.distillIntervalMs, 'curator', config.distillFirstDelayMs)
       }
       log.logEvent('info', 'interaction-timer', `present=${String(interactions !== undefined)} ms=${String(config.interactionPollMs)}`)
       if (interactions !== undefined) {
@@ -449,7 +451,6 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
           // 已卸载
         }
       }
-      if (curatorTimer !== undefined) clearTimer(curatorTimer)
       if (interactionTimer !== undefined) clearTimer(interactionTimer)
       if (projectionTimer !== undefined) clearTimer(projectionTimer)
       void runner.dispose()

@@ -44,7 +44,17 @@ export interface CuratorRunResult {
 }
 
 export interface CuratorRunner {
-  run(target: CuratorTarget): Promise<CuratorRunResult>
+  /**
+   * 跑一轮。`resumeSessionId` 是台账里上次的会话：续得上就复用，续不上就新建。
+   * 返回的 `sessionId` 用于写回台账，下次启动才能续跑（与 castboard 肖像会话一致）。
+   */
+  run(target: CuratorTarget, resumeSessionId: string | undefined): Promise<CuratorRunResult>
+}
+
+export interface CuratorRunResult {
+  readonly completed: boolean
+  readonly sessionId?: string
+  readonly error?: string
 }
 
 export interface CuratorOptions {
@@ -191,9 +201,14 @@ export class Curator {
         writes: channel.writes,
         pending: lines.length,
         guidance: channel.guidance,
-      })
+      }, this.ledger.sessionId === '' ? undefined : this.ledger.sessionId)
     } catch (error) {
       result = { completed: false, error: errorText(error) }
+    }
+    if (result.sessionId !== undefined && result.sessionId !== this.ledger.sessionId) {
+      // 会话 id 落台账：重启后续跑同一条会话，旧会话也不会因无人认领而堆积。
+      this.ledger = { ...this.ledger, sessionId: result.sessionId }
+      this.save()
     }
 
     const changed = diffSnapshot(before, snapshot(targets))

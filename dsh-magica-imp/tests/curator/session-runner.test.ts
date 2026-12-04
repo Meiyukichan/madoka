@@ -81,9 +81,12 @@ describe('CuratorSessionRunner', () => {
 
     const first = await runner.run(target)
     const second = await runner.run({ ...target, channel: 'skill' })
-    assert.deepEqual(first, { completed: true })
-    assert.deepEqual(second, { completed: true })
+    // 每轮都报回真实会话 id，调用方据此落台账，下次启动才能续跑。
+    assert.deepEqual(first, { completed: true, sessionId: 'session-1' })
+    assert.deepEqual(second, { completed: true, sessionId: 'session-1' })
     assert.equal(opens.length, 1)
+    // 首轮没有台账会话 id：新建，不带 sessionId。
+    assert.equal(opens[0]?.sessionId, undefined)
     assert.equal(opens[0]?.sections[0]?.name, 'imp-curator-protocol')
     assert.equal(opens[0]?.sections[0]?.text, 'PROTOCOL')
     assert.deepEqual(opens[0]?.agentOptions, { permission: 'workspace-write' })
@@ -133,5 +136,21 @@ describe('CuratorSessionRunner', () => {
     await runner.drop()
     await runner.run(target)
     assert.equal(opens, 2)
+  })
+
+  it('resumes the session recorded in the ledger instead of opening a fresh one', async () => {
+    const opens: CuratorOpenOptions[] = []
+    const runner = new CuratorSessionRunner({
+      cwd: '/p',
+      protocolText: 'P',
+      scaffoldDir: '/s',
+      open: async options => {
+        opens.push(options)
+        return fakeHandle() as never
+      },
+    })
+    await runner.run(target, 'session-saved')
+    // 续跑时把台账里的会话 id 交给执行器；执行器续不上会自己新建。
+    assert.equal(opens[0]?.sessionId, 'session-saved')
   })
 })

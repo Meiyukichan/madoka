@@ -137,9 +137,10 @@ describe('assemble', () => {
     const { ctx } = fakeCtx()
     const timers: Array<{ run: () => void | Promise<void>; ms: number }> = []
     let cleared = 0
+    const config = resolveConfig({ root })
     const handle = assemble({
       ctx,
-      config: resolveConfig({ root }),
+      config,
       log,
       setTimer: (run, ms) => {
         timers.push({ run, ms })
@@ -148,7 +149,9 @@ describe('assemble', () => {
       clearTimer: () => { cleared += 1 },
     })
     handle.start()
-    assert.ok(timers.some(item => item.ms === resolveConfig({ root }).distillIntervalMs))
+    // 馆长首拍用「启动延迟」，不是整点间隔：启动后很快就蒸馏一次，之后才按间隔重复。
+    assert.ok(timers.some(item => item.ms === config.distillFirstDelayMs), 'first curator tick uses the startup delay')
+    assert.equal(timers.some(item => item.ms === config.distillIntervalMs), false, 'the interval is not the first delay')
     handle.dispose()
     assert.equal(cleared, timers.length)
   })

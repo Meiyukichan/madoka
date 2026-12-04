@@ -40,6 +40,7 @@ interface SystemPromptLike {
 const SECTION_ALREADY_REGISTERED = 'already registered'
 
 export interface CuratorOpenOptions {
+  /** 续跑上次台账里的会话；省略表示新建。 */
   readonly sessionId?: string
   readonly cwd: string
   readonly title: string
@@ -98,9 +99,9 @@ export class CuratorSessionRunner implements CuratorRunner {
     this.options = options
   }
 
-  async run(target: CuratorTarget): Promise<CuratorRunResult> {
+  async run(target: CuratorTarget, resumeSessionId?: string): Promise<CuratorRunResult> {
     try {
-      const handle = await this.ensureHandle()
+      const handle = await this.ensureHandle(resumeSessionId)
       // 照 castboard：每轮先自愈重挂静态 section（系统提示词重注入后仍要在），再送本拍简报。
       try {
         ensureSections(this.promptService, this.sections)
@@ -116,9 +117,9 @@ export class CuratorSessionRunner implements CuratorRunner {
         const state = handle.getState?.()
         return { completed: false, error: state?.error ?? `turn ended as ${String(settlement.kind ?? 'unknown')}` }
       }
-      return { completed: true }
+      return { completed: true, sessionId: handle.id }
     } catch (error) {
-      return { completed: false, error: error instanceof Error ? error.message : String(error) }
+      return { completed: false, error: error instanceof Error ? error.message : String(error), ...(this.handle === undefined ? {} : { sessionId: this.handle.id }) }
     }
   }
 
@@ -139,10 +140,10 @@ export class CuratorSessionRunner implements CuratorRunner {
     await this.drop()
   }
 
-  private async ensureHandle(): Promise<AgentSessionHandle> {
+  private async ensureHandle(resumeSessionId?: string): Promise<AgentSessionHandle> {
     if (this.handle !== undefined) return this.handle
     if (this.opening !== undefined) return await this.opening
-    this.opening = this.openOnce()
+    this.opening = this.openOnce(resumeSessionId)
     try {
       this.handle = await this.opening
       return this.handle
@@ -151,12 +152,17 @@ export class CuratorSessionRunner implements CuratorRunner {
     }
   }
 
-  private async openOnce(): Promise<AgentSessionHandle> {
+  /**
+   * 打开会话。`resumeSessionId` 来自台账：执行器续得上就复用，续不上会自己新建
+   * （与 castboard 肖像会话一致），两种情况都把真实会话 id 报回去落台账。
+   */
+  private async openOnce(resumeSessionId?: string): Promise<AgentSessionHandle> {
     const open = this.options.open ?? defaultOpen(this.options.ctx)
     const sections = [{ name: CURATOR_PROTOCOL_SECTION, order: SECTION_ORDER.persona, text: this.options.protocolText }]
     this.sections = sections
     this.promptService = undefined
     const handle = await open({
+      ...(resumeSessionId === undefined || resumeSessionId === '' ? {} : { sessionId: resumeSessionId }),
       cwd: this.options.cwd,
       title: 'Curator',
       ttlMs: this.options.ttlMs ?? DEFAULT_TTL_MS,

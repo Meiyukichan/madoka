@@ -177,4 +177,38 @@ describe('curator', () => {
     const summary = await curator.tick()
     assert.equal(summary.scanned, 0)
   })
+
+  it('records the session id in the ledger and hands it back on the next run', async () => {
+    appendNote(root, 'app-1', entry({ channel: 'memory' }))
+    const dir = appDir(root, 'app-1')
+    mkdirSync(dir, { recursive: true })
+
+    // 首拍：台账里没有会话 → runner 新建并报回 id → 落台账。
+    const first = setup(async target => {
+      writeFileSync(join(dir, 'index.md'), 'fresh', 'utf8')
+      return { completed: true, sessionId: 'session-curator' }
+    })
+    await first.curator.tick()
+    assert.equal(first.curator.status().sessionId, 'session-curator')
+
+    // 下一拍：台账里的 id 原样交给 runner，重启后才能续跑同一条会话。
+    appendNote(root, 'app-1', entry({ channel: 'memory' }))
+    const seen: Array<string | undefined> = []
+    const second = new Curator({
+      root,
+      apps: { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] },
+      templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
+      channels: defaultChannels(),
+      runner: {
+        async run(_target, resumeSessionId) {
+          seen.push(resumeSessionId)
+          writeFileSync(join(dir, 'index.md'), `fresh-${String(seen.length)}`, 'utf8')
+          return { completed: true }
+        },
+      },
+      now: () => clock,
+    })
+    await second.tick()
+    assert.deepEqual(seen, ['session-curator'])
+  })
 })
