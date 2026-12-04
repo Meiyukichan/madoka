@@ -108,6 +108,9 @@ function capabilityOf(args: Args): string {
   return value
 }
 
+/** 顶层数组参数：schema 允许它们以 JSON 字符串到达，由 `decodeArrayArg` 解回数组。 */
+const STRINGIFIED_ARRAY_ARGS = ['issues', 'changedFiles', 'checks', 'artifacts'] as const
+
 /**
  * 模型偶尔把数组参数序列化成 JSON 字符串（`issues: "[{…}]"`）。
  *
@@ -192,7 +195,8 @@ export function buildGatewayTools(handlers: readonly HandlerDefinition[]): reado
         },
       },
       async execute(rawArgs, exec) {
-        const args = decodeArrayArg(argsOf(rawArgs), 'issues')
+        // 数组参数可能被模型序列化成 JSON 字符串；能解的就解回数组，解不了的原样交给下游报错。
+        const args = STRINGIFIED_ARRAY_ARGS.reduce((current, key) => decodeArrayArg(current, key), argsOf(rawArgs))
         const capability = selected.get(capabilityOf(args))
         if (capability === undefined) throw new Error(`unsupported capability: ${capabilityOf(args)}`)
         if (gateway.name === 'castboard_comment' && capability.capability === 'get') {

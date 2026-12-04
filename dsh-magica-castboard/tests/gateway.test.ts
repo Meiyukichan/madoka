@@ -109,6 +109,37 @@ test('gateway：task 参数改名并裁掉评论', async () => {
   assert.deepEqual(calls.at(-1), { name: 'castboard_get', args: { id: 't-1' } })
 })
 
+test('gateway：report 的数组参数以 JSON 字符串到达时解回数组', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const tools = buildGatewayTools(legacyTools(calls))
+  const task = tools.find(tool => tool.name === 'castboard_task')
+  assert.ok(task !== undefined)
+  // 模型偶尔把数组整体序列化成一个字符串；schema 放行这种形态，gateway 负责解回数组。
+  await task.execute({
+    capability: 'report',
+    summary: 'done',
+    changedFiles: '["src/a.ts","src/b.ts"]',
+    checks: '["typecheck ok"]',
+    artifacts: '["out/report.png"]',
+  }, {} as never)
+  assert.deepEqual(calls.at(-1)?.args, {
+    summary: 'done',
+    changedFiles: ['src/a.ts', 'src/b.ts'],
+    checks: ['typecheck ok'],
+    artifacts: ['out/report.png'],
+  })
+})
+
+test('gateway：解不出 JSON 的字符串数组原样下传，让下游报真正的错误', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const tools = buildGatewayTools(legacyTools(calls))
+  const task = tools.find(tool => tool.name === 'castboard_task')
+  assert.ok(task !== undefined)
+  // 不是 JSON 就不猜、不按行拆：保持原值，由工具自己的校验给出准确的错误。
+  await task.execute({ capability: 'report', summary: 'done', checks: 'typecheck ok' }, {} as never)
+  assert.equal(calls.at(-1)?.args.checks, 'typecheck ok')
+})
+
 test('gateway：comment.get 走 issue state 并截断评论', async () => {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = []
   const tools = buildGatewayTools(legacyTools(calls))

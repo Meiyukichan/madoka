@@ -113,11 +113,17 @@ export const CASTBOARD_TASK_SCHEMA = tool([
   }, ['taskId', 'status']),
   branch('report', 'Submit the execution report for the task bound to the current execution session.', {
     summary: string('What was done, 1..2000 characters.'),
-    changedFiles: stringArray('Changed files, at most 50 entries.', 'Changed file path, absolute or relative to the task cwd.'),
-    checks: stringArray('How the work was verified, at most 50 entries.', 'Verification command or check and its outcome.'),
-    artifacts: stringArray(
-      'Artifact file paths worth reviewing: build outputs, screenshots, generated documents. At most 30 entries.',
-      'Artifact file path, absolute or relative to the task cwd.',
+    changedFiles: arrayOrJsonString(
+      string('Changed file path, absolute or relative to the task cwd.'),
+      'Changed files, at most 50 entries. Pass a JSON array, not a stringified one.',
+    ),
+    checks: arrayOrJsonString(
+      string('Verification command or check and its outcome.'),
+      'How the work was verified, at most 50 entries. Pass a JSON array, not a stringified one.',
+    ),
+    artifacts: arrayOrJsonString(
+      string('Artifact file path, absolute or relative to the task cwd.'),
+      'Artifact file paths worth reviewing: build outputs, screenshots, generated documents. At most 30 entries. Pass a JSON array, not a stringified one.',
     ),
     risk: string('Known remaining risks or follow-ups, at most 2000 characters.'),
   }, ['summary']),
