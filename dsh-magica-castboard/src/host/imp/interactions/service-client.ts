@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 交互的进程内客户端：直接调 castboard 通过 Cordis 暴露的服务面。
  *
  * 为什么不走 HTTP：castboard 的 `/api/castboard/*` 走 DSH 的连接守卫（浏览器凭据），
@@ -16,9 +16,38 @@ export interface CastboardInteractionItem {
   readonly sessionId: string
   readonly title: string
   readonly body: string
-  readonly options?: readonly { readonly label: string; readonly description?: string }[]
+  /**
+   * 选项：**两种形态都可能出现**。
+   *
+   * castboard 的 `PendingInteraction.options` 是纯 label 字符串数组，而带描述的一版在
+   * `optionDetails`。消费方不能假定是对象——曾经按对象透传，结果卡片选项渲染成空白框，
+   * 用户点了还提交不出有效答案（服务端按「答案为空」拒绝，卡片提示已过期）。
+   */
+  readonly options?: readonly (string | { readonly label: string; readonly description?: string })[]
+  readonly optionDetails?: readonly { readonly label: string; readonly description?: string }[]
   readonly multiSelect?: boolean
   readonly createdAt: number
+}
+
+/**
+ * 把两种选项形态归一成 `{ label, description? }[]`，丢掉空 label。
+ *
+ * @param item - 待决项。
+ * @returns 可渲染的选项行。
+ */
+function optionRowsOf(item: CastboardInteractionItem): { label: string; description?: string }[] {
+  const rows: { label: string; description?: string }[] = []
+  for (const entry of item.optionDetails ?? item.options ?? []) {
+    if (typeof entry === 'string') {
+      const label = entry.trim()
+      if (label !== '') rows.push({ label })
+      continue
+    }
+    const label = typeof entry.label === 'string' ? entry.label.trim() : ''
+    if (label === '') continue
+    rows.push({ label, ...(typeof entry.description === 'string' && entry.description !== '' ? { description: entry.description } : {}) })
+  }
+  return rows
 }
 
 /** `ctx.get('castboard')` 的结构类型（castboard 提供；缺失就退回 HTTP）。 */
@@ -47,6 +76,10 @@ export function toInteractionRecord(item: CastboardInteractionItem): Interaction
       ...(body.trim() === '' ? {} : { reason: body }),
     }
   }
+  // 选项必须转成 `{ label, description? }`：宿主给的是纯 label 数组，
+  // 直接透传会让接入方读 `option.label` 得到 undefined（卡片渲染成空白框），
+  // 用户点了也提交不出有效的 `selected`（服务端按「答案为空」拒绝，卡片显示已过期）。
+  const optionRows = optionRowsOf(item)
   return {
     kind: 'question',
     id: item.id,
@@ -55,7 +88,7 @@ export function toInteractionRecord(item: CastboardInteractionItem): Interaction
     questions: [{
       id: item.id,
       question: body,
-      ...(item.options === undefined ? {} : { options: item.options }),
+      ...(optionRows.length === 0 ? {} : { options: optionRows }),
       ...(item.multiSelect === undefined ? {} : { multiSelect: item.multiSelect }),
     }],
   }
