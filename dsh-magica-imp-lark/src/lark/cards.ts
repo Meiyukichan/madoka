@@ -50,39 +50,50 @@ export function questionCard(input: QuestionCardInput): Record<string, unknown> 
   const carry = { action: 'imp_pick', interaction_id: input.interactionId } as const
   // 标题与正文常常是同一句话（imp 的 title 就取自 question）：重复时只留标题。
   const bodyText = input.question.trim() === input.title.trim() ? '' : input.question
-  const elements: Record<string, unknown>[] = bodyText === ''
-    ? []
-    : [{ tag: 'div', text: { tag: 'lark_md', content: `**${bodyText}**` } }]
 
   if (input.multiple === true) {
-    // 多选：form + checker + 提交。客户端实测（探针 E）这种组合能正常渲染勾选框。
+    // 多选必须走**卡片 2.0**：1.0 的 form 提交只回 `name` + `form_value`，不带 `value`，
+    // 交互 id 丢失 → 表现为「点提交没反应 / 卡片过期」。2.0 的 `behaviors.value` 能把 id 带回来。
+    // 结构与 tools/send-card-checks.mjs（当年真机验证通过的那份）一致。
     const checkers = input.options.map((option, index) => ({
       tag: 'checker',
       name: `chk_${String(index)}`,
       text: { tag: 'plain_text', content: option.label },
     }))
-    elements.push({
-      tag: 'form',
-      name: 'pick_form',
-      elements: [
-        ...checkers,
-        {
-          tag: 'button',
-          // 1.0 表单提交的回调只有 name + form_value（没有 value），
-          // 所以把 interactionId 编进 name 里带回来。
-          name: `imp_submit:${input.interactionId}`,
-          text: { tag: 'plain_text', content: '提交' },
-          type: 'primary',
-          form_action_type: 'submit',
-          value: { ...carry, submit: true },
-        },
-      ],
-    })  } else {
-    elements.push({
-      tag: 'action',
-      actions: input.options.map(option => actionButton(option.label, { ...carry, choice: option.value })),
-    })
+    return {
+      schema: '2.0',
+      config: { update_multi: true, wide_screen_mode: true },
+      header: { title: { tag: 'plain_text', content: input.title }, template: 'blue' },
+      body: {
+        elements: [
+          ...(bodyText === '' ? [] : [{ tag: 'div', text: { tag: 'lark_md', content: `**${bodyText}**` } }]),
+          {
+            tag: 'form',
+            name: 'checks_form',
+            elements: [
+              ...checkers,
+              {
+                tag: 'button',
+                name: 'submit',
+                text: { tag: 'plain_text', content: '提交' },
+                type: 'primary',
+                form_action_type: 'submit',
+                behaviors: [{ type: 'callback', value: { ...carry, submit: true } }],
+              },
+            ],
+          },
+        ],
+      },
+    }
   }
+
+  const elements: Record<string, unknown>[] = bodyText === ''
+    ? []
+    : [{ tag: 'div', text: { tag: 'lark_md', content: `**${bodyText}**` } }]
+  elements.push({
+    tag: 'action',
+    actions: input.options.map(option => actionButton(option.label, { ...carry, choice: option.value })),
+  })
 
   if (input.allowCustom === true) {
     elements.push({ tag: 'hr' })
