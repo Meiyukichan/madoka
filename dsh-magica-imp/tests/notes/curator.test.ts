@@ -12,7 +12,7 @@ import { defaultChannels, type CuratorChannel } from '../../src/host/curator/sch
 import { appendNote, lineCount, readSince } from '../../src/host/notes/queue.ts'
 import type { ImpNoteEntry } from '../../src/host/notes/schema.ts'
 import { buildImpNoteSpec } from '../../src/host/tools/imp-note.ts'
-import { appDir, queueFile } from '../../src/host/storage/paths.ts'
+import { appDir, curatorFile, queueFile } from '../../src/host/storage/paths.ts'
 
 let root: string
 let clock = 1_000
@@ -210,5 +210,27 @@ describe('curator', () => {
     })
     await second.tick()
     assert.deepEqual(seen, ['session-curator'])
+  })
+
+  it('clears the saved session when it is still live in another process', async () => {
+    appendNote(root, 'app-1', entry({ channel: 'memory' }))
+    mkdirSync(appDir(root, 'app-1'), { recursive: true })
+    // 先在台账里放一个会话 id，模拟上一拍留下的续跑目标。
+    writeFileSync(
+      curatorFile(root),
+      JSON.stringify({ version: 1, sessionId: 'session-stale', queues: {}, failureCount: 0 }),
+      'utf8',
+    )
+    const curator = new Curator({
+      root,
+      apps: { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] },
+      templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
+      channels: defaultChannels(),
+      runner: { async run() { return { completed: false, error: 'still live', code: 'SESSION_LIVE' } } },
+      now: () => clock,
+    })
+    await curator.tick()
+    // 续跑的会话被别的进程占用：清掉台账里的 id，下一拍才会新建，而不是每拍都撞同一个会话。
+    assert.equal(curator.status().sessionId, '')
   })
 })

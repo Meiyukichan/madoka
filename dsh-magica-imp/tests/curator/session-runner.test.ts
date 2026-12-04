@@ -176,4 +176,25 @@ describe('CuratorSessionRunner', () => {
     assert.equal((await pending).completed, true)
     assert.equal(handle.sent.length, 1)
   })
+
+  it('reports SESSION_LIVE when the saved session is still owned by another process', async () => {
+    // 续跑的会话还活着：首轮以 SESSION_LIVE 结束，调用方要据此清掉台账里的会话 id。
+    const handle = {
+      ...fakeHandle(),
+      firstTurn: Promise.resolve({ completed: false, kind: 'error', texts: [] as string[] }),
+      getState: () => ({ errorCode: 'SESSION_LIVE', error: 'already owned' }),
+    }
+    let disposed = 0
+    const runner = new CuratorSessionRunner({
+      cwd: '/p',
+      protocolText: 'P',
+      scaffoldDir: '/s',
+      open: async () => ({ ...handle, dispose: async () => { disposed += 1 } }) as never,
+    })
+    const result = await runner.run(target, 'session-saved')
+    assert.equal(result.completed, false)
+    assert.equal(result.code, 'SESSION_LIVE')
+    assert.equal(disposed, 1)
+    assert.equal(handle.sent.length, 0)
+  })
 })

@@ -101,10 +101,8 @@ export class CuratorSessionRunner implements CuratorRunner {
 
   async run(target: CuratorTarget, resumeSessionId?: string): Promise<CuratorRunResult> {
     try {
+      // 打开会话时已等过首轮（见 `openOnce`），这里的句柄可以直接发简报。
       const handle = await this.ensureHandle(resumeSessionId)
-      // 首轮（待机唤醒）结束前，临时会话还不接受后续轮次：必须先等它结束
-      // （与 castboard 的 `await handle.firstTurn` 一致），否则报「agent handle not created yet」。
-      await handle.firstTurn
       // 照 castboard：每轮先自愈重挂静态 section（系统提示词重注入后仍要在），再送本拍简报。
       try {
         ensureSections(this.promptService, this.sections)
@@ -122,7 +120,12 @@ export class CuratorSessionRunner implements CuratorRunner {
       }
       return { completed: true, sessionId: handle.id }
     } catch (error) {
-      return { completed: false, error: error instanceof Error ? error.message : String(error), ...(this.handle === undefined ? {} : { sessionId: this.handle.id }) }
+      const code = (error as { code?: unknown }).code
+      return {
+        completed: false,
+        error: error instanceof Error ? error.message : String(error),
+        ...(code === 'SESSION_LIVE' ? { code } : {}),
+      }
     }
   }
 
@@ -204,6 +207,23 @@ export class CuratorSessionRunner implements CuratorRunner {
         }
       },
     })
+
+    // 预热轮（照 castboard 的 `openWorkSession`）：只负责把会话带起来。临时会话在首轮结束前
+    // 不接受后续轮次，所以这里必须等它结束；否则发简报时报「agent handle not created yet」。
+    // 预热失败不致命：真正的原因会带着本轮目标在后面暴露，信息更全。
+    const first = await handle.firstTurn
+    const state = handle.getState?.() as { errorCode?: string; error?: string } | undefined
+    if (!first.completed) {
+      this.options.log?.('warn', 'curator-warmup-incomplete',
+        `kind=${String(first.kind ?? 'none')}，errorCode=${String(state?.errorCode ?? 'none')}，error=${String(state?.error ?? 'none')}`)
+      if (state?.errorCode === 'SESSION_LIVE') {
+        // 会话还活在别的进程里，本进程接管不了：释放句柄，下一拍换新会话。
+        await handle.dispose().catch(() => { /* best-effort */ })
+        const error = new Error(`session "${handle.id}" is still live; retry resume after it is released`)
+        Object.assign(error, { code: 'SESSION_LIVE' })
+        throw error
+      }
+    }
     this.options.log?.('info', 'curator-session', `${handle.id}（${handle.resumed ? '续跑' : '新建'}）`)
     return handle
   }

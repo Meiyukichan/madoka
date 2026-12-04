@@ -55,6 +55,8 @@ export interface CuratorRunResult {
   readonly completed: boolean
   readonly sessionId?: string
   readonly error?: string
+  /** 会话还活在别的进程里（续跑时才会出现）：调用方据此清掉台账里的会话 id。 */
+  readonly code?: 'SESSION_LIVE'
 }
 
 export interface CuratorOptions {
@@ -209,6 +211,13 @@ export class Curator {
       // 会话 id 落台账：重启后续跑同一条会话，旧会话也不会因无人认领而堆积。
       this.ledger = { ...this.ledger, sessionId: result.sessionId }
       this.save()
+    }
+    // 续跑的会话还活在别的进程里（SESSION_LIVE）：本进程接管不了，清掉台账里的 id，
+    // 下一拍新建一条（与 castboard 肖像会话一致）。不清的话每一拍都会撞在同一个会话上。
+    if (result.error !== undefined && (result as { code?: string }).code === 'SESSION_LIVE') {
+      this.ledger = { ...this.ledger, sessionId: '' }
+      this.save()
+      this.log('warn', 'curator-session-live', `${result.error}；已清空台账会话，下一拍新建`)
     }
 
     const changed = diffSnapshot(before, snapshot(targets))
