@@ -24,10 +24,15 @@ import { homedir } from 'node:os'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 
+import { isImSource } from '../../shared/wire.ts'
 import { nextCronRunAtOrUndefined } from '../dispatch/cron.ts'
 import { archiveTaskSessions } from '../exec/task-sessions.ts'
 import { checklistProgress, isClaimedBy, summarize, syncClaim } from '../ledger/task-derive.ts'
 import type { TaskStore } from '../ledger/task-store.ts'
+
+/** Returned (not thrown) when `move` targets `done` on an IM card. */
+const IM_DONE_NOTE = 'source=im tasks never enter done: the card is a long-lived main channel, '
+  + 'so its status was left unchanged. Do not move it to done; use abandoned to close it.'
 import {
 MAX_CHECKLIST_ITEMS,
   MAX_TAGS,
@@ -909,6 +914,11 @@ export function castboardTools(deps: ToolDeps): Array<ReturnType<typeof defineTo
         await store.mutate('task-moved', ledger => {
           const { index, task } = liveTaskAt(ledger, args.id)
 
+          // An IM card is a long-lived main channel: its session must never be released, and
+          // reaching `done` would release it. Accept the call without moving the card and say so.
+          if (to === 'done' && isImSource(task.source)) {
+            return undefined
+          }
           if (to === 'done' && !canCompleteTask(task, actor.sessionId)) {
             throw new ToolError(ERR.forbidden, 'moving a card to done requires the user (or a running acceptance round)')
           }
@@ -950,6 +960,10 @@ export function castboardTools(deps: ToolDeps): Array<ReturnType<typeof defineTo
         })
         const updated = store.get(args.id)
         if (updated === undefined) throw new ToolError(ERR.notFound, `no task ${args.id}`)
+        // The IM no-op above leaves `before` unset: report the unchanged card with a note.
+        if (before === undefined && isImSource(updated.source) && to === 'done') {
+          return json({ task: summarize(updated), note: IM_DONE_NOTE })
+        }
         const sessionArchive = to === 'archived' && args.archiveSessions === true
           ? await archiveTaskSessions(before ?? updated, workspaces.archiveSession)
           : undefined

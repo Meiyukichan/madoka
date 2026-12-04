@@ -384,6 +384,34 @@ test('会话去留：卡片离开待验收后释放句柄', async (t) => {
   service.dispose()
 })
 
+test('会话去留：IM 卡片是常驻主通道，离开待验收也不释放句柄', async (t) => {
+  const { tasks } = await seeded(t, [taskRecord({ id: 't-1', source: 'im' })])
+  const fake = fakeHandle()
+  const service = new ExecutionService({
+    tasks,
+    sessions: sessionsWith([fake]),
+    now: () => 17,
+    hostInstanceId: 'host-1',
+  })
+  const stop = service.watchReleases()
+  await service.run('t-1')
+  fake.first.resolve(settleCompleted())
+  await service.waitForIdle()
+
+  await tasks.mutate('task-moved', (ledger) => {
+    const task = ledger.tasks[0]!
+    task.status = 'todo'
+    task.updatedAt = 18
+    return [task]
+  })
+  await Promise.resolve()
+  assert.equal(await service.sweepSessions(), 0)
+  assert.equal(fake.calls.disposed, 0)
+  assert.equal(service.ownsSession('session-1'), true)
+  stop()
+  service.dispose()
+})
+
 test('reconcile：只结算上一个宿主进程留下的 running', async (t) => {
   const { tasks } = await seeded(t, [taskRecord({
     id: 't-1',

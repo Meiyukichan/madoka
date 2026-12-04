@@ -212,6 +212,19 @@ export function keepsSession(status: string): boolean {
   return status === 'in_progress' || status === 'in_review'
 }
 
+/**
+ * Whether a finished turn may release the session of this card.
+ *
+ * An IM card is a long-lived main channel: its session is the assistant itself, so it is
+ * never released by status — only by the card being deleted. Releasing it would drop the
+ * interaction answerers and questions from that assistant would stop reaching the IM.
+ */
+export function releasesSession(task: Pick<TaskRecord, 'status' | 'source' | 'trashedAt'> | undefined): boolean {
+  if (task === undefined || task.trashedAt !== undefined) return true
+  if (isImSource(task.source)) return false
+  return !keepsSession(task.status)
+}
+
 /** Most recent execution record that actually has a session; scans full records, not summaries. */
 function lastSessionIdOf(task: { executions: readonly { sessionId?: string }[] }): string | undefined {
   for (let index = task.executions.length - 1; index >= 0; index -= 1) {
@@ -518,7 +531,7 @@ export class ExecutionService {
     return this.deps.tasks.subscribe((change) => {
       if (change.kind !== 'task-moved' && change.kind !== 'task-updated' && change.kind !== 'task-deleted') return
       for (const task of change.tasks) {
-        if (keepsSession(task.status)) continue
+        if (!releasesSession(task)) continue
         const sessionId = lastSessionIdOf(task)
         if (sessionId === undefined) continue
         const handle = this.pool.get(sessionId)
@@ -545,10 +558,7 @@ export class ExecutionService {
     for (const entry of this.pool.entries()) {
       if (this.pool.isRunningHandle(entry.handle)) continue
       const task = this.deps.tasks.get(entry.taskId)
-      const finished = task === undefined
-        || task.trashedAt !== undefined
-        || !keepsSession(task.status)
-      if (!finished) continue
+      if (!releasesSession(task)) continue
       const reason = task === undefined
         ? '任务已不存在'
         : task.trashedAt !== undefined ? '任务已删除' : `卡片已进入 ${task.status}`
@@ -1199,12 +1209,8 @@ export class ExecutionService {
         try {
           this.pool.finishRun(executionId)
           const settledTask = this.deps.tasks.get(taskId)
-          if (settledTask === undefined || settledTask.trashedAt !== undefined) {
-            await this.releaseSession(sessionId, handle, settledTask === undefined ? '任务已不存在' : '任务已删除')
-            return
-          }
-          if (!keepsSession(settledTask.status)) {
-            await this.releaseSession(sessionId, handle, `卡片已进入 ${settledTask.status}`)
+          if (releasesSession(settledTask)) {
+            await this.releaseSession(sessionId, handle, settledTask === undefined ? '任务已不存在' : settledTask.trashedAt !== undefined ? '任务已删除' : `卡片已进入 ${settledTask.status}`)
             return
           }
           // Card stayed in review: run the acceptance round as a normal auxiliary execution

@@ -66,6 +66,19 @@ test('entryStats：trashed 不计，交互数单独一列', () => {
   assert.deepEqual(entryStats(state), { issue: 2, todo: 1, doing: 1, review: 1, pending: 1 })
 })
 
+test('entryStats：IM 卡片与 IM issue 是常驻主通道，不计入四个数字', () => {
+  const state = {
+    tasks: [
+      { id: 'a', title: 'a', status: 'todo', urgency: 'normal', createdAt: 1, updatedAt: 1, source: 'im' },
+      { id: 'c', title: 'c', status: 'in_progress', urgency: 'normal', createdAt: 1, updatedAt: 1 },
+      { id: 'd', title: 'd', status: 'in_review', urgency: 'normal', createdAt: 1, updatedAt: 1, source: 'im' },
+    ],
+    issues: [{ issueId: 'i-1', source: 'im' }, { issueId: 'i-2', source: 'dsh' }],
+    interactions: [{ id: 'x' }],
+  } as unknown as BoardState
+  assert.deepEqual(entryStats(state), { issue: 1, todo: 0, doing: 1, review: 0, pending: 1 })
+})
+
 test('未安装归档面：archiveTaskSessions 把会话记为 unsupported，不改台账', async () => {
   const store = new BoardStore()
   const restore = withFetch(() => ({ ok: true, value: { task: detail, comments: [] } }))

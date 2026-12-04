@@ -233,6 +233,28 @@ test('castboard_create：校验项目、清单与来源 issue', async (t) => {
   )
 })
 
+test('castboard_move：IM 卡片转 done 静默不动并返回说明', async (t) => {
+  const root = tempRoot(t)
+  const kit = fixture(root)
+  await seedTask(kit.tasks, taskRecord({ id: 't-im', workspaceId: 'ws-1', source: 'im', status: 'in_progress' }))
+  const move = byName(castboardTools(taskDeps({ fixture: kit })), 'castboard_move')
+
+  // IM 卡片是常驻主通道：进入 done 会释放会话，所以这里不改状态、不报错，只返回说明。
+  const kept = await move.execute({ id: 't-im', status: 'done' }, execContext('D:/repo')) as {
+    task: { status: string }
+    note?: string
+  }
+  assert.equal(kept.task.status, 'in_progress')
+  assert.equal(kit.tasks.get('t-im')?.status, 'in_progress')
+  assert.match(kept.note ?? '', /source=im tasks never enter done/)
+
+  // abandoned 不受影响：状态机允许 IM 卡片走这条迁移，agent 不能放弃卡片是另一条既有规则。
+  await assert.rejects(
+    () => move.execute({ id: 't-im', status: 'abandoned' }, execContext('D:/repo')),
+    (error: unknown) => (error as { code?: string }).code === 'forbidden',
+  )
+})
+
 test('castboard_move：认领要求同项目，越权与非法迁移被拒', async (t) => {
   const root = tempRoot(t)
   const kit = fixture(root)

@@ -3,7 +3,7 @@
  *
  * @module dsh-magica-castboard/client/data/derive/format
  */
-import type { TaskStatus, Urgency } from '../../../shared/wire.ts'
+import { isImSource, type TaskStatus, type Urgency } from '../../../shared/wire.ts'
 import type { BoardState } from '../state/types.ts'
 
 /** 列标题。 */
@@ -152,11 +152,11 @@ export interface EntryStats {
   pending: number
 }
 
-/** 从面板快照算入口读数。 */
+/** 从面板快照算入口读数。IM 卡片是常驻主通道，不算待办，不计入。 */
 export function entryStats(state: BoardState): EntryStats {
-  const live = state.tasks.filter(task => task.trashedAt === undefined)
+  const live = state.tasks.filter(task => task.trashedAt === undefined && !isImSource(task.source))
   return {
-    issue: state.issues.length,
+    issue: state.issues.filter(issue => !isImSource(issue.source)).length,
     todo: live.filter(task => task.status === 'todo').length,
     doing: live.filter(task => task.status === 'in_progress').length,
     review: live.filter(task => task.status === 'in_review').length,
