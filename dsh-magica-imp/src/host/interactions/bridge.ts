@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 交互桥：把 castboard 的待决项翻译成事件送出去，把用户答复送回去。
  *
  * 策略（docs §7.6）：
@@ -125,11 +125,11 @@ export class InteractionBridge {
     let denied = 0
     let expired = 0
 
-    // 审批一律拒绝，且**不看归属**：castboard 的待决列表只包含它自己管的会话，
-    // 而 `sessions.isOurs` 依赖 imp 的会话路由——审批可能先于会话登记到达，
-    // 那时被 `isOurs` 过滤掉，就会一直挂在面板上（真机现象：侧栏「待交互」常亮）。
+    // 审批一律拒绝，但**只限我们自己的执行会话**：归属来自 castboard 关系表
+    // （issueId → assigneeSessionId，见 SessionRegistry.rebuild），别人的会话不替它拒绝。
     for (const item of items) {
       if (item.kind !== 'approval') continue
+      if (!this.options.sessions.isOurs(item.sessionId)) continue
       try {
         await this.options.client.answerApproval(item.id, false, 'Rejected: assistant sessions are read-only. Dispatch a child issue to write files or run commands.')
         denied += 1
