@@ -68,7 +68,9 @@ export function questionCard(input: QuestionCardInput): Record<string, unknown> 
         ...checkers,
         {
           tag: 'button',
-          name: 'submit',
+          // 1.0 表单提交的回调只有 name + form_value（没有 value），
+          // 所以把 interactionId 编进 name 里带回来。
+          name: `imp_submit:${input.interactionId}`,
           text: { tag: 'plain_text', content: '提交' },
           type: 'primary',
           form_action_type: 'submit',

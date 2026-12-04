@@ -103,9 +103,16 @@ export function parseCardAction(raw: unknown): ParsedCardAction {
     }
   }
 
-  // 1.0 表单提交：没有 value，只有 name + form_value。
-  if (action.name !== undefined && action.name !== '' && Object.keys(form).length > 0) {
-    return { ...base, kind: 'pick', submit: true, formValues: form, choices: [] }
+  // 1.0 表单提交：没有 value，只有 name + form_value；interactionId 编在 name 里。
+  if (action.name !== undefined && action.name.startsWith('imp_submit:') && Object.keys(form).length > 0) {
+    const submitId = action.name.slice('imp_submit:'.length)
+    return {
+      ...(submitId === '' ? base : { ...base, interactionId: submitId }),
+      kind: 'pick',
+      submit: true,
+      formValues: form,
+      choices: [],
+    }
   }
 
   return { ...base, kind: 'unknown', choices: [] }
