@@ -48,21 +48,15 @@ export function questionCard(input: QuestionCardInput): Record<string, unknown> 
     })
     elements.push({ tag: 'form', name: 'pick_form', elements: formElements })
   } else {
-    // 单选：按钮必须放进 `form` 里（与 `tools/send-card.mjs` 调通的那套结构一致）。
-    // 裸 button + `width: 'fill'` + 顶层 `behaviors` 会被飞书客户端判成不可渲染，
-    // 整张卡降级成「请升级至最新版本客户端」。
-    elements.push({
-      tag: 'form',
-      name: 'pick_form',
-      elements: input.options.map((option, index) => ({
+    for (const option of input.options) {
+      elements.push({
         tag: 'button',
-        name: 'pick_' + String(index),
         text: { tag: 'plain_text', content: option.label },
         type: 'default',
-        form_action_type: 'submit',
+        width: 'fill',
         behaviors: [{ type: 'callback', value: { ...carry, choice: option.value } }],
-      })),
-    })
+      })
+    }
     if (input.allowCustom === true) {
       elements.push({ tag: 'hr' })
       elements.push({
