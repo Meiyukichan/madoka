@@ -333,6 +333,9 @@ export class TrackRegistry {
     const app = this.apps.get(appId)
     const track = this.tracks.get(appId)?.get(trackId)
     if (app === undefined || track === undefined || track.issueId === undefined) {
+      // 记下来：这条以前是静默 not-found，群名改了却看不到标题变化时完全无从排查。
+      this.log('warn', 'issue-retitle-skipped',
+        `${appId}/${trackId}: app=${app === undefined ? 'missing' : 'ok'} track=${track === undefined ? 'missing' : 'ok'} issue=${track?.issueId ?? 'none'}`)
       return { ok: false, error: 'not-found' }
     }
     const gateway = this.gateway

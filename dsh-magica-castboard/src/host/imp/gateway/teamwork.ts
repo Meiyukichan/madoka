@@ -1,4 +1,4 @@
-﻿/**
+/**
  * imp 的默认共享库网关：直接用 teamwork SDK 建 issue / 写评论 / 查状态。
  *
  * 设计（docs/plan-imp-sdk.md §共享库客户端）：核心机制在 imp 内；
@@ -75,11 +75,17 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
     },
 
     async retitle(issueId, title) {      // PUT 是全字段覆盖但「未传字段保留原值」，所以只给 title 就只改标题。
-      const result = await client.issue.replace(issueId, { title })
-      if (result.ok) return { ok: true }
-      if (result.code === 'not_found') return { ok: false, error: 'issue-gone' }
-      log?.('warn', 'gateway-retitle-failed', `${issueId}: ${result.code}: ${result.reason}`)
-      return { ok: false, error: 'rejected', detail: `${result.code}: ${result.reason}` }
+      try {
+        const result = await client.issue.replace(issueId, { title })
+        if (result.ok) return { ok: true }
+        if (result.code === 'not_found') return { ok: false, error: 'issue-gone' }
+        log?.('warn', 'gateway-retitle-failed', `${issueId}: ${result.code}: ${result.reason}`)
+        return { ok: false, error: 'rejected', detail: `${result.code}: ${result.reason}` }
+      } catch (error) {
+        // 接口抛错（网络/参数）不能变成静默失败：上面的调用方会吞掉 promise 异常。
+        log?.('warn', 'gateway-retitle-failed', `${issueId}: ${error instanceof Error ? error.message : String(error)}`)
+        return { ok: false, error: 'rejected', detail: error instanceof Error ? error.message : String(error) }
+      }
     },
 
     /** 换单后把旧 issue 收口成终态：留着它调度器会当成待办再拉一次会话。 */

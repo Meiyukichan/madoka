@@ -311,9 +311,15 @@ ame。
     const label = session.chatType === 'group'
       ? (await this.options.chatName?.(session.chatId))?.trim()
       : '单聊'
-    if (label === undefined || label === '' || label === session.label) return false
+    if (label === undefined || label === '') return false
+    if (label === session.label) {
+      // 标签没变也要补一次标题：上一次 retitle 可能失败过（issue 还没建好、接口抖动），
+      // 只在「标签变了」时才调的话，标题就永远修不回来了。
+      await this.retitleQuietly(session)
+      return false
+    }
     tracks.relabel(session.impAppId, session.impTrackId, label)
-    await tracks.retitle(session.impAppId, session.impTrackId).catch(() => undefined)
+    await this.retitleQuietly(session, label)
     this.sessions.upsert({
       appId: session.appId,
       chatId: session.chatId,
@@ -326,6 +332,25 @@ ame。
     })
     this.log('info', 'channel-relabelled', `${session.chatId}: ${session.label} → ${label}`)
     return true
+  }
+
+  /**
+   * 重写 issue / 会话标题，失败只记日志（不拦频道同步）。
+   *
+   * 幂等：标签没变时也会调用，用来修「上一次没写成功」的标题。
+   *
+   * @param session - 目标会话。
+   * @param label - 新标签（省略表示沿用已落盘的那份）。
+   */
+  private async retitleQuietly(session: LarkSession, label?: string): Promise<void> {
+    const tracks = this.options.imp.tracks
+    const result = await tracks.retitle(session.impAppId, session.impTrackId)
+      .catch(error => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }))
+    if (result.ok) {
+      this.log('info', 'channel-retitled', `${session.chatId}: ${label ?? session.label}`)
+      return
+    }
+    this.log('warn', 'channel-retitle-failed', `${session.chatId}: ${String(result.error ?? 'unknown')}`)
   }
 
   /**
