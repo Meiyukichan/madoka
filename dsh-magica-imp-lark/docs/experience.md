@@ -1,4 +1,4 @@
-# 飞书助手接入 · 踩坑与根因复盘
+﻿# 飞书助手接入 · 踩坑与根因复盘
 
 按「现象 → 根因 → 证据 → 解决」记录，所有条目都来自真机联调（测1 / 测2，DSH 0.2.1-rc.5）。
 排查顺序建议从上往下：**先看是链路没到、还是到了但渲染坏**，两者症状很像但改的地方完全不同。
@@ -19,44 +19,70 @@
 
 ## 二、交互卡片（坑最多的一块）
 
+> 结论先行：**这个应用支持卡片 JSON 2.0**（客户端够新），所以单选 / 多选 / 审批 / 回执统一用 2.0
+> （`schema:'2.0'` + `config` + `header` + `body.elements`），与 `send-card-buttons.mjs`、
+> `send-card-checks.mjs` 这两份「当年真机验证通过」的脚本保持同构。
+
 ### 1. 点击后卡片没反应（按钮不消失、不显示选择）
 
 - **根因**：卡片回调必须返回 **`{ toast, card: { type: 'raw', data } }`**。直接把卡片本体当响应返回，飞书会忽略。
 - **解决**：`src/service.ts` 的 `handleCardAction` 一律经 `cardResponse()` 包装：
 
   ```ts
-  return {
-    toast: { type: 'success', content: '已收到' },
-    card: { type: 'raw', data: answeredCard({ title, lines }) },
-  }
+  return { toast: { type: 'success', content: '已收到' },
+           card: { type: 'raw', data: answeredCard({ title, lines }) } }
   ```
-- **别用 PATCH 更新卡片**（飞书会对原卡重建，症状是「请升级客户端」或按钮不消失）。
+
+- **别用 PATCH 更新卡片**（客户端会按原卡重建，症状是按钮不消失或出现「请升级客户端」）。
 
 ### 2. 卡片只有标题 + 一串文字，没有按钮
 
 - **根因**：`imp` 把问题选项**拼进了 `body`**，事件的 `interaction.options` 是空的；`lark` 的 `questionCard` 拿不到选项自然不生成按钮。
-- **证据**：卡片正文正好是选项列表（`咖啡\n茶\n白开水`），与 `interactionBody()` 的实现一致。
+- **证据**：卡片正文正好是选项列表，与 `interactionBody()` 旧实现一致。
 - **解决**（`imp/src/host/interactions/bridge.ts`）：
   - payload 单独带 `options: [{ label, description? }]` 与 `multiSelect`；
   - `interactionBody()` 只返回 `questions[0].question`，不再拼选项。
 
-### 3. `230099 Failed to create card content`
+### 3. 标题和正文重复
 
-- **根因**：把单选按钮包进 `form`（`tag:'form'` + `form_action_type:'submit'`）。1.0 的 `form` 只适合多选/自定义输入，单选按钮塞进去卡片非法。
-- **解决**：单选恢复为「`action.actions` 里的一组 `button`」，不要 `form`。
+- **根因**：imp 的 `title` 取自 `questions[0].question`，`body` 也是同一句，header 与正文各渲染一遍。
+- **解决**：`bodyText = question.trim() === title.trim() ? '' : question`，相同时只留 header；不同时（如标题「请选择」+ 正文具体问题）照常两段。
 
-### 4. 卡片显示「请升级至最新版本客户端」
+### 4. 多选：勾选框正常，但点「提交」没反应 / 回「卡片过期」
 
-- **根因**：发了**卡片 JSON 2.0**（`schema:'2.0'` + `body.elements`），而飞书客户端 < 7.20。官方文档明说：2.0 需客户端 ≥7.20，低版本只显示兜底升级提示。
-- **证据**：同 app、同会话发两张探针卡，读回服务端存储内容：
-  - 2.0 → `{"title":…,"elements":[[{"tag":"img"…},{"tag":"text","text":"请升级至最新版本客户端…"}]]}`
-  - 1.0 → 原样保留。
-- **解决**：卡片统一用 **1.0 结构**（`config` + `header` + 顶层 `elements`），按钮放 `action.actions`，值放 `value`（回调里就是 `action.value`，解析逻辑不用改）。
-- **探针**：`tools/probe-card-variants.mjs`（A=1.0 action 按钮 ✅、B=1.0 顶层按钮 ❌ 被丢弃、C=2.0 ❌ 降级、D=1.0 select_static ✅）。
+- **根因链条（三段）**：
+  1. 1.0 结构的 `form` 提交回调**只有 `name` + `form_value`，没有 `value`**（原始回调实测），拿不到 `interaction_id`；
+  2. 我们试图用 `message_id` 反查，但映射没命中 → 走「卡片过期」；
+  3. 1.0 客户端也**没有 `checker` 组件**（`checker` 是 2.0 的），强塞进 1.0 外壳会被丢弃/降级。
+- **解决**：多选改用**卡片 2.0**（与 `tools/send-card-checks.mjs` 同构）：
 
-### 5. 提问「被打断」
+  ```json
+  { "schema": "2.0", "body": { "elements": [
+    { "tag": "form", "name": "checks_form", "elements": [
+      { "tag": "checker", "name": "chk_0", "text": { "tag": "plain_text", "content": "A" } },
+      { "tag": "button", "name": "submit", "form_action_type": "submit",
+        "behaviors": [{ "type": "callback",
+                        "value": { "action": "imp_pick", "interaction_id": "…", "submit": true } }] } ] } ] } }
+  ```
 
-- **根因**：卡片发送失败（如 230099）时异常抛到投递层，交互长时间无法送达，助手会自行降级成文字提问。
+  提交回调里同时有 `action.value`（拿 interaction id）和 `form_value.chk_N`（拿勾选值）；
+  服务端按发送时记住的题面把 `chk_<index>` 翻译回选项文字，再 `interactions.answer({ interactionId, selected })`。
+- **踩坑记录**：中途为了兼容「1.0 客户端」写过「form 包按钮」「把 id 拼进按钮 name」「服务端维护选中态重绘」，
+  全都不如直接用 2.0 干净——**客户端支持 2.0 时不要绕**。
+
+### 5. `230099 Failed to create card content`
+
+- **根因**：把**单选**按钮包进 `form`（`form_action_type:'submit'`）。`form` 只适合多选勾选与自定义输入。
+- **解决**：单选就是「一组裸按钮 + `behaviors[].value`」，不包 `form`。
+
+### 6. 卡片显示「请升级至最新版本客户端」
+
+- **根因**：客户端 < 7.20 时不支持卡片 2.0（[官方文档](https://open.feishu.cn/document/feishu-cards/card-json-v2-structure?lang=zh-CN)：低版本只显示兜底升级文案）。
+- **判断**：用 `tools/probe-card-variants.mjs` 在同一会话各发一张 1.0 / 2.0 探针，看客户端真实渲染。**本应用客户端支持 2.0**，不需要 1.0 兜底。
+
+### 7. 提问「被打断」
+
+- **根因**：卡片发送失败（如 230099）时异常抛到投递层，交互长时间送不达，助手会自行降级成文字提问。
 - **建议**：`sendCard` 失败时在 lark 侧降级发一条文本（「请在 DSH 会话里回答」），而不是让提问被中断。
 
 ---
