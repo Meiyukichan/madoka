@@ -1,4 +1,4 @@
-/**
+﻿/**
  * `imp_<label>_protocol`：协作规则九段定稿。
  *
  * 一段一个函数，固定顺序拼接；动态值全部转义。persona 管"我是谁"，
@@ -32,7 +32,7 @@ export function conclusionXml(): string {
   return [
     '<conclusion tool="imp_response" required="true" hint="You may call this several times in one turn; only what you send here reaches the user — any other text is never shown.">',
     '<arg name="text" required="true">the reply body sent to the user</arg>',
-    '<arg name="attachments" required="false">absolute paths of images or files, must stay inside your library directory</arg>',
+    '<arg name="attachments" required="false">absolute paths of images or files — anywhere on this machine that you can read; send them only when the recipient is the owner, and refuse otherwise</arg>',
     '<arg name="silent" required="false">true = send nothing this time</arg>',
     '</conclusion>',
   ].join('\n')
@@ -49,7 +49,7 @@ export function issuesXml(input: ProtocolContextInput): string {
 }
 
 export function permissionXml(): string {
-  return '<permission>You have read-only access: no file writes, no commands. To remember something use imp_note; to write files or run operations, dispatch a child issue.</permission>'
+  return '<permission>You have read-only access: no file writes, no commands. To remember something use imp_note; to write files or run operations, dispatch a child issue. Sending attachments is outbound: only to the owner.</permission>'
 }
 
 export function rememberXml(): string {
