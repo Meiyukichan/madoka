@@ -22,6 +22,7 @@ import { defaultChannels, type CuratorChannel } from './curator/schema.ts'
 import { InteractionBridge, type InteractionClient } from './interactions/bridge.ts'
 import { createHttpInteractionClient } from './interactions/client.ts'
 import { composeInteractionClients } from './interactions/compose.ts'
+import { deferredInteractionClient } from './interactions/deferred.ts'
 import { createApprovalDenier } from './interactions/approval-source.ts'
 import { createNativeQuestionSource } from './interactions/native-source.ts'
 import {
@@ -310,14 +311,13 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   }
   const offChannels = service.channels.onChange(rebuildTools)
 
-  // 交互来源：同包内直接取 castboard 的 `InteractionService`（延迟求值），
-  // 不再有 HTTP 兜底——那条路会被 DSH 的连接鉴权挡成 401，且轮询有延迟。
+  // 交互来源：同包内直接取 castboard 的 `InteractionService`。
+  // **必须延迟解析**：装配时 runtime 还没建，构造期判断「不存在」会把这条路整个砍掉。
+  // 没有 HTTP 兜底——那条路会被 DSH 的连接鉴权挡成 401，且轮询有延迟。
   const castboardClient = options.interactionClient
-    ?? createPreferringInteractionClient({
-        // 同包内直接取 castboard 的交互服务（合并后不再需要 ctx.get 或 HTTP）。
-        service: () => options.castboardInteractions?.(),
-        onChange: (source: InteractionSource) => log.logEvent('info', 'interaction-source', source),
-      })
+    ?? (options.castboardInteractions === undefined
+      ? undefined
+      : deferredInteractionClient(() => options.castboardInteractions?.()))
   // 助手会话范围：imp 自己的 track 反查（link 表全量里还有普通任务会话，不能碰）。
   const assistantSessions = (): readonly string[] => service.tracks.allIssueIds()
     .map(issueId => sessions.sessionOf(issueId))

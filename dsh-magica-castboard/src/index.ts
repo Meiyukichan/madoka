@@ -775,6 +775,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     // 助手宿主认领的待决项（同包内直接注入）：一份数据，DSH 侧与 IM 侧共用。
     ...(options.externalInteractions === undefined ? {} : { external: options.externalInteractions }),
   })
+  note('info', 'interaction-external-wired', options.externalInteractions === undefined ? 'none' : 'ready')
   interactionsRef.current = interactions
 
   // Interaction reporter: event-driven wake + safety tick from the coordinator below.
@@ -2025,6 +2026,7 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
       // 助手认领的提问也进 castboard 那份待决表：DSH 侧与 IM 侧共用一份数据。
       publishInteractions: source => { assistantInteractions = source },
     })
+    note('info', 'assistant-interactions-published', assistantInteractions === undefined ? 'none' : 'ready')
   } catch (error) {
     note('warn', 'assistant-apply-failed', errorText(error))
   }
