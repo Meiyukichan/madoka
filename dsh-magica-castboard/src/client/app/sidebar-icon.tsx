@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 侧栏入口 glyph（shell 负责行、标签与点击）。
  *
  * 0.2 的 `sidebar.panellist` 只给 glyph 位（`size` / `active`），侧栏那一行的
@@ -76,7 +76,10 @@ export function SidebarIcon({ size = 18, active, store, t }: {
       node.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') open(event)
       })
-      host.append(node)
+      // 位置固定为「标题与数字之间」：数字条靠 `margin-left:auto` 贴右，
+      // 徽标必须插在它前面，否则会被挤到最右边（跟着数字走）。
+      if (strip !== null) host.insertBefore(node, strip)
+      else host.append(node)
       hint = node
     }
 
