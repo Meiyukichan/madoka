@@ -67,6 +67,7 @@
   },
   "dependencies": {
     "@meiyukichan/dsh-magica-agent-dsh": "link:../dsh-magica-agent-dsh",
+    "@meiyukichan/dsh-magica-imp": "link:../dsh-magica-imp",
     "@meiyukichan/dsh-magica-spellbook": "link:../dsh-magica-spellbook",
     "@meiyukichan/dsh-magica-teamwork": "link:../dsh-magica-teamwork",
     "ajv": "^8.20.0",

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Host-side entry point for the castboard plugin. All writes are gated by a single
  * storage lease, so the assembly order is fixed: paths, lease, ledgers, services,
  * routes. Owner-only services (scheduler, dispatcher, inbox, sync, router, portrait)
@@ -104,8 +104,15 @@ import { tracePayload, workspaceFace, type ExecutionFace, type WorkspaceFace } f
 
 export const name = '@meiyukichan/dsh-magica-castboard'
 
-/** Host tools and the board/system prompt are required capabilities, not late options. */
-export const inject = ['tools', 'systemPrompt'] as const
+/**
+ * Host tools and the board/system prompt are required capabilities, not late options.
+ *
+ * `imp` is required too: the sessions castboard creates must carry imp's persona and
+ * protocol, and imp registers those context providers only after the `castboard`
+ * service appears. Waiting for `imp` here means castboard never starts (and never
+ * creates a session) before imp is up, so that registration always wins the race.
+ */
+export const inject = ['tools', 'systemPrompt', 'imp'] as const
 
 export { ROUTE_PREFIX }
 
