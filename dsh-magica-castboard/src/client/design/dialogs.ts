@@ -62,6 +62,8 @@ export const DIALOGS_CSS = String.raw`
 .lt-ix-command { margin: 0; color: var(--dsw-alias-label-tertiary); font-family: var(--ds-font-family-code, monospace); font-size: 13px; line-height: 20px; word-break: break-all; white-space: pre-wrap; }
 .lt-ix-appractions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 16px; }
 .lt-inbox-row .lt-ix-card, .lt-inbox-row .lt-ix-appr { border-radius: 14px; box-shadow: none; }
+/* 对话流里审批卡按聊天内容宽度封顶；总览弹窗更宽，这里要撑满整行，否则右侧留一大块空白。 */
+.lt-inbox-row .lt-ix-appr { max-width: none; }
 .lt-inbox-row .lt-ix-card { max-height: min(38vh, 340px); }
 .lt-inbox-row .lt-ix-apprbody { max-height: min(32vh, 280px); }
 .lt-interaction { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); }
