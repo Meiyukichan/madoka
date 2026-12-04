@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Host-side entry point for the castboard plugin. All writes are gated by a single
  * storage lease, so the assembly order is fixed: paths, lease, ledgers, services,
  * routes. Owner-only services (scheduler, dispatcher, inbox, sync, router, portrait)
@@ -449,7 +449,57 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   } | undefined
   if (ctxFace !== undefined && typeof ctxFace.provide === 'function' && typeof ctxFace.effect === 'function') {
     const host = ctxFace as Required<typeof ctxFace>
-    const service = { interactions: createInteractionsFace(interactionsRef), contexts: taskContexts.face(), sections: taskSections.face() }
+    const service = {
+      interactions: createInteractionsFace(interactionsRef),
+      contexts: taskContexts.face(),
+      sections: taskSections.face(),
+      /**
+       * 写一条带附件的评论（与 `castboard_comment` 工具同一条路）。
+       *
+       * 顺序是刻意的：先 `thread.add({ deliver: false })` 落库、再上传附件挂到 commentId、
+       * 最后才 `deliverer.deliver(...)`。附件若在投递之后才挂上，投递那一刻的
+       * `<issue_comments>` 里就没有附件元素（IM 桥直连共享库时正是踩了这个时序）。
+       */
+      comments: {
+        addWithAttachments: async (input: {
+          issueId: string
+          body: string
+          paths?: readonly string[]
+          role?: 'assigner' | 'assignee'
+        }): Promise<{
+          ok: boolean
+          commentId?: string
+          attached?: number
+          failed?: readonly { path: string; reason: string }[]
+          error?: string
+        }> => {
+          const append = threadRef.current
+          if (append === undefined) return { ok: false, error: 'thread-unavailable' }
+          const role = input.role ?? 'assigner'
+          const comment = await append.add(input.issueId, { body: input.body, role, authorType: 'agent' }, { deliver: false })
+          if (comment === undefined) return { ok: false, error: 'comment-not-written' }
+
+          let attached = 0
+          const failed: Array<{ path: string; reason: string }> = []
+          if ((input.paths ?? []).length > 0) {
+            const receipt = await uploadCommentAttachments({
+              issueId: input.issueId,
+              commentId: comment.id,
+              role,
+              paths: input.paths ?? [],
+            })
+            attached = receipt.attached
+            failed.push(...receipt.failed)
+          }
+          try {
+            await deliverer.deliver('local', input.issueId, [comment])
+          } catch (error) {
+            note('warn', 'comment-deliver-failed', `${input.issueId}/${comment.id}: ${errorText(error)}`)
+          }
+          return { ok: true, commentId: comment.id, attached, failed }
+        },
+      },
+    }
     try {
       host.effect(() => host.provide(CASTBOARD_SERVICE, service), 'dsh-magica-castboard: interactions service')
     } catch (error) {
