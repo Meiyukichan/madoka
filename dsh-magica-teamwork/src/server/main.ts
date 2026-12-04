@@ -83,11 +83,16 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   const shutdownToken = randomUUID()
   if (existsSync(lockPath)) {
     const existing = safeReadLock(lockPath)
-    if (existing && existing.pid !== process.pid && pidAlive(existing.pid)) {
-      throw new Error(
-        `已有实例在运行（pid=${existing.pid}, ${existing.host}:${existing.port}, startedAt=${existing.startedAt}）。` +
-          `要重启请先调 POST /dsh-teamwork/v1/admin/shutdown。`,
-      )
+    if (existing && existing.pid !== process.pid) {
+      // 进程还在不代表服务还在：pid 会被复用。以「服务是否应答」为准。
+      const alive = pidAlive(existing.pid)
+      if (alive && await instanceServing(existing)) {
+        throw new Error(
+          `已有实例在运行（pid=${existing.pid}, ${existing.host}:${existing.port}, startedAt=${existing.startedAt}）。` +
+            `要重启请先调 POST /dsh-teamwork/v1/admin/shutdown。`,
+        )
+      }
+      log(`[server] 接管陈旧锁：pid=${existing.pid} ${alive ? '存在但服务不可达（pid 复用或已僵死）' : '已不存在'}`)
     }
   }
   const lock: LockFile = {
@@ -212,6 +217,30 @@ function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 锁里那个实例是否真的还在服务。
+ *
+ * `pidAlive` 只说明「这个 pid 被占着」——操作系统会复用 pid（实测见过锁里的 pid 已经被
+ * 浏览器占用），于是服务每次启动都判定「已有实例在运行」然后退出，数据面永远起不来。
+ * 所以存活与否以**服务是否应答**为准，并且应答里的 pid 必须与锁一致（防止端口被别人占了
+ * 却把对方当成自己）。
+ *
+ * @param lock - 锁文件内容。
+ * @returns true 表示那个实例仍在正常服务。
+ */
+async function instanceServing(lock: LockFile): Promise<boolean> {
+  try {
+    const response = await fetch(`http://${lock.host}:${String(lock.port)}/dsh-teamwork/v1/health`, {
+      signal: AbortSignal.timeout(1_500),
+    })
+    if (!response.ok) return false
+    const body = (await response.json()) as { pid?: unknown }
+    return body.pid === lock.pid
   } catch {
     return false
   }
