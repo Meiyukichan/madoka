@@ -153,4 +153,27 @@ describe('CuratorSessionRunner', () => {
     // 续跑时把台账里的会话 id 交给执行器；执行器续不上会自己新建。
     assert.equal(opens[0]?.sessionId, 'session-saved')
   })
+
+  it('waits for the idle first turn before sending the brief', async () => {
+    // 临时会话在首轮（待机唤醒）结束前不接受后续轮次；不等就会报「agent handle not created yet」。
+    let releaseFirst!: () => void
+    const handle = {
+      ...fakeHandle(),
+      firstTurn: new Promise<void>(resolve => { releaseFirst = resolve }).then(() => ({ completed: true, texts: [] as string[] })),
+    }
+    const runner = new CuratorSessionRunner({
+      cwd: '/p',
+      protocolText: 'P',
+      scaffoldDir: '/s',
+      open: async () => handle as never,
+    })
+
+    const pending = runner.run(target)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(handle.sent.length, 0, 'the brief must not be sent while the first turn is still running')
+
+    releaseFirst()
+    assert.equal((await pending).completed, true)
+    assert.equal(handle.sent.length, 1)
+  })
 })

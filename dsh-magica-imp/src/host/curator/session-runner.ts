@@ -102,6 +102,9 @@ export class CuratorSessionRunner implements CuratorRunner {
   async run(target: CuratorTarget, resumeSessionId?: string): Promise<CuratorRunResult> {
     try {
       const handle = await this.ensureHandle(resumeSessionId)
+      // 首轮（待机唤醒）结束前，临时会话还不接受后续轮次：必须先等它结束
+      // （与 castboard 的 `await handle.firstTurn` 一致），否则报「agent handle not created yet」。
+      await handle.firstTurn
       // 照 castboard：每轮先自愈重挂静态 section（系统提示词重注入后仍要在），再送本拍简报。
       try {
         ensureSections(this.promptService, this.sections)
