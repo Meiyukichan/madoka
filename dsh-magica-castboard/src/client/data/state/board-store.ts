@@ -865,11 +865,13 @@ export class BoardStore {
       await apiAnswerApproval(id, approved)
       if (view !== undefined) {
         this.answeredAt.set(interactionKey(view), Date.now())
-        this.setInteractions(this.state.interactions.filter(item => interactionKey(item) !== interactionKey(view)))
+        this.dropInteraction(view)
       }
       await this.refresh()
       return true
     } catch (error) {
+      // 服务端已经没有这条（别处先答掉了）：本地也撤掉，否则会留一张点了没反应的卡片。
+      if (this.dropIfGone(view, error)) return false
       this.patchState({ error: errorText(error) })
       return false
     }
@@ -881,11 +883,12 @@ export class BoardStore {
       await apiAnswerQuestion(id, answer, selected)
       if (view !== undefined) {
         this.answeredAt.set(interactionKey(view), Date.now())
-        this.setInteractions(this.state.interactions.filter(item => interactionKey(item) !== interactionKey(view)))
+        this.dropInteraction(view)
       }
       await this.refresh()
       return true
     } catch (error) {
+      if (this.dropIfGone(view, error)) return false
       this.patchState({ error: errorText(error) })
       return false
     }
@@ -897,14 +900,36 @@ export class BoardStore {
       await apiCancelQuestion(id)
       if (view !== undefined) {
         this.answeredAt.set(interactionKey(view), Date.now())
-        this.setInteractions(this.state.interactions.filter(item => interactionKey(item) !== interactionKey(view)))
+        this.dropInteraction(view)
       }
       await this.refresh()
       return true
     } catch (error) {
+      if (this.dropIfGone(view, error)) return false
       this.patchState({ error: errorText(error) })
       return false
     }
+  }
+
+  /** 本地移除一条待决交互；顺带关掉已经没有内容的浮层。 */
+  private dropInteraction(view: InteractionView): void {
+    this.setInteractions(this.state.interactions.filter(item => interactionKey(item) !== interactionKey(view)))
+  }
+
+  /**
+   * 应答被服务端拒绝，且原因是「这条已经没了」时，本地也撤掉。
+   *
+   * 场景：另一个入口（IM 卡片 / 另一个窗口）先答了，这里的列表还没刷新，用户点了就会拿到
+   * `not_found`。此时**必须**把卡片撤掉——否则界面上留着一张点了没反应的卡片，看起来像卡死。
+   *
+   * @returns 是否已按「已处理」撤掉。
+   */
+  private dropIfGone(view: InteractionView | undefined, error: unknown): boolean {
+    const gone = error instanceof ApiError && (error.code === 'not_found' || error.status === 404)
+    if (!gone) return false
+    if (view !== undefined) this.dropInteraction(view)
+    void this.refresh()
+    return true
   }
 
   // ── 分发 ───────────────────────────────────────────────────────────
