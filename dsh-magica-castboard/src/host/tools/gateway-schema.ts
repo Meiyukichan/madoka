@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Full capability schemas for the four castboard gateways.
  *
  * `defineTool` only accepts a flat property map, so the gateways register these
@@ -30,6 +30,18 @@ const branch = (
   properties: { capability: capability(name, description), ...properties },
 })
 const tool = (branches: readonly Schema[]): Schema => ({ oneOf: [...branches] })
+/**
+ * 数组参数，但容忍「被模型序列化成 JSON 字符串」的形态。
+ *
+ * 实测：模型偶尔把长数组（如 `issues`）塞进字符串里，`array` schema 会在
+ * 校验阶段直接 `INVALID_ARGS`，整次派单作废。这里放行字符串，由 gateway 解码。
+ */
+const arrayOrJsonString = (itemSchema: Schema, description: string): Schema => ({
+  oneOf: [
+    { type: 'array', description, items: itemSchema },
+    { type: 'string', description: `${description} Tolerated fallback: a JSON string holding the same array.` },
+  ],
+})
 
 const TASK_STATUSES = ['todo', 'in_progress', 'in_review', 'done', 'canceled', 'archived', 'abandoned']
 const URGENCIES = ['runtime', 'direct', 'urgent', 'normal', 'relaxed']
@@ -142,11 +154,8 @@ export const CASTBOARD_TASK_SCHEMA = tool([
 export const CASTBOARD_ISSUE_SCHEMA = tool([
   branch('help', 'Load the issue-creation guidance into the current session.', {}),
   branch('create', 'Create issues in the shared library. Call help first.', {
-    issues: {
-      type: 'array',
-      description: 'Issues to create, 1..20 per call.',
-      items: {
-        type: 'object',
+    issues: arrayOrJsonString({
+      type: 'object',
         required: ['projectId', 'title', 'detail', 'assignee', 'assigneeInstance'],
         additionalProperties: false,
         properties: {
@@ -187,8 +196,7 @@ export const CASTBOARD_ISSUE_SCHEMA = tool([
           ref: string('Short alias for this issue inside the batch.'),
           dependsOn: stringArray('Issues that must finish before this issue may enter planning.', 'A ref from this batch or an existing issue UUID.'),
         },
-      },
-    },
+    }, 'Issues to create, 1..20 per call. Pass a real array, not a stringified one.'),
     taskId: string('Optional assigner task id; usually inferred from the calling session.'),
   }, ['issues']),
   branch('state', 'Read one issue record and its materialized issue attachments.', {

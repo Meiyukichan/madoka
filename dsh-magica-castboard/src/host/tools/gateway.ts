@@ -108,6 +108,22 @@ function capabilityOf(args: Args): string {
   return value
 }
 
+/**
+ * 模型偶尔把数组参数序列化成 JSON 字符串（`issues: "[{…}]"`）。
+ *
+ * schema 侧已放行字符串形态，这里负责解码；解不出来就原样交给下游，让它报真正的错误。
+ */
+function decodeArrayArg(args: Args, key: string): Args {
+  const value = args[key]
+  if (typeof value !== 'string') return args
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return Array.isArray(parsed) ? { ...args, [key]: parsed } : args
+  } catch {
+    return args
+  }
+}
+
 function handlerArgs(args: Args, rename: Readonly<Record<string, string>> | undefined): Args {
   const { capability: _capability, ...rest } = args
   if (rename === undefined) return rest
@@ -176,7 +192,7 @@ export function buildGatewayTools(handlers: readonly HandlerDefinition[]): reado
         },
       },
       async execute(rawArgs, exec) {
-        const args = argsOf(rawArgs)
+        const args = decodeArrayArg(argsOf(rawArgs), 'issues')
         const capability = selected.get(capabilityOf(args))
         if (capability === undefined) throw new Error(`unsupported capability: ${capabilityOf(args)}`)
         if (gateway.name === 'castboard_comment' && capability.capability === 'get') {
