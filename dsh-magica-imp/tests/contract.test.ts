@@ -15,6 +15,10 @@ const fakeImp: ImpService = {
     async create() {
       return { ok: true, app: { appId: 'app-1' } }
     },
+    list: () => [],
+    get: () => undefined,
+    byName: () => undefined,
+    onChange: () => () => undefined,
     async setBot() {},
     async setOwner() {},
     readProfile() {
@@ -35,6 +39,13 @@ const fakeImp: ImpService = {
     async retitle() {
       return { ok: true }
     },
+    tracksOf: () => [],
+    trackOfIssue: () => undefined,
+    allIssueIds: () => [],
+    hasSeen: () => false,
+    markSeen: () => false,
+    touchTurn() {},
+    removeApp() {},
   },
   messages: {
     async send() {
