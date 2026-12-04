@@ -4,7 +4,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { ESCALATION_REASON, InteractionBridge, type InteractionClient, type InteractionRecord } from '../../src/host/interactions/bridge.ts'
+import { InteractionBridge, type InteractionClient, type InteractionRecord } from '../../src/host/interactions/bridge.ts'
 import { SessionRegistry } from '../../src/host/sessions/registry.ts'
 
 function sessions(): SessionRegistry {
@@ -64,7 +64,6 @@ describe('InteractionBridge', () => {
     assert.equal(summary.denied, 1)
     assert.equal(delivered.length, 0)
     assert.ok(calls[0]?.startsWith('approval:a1:false:'))
-    assert.match('escalate sandbox to workspace-write', ESCALATION_REASON)
   })
 
   it('denies approvals outright and only delivers questions', async () => {

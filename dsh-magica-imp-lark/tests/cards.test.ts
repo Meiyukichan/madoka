@@ -1,7 +1,7 @@
-import test from 'node:test'
+﻿import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { answeredCard, approvalCard, questionCard } from '../src/lark/cards.ts'
+import { answeredCard, questionCard } from '../src/lark/cards.ts'
 
 function elementsOf(card: Record<string, unknown>): Array<Record<string, unknown>> {
   return ((card.body as { elements?: Array<Record<string, unknown>> } | undefined)?.elements) ?? []
@@ -56,11 +56,6 @@ test('multi-select renders a checker form with a submit button', () => {
   const values = buttonValues(card)
   assert.equal(values.at(-1)?.['submit'], true)
   assert.equal(values.at(-1)?.['interaction_id'], 'int-2')
-})
-
-test('approval card has three decisions', () => {
-  const card = approvalCard({ interactionId: 'int-3', toolName: 'bash' })
-  assert.deepEqual(buttonValues(card).map(value => value['decision']), ['once', 'always', 'reject'])
 })
 
 test('result card has no interactive elements', () => {

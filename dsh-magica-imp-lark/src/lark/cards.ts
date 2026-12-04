@@ -109,19 +109,6 @@ export function questionCard(input: QuestionCardInput): Record<string, unknown> 
   return card2({ title: input.title, template: 'blue' }, elements)
 }
 
-export type ApprovalDecision = 'once' | 'always' | 'reject'
-
-export function approvalCard(input: { interactionId: string; toolName: string; reason?: string }): Record<string, unknown> {
-  const lines = [`工具：\`${input.toolName}\``]
-  if (input.reason !== undefined && input.reason !== '') lines.push(`原因：${input.reason}`)
-  return card2({ title: '权限申请', template: 'orange' }, [
-    { tag: 'div', text: { tag: 'lark_md', content: lines.join('\n') } },
-    actionButton('允许一次', { action: 'imp_approve', interaction_id: input.interactionId, decision: 'once' }, 'primary'),
-    actionButton('总是允许', { action: 'imp_approve', interaction_id: input.interactionId, decision: 'always' }),
-    actionButton('拒绝', { action: 'imp_approve', interaction_id: input.interactionId, decision: 'reject' }, 'danger'),
-  ])
-}
-
 export function answeredCard(input: { title: string; lines: readonly string[] }): Record<string, unknown> {
   return card2({ title: input.title, template: 'green' }, [
     { tag: 'div', text: { tag: 'lark_md', content: input.lines.join('\n') } },

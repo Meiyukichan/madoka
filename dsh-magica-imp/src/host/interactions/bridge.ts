@@ -79,9 +79,6 @@ export interface InteractionPollSummary {
   readonly expired: number
 }
 
-/** 行首锚定 + 固定词：只认真正的提权，别被工具说明里的同名词误伤。 */
-export const ESCALATION_REASON = /^escalate\s+sandbox\s+to\s+(workspace-write|danger-full-access)\b/i
-
 const DEFAULT_TTL_MS = 10 * 60_000
 
 export class InteractionBridge {

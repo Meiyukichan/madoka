@@ -1,4 +1,4 @@
-﻿/**
+/**
  * dsh-magica-imp-lark 宿主入口：解析配置、建客户端、挂 Webhook 路由。
  *
  * 目前是 P0–P3 的骨架：入向已接 imp.send；出向 deliverer 在绑定时注册。
@@ -20,7 +20,7 @@ import { appsFile } from './store/paths.ts'
 import { LarkService, type ImpFace } from './service.ts'
 import { LarkAppsStore } from './store/apps.ts'
 import { registerLarkContexts } from './imp/context.ts'
-import { approvalCard, questionCard } from './lark/cards.ts'
+import { questionCard } from './lark/cards.ts'
 import type { LarkInteractionEvent } from './imp/interactions.ts'
 import { larkTemplateDraft } from './imp/template.ts'
 import { startWsTransport } from './lark/ws.ts'
@@ -447,25 +447,20 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           log.logEvent('warn', 'lark-interaction-unroutable', `${event.interaction.id} track=${event.trackId ?? '-'}`)
           return
         }
-        const card = event.interaction.kind === 'approval'
-          ? approvalCard({
-              interactionId: event.interaction.id,
-              toolName: event.interaction.title,
-              ...(event.interaction.body === '' ? {} : { reason: event.interaction.body }),
-            })
-          : (() => {
-              const input = {
-                interactionId: event.interaction.id,
-                title: event.interaction.title,
-                question: event.interaction.body,
-                options: (event.interaction.options ?? []).map(option => ({ label: option.label, value: option.label })),
-                ...(event.interaction.multiSelect === true ? { multiple: true } : {}),
-              }
-              // 多选提交时要按原题面把 chk_i 映射回 label，所以把题面记在 service 上。
-              serviceFor(session.appId)?.rememberQuestion(input)
-              return questionCard(input)
-            })()
-        await outbound.sendCard({ chatId: session.chatId }, card)
+        // 助手会话只读：审批在 imp 侧已被一律拒绝，这里只发提问卡。
+        const input = {
+          interactionId: event.interaction.id,
+          title: event.interaction.title,
+          question: event.interaction.body,
+          options: (event.interaction.options ?? []).map(option => ({ label: option.label, value: option.label })),
+          ...(event.interaction.multiSelect === true ? { multiple: true } : {}),
+        }
+        // 多选提交时要按原题面把 chk_i 映射回 label，所以把题面记在 service 上。
+        serviceFor(session.appId)?.rememberQuestion(input)
+        const card = questionCard(input)
+        const messageId = await outbound.sendCard({ chatId: session.chatId }, card)
+        // 1.0 表单提交的回调里没有 interaction_id，只能靠 message_id 反查。
+        serviceFor(session.appId)?.rememberCard(messageId, event.interaction.id)
         log.logEvent('info', 'lark-interaction-sent', `${event.interaction.id} ${session.chatId}`)
       })
       host.effect?.(() => () => offInteraction(), 'dsh-magica-imp-lark: interactions')

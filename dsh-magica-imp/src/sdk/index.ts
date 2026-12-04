@@ -100,7 +100,7 @@ export { assemble } from '../host/assembly.ts'
 export type { AssemblyHandle, AssemblyOptions, ToolSpec } from '../host/assembly.ts'
 export { PERSONA_DOCS, MEMORY_DOCS, loadPersonaContext, readDisciplineRules, readSkills } from '../host/context/persona-source.ts'
 export type { PersonaSourceOptions } from '../host/context/persona-source.ts'
-export { ESCALATION_REASON, InteractionBridge } from '../host/interactions/bridge.ts'
+export { InteractionBridge } from '../host/interactions/bridge.ts'
 export type {
   ImpInteractionDeliver,
   ImpInteractionEvent,
