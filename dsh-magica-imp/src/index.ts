@@ -69,6 +69,21 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
   const face = ctx as {
     provide?: (name: string, impl: unknown) => void
     effect?: (callback: () => unknown, label?: string) => unknown
+    get?: (name: string) => unknown
+  }
+  // 本进程已经有一个 imp 服务：说明插件被加载了两次（例如 profile 里既有 imp 行、
+  // 又通过 castboard 的 patch 再挂一行）。两个实例各自维护交互待决表，会互相看不见对方的
+  // 提问——没有任何报错，只表现为「卡片有时收不到」，所以必须留痕。
+  const existing = ((): unknown => {
+    try {
+      return face.get?.('imp')
+    } catch {
+      return undefined
+    }
+  })()
+  if (existing !== undefined && existing !== null) {
+    log.logEvent('warn', 'imp-duplicate-instance',
+      '本进程已存在 imp 服务：插件被加载了两次，交互待决表会分裂（检查 profile 的行清单）')
   }
   face.provide?.('imp', handle.service)
 
