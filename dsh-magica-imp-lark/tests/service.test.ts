@@ -111,6 +111,58 @@ describe('LarkService', () => {
     assert.equal((sends[0] as { trackId: string }).trackId, 'track-产品群')
   })
 
+  it('renames a group on its first message after load when the name changed', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
+    roots.push(root)
+    const { imp, sends } = fakeImp()
+    const relabels: Array<{ appId: string; trackId: string; label: string }> = []
+    const retitles: string[] = []
+    let chatName = '旧群名'
+    const service = new LarkService({
+      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark',
+      imp: {
+        ...imp,
+        tracks: {
+          createTrack: (_appId, input) => ({ trackId: `track-${input.label}` }),
+          relabel: (appId, trackId, label) => { relabels.push({ appId, trackId, label }) },
+          async retitle(_appId, trackId) { retitles.push(trackId); return { ok: true } },
+          getTrack: () => undefined,
+        },
+      },
+      sessions: new SessionStore(root),
+      outbound: { sendText: async () => ['om_out'] } as never,
+      attachments: async () => ({ path: '/tmp/a' }),
+      chatName: async () => chatName,
+    })
+    // 首次消息建好绑定，标签是当时的群名。
+    await service.ingest(message({ chatType: 'group' }))
+    assert.equal((sends[0] as { trackId: string }).trackId, 'track-旧群名')
+
+    chatName = '新群名'
+    const store = new SessionStore(root)
+    const reloaded = new LarkService({
+      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark',
+      imp: {
+        ...imp,
+        tracks: {
+          createTrack: (_appId, input) => ({ trackId: `track-${input.label}` }),
+          relabel: (appId, trackId, label) => { relabels.push({ appId, trackId, label }) },
+          async retitle(_appId, trackId) { retitles.push(trackId); return { ok: true } },
+          getTrack: () => undefined,
+        },
+      },
+      sessions: store,
+      outbound: { sendText: async () => ['om_out'] } as never,
+      attachments: async () => ({ path: '/tmp/a' }),
+      chatName: async () => chatName,
+    })
+    await reloaded.ingest(message({ chatType: 'group', messageId: 'om_2' }))
+
+    assert.deepEqual(relabels, [{ appId: 'app-1', trackId: 'track-旧群名', label: '新群名' }])
+    assert.deepEqual(retitles, ['track-旧群名'], 'issue title follows the new group name')
+    assert.equal(store.get({ appId: 'cli_a', chatId: 'oc_1' })?.label, '新群名')
+  })
+
   it('answers card actions through the imp interaction bridge', async () => {
     const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
     roots.push(root)

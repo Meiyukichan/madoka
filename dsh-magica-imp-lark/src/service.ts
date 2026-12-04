@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Lark 服务：把飞书事件接到 imp 抽象上。
  *
  * 一个飞书 bot = 一个 imp app；一个 chat_id = 一个 imp track。
@@ -10,7 +10,7 @@ import type { LarkInboundMessage } from './lark/normalize.ts'
 import type { LarkOutbound } from './lark/outbound.ts'
 import { answeredCard, type QuestionCardInput } from './lark/cards.ts'
 import { parseCardAction } from './imp/interactions.ts'
-import { SessionStore } from './store/sessions.ts'
+import { SessionStore, type LarkSession } from './store/sessions.ts'
 
 export interface ImpInteractionFace {
   answer(input: {
@@ -137,6 +137,17 @@ export class LarkService {
         this.log('info', 'message-blocked', `${message.chatId} sender=${message.senderId}`)
         return { ok: false, error: 'not-allowed' }
       }
+      // 群名可能在插件停着的时候被改过：本次加载后这个群的第一条消息再核对一次
+      // （加载那一刻接口未必已经返回新名字）。只对**已存在**的会话做——新建时本来就会查最新群名。
+      if (message.chatType === 'group' && !this.labelledChats.has(message.chatId)) {
+        this.labelledChats.add(message.chatId)
+        const known = this.sessions.get({ appId: this.options.appId, chatId: message.chatId })
+        if (known !== undefined) {
+          await this.syncChatLabel(known).catch(error => {
+            this.log('warn', 'channel-relabel-failed', `${message.chatId}: ${error instanceof Error ? error.message : String(error)}`)
+          })
+        }
+      }
       const binding = await this.ensureBinding(message)
 
       // 评论正文要用「名字 id」：名字来自通讯录（拿不到就退回 open_id）。
@@ -255,6 +266,8 @@ export class LarkService {
   /** 频道标签：群 → 真群名；单聊 → 对方名字；都拿不到就退回 chatId 尾号（只影响标题）。 */
   private readonly nameCache = new Map<string, string | undefined>()
   private readonly memberCache = new Map<string, Map<string, string>>()
+  /** 本次加载后已经核对过群名的 chat：每个群只查一次，避免每条消息都打接口。 */
+  private readonly labelledChats = new Set<string>()
 
   /** 通讯录名字，按 open_id 缓存；失败也缓存，避免每条消息都打一次接口。 */
   /**
@@ -312,46 +325,58 @@ ame。
    * 只在标签真的变了时写盘，返回改动条数（调用方只记日志）。
    */
   async refreshChannelLabels(): Promise<number> {
-    const tracks = this.options.imp.tracks
     let changed = 0
     for (const session of this.sessions.list(this.options.appId)) {
-      // 单聊的名字可能没落盘（早期绑定或 dev 注入）：顺手补上，user= 才有 id name。
-      if (session.chatType === 'p2p' && (session.userName === undefined || session.userName.trim() === '')) {
-        const peer = [...(await this.options.chatMembers?.(session.chatId) ?? new Map<string, string>()).entries()][0]
-        if (peer !== undefined) {
-          this.sessions.upsert({
-            appId: session.appId,
-            chatId: session.chatId,
-            chatType: session.chatType,
-            label: session.label,
-            impAppId: session.impAppId,
-            impTrackId: session.impTrackId,
-            userId: peer[0],
-            userName: peer[1],
-          })
-          this.log('info', 'channel-renamed-peer', `${session.chatId}: ${peer[0]} → ${peer[1]}`)
-        }
-      }
-      const label = session.chatType === 'group'
-        ? (await this.options.chatName?.(session.chatId))?.trim()
-        : '单聊'
-      if (label === undefined || label === '' || label === session.label) continue
-      tracks.relabel(session.impAppId, session.impTrackId, label)
-      await tracks.retitle(session.impAppId, session.impTrackId).catch(() => undefined)
-      this.sessions.upsert({
-        appId: session.appId,
-        chatId: session.chatId,
-        chatType: session.chatType,
-        label,
-        impAppId: session.impAppId,
-        impTrackId: session.impTrackId,
-        ...(session.userId === undefined ? {} : { userId: session.userId }),
-        ...(session.userName === undefined ? {} : { userName: session.userName }),
-      })
-      changed += 1
-      this.log('info', 'channel-relabelled', `${session.chatId}: ${session.label} → ${label}`)
+      if (await this.syncChatLabel(session)) changed += 1
     }
     return changed
+  }
+
+  /**
+   * 核对一个会话的频道标签，变了就同步三处：track（`imp-tracks.json`）、issue 标题、会话存储。
+   *
+   * 群名可能在插件停着的时候被改过：加载时刷一遍之外，**每个群在本次加载后收到第一条消息时**
+   * 再核对一次（见 `ingest`），这样"改了名但加载时接口还没返回新名字"也能纠正过来。
+   *
+   * @returns 是否发生了改动。
+   */
+  private async syncChatLabel(session: LarkSession): Promise<boolean> {
+    const tracks = this.options.imp.tracks
+    // 单聊的名字可能没落盘（早期绑定或 dev 注入）：顺手补上，user= 才有 id name。
+    if (session.chatType === 'p2p' && (session.userName === undefined || session.userName.trim() === '')) {
+      const peer = [...(await this.options.chatMembers?.(session.chatId) ?? new Map<string, string>()).entries()][0]
+      if (peer !== undefined) {
+        this.sessions.upsert({
+          appId: session.appId,
+          chatId: session.chatId,
+          chatType: session.chatType,
+          label: session.label,
+          impAppId: session.impAppId,
+          impTrackId: session.impTrackId,
+          userId: peer[0],
+          userName: peer[1],
+        })
+        this.log('info', 'channel-renamed-peer', `${session.chatId}: ${peer[0]} → ${peer[1]}`)
+      }
+    }
+    const label = session.chatType === 'group'
+      ? (await this.options.chatName?.(session.chatId))?.trim()
+      : '单聊'
+    if (label === undefined || label === '' || label === session.label) return false
+    tracks.relabel(session.impAppId, session.impTrackId, label)
+    await tracks.retitle(session.impAppId, session.impTrackId).catch(() => undefined)
+    this.sessions.upsert({
+      appId: session.appId,
+      chatId: session.chatId,
+      chatType: session.chatType,
+      label,
+      impAppId: session.impAppId,
+      impTrackId: session.impTrackId,
+      ...(session.userId === undefined ? {} : { userId: session.userId }),
+      ...(session.userName === undefined ? {} : { userName: session.userName }),
+    })
+    this.log('info', 'channel-relabelled', `${session.chatId}: ${session.label} → ${label}`)
+    return true
   }
 
   /**
