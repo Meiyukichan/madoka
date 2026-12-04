@@ -1,4 +1,4 @@
-﻿/**
+/**
  * `imp_<label>_protocol`：协作规则九段定稿。
  *
  * 一段一个函数，固定顺序拼接；动态值全部转义。persona 管"我是谁"，
@@ -45,7 +45,7 @@ export function beforeWorkXml(): string {
 export function issuesXml(input: ProtocolContextInput): string {
   const path = escapeXmlAttr(input.issuesPath)
   const main = escapeXmlAttr(input.mainIssueId)
-  return `<issues path="${path}" main="${main}">main is your main issue: the whole conversation with the user lives on it. The child issues you dispatched are recorded in the file at path; read it to see where a task stands.</issues>`
+  return `<issues path="${path}" main="${main}">main is your main issue: the whole conversation with the user lives on it. The child issues you dispatched are recorded in the file at path; read it to see where a task stands. Your main issue is a resident channel: never change its status with castboard_task, to done or to any other column.</issues>`
 }
 
 export function permissionXml(): string {

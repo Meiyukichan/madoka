@@ -1,4 +1,4 @@
-﻿# dsh-magica-imp：IM 助手 SDK 设计与实施计划
+# dsh-magica-imp：IM 助手 SDK 设计与实施计划
 
 > 状态：**计划 + 部分实现**。P0–P9 的核心代码与单测已落地（`src/host/**`，132 个单测，
 > `node scripts/typecheck.mjs` 与 `node scripts/build.mjs` 均通过）；真实 DSH 端到端冒烟尚未做。
@@ -1093,7 +1093,7 @@ ctx.on('agent/status')       → 命中且进入 running、且上次注入超过
 <arg name="silent" required="false">true = send nothing this time</arg>
 </conclusion>
 <before_work>Before working or dispatching a child issue, check the three libraries for related material: lessons / errors / topics in memory, the skills list, and discipline / goals in persona; if unsure where to look, read index.md first. Follow what you find instead of reinventing it.</before_work>
-<issues path="issues.json" main="c657e05f-8c7a-4323-99fc-ee904d4913ab">main is your main issue: the whole conversation with the user lives on it. The child issues you dispatched are recorded in the file at path; read it to see where a task stands.</issues>
+<issues path="issues.json" main="c657e05f-8c7a-4323-99fc-ee904d4913ab">main is your main issue: the whole conversation with the user lives on it. The child issues you dispatched are recorded in the file at path; read it to see where a task stands. Your main issue is a resident channel: never change its status with castboard_task, to done or to any other column.</issues>
 <permission>You have read-only access: no file writes, no commands. To remember something use imp_note; to write files or run operations, dispatch a child issue. Sending attachments is outbound: only to the owner.</permission>
 <remember>Record only what is worth keeping: how to do things, mistakes you hit, goal changes, durable impressions of people. Use imp_note; channel decides which library it lands in (see the tool description). Do not record one-off chatter or transient state.</remember>
 <dispatch tool="castboard_issue" capability="create">
