@@ -21,6 +21,8 @@ import { CuratorSessionRunner } from './curator/session-runner.ts'
 import { defaultChannels, type CuratorChannel } from './curator/schema.ts'
 import { InteractionBridge, type InteractionClient } from './interactions/bridge.ts'
 import { createHttpInteractionClient } from './interactions/client.ts'
+import { composeInteractionClients } from './interactions/compose.ts'
+import { createNativeInteractionClient } from './interactions/native-source.ts'
 import {
   createPreferringInteractionClient,
   createServiceInteractionClient,
@@ -283,19 +285,29 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     const base = interactionBase ?? defaultInteractionBase(options.ctx)
     return base === undefined ? undefined : createHttpInteractionClient({ baseUrl: base })
   }
-  const interactionsClient = options.interactionClient
+  const castboardClient = options.interactionClient
     ?? createPreferringInteractionClient({
         service: () => castboardClientOf(options.ctx),
         fallback: httpInteractions,
         onChange: (source: InteractionSource) => log.logEvent('info', 'interaction-source', source),
       })
-  const interactions = interactionsClient === undefined
-    ? undefined
-    : new InteractionBridge({
-        client: interactionsClient,
-        sessions,
-        log: (level, event, detail) => { log.logEvent(level, event, detail) },
-      })
+  // 两个来源并起来：castboard/agent-dsh 的待决表，加 DSH 原生的提问投影。
+  // 前者只覆盖「castboard 驱动的轮次」，后者覆盖「DSH 自己恢复的会话」，缺一个就会时灵时不灵。
+  const interactionsClient: InteractionClient = composeInteractionClients([
+    createNativeInteractionClient({
+      ctx: options.ctx,
+      sessionIds: () => sessions.ids(),
+      log: (level, event, detail) => { log.logEvent(level, event, detail) },
+    }),
+    ...(castboardClient === undefined ? [] : [castboardClient]),
+  ], {
+    log: (level, event, detail) => { log.logEvent(level, event, detail) },
+  })
+  const interactions = new InteractionBridge({
+    client: interactionsClient,
+    sessions,
+    log: (level, event, detail) => { log.logEvent(level, event, detail) },
+  })
   // 接入插件从服务上取交互桥（`imp.interactions.onInteraction(...)`），与 doc 的 ImpService 面一致。
   service.interactions = interactions
 
@@ -440,8 +452,15 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     },
     contextsOfSession: (sessionId) =>
       sectionsOfSession(service, sessions, sessionId).map(item => ({ name: item.name, text: item.text, form: 'instructions' as const })),
-    /** imp 已知的会话：系统提示词重建时逐个补挂段落。 */
-    sessionIds: () => sessions.ids(),
+    /**
+     * **助手（IM）会话**的 id：由 imp 自己的 track 反查，而不是 link 表全量。
+     *
+     * link 表里还有普通任务卡片的执行会话，那些不归 imp 管——补挂段落、读原生提问都不能碰它们。
+     * track 只存在于助手频道上，所以按 track 的 issue 反查才是精确的助手会话集合。
+     */
+    sessionIds: () => service.tracks.allIssueIds()
+      .map(issueId => sessions.sessionOf(issueId))
+      .filter((sessionId): sessionId is string => sessionId !== undefined),
     tickCurator: () => curator.tick(),
     dispose() {
       running = false

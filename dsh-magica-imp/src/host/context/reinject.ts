@@ -97,6 +97,8 @@ export class ContextReinjector {
   /** 已投递的会话键：`<session>:<reason>:<turn>`。 */
   private readonly delivered = new Set<string>()
   private readonly compactions = new Map<string, number>()
+  /** 助手会话的常驻 pre-step 自查（会话 id → 注销函数）。 */
+  private readonly watched = new Map<string, () => void>()
 
   constructor(options: ReinjectOptions) {
     this.options = options
@@ -188,6 +190,43 @@ export class ContextReinjector {
     let total = 0
     for (const sessionId of this.options.sessionIds()) total += this.remountSections(sessionId)
     return total
+  }
+
+  /**
+   * 给一个助手会话挂常驻自查：**每轮开跑前**把丢掉的段落补回来。
+   *
+   * 事件（重建、压缩）覆盖不到所有情况——DSH 自己恢复的会话既不发重建事件，也没人给它挂段落。
+   * 每个 step 前查一次是唯一不依赖「谁驱动」的时机；段落还在时只是一次会抛错的注册尝试，
+   * 开销可忽略。只对 imp 自己的助手会话挂，普通任务会话一律不碰。
+   *
+   * @returns 这次是否新挂上了监听（已挂或拿不到 agent 作用域时 false）。
+   */
+  ensureSectionsWatch(sessionId: string): boolean {
+    if (this.watched.has(sessionId)) return false
+    if (this.options.routeOf(sessionId) === undefined) return false
+    const ctx = this.options.agentOf(sessionId)?.ctx
+    if (ctx?.on === undefined) return false
+    const listener: PreStepListener = async (_payload, next) => {
+      this.remountSections(sessionId)
+      return await next()
+    }
+    const off = ctx.on('agent/pre-step', listener, { prepend: true })
+    if (off === undefined) return false
+    this.watched.set(sessionId, off)
+    this.options.log('info', 'imp-sections-watched', sessionId)
+    return true
+  }
+
+  /** 卸载：撤销全部常驻监听。 */
+  dispose(): void {
+    for (const off of this.watched.values()) {
+      try {
+        off()
+      } catch {
+        // 已随作用域回收
+      }
+    }
+    this.watched.clear()
   }
 
   /** agent 作用域上的系统提示词服务：新宿主放属性上，老宿主只能 `get`。 */

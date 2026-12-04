@@ -41,6 +41,13 @@ export interface InteractionClient {
   answerApproval(id: string, approved: boolean, note?: string): Promise<void>
   answerQuestion(id: string, answer?: string, selected?: readonly string[]): Promise<void>
   cancelQuestion(id: string): Promise<void>
+  /**
+   * 这条 id 是不是本来源发出来的。
+   *
+   * 多个来源可以并起来用（castboard 的待决表 + DSH 原生的待决投影）：id 互不相干，
+   * 组合器靠它把答复路由回正确的来源。省略表示「兜底来源」，认领别人没认领的 id。
+   */
+  readonly owns?: (id: string) => boolean
 }
 
 export interface ImpInteractionEvent {

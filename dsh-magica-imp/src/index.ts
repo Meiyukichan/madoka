@@ -106,7 +106,11 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
     // - `compaction/end`：压缩重建了提示词，补挂段落并补投一次具名上下文；
     // - `system-prompt/change`：宿主的全局重建通知，逐个会话补挂段落。
     const offEvent = runtime.on?.('session/event', (session: { id?: string }, event: { type?: string }) => {
-      if (event.type !== 'compaction/end' || session.id === undefined) return
+      if (session.id === undefined) return
+      // 助手会话一出现就挂常驻自查：之后每轮开跑前先补段落，不管这一轮是谁驱动的。
+      // `ensureSectionsWatch` 内部用 routeOf 过滤，普通任务会话不会被监听。
+      reinjector.ensureSectionsWatch(session.id)
+      if (event.type !== 'compaction/end') return
       reinjector.onCompaction(session.id)
       reinjector.remountSections(session.id)
     })
@@ -116,6 +120,7 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
     return () => {
       offEvent?.()
       offChange?.()
+      reinjector.dispose()
     }
   }, 'dsh-magica-imp: context-reinject')
 

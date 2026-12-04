@@ -105,3 +105,27 @@ test('不是我们的会话不补挂段落', () => {
   assert.equal(reinjector.remountAllSessions(), 0)
   assert.equal(sections.length, 0)
 })
+
+test('常驻自查：每轮开跑前把丢掉的段落补回来', async () => {
+  const { reinjector, sections, listeners } = make()
+  // 挂一次就够，重复调用不再挂第二个监听。
+  assert.equal(reinjector.ensureSectionsWatch('s-1'), true)
+  assert.equal(reinjector.ensureSectionsWatch('s-1'), false)
+  assert.equal(listeners.length, 1)
+
+  // 段落本来在：这一轮只是走过场，不重复挂。
+  await listeners[0]!({}, async () => ({ kind: 'continue', messages: [] }))
+  assert.equal(sections.length, 2)
+
+  // 系统提示词重建把段落清了：下一次开跑前自动补回，不依赖任何事件。
+  sections.splice(0)
+  await listeners[0]!({}, async () => ({ kind: 'continue', messages: [] }))
+  assert.deepEqual(sections.map(item => item.name), ['imp-lark-persona', 'imp-lark-protocol'])
+})
+
+test('常驻自查只挂在助手会话上，普通任务会话不监听', () => {
+  const { reinjector, listeners } = make({ ours: false })
+  assert.equal(reinjector.ensureSectionsWatch('s-task'), false)
+  assert.equal(listeners.length, 0)
+  reinjector.dispose()
+})
