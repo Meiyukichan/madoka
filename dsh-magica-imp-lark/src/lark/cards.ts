@@ -48,9 +48,11 @@ function actionButton(
 
 export function questionCard(input: QuestionCardInput): Record<string, unknown> {
   const carry = { action: 'imp_pick', interaction_id: input.interactionId } as const
-  const elements: Record<string, unknown>[] = [
-    { tag: 'div', text: { tag: 'lark_md', content: `**${input.question}**` } },
-  ]
+  // 标题与正文常常是同一句话（imp 的 title 就取自 question）：重复时只留标题。
+  const bodyText = input.question.trim() === input.title.trim() ? '' : input.question
+  const elements: Record<string, unknown>[] = bodyText === ''
+    ? []
+    : [{ tag: 'div', text: { tag: 'lark_md', content: `**${bodyText}**` } }]
 
   if (input.multiple === true) {
     // 多选：form + checker + 提交。客户端实测（探针 E）这种组合能正常渲染勾选框。
