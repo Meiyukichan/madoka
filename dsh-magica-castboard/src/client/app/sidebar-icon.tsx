@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 侧栏入口 glyph（shell 负责行、标签与点击）。
  *
  * 0.2 的 `sidebar.panellist` 只给 glyph 位（`size` / `active`），侧栏那一行的
@@ -78,7 +78,10 @@ export function SidebarIcon({ size = 18, active, store, t }: {
       })
       // 位置固定为「标题与数字之间」：数字条靠 `margin-left:auto` 贴右，
       // 徽标必须插在它前面，否则会被挤到最右边（跟着数字走）。
-      if (strip !== null) host.insertBefore(node, strip)
+      // 注意 `strip` 这个局部变量只在本拍 ensureStrip 之后才有值；数字条往往上一拍就在 DOM 里了，
+      // 所以这里要回 DOM 里找一次，不能只看局部变量。
+      const before = strip ?? host.querySelector<HTMLElement>('.lt-entry-stats')
+      if (before !== null) host.insertBefore(node, before)
       else host.append(node)
       hint = node
     }
