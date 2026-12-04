@@ -90,8 +90,17 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
    * 不同步，所以由 imp 盯自己的会话重投一次。投递走宿主的 `injectContext`（插件上下文消息），
    * 只追加到当前轮的下一步、不新开一轮。
    */
+  const GLOBAL_LISTENER = { global: true } as const
   const runtime = ctx as unknown as {
-    on?: (name: string, listener: (...args: never[]) => void) => (() => void) | undefined
+    /**
+     * 事件监听。**必须传 `global: true`**：`session/event` 从会话所属的 agent 作用域发出，
+     * 不声明 global 会被上下文过滤掉，只有少数会话收得到（实测表现为部分助手会话漏挂）。
+     */
+    on?: (
+      name: string,
+      listener: (...args: never[]) => void,
+      options?: { prepend?: boolean; global?: boolean },
+    ) => (() => void) | undefined
     get?: (name: string) => unknown
   }
   const reinjector = new ContextReinjector({
@@ -114,10 +123,10 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
       if (event.type !== 'compaction/end') return
       reinjector.onCompaction(session.id)
       reinjector.remountSections(session.id)
-    })
+    }, GLOBAL_LISTENER)
     const offChange = runtime.on?.('system-prompt/change', () => {
       reinjector.remountAllSessions()
-    })
+    }, GLOBAL_LISTENER)
     return () => {
       offEvent?.()
       offChange?.()
