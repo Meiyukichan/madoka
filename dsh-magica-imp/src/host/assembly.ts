@@ -326,6 +326,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       .filter((sessionId): sessionId is string => sessionId !== undefined),
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
+  // 根作用域兜底：会话还没被看见就提问时 agent 作用域那份还没挂上，这条能接住。
+  nativeQuestions.attachGlobal(options.ctx)
   const interactionsClient: InteractionClient = composeInteractionClients([
     nativeQuestions.client,
     ...(castboardClient === undefined ? [] : [castboardClient]),

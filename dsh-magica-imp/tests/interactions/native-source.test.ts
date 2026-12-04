@@ -139,3 +139,39 @@ test('卸载时把还挂着的提问全部结束掉', async () => {
   assert.match(String(await settled), /shutting down/)
   assert.equal(scope.listeners.length, 0)
 })
+
+test('根作用域兜底：会话还没被看见就提问也接得住', async () => {
+  const bridge = source(['s-im'])
+  const host = agentScope() as ReturnType<typeof agentScope> & { options?: unknown }
+  // 根作用域的 `on` 支持第三个参数（global），这里连带记下来以便断言。
+  const globalCtx = {
+    on: (name: string, listener: (request: unknown, next: () => Promise<unknown>) => Promise<unknown>, options?: unknown) => {
+      assert.equal(name, 'user-questions/request')
+      host.options = options
+      host.listeners.push(listener)
+      return () => { host.listeners.splice(host.listeners.indexOf(listener), 1) }
+    },
+  }
+  assert.equal(bridge.attachGlobal(globalCtx), true)
+  assert.deepEqual(host.options, { global: true })
+  // 重复调用不会挂第二份。
+  assert.equal(bridge.attachGlobal(globalCtx), false)
+  assert.equal(host.listeners.length, 1)
+
+  // 还没 attach 到任何 agent 作用域，提问照样被认领。
+  const answer = host.listeners[0]!(ask('s-im'), async () => { throw new Error('must not delegate') })
+  const [item] = await bridge.client.list()
+  assert.equal(item?.sessionId, 's-im')
+  await bridge.client.answerQuestion(item!.id, undefined, ['点外卖'])
+  assert.deepEqual(await answer, { answers: [{ id: 'q1', selected: ['点外卖'] }] })
+
+  // 普通会话即使被全局收到，也不认领。
+  let delegated = 0
+  await host.listeners[0]!(ask('s-normal'), async () => {
+    delegated += 1
+    return { answers: [] }
+  })
+  assert.equal(delegated, 1)
+  bridge.dispose()
+  assert.equal(host.listeners.length, 0)
+})

@@ -58,7 +58,7 @@ function encodeId(sessionId: string, callId: string): string {
 export interface NativeQuestionSource {
   readonly client: InteractionClient
   /**
-   * 在某个会话的 **agent 作用域**上挂提问接管。
+   * 在某个会话的 **agent 作用域**上挂提问接管（主路径）。
    *
    * 事件是 scope-filtered 的（`ctx.waterfall(scopeTarget(agent, agent), ...)`），作用域内的
    * 监听者才稳定收得到——agent-dsh 也是挂在 agent 作用域上。会话一出现调一次即可，幂等。
@@ -66,6 +66,16 @@ export interface NativeQuestionSource {
    * @returns 这次是否新挂上。
    */
   attach(sessionId: string, agentCtx: unknown): boolean
+  /**
+   * 在**根作用域**上挂同一套接管（兜底）。
+   *
+   * agent 作用域那份有时间缝隙：会话还没被 imp 看见就提问，那一刻还没挂上。根作用域是从
+   * 一开始就存在的，补住这个缝。waterfall 语义保证安全——前面的人返回答案后，后面的人
+   * 根本不会被调用，所以两份监听不会重复认领，也不会出现「谁都答两次」。
+   *
+   * @returns 是否挂上（宿主 ctx 不支持 `on` 时 false）。
+   */
+  attachGlobal(ctx: unknown): boolean
   dispose(): void
 }
 
@@ -81,6 +91,8 @@ export function createNativeQuestionSource(options: NativeClientOptions): Native
   const pending = new Map<string, Pending>()
   const claimed = new Map<string, number>()
   const watched = new Map<string, () => void>()
+  /** 根作用域的兜底监听（只挂一份）。 */
+  let globalOff: (() => void) | undefined
   let disposed = false
 
   const isAssistantSession = (sessionId: string): boolean => options.sessionIds().includes(sessionId)
@@ -174,10 +186,31 @@ export function createNativeQuestionSource(options: NativeClientOptions): Native
       return true
     },
 
+    attachGlobal(hostCtx) {
+      if (disposed) return false
+      if (globalOff !== undefined) return false
+      const on = (hostCtx as {
+        on?: (name: string, fn: QuestionListener, options?: { global?: boolean }) => (() => void) | undefined
+      } | undefined)?.on
+      if (typeof on !== 'function') return false
+      // `global` 无视上下文过滤：根作用域本来就在所有 agent 作用域之上，再加这一条兜住过滤差异。
+      const off = on('user-questions/request', listenerFor(''), { global: true })
+      if (off === undefined) return false
+      globalOff = off
+      log?.('info', 'native-questions-attached-global', '根作用域兜底已挂')
+      return true
+    },
+
     dispose() {
       disposed = true
       for (const entry of [...pending.values()]) entry.fail(new Error('imp is shutting down'))
       pending.clear()
+      try {
+        globalOff?.()
+      } catch {
+        // 已随作用域回收
+      }
+      globalOff = undefined
       for (const off of watched.values()) {
         try {
           off()
