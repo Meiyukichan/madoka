@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 会话注册表：`sessionId → (appId, trackId, issueId, label)`。
  *
  * 每次重建都**从零开始**（旧 sessionId 自动消失）；只收录我们自己的 issue。
@@ -9,7 +9,7 @@
 import type { AppRegistry } from '../apps/registry.ts'
 import type { TemplateRegistry } from '../templates/registry.ts'
 import type { TrackRegistry } from '../tracks/registry.ts'
-import type { LinkTable } from './link.ts'
+import { assigneeSessionOf, type LinkTable } from './link.ts'
 
 export interface SessionRoute {
   readonly sessionId: string
@@ -24,14 +24,15 @@ export class SessionRegistry {
   private readonly apps: Pick<AppRegistry, 'get'>
   private readonly templates: Pick<TemplateRegistry, 'get'>
   private readonly tracks: Pick<TrackRegistry, 'trackOfIssue'>
+  /** 实时列出「我们自己的 issueId」（imp-tracks 的内存投影）。 */
+  private readonly issueIdsOf: (() => readonly string[]) | undefined
+  /** 实时读 castboard 关系表；读不到时返回 undefined。 */
+  private readonly linkTableOf: (() => LinkTable | undefined) | undefined
+  /** 最近一次 `rebuild` 的关系表快照：实时读取失败时兜底。 */
+  private table: LinkTable | undefined
   /** 关系表里出现过的 issueId（含会话还没起来的）。 */
   private linked = new Set<string>()
-  /**
-   * 关系表里出现过的「执行会话」（ssigneeSessionId），**不要求 tracks 认识这条 issue**。
-   *
-   * 归属判断只认这份集合：link 是唯一权威，快照里漏掉 tracks 会让审批被误判成别人的。
-   */
-  private ownedSessions = new Set<string>()
+  /** 关系表里出现过的 issueId（含会话还没起来的）。 */
   private bySession = new Map<string, SessionRoute>()
   private byIssue = new Map<string, string>()
 
@@ -39,10 +40,16 @@ export class SessionRegistry {
     readonly apps: Pick<AppRegistry, 'get'>
     readonly templates: Pick<TemplateRegistry, 'get'>
     readonly tracks: Pick<TrackRegistry, 'trackOfIssue'>
+    /** 实时列出「我们自己的 issueId」（imp-tracks 的内存投影）。 */
+    readonly issueIdsOf?: () => readonly string[]
+    /** 实时读 castboard 关系表（不存在/解析失败返回 undefined，调用方退回上次快照）。 */
+    readonly linkTableOf?: () => LinkTable | undefined
   }) {
     this.apps = options.apps
     this.templates = options.templates
     this.tracks = options.tracks
+    this.issueIdsOf = options.issueIdsOf
+    this.linkTableOf = options.linkTableOf
   }
 
   /** 用一份关系表整体替换（只保留我们的 issue）。返回收录条数。 */
@@ -50,13 +57,10 @@ export class SessionRegistry {
     const next = new Map<string, SessionRoute>()
     const nextByIssue = new Map<string, string>()
     const linked = new Set<string>()
-    const owned = new Set<string>()
     for (const [issueId, record] of Object.entries(table.links)) {
       linked.add(issueId)
       const sessionId = record.assigneeSessionId
       if (typeof sessionId !== 'string' || sessionId === '') continue
-      // 归属只认 link：哪怕 tracks 还没写这条 issue，这个会话也是我们的。
-      owned.add(sessionId)
       const owner = this.tracks.trackOfIssue(issueId)
       if (owner === undefined) continue
       const app = this.apps.get(owner.appId)
@@ -69,7 +73,7 @@ export class SessionRegistry {
     this.bySession = next
     this.byIssue = nextByIssue
     this.linked = linked
-    this.ownedSessions = owned
+    this.table = table
     return next.size
   }
 
@@ -77,8 +81,18 @@ export class SessionRegistry {
     return this.bySession.get(sessionId)
   }
 
+  /**
+   * 归属 = 「我们的 issueId」（imp-tracks）∩「link 里该 issue 的 assigneeSessionId」。
+   *
+   * 两个来源都在调用时取：imp-tracks 是内存投影（随建单实时更新），关系表由
+   * `linkTableOf` 现读文件；任一来源缺失时退回上一次 `rebuild` 的快照。
+   */
   isOurs(sessionId: string): boolean {
-    return this.ownedSessions.has(sessionId)
+    if (sessionId === '') return false
+    const issueIds = this.issueIdsOf
+    const table = this.linkTableOf?.() ?? this.table
+    if (issueIds === undefined || table === undefined) return this.bySession.has(sessionId)
+    return issueIds().some(issueId => assigneeSessionOf(table, issueId) === sessionId)
   }
 
   /** 关系表里是否认识这条 issue（与会话是否已创建无关）。 */

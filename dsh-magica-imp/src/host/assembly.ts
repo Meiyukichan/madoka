@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -28,6 +28,7 @@ import {
   type InteractionSource,
 } from './interactions/service-client.ts'
 import { appendNote } from './notes/queue.ts'
+import { readLinkTable } from './sessions/link.ts'
 import { LinkWatcher } from './sessions/watcher.ts'
 import { SessionRegistry } from './sessions/registry.ts'
 import { castboardLinkFile, partnerRoot } from './storage/paths.ts'
@@ -204,6 +205,9 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     apps: service.apps,
     templates: service.templates,
     tracks: service.tracks,
+    // 归属实时算：我们的 issueId（imp-tracks）× castboard 关系表的 assigneeSessionId。
+    issueIdsOf: () => service.tracks.allIssueIds(),
+    linkTableOf: () => readLinkTable(castboardLinkFile(config.root)),
   })
   // §4.4 条件 3：issue 的会话没了就换单。
   // 换单判断要区分「关系表里没这条 issue」和「会话还没起来」：后者一律复用（文档 5.2）。
