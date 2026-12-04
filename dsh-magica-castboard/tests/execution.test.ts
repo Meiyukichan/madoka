@@ -30,12 +30,12 @@ function deferred<T>(): Deferred<T> {
 interface FakeHandle {
   handle: SessionHandle
   first: Deferred<TurnSettlementLike>
-  calls: { injected: number; steered: number; cancelled: number; disposed: number }
+  calls: { injected: number; steered: number; cancelled: number; disposed: number; remounted: number }
 }
 
 function fakeHandle(id = 'session-1'): FakeHandle {
   const first = deferred<TurnSettlementLike>()
-  const calls = { injected: 0, steered: 0, cancelled: 0, disposed: 0 }
+  const calls = { injected: 0, steered: 0, cancelled: 0, disposed: 0, remounted: 0 }
   const handle: SessionHandle = {
     id,
     firstTurn: first.promise,
@@ -49,6 +49,7 @@ function fakeHandle(id = 'session-1'): FakeHandle {
     cancel: () => { calls.cancelled += 1 },
     dispose: async () => { calls.disposed += 1 },
     getState: () => ({}),
+    remountSections: () => { calls.remounted += 1; return 1 },
   }
   return { handle, first, calls }
 }
@@ -409,6 +410,75 @@ test('会话去留：IM 卡片是常驻主通道，离开待验收也不释放�
   assert.equal(fake.calls.disposed, 0)
   assert.equal(service.ownsSession('session-1'), true)
   stop()
+  service.dispose()
+})
+
+/** A host context that records listeners so a test can fire events by hand. */
+function hostEvents(): {
+  ctx: unknown
+  fire: (name: string, ...args: unknown[]) => void
+} {
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
+  return {
+    ctx: {
+      on: (name: string, listener: (...args: unknown[]) => void) => {
+        const list = listeners.get(name) ?? []
+        list.push(listener)
+        listeners.set(name, list)
+        return () => {
+          const current = listeners.get(name)
+          if (current === undefined) return
+          listeners.set(name, current.filter(item => item !== listener))
+        }
+      },
+    },
+    fire: (name, ...args) => {
+      for (const listener of [...(listeners.get(name) ?? [])]) listener(...args)
+    },
+  }
+}
+
+test('提示词段落：系统提示词变更或压缩后，只给助手会话重挂', async (t) => {
+  const { ctx, fire } = hostEvents()
+  const { tasks } = await seeded(t, [
+    taskRecord({ id: 't-im', source: 'im' }),
+    taskRecord({ id: 't-normal' }),
+  ])
+  const im = fakeHandle('session-im')
+  const normal = fakeHandle('session-normal')
+  const service = new ExecutionService({
+    ctx,
+    tasks,
+    sessions: sessionsWith([im, normal]),
+    now: () => 17,
+    hostInstanceId: 'host-1',
+  })
+  const stop = service.watchPromptSections()
+  await service.run('t-im')
+  im.first.resolve(settleCompleted())
+  await service.waitForIdle()
+  await service.run('t-normal')
+  normal.first.resolve(settleCompleted())
+  await service.waitForIdle()
+
+  // 系统提示词重建：带 imp 段落的只有助手会话，普通任务会话不受影响。
+  fire('system-prompt/change')
+  assert.equal(im.calls.remounted, 1)
+  assert.equal(normal.calls.remounted, 0)
+
+  // 压缩是按会话发出的事件：只重挂发生压缩的那一条。
+  fire('session/event', { id: 'session-im' }, { type: 'compaction/end' })
+  assert.equal(im.calls.remounted, 2)
+  assert.equal(normal.calls.remounted, 0)
+
+  // 其他会话事件不算压缩完成，不触发重挂。
+  fire('session/event', { id: 'session-im' }, { type: 'turn/end' })
+  assert.equal(im.calls.remounted, 2)
+
+  // 停止监听后不再重挂。
+  stop()
+  fire('system-prompt/change')
+  assert.equal(im.calls.remounted, 2)
   service.dispose()
 })
 

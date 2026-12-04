@@ -109,6 +109,8 @@ export interface SessionHandle {
   injectContext?: (entries: readonly ContextEntry[]) => boolean
   steer?: (text: string) => boolean
   pushNamedContext?: (entries: readonly ContextEntry[], options?: { wake?: 'idle' | 'always' }) => string
+  /** Re-mount this session's agent-scoped prompt sections; a no-op when none were given. */
+  remountSections?: () => number
   resumed?: boolean
   /** Distinguishes the real causes behind "no turn/end observed". */
   getState?: () => SessionStateLike
@@ -521,6 +523,48 @@ export class ExecutionService {
 
   private async releaseSession(sessionId: string, handle: SessionHandle, reason: string): Promise<boolean> {
     return await this.pool.release(sessionId, handle, reason)
+  }
+
+  /**
+   * Re-mount the assistant (IM) sessions' agent-scoped prompt sections after the system
+   * prompt changes or a compaction lands.
+   *
+   * Those two events are exactly when a scope's sections can go missing: a rebuild
+   * drops them, and compaction rebuilds the prompt. Only IM cards are touched: they are
+   * the ones that carry imp's persona / protocol / channel context, and ordinary task
+   * sessions are left alone on purpose. Sections still present are skipped by the
+   * remounter, and nothing happens per turn.
+   *
+   * `system-prompt/change` is a host-wide event that does not name a session, so every
+   * live assistant session is visited; `compaction/end` is per session and narrows to it.
+   */
+  watchPromptSections(): () => void {
+    const ctx = this.deps.ctx as { on?: (name: string, listener: (...args: never[]) => void) => (() => void) | undefined } | undefined
+    if (typeof ctx?.on !== 'function') return () => { /* no host context to listen on */ }
+    const remount = (entry: { taskId: string; sessionId: string; handle: SessionHandle }): void => {
+      const task = this.deps.tasks.get(entry.taskId)
+      if (task === undefined || !isImSource(task.source)) return
+      if (entry.handle.remountSections === undefined) return
+      try {
+        const mounted = entry.handle.remountSections()
+        if (mounted > 0) note('info', 'task-sections-remounted', `${entry.sessionId}: ${String(mounted)} section(s)`)
+      } catch (error) {
+        note('warn', 'task-sections-remount-failed', `${entry.sessionId}: ${errorText(error)}`)
+      }
+    }
+    const offChange = ctx.on('system-prompt/change', () => {
+      for (const entry of this.pool.entries()) remount(entry)
+    })
+    const offCompaction = ctx.on('session/event', (session: { id?: string } | undefined, event: { type?: string } | undefined) => {
+      if (event?.type !== 'compaction/end' || session?.id === undefined) return
+      for (const entry of this.pool.entries()) {
+        if (entry.sessionId === session.id) remount(entry)
+      }
+    })
+    return () => {
+      offChange?.()
+      offCompaction?.()
+    }
   }
 
   /**
