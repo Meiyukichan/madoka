@@ -18,8 +18,14 @@ import { CURATOR_CONTEXT_SECTION, CURATOR_PROTOCOL_SECTION, SECTION_ORDER } from
 import { buildCuratorContext, curatorInstruction } from './context.ts'
 import type { CuratorRunResult, CuratorRunner, CuratorTarget } from './service.ts'
 
-/** 首轮唤醒语：会话起来后先待机，等这一拍的具名上下文。 */
-const CURATOR_IDLE_PROMPT = 'Standby. Wait for the distillation brief for this turn.'
+/**
+ * 首轮唤醒语：会话起来后只待机，等这一拍的具名上下文。
+ *
+ * 只说「等待」不够——模型看到库目录会自己去翻队列、猜目标，所以这里明确禁止任何动作。
+ */
+const CURATOR_IDLE_PROMPT = 'Standby. This message only wakes the session; it carries no task. '
+  + 'Do nothing now: no reading, searching, listing, tool calls or writing. '
+  + 'End the turn and wait for the named context that states this turn\u2019s channel.'
 
 /** agent 作用域里我们只用到这两件事。 */
 interface AgentScopeLike {

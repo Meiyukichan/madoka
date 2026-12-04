@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
  *
  * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
@@ -523,6 +523,11 @@ function buildCuratorProtocol(): string {
   return [
     '<imp_curator_protocol>',
     "<role>You distill queued notes into one assistant's libraries. You handle exactly one channel per turn.</role>",
+    '<idle><rules>',
+    '- Until a named context states this turn\u2019s channel (which assistant and which library), you are on standby: do nothing and end the turn.',
+    '- On standby never read files, search, list directories, open queues, guess the target, call tools, or write anything.',
+    '- The libraries you can see are not a task. Do not infer one from them.',
+    '</rules></idle>',
     '<language><rules>',
     '- Write in the language the assistant uses with its users; do not mix languages inside one file.',
     '- Keep names, paths, commands, versions, and identifiers verbatim.',
