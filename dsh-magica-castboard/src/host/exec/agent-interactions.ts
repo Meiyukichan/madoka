@@ -129,15 +129,17 @@ export function createAgentInteractionFace(ctx: unknown): InteractionFace {
         throw new Error('提问已失效：找不到对应的问题 id')
       }
       const picked = new Set(input.selected ?? [])
-      const text = input.answer.trim()
+      // 多选提交只有选项、没有文本答案（`answer` 是 undefined）：这里必须兜住，
+      // 否则 `undefined.trim()` 直接抛，答复被上层当成 not-found（卡片显示已过期）。
+      const text = (input.answer ?? '').trim()
       const answers: AgentQuestionAnswerItem[] = questions.map(question => {
         const selected = (question.options ?? [])
           .map(option => option.label)
-          .filter(label => picked.has(label) || (picked.size === 0 && label === input.answer))
+          .filter(label => picked.has(label) || (picked.size === 0 && label === text))
         return {
           id: question.id as string,
           selected,
-          ...(text === '' || selected.includes(text) ? {} : { custom: input.answer }),
+          ...(text === '' || selected.includes(text) ? {} : { custom: text }),
         }
       })
       await attempt(ctx, executor => executor.questions.answer === undefined

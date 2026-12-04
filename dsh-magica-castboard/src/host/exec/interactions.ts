@@ -194,7 +194,7 @@ export class InteractionService {
     // 助手宿主认领的提问：它自己握着答案通道，转给它结算。
     const external = this.deps.external
     if (external !== undefined && this.isExternal(id)) {
-      const accepted = await external.answer(id, answer, selected)
+      const accepted = await external.answer(id, answer ?? '', selected)
       if (accepted) this.settle(id, 'answered')
       return accepted
     }
@@ -203,7 +203,7 @@ export class InteractionService {
     await face.answerQuestion({
       id,
       sessionId: target.sessionId,
-      answer,
+      answer: answer ?? '',
       ...(selected === undefined ? {} : { selected }),
     })
     this.settle(id, 'answered')
