@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 交互的进程内客户端：直接调 castboard 通过 Cordis 暴露的服务面。
  *
  * 为什么不走 HTTP：castboard 的 `/api/castboard/*` 走 DSH 的连接守卫（浏览器凭据），
@@ -33,14 +33,18 @@ export interface CastboardInteractionsFace {
 
 /** 扁平记录 → 交互桥认识的 `InteractionRecord`。 */
 export function toInteractionRecord(item: CastboardInteractionItem): InteractionRecord {
+  // 审批的 `body` 由接入层自行填充，出现过对象/undefined 的形态；这里统一归一成字符串。
+  // 否则 `body.trim()` 会在轮询里抛错，整份列表（含提问）一起被丢掉。
+  const body = typeof item.body === 'string' ? item.body : ''
+  const title = typeof item.title === 'string' ? item.title : ''
   if (item.kind === 'approval') {
     return {
       kind: 'approval',
       id: item.id,
       sessionId: item.sessionId,
       since: item.createdAt,
-      toolName: item.title,
-      ...(item.body.trim() === '' ? {} : { reason: item.body }),
+      toolName: title,
+      ...(body.trim() === '' ? {} : { reason: body }),
     }
   }
   return {
@@ -50,7 +54,7 @@ export function toInteractionRecord(item: CastboardInteractionItem): Interaction
     since: item.createdAt,
     questions: [{
       id: item.id,
-      question: item.body,
+      question: body,
       ...(item.options === undefined ? {} : { options: item.options }),
       ...(item.multiSelect === undefined ? {} : { multiSelect: item.multiSelect }),
     }],
