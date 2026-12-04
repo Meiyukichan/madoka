@@ -26,6 +26,12 @@ export class SessionRegistry {
   private readonly tracks: Pick<TrackRegistry, 'trackOfIssue'>
   /** 关系表里出现过的 issueId（含会话还没起来的）。 */
   private linked = new Set<string>()
+  /**
+   * 关系表里出现过的「执行会话」（ssigneeSessionId），**不要求 tracks 认识这条 issue**。
+   *
+   * 归属判断只认这份集合：link 是唯一权威，快照里漏掉 tracks 会让审批被误判成别人的。
+   */
+  private ownedSessions = new Set<string>()
   private bySession = new Map<string, SessionRoute>()
   private byIssue = new Map<string, string>()
 
@@ -44,10 +50,13 @@ export class SessionRegistry {
     const next = new Map<string, SessionRoute>()
     const nextByIssue = new Map<string, string>()
     const linked = new Set<string>()
+    const owned = new Set<string>()
     for (const [issueId, record] of Object.entries(table.links)) {
       linked.add(issueId)
       const sessionId = record.assigneeSessionId
       if (typeof sessionId !== 'string' || sessionId === '') continue
+      // 归属只认 link：哪怕 tracks 还没写这条 issue，这个会话也是我们的。
+      owned.add(sessionId)
       const owner = this.tracks.trackOfIssue(issueId)
       if (owner === undefined) continue
       const app = this.apps.get(owner.appId)
@@ -60,6 +69,7 @@ export class SessionRegistry {
     this.bySession = next
     this.byIssue = nextByIssue
     this.linked = linked
+    this.ownedSessions = owned
     return next.size
   }
 
@@ -68,7 +78,7 @@ export class SessionRegistry {
   }
 
   isOurs(sessionId: string): boolean {
-    return this.bySession.has(sessionId)
+    return this.ownedSessions.has(sessionId)
   }
 
   /** 关系表里是否认识这条 issue（与会话是否已创建无关）。 */

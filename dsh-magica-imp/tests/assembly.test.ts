@@ -96,7 +96,9 @@ describe('assemble', () => {
 
     // 用假关系表 + 直接重建注册表
     handle.sessions.rebuild({ revision: 1, links: { 'issue-1': { assigneeSessionId: 's1' } } })
-    assert.equal(handle.sessions.isOurs('s1'), false)
+    // 归属只认 link（issueId → assigneeSessionId）：tracks 还没写这条 issue 也算我们的，
+    // 否则审批会在会话刚起来的那几秒被误判成「别人的」而漏掉拒绝。
+    assert.equal(handle.sessions.isOurs('s1'), true)
 
     // 把 issueId 写进 tracks：通过 ensureIssue + 假 gateway
     handle.service.useGateway({
