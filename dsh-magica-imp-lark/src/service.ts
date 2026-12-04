@@ -405,8 +405,17 @@ ame。
    * 这正是之前「点了没反应」的原因（见 docs/dm-assistant-report.md 踩坑 #4）。
    */
   async handleCardAction(raw: unknown): Promise<Record<string, unknown> | undefined> {
+    // 临时定位：把原始回调落一行，确认「提交」到底有没有回调、里面有什么。
+    try {
+      this.log('info', 'card-raw', JSON.stringify(raw).slice(0, 1200))
+    } catch {
+      this.log('warn', 'card-raw', '(unserializable)')
+    }
     const parsed = parseCardAction(raw)
-    if (parsed.kind === 'unknown') return undefined
+    if (parsed.kind === 'unknown') {
+      this.log('warn', 'card-unknown', String((raw as { action?: { value?: unknown } })?.action?.value))
+      return undefined
+    }
 
     const interactions = this.options.imp.interactions
     if (interactions === undefined) {
