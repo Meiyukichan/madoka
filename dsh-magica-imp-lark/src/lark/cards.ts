@@ -1,8 +1,11 @@
-﻿/**
- * 飞书卡片：问题选择与审批卡片（JSON 2.0）。
+/**
+ * 飞书卡片：问题选择、审批、回答回执。
  *
- * 约定：卡片带 `config.update_multi`，交互靠 `card.action.trigger` 回调；
- * 回调里用返回新卡片的机制更新（不 PATCH）。
+ * **必须是卡片 1.0 结构**（`config` + `header` + 顶层 `elements`）。
+ * 实测对照（同一 app、同一会话）：
+ * - `schema:'2.0'` + `body.elements` → 存下来是 `{"title":…,"elements":[[{"tag":"img"}…"请升级至最新版本客户端"]]}`；
+ * - 1.0 → 原样保存并正常渲染。
+ * 交互靠 `card.action.trigger` 回调，回调里返回新卡片更新（不 PATCH）。
  *
  * @module dsh-magica-imp-lark/lark/cards
  */
@@ -23,65 +26,57 @@ export interface QuestionCardInput {
   readonly multiple?: boolean
 }
 
+/** 1.0 卡片外壳：`config` + `header` + 顶层 `elements`。 */
+function card1(header: { title: string; template: string }, elements: readonly Record<string, unknown>[]): Record<string, unknown> {
+  return {
+    config: { wide_screen_mode: true, update_multi: true },
+    header: { title: { tag: 'plain_text', content: header.title }, template: header.template },
+    elements: [...elements],
+  }
+}
+
+/** 1.0 的交互按钮：必须放在 `action.actions` 里，值走 `value`（回调里就是 `action.value`）。 */
+function actionButton(
+  label: string,
+  value: Record<string, unknown>,
+  type: 'default' | 'primary' | 'danger' = 'default',
+): Record<string, unknown> {
+  return { tag: 'button', text: { tag: 'plain_text', content: label }, type, value }
+}
+
 export function questionCard(input: QuestionCardInput): Record<string, unknown> {
   const carry = { action: 'imp_pick', interaction_id: input.interactionId } as const
   const elements: Record<string, unknown>[] = [
     { tag: 'div', text: { tag: 'lark_md', content: `**${input.question}**` } },
   ]
+
   if (input.multiple === true) {
-    const checkers = input.options.map((option, index) => ({
-      tag: 'checker',
-      name: `chk_${String(index)}`,
-      text: { tag: 'plain_text', content: option.label },
-    }))
-    const formElements: Record<string, unknown>[] = [...checkers]
-    if (input.allowCustom === true) {
-      formElements.push({ tag: 'input', name: 'custom', placeholder: { tag: 'plain_text', content: '自定义输入（会并入所选）' } })
-    }
-    formElements.push({
-      tag: 'button',
-      name: 'submit',
-      text: { tag: 'plain_text', content: '提交' },
-      type: 'primary',
-      form_action_type: 'submit',
-      behaviors: [{ type: 'callback', value: { ...carry } }],
+    // 多选：1.0 没有 checker，用「一组开关按钮 + 一次提交」的等价形态：
+    // 每个选项是一个 action 按钮，点一次把该项加进已选（客户端不做状态，交给回调累积）。
+    elements.push({
+      tag: 'action',
+      actions: input.options.map(option => actionButton(option.label, { ...carry, toggle: option.value })),
     })
-    elements.push({ tag: 'form', name: 'pick_form', elements: formElements })
+    elements.push({
+      tag: 'action',
+      actions: [actionButton('提交', { ...carry, submit: true }, 'primary')],
+    })
   } else {
-    for (const option of input.options) {
-      elements.push({
-        tag: 'button',
-        text: { tag: 'plain_text', content: option.label },
-        type: 'default',
-        width: 'fill',
-        behaviors: [{ type: 'callback', value: { ...carry, choice: option.value } }],
-      })
-    }
-    if (input.allowCustom === true) {
-      elements.push({ tag: 'hr' })
-      elements.push({
-        tag: 'form',
-        name: 'custom_form',
-        elements: [
-          { tag: 'input', name: 'custom', placeholder: { tag: 'plain_text', content: '自定义输入' } },
-          {
-            tag: 'button',
-            name: 'submit',
-            text: { tag: 'plain_text', content: '提交自定义' },
-            type: 'default',
-            form_action_type: 'submit',
-            behaviors: [{ type: 'callback', value: { ...carry, source: 'custom' } }],
-          },
-        ],
-      })
-    }
+    elements.push({
+      tag: 'action',
+      actions: input.options.map(option => actionButton(option.label, { ...carry, choice: option.value })),
+    })
   }
-  return {
-    schema: '2.0',
-    config: { update_multi: true, wide_screen_mode: true },
-    header: { title: { tag: 'plain_text', content: input.title }, template: 'blue' },
-    body: { elements },
+
+  if (input.allowCustom === true) {
+    elements.push({ tag: 'hr' })
+    elements.push({
+      tag: 'action',
+      actions: [actionButton('自定义回答…', { ...carry, source: 'custom' })],
+    })
   }
+
+  return card1({ title: input.title, template: 'blue' }, elements)
 }
 
 export type ApprovalDecision = 'once' | 'always' | 'reject'
@@ -89,34 +84,21 @@ export type ApprovalDecision = 'once' | 'always' | 'reject'
 export function approvalCard(input: { interactionId: string; toolName: string; reason?: string }): Record<string, unknown> {
   const lines = [`工具：\`${input.toolName}\``]
   if (input.reason !== undefined && input.reason !== '') lines.push(`原因：${input.reason}`)
-  const button = (content: string, type: string, decision: ApprovalDecision): Record<string, unknown> => ({
-    tag: 'button',
-    text: { tag: 'plain_text', content },
-    type,
-    width: 'fill',
-    behaviors: [{ type: 'callback', value: { action: 'imp_approve', interaction_id: input.interactionId, decision } }],
-  })
-  return {
-    schema: '2.0',
-    config: { update_multi: true, wide_screen_mode: true },
-    header: { title: { tag: 'plain_text', content: '权限申请' }, template: 'orange' },
-    body: {
-      elements: [
-        { tag: 'div', text: { tag: 'lark_md', content: lines.join('\n') } },
-        button('允许一次', 'primary', 'once'),
-        button('总是允许', 'default', 'always'),
-        button('拒绝', 'danger', 'reject'),
+  return card1({ title: '权限申请', template: 'orange' }, [
+    { tag: 'div', text: { tag: 'lark_md', content: lines.join('\n') } },
+    {
+      tag: 'action',
+      actions: [
+        actionButton('允许一次', { action: 'imp_approve', interaction_id: input.interactionId, decision: 'once' }, 'primary'),
+        actionButton('总是允许', { action: 'imp_approve', interaction_id: input.interactionId, decision: 'always' }),
+        actionButton('拒绝', { action: 'imp_approve', interaction_id: input.interactionId, decision: 'reject' }, 'danger'),
       ],
     },
-  }
+  ])
 }
 
-/** 回调后展示的结果卡（无交互元素）。 */
 export function answeredCard(input: { title: string; lines: readonly string[] }): Record<string, unknown> {
-  return {
-    schema: '2.0',
-    config: { update_multi: true, wide_screen_mode: true },
-    header: { title: { tag: 'plain_text', content: input.title }, template: 'green' },
-    body: { elements: [{ tag: 'div', text: { tag: 'lark_md', content: input.lines.join('\n') } }] },
-  }
+  return card1({ title: input.title, template: 'green' }, [
+    { tag: 'div', text: { tag: 'lark_md', content: input.lines.join('\n') } },
+  ])
 }
