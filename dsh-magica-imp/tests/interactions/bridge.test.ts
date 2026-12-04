@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 交互桥单测：提权自动拒绝、其它审批/提问投递、消失即 closed、超时取消、答复转发。
  */
 import { describe, it } from 'node:test'
@@ -76,6 +76,18 @@ describe('InteractionBridge', () => {
     const summary = await bridge.poll()
     assert.equal(summary.requested, 2)
     assert.deepEqual(events.sort(), ['requested:approval', 'requested:question'])
+  })
+
+  it('forwards question options and keeps the body to the question itself', async () => {
+    const { client } = fakeClient([question('q1')])
+    const seen: { body: string; options?: readonly { label: string }[] }[] = []
+    const bridge = new InteractionBridge({ client, sessions: sessions(), now: () => 2_000 })
+    bridge.onInteraction('qq', event => {
+      seen.push({ body: event.interaction.body, ...(event.interaction.options === undefined ? {} : { options: event.interaction.options }) })
+    })
+    await bridge.poll()
+    assert.equal(seen[0]?.body, 'Which one?')
+    assert.deepEqual(seen[0]?.options?.map(option => option.label), ['A', 'B'])
   })
 
   it('emits closed when a pending item disappears', async () => {

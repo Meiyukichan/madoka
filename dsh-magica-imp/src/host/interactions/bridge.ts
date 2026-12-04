@@ -262,6 +262,17 @@ export class InteractionBridge {
         kind: item?.kind ?? record?.kind ?? 'question',
         title: item === undefined ? 'closed' : interactionTitle(item),
         body: item === undefined ? '' : interactionBody(item),
+        // 选项必须单独传：接入插件要用它渲染可点的单选/多选控件。
+        // 之前只把选项拼进了 body，卡片就没有按钮（真机踩过）。
+        ...(item?.kind === 'question' && item.questions[0]?.options !== undefined
+          ? {
+              options: item.questions[0].options.map(option => ({
+                label: option.label,
+                ...(option.description === undefined ? {} : { description: option.description }),
+              })),
+            }
+          : {}),
+        ...(item?.kind === 'question' && item.questions[0]?.multiSelect === true ? { multiSelect: true } : {}),
         createdAt: item?.since ?? 0,
       },
       ...(outcome === undefined ? {} : { outcome }),
@@ -287,8 +298,8 @@ function interactionTitle(item: InteractionRecord): string {
 
 function interactionBody(item: InteractionRecord): string {
   if (item.kind === 'approval') return item.reason ?? ''
-  const first = item.questions[0]
-  return (first?.options ?? []).map(option => option.label).join('\n')
+  // 只放问题本体：选项走 `options` 字段（拼进正文会让卡片重复一遍，且没有按钮）。
+  return item.questions[0]?.question ?? ''
 }
 
 function errorText(error: unknown): string {
