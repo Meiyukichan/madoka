@@ -1,4 +1,4 @@
-﻿import { randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 /**
  * 具名上下文的重投（§6.5），照抄 WeLink 的成熟机制：**运行时追加到 `agent/pre-step`**。
@@ -48,8 +48,21 @@ export type PreStepListener = (payload: unknown, next: () => Promise<PreStepDeci
 export interface AgentScope {
   readonly ctx?: {
     readonly on?: (name: string, listener: PreStepListener, options?: { prepend?: boolean }) => (() => void) | undefined
+    readonly systemPrompt?: PromptService
+    readonly get?: (name: string) => unknown
   }
 }
+
+/** agent 作用域的 `systemPrompt` 服务窄面（只用到 `section`）。 */
+export interface PromptService {
+  section?: (input: { name: string; order: number; text: string }) => unknown
+}
+
+/**
+ * 段落排序：与 castboard 给外部提供方的默认档一致（persona 一档），
+ * 这样两种挂法不会因为 order 不同而互相覆盖。
+ */
+const SECTION_ORDER = 120
 
 export type ReinjectReason = 'compaction-end'
 
@@ -60,6 +73,8 @@ export interface ReinjectOptions {
   readonly render: (sessionId: string) => readonly ReinjectEntry[]
   /** 宿主 agent（`agents.get(sessionId)`）。 */
   readonly agentOf: (sessionId: string) => AgentScope | undefined
+  /** 本插件已知的全部会话 id（系统提示词重建是全局事件，需要逐个补挂）。 */
+  readonly sessionIds: () => readonly string[]
   readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
 }
 
@@ -135,6 +150,58 @@ export class ContextReinjector {
       this.delivered.delete(key)
       this.options.log('warn', 'context-reinject-failed', `${sessionId}: ${String(error)}`)
       return false
+    }
+  }
+
+  /**
+   * 把本会话的系统提示词段落重新挂一遍（已在的跳过）。
+   *
+   * 段落挂在 agent 作用域上，系统提示词一重建就没了。以前这一步交给 castboard 的
+   * `watchPromptSections`，但它只在部分重建路径上触发，正式会话里实测会漏。段落是 imp 自己的
+   * 内容，就由 imp 自己按事件补齐，不依赖别的插件。
+   *
+   * @returns 这次补挂了几段。
+   */
+  remountSections(sessionId: string): number {
+    if (this.options.routeOf(sessionId) === undefined) return 0
+    const prompt = this.promptOf(sessionId)
+    if (prompt?.section === undefined) return 0
+    const entries = this.options.render(sessionId)
+    let mounted = 0
+    for (const entry of entries) {
+      try {
+        prompt.section({ name: entry.name, order: SECTION_ORDER, text: entry.text })
+        mounted += 1
+      } catch {
+        // 已经挂着了：这一段没丢，跳过。
+      }
+    }
+    if (mounted > 0) {
+      this.options.log('info', 'imp-sections-remounted',
+        `${sessionId}: ${String(mounted)} 段 ${entries.map(entry => entry.name).join('、')}`)
+    }
+    return mounted
+  }
+
+  /** 对全部本会话补挂一次（`system-prompt/change` 是全局事件，不指名会话）。 */
+  remountAllSessions(): number {
+    let total = 0
+    for (const sessionId of this.options.sessionIds()) total += this.remountSections(sessionId)
+    return total
+  }
+
+  /** agent 作用域上的系统提示词服务：新宿主放属性上，老宿主只能 `get`。 */
+  private promptOf(sessionId: string): PromptService | undefined {
+    const scope = this.options.agentOf(sessionId)?.ctx as
+      | { systemPrompt?: PromptService; get?: (name: string) => unknown }
+      | undefined
+    if (scope === undefined) return undefined
+    const direct = scope.systemPrompt
+    if (direct?.section !== undefined) return direct
+    try {
+      return scope.get?.('systemPrompt') as PromptService | undefined
+    } catch {
+      return undefined
     }
   }
 }

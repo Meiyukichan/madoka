@@ -1,4 +1,4 @@
-﻿import test from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { ContextReinjector, type PreStepDecision, type ReinjectEntry } from '../../src/host/context/reinject.ts'
@@ -12,6 +12,7 @@ const entries: readonly ReinjectEntry[] = [
 function make(options: { ours?: boolean } = {}) {
   const logs: string[] = []
   const listeners: Array<(payload: unknown, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>> = []
+  const sections: Array<{ name: string; order: number; text: string }> = []
   const reinjector = new ContextReinjector({
     routeOf: sessionId => (options.ours === false ? undefined : { appId: 'app-1', trackId: sessionId }),
     render: () => entries,
@@ -23,11 +24,19 @@ function make(options: { ours?: boolean } = {}) {
           listeners.push(listener)
           return () => { listeners.splice(listeners.indexOf(listener), 1) }
         },
+        systemPrompt: {
+          section: input => {
+            // 与真实服务一致：同名再挂会抛，正好当「这一段还在不在」的探针。
+            if (sections.some(item => item.name === input.name)) throw new Error('already registered')
+            sections.push(input)
+          },
+        },
       },
     }),
+    sessionIds: () => ['session-1'],
     log: (level, event) => { logs.push(`${level}:${event}`) },
   })
-  return { reinjector, logs, listeners }
+  return { reinjector, logs, listeners, sections }
 }
 
 test('压缩后注册 agent/pre-step 监听', () => {
@@ -67,4 +76,32 @@ test('每次压缩都能再投一次', () => {
   assert.equal(reinjector.onCompaction('s-1'), true)
   assert.equal(reinjector.onCompaction('s-1'), true)
   assert.equal(listeners.length, 2)
+})
+
+test('系统提示词重建后补挂本会话的段落', () => {
+  const { reinjector, sections, logs } = make()
+  // 段落已丢：全部补回。
+  assert.equal(reinjector.remountSections('s-1'), 2)
+  assert.deepEqual(sections.map(s => s.name), ['imp-lark-persona', 'imp-lark-protocol'])
+  assert.deepEqual(sections.map(s => s.order), [120, 120])
+  assert.ok(logs.includes('info:imp-sections-remounted'))
+
+  // 段落还在：再挂是幂等的，不报错也不重复。
+  assert.equal(reinjector.remountSections('s-1'), 0)
+  assert.equal(sections.length, 2)
+})
+
+test('只丢了一段时只补那一段', () => {
+  const { reinjector, sections } = make()
+  reinjector.remountSections('s-1')
+  sections.splice(sections.findIndex(s => s.name === 'imp-lark-protocol'), 1)
+  assert.equal(reinjector.remountSections('s-1'), 1)
+  assert.equal(sections.filter(s => s.name === 'imp-lark-protocol').length, 1)
+})
+
+test('不是我们的会话不补挂段落', () => {
+  const { reinjector, sections } = make({ ours: false })
+  assert.equal(reinjector.remountSections('s-x'), 0)
+  assert.equal(reinjector.remountAllSessions(), 0)
+  assert.equal(sections.length, 0)
 })

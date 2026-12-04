@@ -189,6 +189,8 @@ export interface AssemblyHandle {
     form?: 'instructions'
     order?: number
   }[]
+  /** imp 已知的全部会话 id（系统提示词重建时逐个补挂段落）。 */
+  sessionIds(): readonly string[]
 
   /** 一次馆长（测试直接调）。 */
   tickCurator(): Promise<TickSummary>
@@ -438,6 +440,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     },
     contextsOfSession: (sessionId) =>
       sectionsOfSession(service, sessions, sessionId).map(item => ({ name: item.name, text: item.text, form: 'instructions' as const })),
+    /** imp 已知的会话：系统提示词重建时逐个补挂段落。 */
+    sessionIds: () => sessions.ids(),
     tickCurator: () => curator.tick(),
     dispose() {
       running = false

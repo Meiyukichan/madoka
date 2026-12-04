@@ -98,18 +98,24 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
     routeOf: sessionId => handle.routeOfSession(sessionId),
     render: sessionId => handle.contextsOfSession(sessionId),
     agentOf: sessionId => (runtime.get?.('agents') as AgentsFace | undefined)?.get(sessionId),
+    sessionIds: () => handle.sessionIds(),
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
   face.effect?.(() => {
-    // persona / protocol 是**系统提示词 section**（castboard 每轮注册），它们跟着系统提示词走：
-    // - 会话新起 / 冷续跑：section 会重新挂上，不需要再发一遍消息（否则一次会话开头出现
-    //   「上下文注入 · persona、protocol」两条重复内容）；
-    // - 只有**压缩**之后才补投一次，保证新窗口里仍有这两段。
+    // 系统提示词段落挂在 agent 作用域上，一重建就没了：由 imp 自己补挂（不依赖 castboard）。
+    // - `compaction/end`：压缩重建了提示词，补挂段落并补投一次具名上下文；
+    // - `system-prompt/change`：宿主的全局重建通知，逐个会话补挂段落。
     const offEvent = runtime.on?.('session/event', (session: { id?: string }, event: { type?: string }) => {
-      if (event.type === 'compaction/end' && session.id !== undefined) reinjector.onCompaction(session.id)
+      if (event.type !== 'compaction/end' || session.id === undefined) return
+      reinjector.onCompaction(session.id)
+      reinjector.remountSections(session.id)
+    })
+    const offChange = runtime.on?.('system-prompt/change', () => {
+      reinjector.remountAllSessions()
     })
     return () => {
       offEvent?.()
+      offChange?.()
     }
   }, 'dsh-magica-imp: context-reinject')
 
