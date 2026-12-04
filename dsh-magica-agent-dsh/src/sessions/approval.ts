@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 审批接管：用 `{ prepend: true, global: true }` 的 waterfall 监听抢在 `api/remotes` 之前认领
  * `approval/request`，把 Promise 挂住，等看板通过 HTTP 结算。
  *

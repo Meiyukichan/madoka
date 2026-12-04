@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Host-side entry point for the castboard plugin. All writes are gated by a single
  * storage lease, so the assembly order is fixed: paths, lease, ledgers, services,
  * routes. Owner-only services (scheduler, dispatcher, inbox, sync, router, portrait)

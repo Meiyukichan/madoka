@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 提问接管：与审批同构，但有三处关键差异（照抄审批必踩）：
  * ① **失败一律 reject**（审批是 resolve 闭集）—— 否则 `ask_user_question` 会把空答案当正常结果；
  * ② `request.agent` 是**可选**的 —— 认不出会话只能 `next()`；
@@ -184,6 +184,7 @@ export function installQuestionAnswerer(
   let uninstalled = false
   ensureLogger(ctx)
   retainLogger()
+  logInteraction('question.install', { sessionId: key })
 
   const hold = (request: AskUserQuestionRequestEvent): Promise<AskUserQuestionAnswer> => {
     const questions = normalizeQuestions(request)
@@ -338,6 +339,7 @@ export function installFailFastQuestionAnswerer(ctx: unknown, sessionId: string)
         ),
       () => {
         uninstalled = true
+        logInteraction('question.uninstall', { sessionId: key })
       },
     ),
   )
