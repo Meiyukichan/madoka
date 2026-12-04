@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Host-side entry point for the castboard plugin. All writes are gated by a single
  * storage lease, so the assembly order is fixed: paths, lease, ledgers, services,
  * routes. Owner-only services (scheduler, dispatcher, inbox, sync, router, portrait)
@@ -1863,7 +1863,21 @@ function createRuntimeInteractionFace(host?: unknown): InteractionFace {
         ? 'agent (no executors)'
         : 'agent (' + installed.map(entry => entry.id).join(', ') + ')'
       note('info', 'interaction-face', detail)
-      return createAgentInteractionFace(host)
+      const base = createAgentInteractionFace(host)
+      // 临时定位：审批/提问的候选条数与所属会话，区分「executor 没返回」和「被归属过滤」。
+      return {
+        ...base,
+        listPendingApprovals: async () => {
+          const rows = await base.listPendingApprovals?.() ?? []
+          note('info', 'interaction-list', `approvals=${String(rows.length)} sessions=${rows.map(row => row.sessionId).join(',')}`)
+          return rows
+        },
+        listPendingQuestions: async () => {
+          const rows = await base.listPendingQuestions?.() ?? []
+          note('info', 'interaction-list', `questions=${String(rows.length)} sessions=${rows.map(row => row.sessionId).join(',')}`)
+          return rows
+        },
+      }
     } catch (error) {
       note('warn', 'interaction-face-failed', errorText(error))
     }
