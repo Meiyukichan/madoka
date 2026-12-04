@@ -30,16 +30,15 @@ function make(options: { ours?: boolean } = {}) {
   return { reinjector, logs, listeners }
 }
 
-test('agent-created 注册 agent/pre-step 监听，且每会话一次', () => {
+test('压缩后注册 agent/pre-step 监听', () => {
   const { reinjector, listeners } = make()
-  assert.equal(reinjector.onAgentCreated('s-1'), true)
-  assert.equal(reinjector.onAgentCreated('s-1'), false)
+  assert.equal(reinjector.onCompaction('s-1'), true)
   assert.equal(listeners.length, 1)
 })
 
 test('step 决策里追加三条具名上下文消息（kind = section 名）', async () => {
   const { reinjector, listeners } = make()
-  reinjector.onAgentCreated('s-1')
+  reinjector.onCompaction('s-1')
   const decision = await listeners[0]!({}, async () => ({ kind: 'continue', messages: [{ id: 'base' }] }))
   const messages = (decision.messages ?? []) as Array<{ id?: string; source?: { kind: string; form: string } }>
   assert.equal(messages.length, 3)
@@ -50,7 +49,7 @@ test('step 决策里追加三条具名上下文消息（kind = section 名）', 
 
 test('被 reject 的 step 不消费上下文，留给下一个 step', async () => {
   const { reinjector, listeners } = make()
-  reinjector.onAgentCreated('s-1')
+  reinjector.onCompaction('s-1')
   const rejected = await listeners[0]!({}, async () => ({ kind: 'reject' }))
   assert.equal((rejected.messages ?? []).length, 0)
   const next = await listeners[0]!({}, async () => ({ kind: 'continue', messages: [] }))
@@ -59,7 +58,7 @@ test('被 reject 的 step 不消费上下文，留给下一个 step', async () =
 
 test('不是我们的会话一律不投', () => {
   const { reinjector, listeners } = make({ ours: false })
-  assert.equal(reinjector.onAgentCreated('s-x'), false)
+  assert.equal(reinjector.onCompaction('s-x'), false)
   assert.equal(listeners.length, 0)
 })
 

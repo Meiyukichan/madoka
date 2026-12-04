@@ -8,9 +8,10 @@
  * `prepend: true` 注册监听，`await next()` 之后再追加消息 —— 于是必然排在
  * skill-catalog / runtime-context / castboard 那些之后，且只对**下一个进入的 step** 生效。
  *
- * 时机：
- * - `agent-created`：会话第一次被拉起（含进程重启后的冷拉起）；
- * - `compaction-end`：压缩结束（agent scope 上的 `session/event`），重投一次。
+ * 时机：**只在压缩结束后重投一次**（agent scope 上的 `session/event`）。
+ * 
+ * persona / protocol 本身是系统提示词 section，新会话与冷续跑时宿主会把 section 重新挂上，
+ * 再发一条消息只会让会话开头多出重复内容；压缩换了窗口才需要补一次。
  *
  * 同一个会话同一次原因只投一次：先占位再投，拿不到 agent ctx 就撤占位、等下次事件重试。
  *
@@ -50,7 +51,7 @@ export interface AgentScope {
   }
 }
 
-export type ReinjectReason = 'agent-created' | 'compaction-end'
+export type ReinjectReason = 'compaction-end'
 
 export interface ReinjectOptions {
   /** 会话 → 我们的路由；undefined 表示不是我们的会话。 */
@@ -87,10 +88,6 @@ export class ContextReinjector {
   }
 
   /** 会话首次拉起时重投（每会话每进程一次）。 */
-  onAgentCreated(sessionId: string): boolean {
-    return this.deliver(sessionId, 'agent-created', 'once')
-  }
-
   /** 压缩结束后重投（每次压缩一次）。 */
   onCompaction(sessionId: string): boolean {
     const count = (this.compactions.get(sessionId) ?? 0) + 1

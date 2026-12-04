@@ -1,4 +1,4 @@
-﻿/**
+/**
  * dsh-magica-imp host 入口：解析配置、落盘目录、装配服务。
  *
  * host-only：没有 `client` 半边，也没有 HTTP 管理面（设置由接入插件自己的页面负责）。
@@ -101,15 +101,14 @@ export function apply(ctx: unknown, config: ImpConfig = {}): void {
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
   face.effect?.(() => {
-    const offCreated = runtime.on?.('agent/created', (payload: { agent?: { id?: string } }) => {
-      const sessionId = payload.agent?.id
-      if (sessionId !== undefined) reinjector.onAgentCreated(sessionId)
-    })
+    // persona / protocol 是**系统提示词 section**（castboard 每轮注册），它们跟着系统提示词走：
+    // - 会话新起 / 冷续跑：section 会重新挂上，不需要再发一遍消息（否则一次会话开头出现
+    //   「上下文注入 · persona、protocol」两条重复内容）；
+    // - 只有**压缩**之后才补投一次，保证新窗口里仍有这两段。
     const offEvent = runtime.on?.('session/event', (session: { id?: string }, event: { type?: string }) => {
       if (event.type === 'compaction/end' && session.id !== undefined) reinjector.onCompaction(session.id)
     })
     return () => {
-      offCreated?.()
       offEvent?.()
     }
   }, 'dsh-magica-imp: context-reinject')
