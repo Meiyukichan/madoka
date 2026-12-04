@@ -1,4 +1,4 @@
-/**
+﻿/**
  * dsh-magica-imp-lark 宿主入口：解析配置、建客户端、挂 Webhook 路由。
  *
  * 目前是 P0–P3 的骨架：入向已接 imp.send；出向 deliverer 在绑定时注册。
@@ -458,9 +458,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         // 多选提交时要按原题面把 chk_i 映射回 label，所以把题面记在 service 上。
         serviceFor(session.appId)?.rememberQuestion(input)
         const card = questionCard(input)
-        const messageId = await outbound.sendCard({ chatId: session.chatId }, card)
-        // 1.0 表单提交的回调里没有 interaction_id，只能靠 message_id 反查。
-        serviceFor(session.appId)?.rememberCard(messageId, event.interaction.id)
+        await outbound.sendCard({ chatId: session.chatId }, card)
         log.logEvent('info', 'lark-interaction-sent', `${event.interaction.id} ${session.chatId}`)
       })
       host.effect?.(() => () => offInteraction(), 'dsh-magica-imp-lark: interactions')

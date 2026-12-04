@@ -29,8 +29,6 @@ export interface ParsedCardAction {
   readonly messageId?: string
   readonly operatorId?: string
   readonly choice?: string
-  /** 多选的「切换某一项」：值就是选项 label。 */
-  readonly toggle?: string
   /** 多选的「提交」。 */
   readonly submit?: boolean
   /** 多选表单的原始提交值（chk_0: true 之类）。 */
@@ -45,9 +43,6 @@ interface RawCardAction {
   readonly context?: { readonly open_message_id?: string; readonly open_chat_id?: string }
   readonly open_message_id?: string
   readonly action?: {
-    /** 1.0 表单提交时只有 
-ame（比如 submit），没有 alue。 */
-    readonly name?: string
     readonly value?: Record<string, unknown>
     readonly form_value?: Record<string, unknown>
     readonly option?: unknown
@@ -86,32 +81,17 @@ export function parseCardAction(raw: unknown): ParsedCardAction {
 
   if (value.action === 'imp_pick') {
     const choice = typeof value.choice === 'string' ? value.choice : undefined
-  const toggle = typeof value.toggle === 'string' ? value.toggle : undefined
-  const submit = value.submit === true
-    const choices = strings(form['chk_0'] !== undefined ? undefined : form['choices'])
-    const explicit = strings(value.choices)
+    const submit = value.submit === true
     const custom = typeof form['custom'] === 'string' ? form['custom'] : undefined
     return {
       ...base,
       kind: 'pick',
       ...(choice === undefined ? {} : { choice }),
-      ...(toggle === undefined ? {} : { toggle }),
       ...(submit ? { submit: true } : {}),
+      // 多选：`chk_<index>: true/false` 原样带出，由 service 按题面翻回选项文字。
       ...(Object.keys(form).length === 0 ? {} : { formValues: form }),
       ...(custom === undefined || custom.trim() === '' ? {} : { custom }),
-      choices: [...new Set([...explicit, ...choices])],
-    }
-  }
-
-  // 1.0 表单提交：没有 value，只有 name + form_value；interactionId 编在 name 里。
-  if (action.name !== undefined && action.name.startsWith('imp_submit:') && Object.keys(form).length > 0) {
-    const submitId = action.name.slice('imp_submit:'.length)
-    return {
-      ...(submitId === '' ? base : { ...base, interactionId: submitId }),
-      kind: 'pick',
-      submit: true,
-      formValues: form,
-      choices: [],
+      choices: strings(value.choices),
     }
   }
 

@@ -422,13 +422,11 @@ ame。
     if (interactions === undefined) {
       return cardResponse('⚠️ 未接交互桥', ['imp 未提供 interactions，答复无法回传。'])
     }
-    // 1.0 表单提交的回调没有 interaction_id，用 message_id 反查。
-    const resolvedId: string | undefined = parsed.interactionId
-      ?? (parsed.messageId === undefined ? undefined : this.cards.get(parsed.messageId))
-    if (resolvedId === undefined) {
+    // 2.0 的按钮/提交都把 interactionId 放在 `behaviors.value` 里，回调解码后一定有。
+    const interactionId = parsed.interactionId
+    if (interactionId === undefined) {
       return cardResponse('⚠️ 卡片过期', ['这张卡片没有关联的交互，可能已关闭。'])
     }
-    const interactionId: string = resolvedId
 
     // 多选：客户端管勾选态，提交时一次性回传 `form_value`（`chk_<index>`），
     // 这里把它翻译回选项文字再答复交互。
@@ -444,7 +442,6 @@ ame。
       const outcome = await interactions.answer({ interactionId, selected: [...selected] })
       this.log('info', 'card-answered', `pick ${interactionId} → ${outcome}`)
       this.questions.delete(interactionId)
-      this.selections.delete(interactionId)
       if (outcome !== 'answered') return cardResponse('⚠️ 已过期', [`答复未生效（${outcome}）。`])
       return cardResponse('✅ 已收到', selected.size === 0 ? ['已收到。'] : [`选择：${[...selected].join('、')}`])
     }
@@ -470,20 +467,13 @@ ame。
     return cardResponse('✅ 已收到', lines.length === 0 ? ['已收到。'] : lines)
   }
 
-  /** 记下发出卡片的 message_id，提交回调只能用它对回交互。 */
-  rememberCard(messageId: string, interactionId: string): void {
-    if (messageId !== '') this.cards.set(messageId, interactionId)
-  }
-
-  /** 记下刚发出去的提问卡：多选重绘与提交需要原题面。 */
+  /** 记下刚发出去的提问卡：多选提交时要把 `chk_<index>` 翻回选项文字。 */
   rememberQuestion(input: QuestionCardInput): void {
     this.questions.set(input.interactionId, input)
   }
 
-  /** 卡片 message_id → interactionId：1.0 表单提交的回调里没有 interaction_id，只能靠它反查。 */
-  private readonly cards = new Map<string, string>()
+  /** 已发出的提问卡（按 interactionId）；卡片回调里只带 chk 序号。 */
   private readonly questions = new Map<string, QuestionCardInput>()
-  private readonly selections = new Map<string, Set<string>>()
 
   private log(level: 'info' | 'warn', event: string, detail: string): void {
     this.options.log?.(level, event, detail)

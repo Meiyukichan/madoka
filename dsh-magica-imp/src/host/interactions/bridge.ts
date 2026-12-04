@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 交互桥：把 castboard 的待决项翻译成事件送出去，把用户答复送回去。
  *
  * 策略（docs §7.6）：
@@ -111,13 +111,23 @@ export class InteractionBridge {
       return { requested: 0, closed: 0, denied: 0, expired: 0 }
     }
 
+    // 一次分拣：审批直接拒绝（助手会话只读，要写就派子 issue），提问走投递。
+    // 归属来自 castboard 关系表（issueId → assigneeSessionId，见 SessionRegistry.rebuild），
+    // 别人的会话不替它拒绝、也不投递。
+    const ours = new Map<string, InteractionRecord>()
+    const approvals: Array<Extract<InteractionRecord, { kind: 'approval' }>> = []
+    for (const item of items) {
+      if (!this.options.sessions.isOurs(item.sessionId)) continue
+      if (item.kind === 'approval') approvals.push(item)
+      else ours.set(item.id, item)
+    }
+
     {
       // 每 30s 一次心跳（含 items=0）：否则「轮询没跑」和「没有待决项」在日志上无法区分。
       const at = (this.options.now ?? (() => Date.now()))()
       if (at - this.lastTickLog >= 30_000 || items.length > 0) {
         this.lastTickLog = at
-        const oursCount = items.filter(item => this.options.sessions.isOurs(item.sessionId)).length
-        this.log('info', 'interaction-seen', `items=${String(items.length)} ours=${String(oursCount)} known=${String(this.known.size)}`)
+        this.log('info', 'interaction-seen', `items=${String(items.length)} ours=${String(ours.size + approvals.length)} known=${String(this.known.size)}`)
       }
     }
     let requested = 0
@@ -125,25 +135,14 @@ export class InteractionBridge {
     let denied = 0
     let expired = 0
 
-    // 审批一律拒绝，但**只限我们自己的执行会话**：归属来自 castboard 关系表
-    // （issueId → assigneeSessionId，见 SessionRegistry.rebuild），别人的会话不替它拒绝。
-    for (const item of items) {
-      if (item.kind !== 'approval') continue
-      if (!this.options.sessions.isOurs(item.sessionId)) continue
+    for (const item of approvals) {
       try {
         await this.options.client.answerApproval(item.id, false, 'Rejected: assistant sessions are read-only. Dispatch a child issue to write files or run commands.')
         denied += 1
-        this.log('warn', 'escalation-denied', `${item.toolName}: ${item.reason ?? ''} session=${item.sessionId} ours=${String(this.options.sessions.isOurs(item.sessionId))}`)
+        this.log('warn', 'escalation-denied', `${item.toolName}: ${item.reason ?? ''}`)
       } catch (error) {
         this.log('warn', 'interaction-answer-failed', `${item.id}: ${errorText(error)}`)
       }
-    }
-
-    const ours = new Map<string, InteractionRecord>()
-    for (const item of items) {
-      if (item.kind === 'approval') continue
-      if (!this.options.sessions.isOurs(item.sessionId)) continue
-      ours.set(item.id, item)
     }
 
     for (const [id, item] of ours) {

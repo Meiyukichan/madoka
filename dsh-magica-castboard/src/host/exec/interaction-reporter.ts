@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Interaction reporter.
  *
  * Source-host side: turn a local spellbook pending into a `requested` control comment,
@@ -113,17 +113,7 @@ export class InteractionReporter {
     if (task === undefined || task.trashedAt !== undefined) return undefined
     if (task.issueId === undefined || task.issueId === '') return undefined
     const link = this.deps.links.get(task.issueId)
-    if (link?.assigneeSessionId !== interaction.sessionId) {
-      // 临时定位日志：提问所属会话与关系表里的 assigneeSessionId 对不上时会被静默丢弃，
-      // 之前表现为「DSH 会话里弹窗正常、飞书收不到卡片、castboard 无 interaction-requested」。
-      this.log('warn', 'interaction-unreportable', {
-        interactionId: interaction.id,
-        sessionId: interaction.sessionId,
-        issueId: task.issueId,
-        linkSessionId: link?.assigneeSessionId,
-      })
-      return undefined
-    }
+    if (link?.assigneeSessionId !== interaction.sessionId) return undefined
     return { issueId: task.issueId, taskId }
   }
 
