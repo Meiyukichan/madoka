@@ -1,4 +1,4 @@
-﻿import test from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { answeredCard, approvalCard, questionCard } from '../src/lark/cards.ts'
@@ -38,7 +38,7 @@ test('single-select buttons carry the interaction id and the choice', () => {
   assert.ok(values.every(value => value['interaction_id'] === 'int-1' && value['action'] === 'imp_pick'))
 })
 
-test('multi-select renders toggle buttons plus a submit button', () => {
+test('multi-select renders a checker form with a submit button', () => {
   const card = questionCard({
     interactionId: 'int-2',
     title: '多选',
@@ -46,9 +46,13 @@ test('multi-select renders toggle buttons plus a submit button', () => {
     options: [{ label: 'A', value: 'A' }, { label: 'B', value: 'B' }],
     multiple: true,
   })
-  const values = buttonValues(card)
-  assert.deepEqual(values.map(value => value['toggle']), ['A', 'B', undefined])
-  assert.equal(values.at(-1)?.['submit'], true)
+  const json = JSON.stringify(card)
+  // 1.0 客户端实测只有 form + checker + submit 这组能渲染出勾选框。
+  assert.ok(json.includes('"tag":"checker"'))
+  assert.ok(json.includes('"name":"chk_0"'))
+  assert.ok(json.includes('"name":"chk_1"'))
+  assert.ok(json.includes('"form_action_type":"submit"'))
+  assert.ok(json.includes('"submit":true'))
 })
 
 test('approval card has three decisions', () => {

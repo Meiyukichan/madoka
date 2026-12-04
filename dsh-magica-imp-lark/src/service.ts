@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Lark 服务：把飞书事件接到 imp 抽象上。
  *
  * 一个飞书 bot = 一个 imp app；一个 chat_id = 一个 imp track。
@@ -8,7 +8,7 @@
  */
 import type { LarkInboundMessage } from './lark/normalize.ts'
 import type { LarkOutbound } from './lark/outbound.ts'
-import { answeredCard } from './lark/cards.ts'
+import { answeredCard, questionCard, type QuestionCardInput } from './lark/cards.ts'
 import { parseCardAction } from './imp/interactions.ts'
 import { SessionStore } from './store/sessions.ts'
 
@@ -410,10 +410,40 @@ ame。
 
     const interactions = this.options.imp.interactions
     if (interactions === undefined) {
-      return cardResponse('⚠️ 未接交互桥', ['imp 未提供 interactions，答复无法回传。']) 
+      return cardResponse('⚠️ 未接交互桥', ['imp 未提供 interactions，答复无法回传。'])
     }
     if (parsed.interactionId === undefined) {
       return cardResponse('⚠️ 卡片过期', ['这张卡片没有关联的交互，可能已关闭。'])
+    }
+
+    // 多选：点选项只改选中态并重绘卡片（不答复交互）；点「提交」才真正回填。
+    if (parsed.kind === 'pick' && (parsed.toggle !== undefined || parsed.submit === true)) {
+      const question = this.questions.get(parsed.interactionId)
+      if (question === undefined) return cardResponse('⚠️ 卡片过期', ['这张卡片没有关联的交互，可能已关闭。'])
+      const selected = new Set(this.selections.get(parsed.interactionId) ?? [])
+      if (parsed.toggle !== undefined) {
+        if (selected.has(parsed.toggle)) selected.delete(parsed.toggle)
+        else selected.add(parsed.toggle)
+        this.selections.set(parsed.interactionId, selected)
+      }
+      // checker 表单提交：chk_<index>: true → 选项 label。
+      for (const [key, value] of Object.entries(parsed.formValues ?? {})) {
+        if (value !== true || !key.startsWith('chk_')) continue
+        const option = question.options[Number(key.slice(4))]
+        if (option !== undefined) selected.add(option.label)
+      }
+      if (parsed.submit !== true) {
+        return {
+          toast: { type: 'info', content: selected.size === 0 ? '还未选择' : `已选 ${String(selected.size)} 项` },
+          card: { type: 'raw', data: questionCard({ ...question, selected: [...selected] }) },
+        }
+      }
+      const outcome = await interactions.answer({ interactionId: parsed.interactionId, selected: [...selected] })
+      this.log('info', 'card-answered', `pick ${parsed.interactionId} → ${outcome}`)
+      this.questions.delete(parsed.interactionId)
+      this.selections.delete(parsed.interactionId)
+      if (outcome !== 'answered') return cardResponse('⚠️ 已过期', [`答复未生效（${outcome}）。`])
+      return cardResponse('✅ 已收到', selected.size === 0 ? ['已收到。'] : [`选择：${[...selected].join('、')}`])
     }
 
     const outcome = parsed.kind === 'approve'
@@ -425,7 +455,7 @@ ame。
     this.log('info', 'card-answered', `${parsed.kind} ${parsed.interactionId} → ${outcome}`)
 
     if (outcome !== 'answered') {
-      return answeredCard({ title: '⚠️ 已过期', lines: [`答复未生效（${outcome}）。`] })
+      return cardResponse('⚠️ 已过期', [`答复未生效（${outcome}）。`])
     }
     const lines: string[] = []
     if (parsed.kind === 'approve') lines.push(`决定：${parsed.decision ?? 'reject'}`)
@@ -436,6 +466,15 @@ ame。
     }
     return cardResponse('✅ 已收到', lines.length === 0 ? ['已收到。'] : lines)
   }
+
+  /** 记下刚发出去的提问卡：多选重绘与提交需要原题面。 */
+  rememberQuestion(input: QuestionCardInput): void {
+    this.questions.set(input.interactionId, input)
+    this.selections.set(input.interactionId, new Set())
+  }
+
+  private readonly questions = new Map<string, QuestionCardInput>()
+  private readonly selections = new Map<string, Set<string>>()
 
   private log(level: 'info' | 'warn', event: string, detail: string): void {
     this.options.log?.(level, event, detail)

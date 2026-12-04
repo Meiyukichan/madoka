@@ -453,13 +453,18 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
               toolName: event.interaction.title,
               ...(event.interaction.body === '' ? {} : { reason: event.interaction.body }),
             })
-          : questionCard({
-              interactionId: event.interaction.id,
-              title: event.interaction.title,
-              question: event.interaction.body,
-              options: (event.interaction.options ?? []).map(option => ({ label: option.label, value: option.label })),
-              ...(event.interaction.multiSelect === true ? { multiple: true } : {}),
-            })
+          : (() => {
+              const input = {
+                interactionId: event.interaction.id,
+                title: event.interaction.title,
+                question: event.interaction.body,
+                options: (event.interaction.options ?? []).map(option => ({ label: option.label, value: option.label })),
+                ...(event.interaction.multiSelect === true ? { multiple: true } : {}),
+              }
+              // 多选提交时要按原题面把 chk_i 映射回 label，所以把题面记在 service 上。
+              serviceFor(session.appId)?.rememberQuestion(input)
+              return questionCard(input)
+            })()
         await outbound.sendCard({ chatId: session.chatId }, card)
         log.logEvent('info', 'lark-interaction-sent', `${event.interaction.id} ${session.chatId}`)
       })

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 飞书卡片：问题选择、审批、回答回执。
  *
  * **必须是卡片 1.0 结构**（`config` + `header` + 顶层 `elements`）。
@@ -24,6 +24,8 @@ export interface QuestionCardInput {
   readonly allowCustom?: boolean
   /** 多选。 */
   readonly multiple?: boolean
+  /** 多选时已勾选的项：点击后重绘卡片，标出选中状态。 */
+  readonly selected?: readonly string[]
 }
 
 /** 1.0 卡片外壳：`config` + `header` + 顶层 `elements`。 */
@@ -51,17 +53,27 @@ export function questionCard(input: QuestionCardInput): Record<string, unknown> 
   ]
 
   if (input.multiple === true) {
-    // 多选：1.0 没有 checker，用「一组开关按钮 + 一次提交」的等价形态：
-    // 每个选项是一个 action 按钮，点一次把该项加进已选（客户端不做状态，交给回调累积）。
+    // 多选：form + checker + 提交。客户端实测（探针 E）这种组合能正常渲染勾选框。
+    const checkers = input.options.map((option, index) => ({
+      tag: 'checker',
+      name: `chk_${String(index)}`,
+      text: { tag: 'plain_text', content: option.label },
+    }))
     elements.push({
-      tag: 'action',
-      actions: input.options.map(option => actionButton(option.label, { ...carry, toggle: option.value })),
-    })
-    elements.push({
-      tag: 'action',
-      actions: [actionButton('提交', { ...carry, submit: true }, 'primary')],
-    })
-  } else {
+      tag: 'form',
+      name: 'pick_form',
+      elements: [
+        ...checkers,
+        {
+          tag: 'button',
+          name: 'submit',
+          text: { tag: 'plain_text', content: '提交' },
+          type: 'primary',
+          form_action_type: 'submit',
+          value: { ...carry, submit: true },
+        },
+      ],
+    })  } else {
     elements.push({
       tag: 'action',
       actions: input.options.map(option => actionButton(option.label, { ...carry, choice: option.value })),
