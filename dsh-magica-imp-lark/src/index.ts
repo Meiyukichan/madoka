@@ -13,6 +13,7 @@ import { resolveConfig, type LarkConfig } from './config.ts'
 import { downloadAttachment } from './store/attachments.ts'
 import { LarkClient } from './lark/client.ts'
 import { listChatHistory } from './lark/history.ts'
+import { analyzeArrival, backfillArrival, markDelayed } from './lark/arrival.ts'
 import { IMP_SDK_VERSION } from '@meiyukichan/dsh-magica-imp'
 
 import { LarkOutbound } from './lark/outbound.ts'
@@ -213,7 +214,10 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     // 助手类插件走长连接（实时、免公网回调）；运行时支持切换/断开/重连，卸载即关闭。
     const runtime = new LarkRuntime({
       resolveSecret: appId => apps.secretOf(appId),
-      createTransport: async (appId, secret) => startWsTransport({
+      createTransport: async (appId, secret) => {
+        // Built once per connection: the arrival backfill reads history through it.
+        const client = new LarkClient({ baseUrl: resolved.baseUrl, appId, appSecret: secret })
+        return startWsTransport({
         appId,
         appSecret: secret,
         onLog: (level, message) => { log.logEvent(level, 'lark-sdk', message) },
@@ -233,13 +237,33 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           if (message === undefined) return
           const service = serviceFor(appId)
           if (service === undefined) return
-          void service.ingest(message).then(result => {
+
+          // 飞书长连接是尽力送达：晚到的消息要标明它旧了，否则助手会把它当成刚刚发生的事。
+          const arrivedAt = Date.now()
+          const arrival = analyzeArrival(message, { now: () => arrivedAt })
+          if (arrival.delayed) {
+            log.logEvent('warn', 'lark-message-delayed',
+              `${message.chatId} ${message.messageId}: ${String(Math.round(arrival.delayMs / 1000))}s`)
+          }
+          const accepted = arrival.delayed ? markDelayed(message, arrival, arrivedAt) : message
+
+          void service.ingest(accepted).then(result => {
             const detail = `${message.chatId} ${message.messageId} ok=${String(result.ok)}${result.error === undefined ? '' : ` error=${result.error}`} track=${result.trackId ?? '-'}`
             log.logEvent(result.ok ? 'info' : 'warn', 'message-ingested', detail)
+            // 晚到意味着可能还有更早的消息没到：回头补一次。准时消息不触发，零额外调用。
+            // 去重由 imp 按 msgId 完成，所以重叠补漏是安全的。
+            if (arrival.delayed && result.ok) {
+              void backfillArrival(client, message.chatId, accepted, () => false, item => service.ingest(item), {
+                log: (level, event, text) => { log.logEvent(level, event, text) },
+              }).catch(error => {
+                log.logEvent('warn', 'lark-arrival-backfill-failed', error instanceof Error ? error.message : String(error))
+              })
+            }
           })
         },
         onCardAction: async raw => await (serviceFor(appId)?.handleCardAction(raw) ?? undefined),
-      }),
+        })
+      },
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
     })
 

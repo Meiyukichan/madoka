@@ -1,0 +1,140 @@
+/**
+ * 到达秩序：飞书长连接不保证时效与顺序，这里负责「认出来、说清楚、补回来」。
+ *
+ * 实测场景：一条带 PDF 的消息比它后发的「收到了吗」晚了 5 分钟才到，
+ * 期间 castboard 拿不到它，那一轮就没有评论可注入。
+ */
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  DELAY_THRESHOLD_MS,
+  analyzeArrival,
+  backfillArrival,
+  clockOf,
+  markDelayed,
+} from '../src/lark/arrival.ts'
+import type { LarkClient } from '../src/lark/client.ts'
+import type { LarkInboundMessage } from '../src/lark/normalize.ts'
+
+const T0 = new Date(2026, 11, 5, 12, 56, 34).getTime()
+
+function message(overrides: Partial<LarkInboundMessage> = {}): LarkInboundMessage {
+  return {
+    kind: 'message',
+    chatId: 'oc_1',
+    chatType: 'group',
+    messageId: 'om_1',
+    messageType: 'text',
+    senderId: 'on_user',
+    text: '这是啥',
+    attachments: [],
+    mentions: [],
+    at: T0,
+    ...overrides,
+  }
+}
+
+/** A client whose history page is fixed; `listChatHistory` reads `request`. */
+function historyClient(items: readonly Record<string, unknown>[]): LarkClient {
+  return {
+    request: async () => ({
+      code: 0,
+      data: {
+        items: items.map(item => ({ chat_type: 'group', msg_type: 'text', ...item })),
+        has_more: false,
+      },
+    }),
+  } as unknown as LarkClient
+}
+
+describe('analyzeArrival', () => {
+  it('marks a message that arrived later than the threshold', () => {
+    const arrival = analyzeArrival(message(), { now: () => T0 + 5 * 60_000 })
+    assert.equal(arrival.delayed, true)
+    assert.equal(arrival.delayMs, 5 * 60_000)
+  })
+
+  it('treats a prompt message as on time', () => {
+    const arrival = analyzeArrival(message(), { now: () => T0 + 1_000 })
+    assert.equal(arrival.delayed, false)
+    assert.equal(arrival.delayMs, 1_000)
+  })
+
+  it('treats exactly the threshold as on time (boundary is exclusive)', () => {
+    assert.equal(analyzeArrival(message(), { now: () => T0 + DELAY_THRESHOLD_MS }).delayed, false)
+  })
+
+  it('never invents a delay when the message carries no send time', () => {
+    const arrival = analyzeArrival(message({ at: undefined }), { now: () => T0 + 60_000 })
+    assert.deepEqual(arrival, { delayMs: 0, delayed: false })
+  })
+})
+
+describe('markDelayed', () => {
+  it('prefixes the body with a bilingual line naming both times', () => {
+    const arrival = analyzeArrival(message(), { now: () => T0 + 5 * 60_000 })
+    const marked = markDelayed(message(), arrival, T0 + 5 * 60_000)
+    assert.match(marked.text, /^\[延迟消息 · 发出于 12:56:34，于 13:01:34 送达（晚到 5m00）\]\n/)
+    assert.match(marked.text, /\[Delayed · sent 12:56:34, received 13:01:34 \(5m00 late\)\]\n\n这是啥$/)
+  })
+
+  it('uses seconds when the delay is under a minute', () => {
+    const arrival = analyzeArrival(message(), { now: () => T0 + 16_000 })
+    assert.match(markDelayed(message(), arrival, T0 + 16_000).text, /晚到 16s/)
+  })
+
+  it('leaves an on-time message untouched', () => {
+    const arrival = analyzeArrival(message(), { now: () => T0 + 1_000 })
+    assert.equal(markDelayed(message(), arrival, T0 + 1_000).text, '这是啥')
+  })
+})
+
+describe('clockOf', () => {
+  it('formats as HH:mm:ss', () => {
+    assert.equal(clockOf(new Date(2026, 11, 5, 7, 3, 9).getTime()), '07:03:09')
+  })
+})
+
+describe('backfillArrival', () => {
+  it('recovers only messages sent before the current one', async () => {
+    const older = { message_id: 'om_old', chat_id: 'oc_1', body: { content: JSON.stringify({ text: '旧的' }) }, create_time: String(T0 - 60_000) }
+    const current = { message_id: 'om_1', chat_id: 'oc_1', body: { content: JSON.stringify({ text: '这是啥' }) }, create_time: String(T0) }
+    const later = { message_id: 'om_new', chat_id: 'oc_1', body: { content: JSON.stringify({ text: '之后' }) }, create_time: String(T0 + 60_000) }
+    const ingested: string[] = []
+    const result = await backfillArrival(
+      historyClient([older, current, later]),
+      'oc_1',
+      message(),
+      () => false,
+      async item => { ingested.push(item.messageId) },
+    )
+    // The current message and anything after it are left to the live push.
+    assert.deepEqual(ingested, ['om_old'])
+    assert.equal(result.recovered, 1)
+  })
+
+  it('skips messages already known', async () => {
+    const older = { message_id: 'om_old', chat_id: 'oc_1', body: { content: JSON.stringify({ text: '旧的' }) }, create_time: String(T0 - 60_000) }
+    const ingested: string[] = []
+    const result = await backfillArrival(
+      historyClient([older]),
+      'oc_1',
+      message(),
+      id => id === 'om_old',
+      async item => { ingested.push(item.messageId) },
+    )
+    assert.deepEqual(ingested, [])
+    assert.equal(result.recovered, 0)
+  })
+
+  it('does not throw when the history read fails', async () => {
+    const failing = { request: async () => { throw new Error('network down') } } as unknown as LarkClient
+    const logs: string[] = []
+    const result = await backfillArrival(failing, 'oc_1', message(), () => false, async () => undefined, {
+      log: (level, event) => { logs.push(`${level}:${event}`) },
+    })
+    assert.equal(result.recovered, 0)
+    assert.deepEqual(logs, ['warn:lark-arrival-backfill-failed'])
+  })
+})
