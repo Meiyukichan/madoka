@@ -10,8 +10,25 @@
 type Schema = Record<string, unknown>
 
 const string = (description: string): Schema => ({ type: 'string', description })
-const boolean = (description: string): Schema => ({ type: 'boolean', description })
-const integer = (description: string): Schema => ({ type: 'integer', description })
+/**
+ * Boolean or integer parameter that also accepts its string form.
+ *
+ * Models sometimes write `"true"` or `"20"` instead of `true` or `20`. DSH validates
+ * arguments against the schema before `execute` runs and does not coerce, so a strict
+ * `boolean` / `integer` schema fails the whole call with INVALID_ARGS. The schema
+ * therefore admits the string form and `coerceScalarArg` in the gateway converts it.
+ *
+ * Booleans are exact (`"true"` / `"false"`, any case). An integer cannot be constrained
+ * to digits here because DSH's schema subset has `enum` but no `pattern`, so any string
+ * passes the schema and an unrecognised one is left for the handler to reject.
+ */
+const boolean = (description: string): Schema => ({
+  oneOf: [
+    { type: 'boolean', description },
+    { type: 'string', enum: ['true', 'false', 'True', 'False', 'TRUE', 'FALSE'], description: 'Fallback only: the same value as a string.' },
+  ],
+})
+const integer = (description: string): Schema => ({ oneOf: [{ type: 'integer', description }, string('Fallback only: the same value as a string.')] })
 const stringArray = (description: string, itemDescription: string): Schema => ({
   type: 'array',
   description,

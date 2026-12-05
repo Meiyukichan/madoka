@@ -7,6 +7,10 @@ import { buildGatewayTools } from '../src/host/tools/gateway.ts'
 import type { ToolDefinition } from '../src/host/tools/shared.ts'
 import { INTERACTION_SCHEMA, encodeInteraction } from '../src/shared/interaction-protocol.ts'
 
+/** Run the same argument validation DSH applies before a tool's `execute`. */
+const validateArgs = (parameters: unknown, args: unknown): string[] =>
+  validateJsonSchemaValue(parameters as never, args, '')
+
 const LEGACY_NAMES = [
   'castboard_list',
   'castboard_get',
@@ -22,6 +26,7 @@ const LEGACY_NAMES = [
   'castboard_issue_group_members',
   'castboard_issue_devices',
   'castboard_issue_workspaces',
+  'castboard_interactions_list',
   'castboard_issue_comment_add',
 ] as const
 
@@ -138,6 +143,83 @@ test('gateway：解不出 JSON 的字符串数组原样下传，让下游报真�
   // 不是 JSON 就不猜、不按行拆：保持原值，由工具自己的校验给出准确的错误。
   await task.execute({ capability: 'report', summary: 'done', checks: 'typecheck ok' }, {} as never)
   assert.equal(calls.at(-1)?.args.checks, 'typecheck ok')
+})
+
+test('gateway schema：布尔与整数参数接受字符串形态', () => {
+  // DSH validates arguments against the schema before execute and never coerces, so the
+  // schema itself must admit the string form or the call fails with INVALID_ARGS.
+  const tools = buildGatewayTools(legacyTools([]))
+  const issue = tools.find(tool => tool.name === 'castboard_issue')
+  const task = tools.find(tool => tool.name === 'castboard_task')
+  const comment = tools.find(tool => tool.name === 'castboard_comment')
+  assert.ok(issue !== undefined && task !== undefined && comment !== undefined)
+  assert.deepEqual(validateArgs(issue.parameters as never, {
+    capability: 'interactions', issueId: 'i-1', includeClosed: 'true', limit: '20',
+  }), [])
+  assert.deepEqual(validateArgs(task.parameters as never, {
+    capability: 'list', includeTrashed: 'false',
+  }), [])
+  assert.deepEqual(validateArgs(task.parameters as never, {
+    capability: 'move', taskId: 't-1', status: 'archived', archiveSessions: 'true',
+  }), [])
+  assert.deepEqual(validateArgs(comment.parameters as never, {
+    capability: 'get', issueId: 'i-1', limit: '5',
+  }), [])
+})
+
+test('gateway schema：字符串形态仍然拒绝真正的错误类型', () => {
+  // Loosening must not turn into "anything goes": a boolean still has to be a boolean
+  // or one of its two string spellings.
+  const tools = buildGatewayTools(legacyTools([]))
+  const issue = tools.find(tool => tool.name === 'castboard_issue')
+  assert.ok(issue !== undefined)
+  assert.ok(validateArgs(issue.parameters as never, {
+    capability: 'interactions', issueId: 'i-1', includeClosed: 'maybe',
+  }).length > 0)
+  // An integer cannot be digit-constrained in the schema (no `pattern` support), so a
+  // non-numeric string passes the schema and the gateway leaves it for the handler.
+  assert.deepEqual(validateArgs(issue.parameters as never, {
+    capability: 'interactions', issueId: 'i-1', limit: 'many',
+  }), [])
+})
+
+test('gateway：字符串形态的布尔与整数在到达 handler 前已转成真值', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const tools = buildGatewayTools(legacyTools(calls))
+  const issue = tools.find(tool => tool.name === 'castboard_issue')
+  assert.ok(issue !== undefined)
+  await issue.execute({
+    capability: 'interactions', issueId: 'i-1', includeClosed: 'true', limit: '20',
+  }, {} as never)
+  assert.deepEqual(calls.at(-1), {
+    name: 'castboard_interactions_list',
+    args: { issueId: 'i-1', includeClosed: true, limit: 20 },
+  })
+  await issue.execute({
+    capability: 'interactions', issueId: 'i-1', includeClosed: 'False', limit: ' 7 ',
+  }, {} as never)
+  assert.deepEqual(calls.at(-1)?.args, { issueId: 'i-1', includeClosed: false, limit: 7 })
+})
+
+test('gateway：认不出的数字字符串原样下传，不悄悄换成默认值', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const tools = buildGatewayTools(legacyTools(calls))
+  const issue = tools.find(tool => tool.name === 'castboard_issue')
+  assert.ok(issue !== undefined)
+  await issue.execute({
+    capability: 'interactions', issueId: 'i-1', limit: '20.5',
+  }, {} as never)
+  assert.deepEqual(calls.at(-1)?.args, { issueId: 'i-1', limit: '20.5' })
+})
+
+test('gateway：comment.get 的 limit 以字符串到达时按数字截断', async () => {
+  const tools = buildGatewayTools(legacyTools([]))
+  const comment = tools.find(tool => tool.name === 'castboard_comment')
+  assert.ok(comment !== undefined)
+  const value = await comment.execute({ capability: 'get', issueId: 'i-1', limit: '2' }, {} as never) as {
+    comments: unknown[]
+  }
+  assert.equal(value.comments.length, Math.min(2, value.comments.length))
 })
 
 test('gateway：comment.get 走 issue state 并截断评论', async () => {

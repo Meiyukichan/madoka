@@ -72,9 +72,6 @@ export class LarkClient {
   }
 
   /**
-   * 群名（只对群有效；单聊没有名字）。拉不到就返回 undefined —— 名字只影响标题，不阻断消息。
-   */
-  /**
    * 发消息的人叫什么：contact:user.base:readonly 权限没开时返回 undefined，
    * 调用方退回 open_id（不能因为拿不到名字就丢掉这条消息）。
    */
@@ -163,12 +160,16 @@ export class LarkClient {
     }
   }
 
+  /** Group name; undefined for a direct chat. */
   async chatName(chatId: string): Promise<string | undefined> {
     try {
       const data = await this.call<{ name?: string; chat_mode?: string }>('GET', `/open-apis/im/v1/chats/${chatId}`)
       const name = data?.name?.trim()
       return name === undefined || name === '' ? undefined : name
-    } catch {
+    } catch (error) {
+      // A failed lookup used to be silent, which made a skipped rename impossible to
+      // tell apart from "the name has not changed". Say why it failed.
+      console.warn(`[lark] chat name lookup failed for ${chatId}: ${error instanceof Error ? error.message : String(error)}`)
       return undefined
     }
   }

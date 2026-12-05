@@ -127,6 +127,42 @@ function decodeArrayArg(args: Args, key: string): Args {
   }
 }
 
+/**
+ * Scalar parameters that may arrive as strings (`includeClosed: "true"`, `limit: "20"`).
+ *
+ * The schema admits the string form so DSH's argument validation passes; the values are
+ * converted here so handlers always receive a real boolean or number.
+ */
+const SCALAR_ARGS = {
+  includeTrashed: 'boolean',
+  archiveSessions: 'boolean',
+  includeClosed: 'boolean',
+  limit: 'integer',
+} as const
+
+/** Accepted spellings of a boolean argument, case-insensitive. */
+const TRUE_WORDS = new Set(['true'])
+const FALSE_WORDS = new Set(['false'])
+
+/**
+ * Convert one scalar argument from its string form to its declared type.
+ *
+ * An unrecognised string is left untouched, so the handler reports the real problem
+ * instead of the gateway silently substituting a default.
+ */
+function coerceScalarArg(args: Args, key: string, type: 'boolean' | 'integer'): Args {
+  const value = args[key]
+  if (typeof value !== 'string') return args
+  const text = value.trim()
+  if (type === 'boolean') {
+    const word = text.toLowerCase()
+    if (TRUE_WORDS.has(word)) return { ...args, [key]: true }
+    if (FALSE_WORDS.has(word)) return { ...args, [key]: false }
+    return args
+  }
+  return /^\d+$/.test(text) ? { ...args, [key]: Number(text) } : args
+}
+
 function handlerArgs(args: Args, rename: Readonly<Record<string, string>> | undefined): Args {
   const { capability: _capability, ...rest } = args
   if (rename === undefined) return rest
@@ -195,8 +231,11 @@ export function buildGatewayTools(handlers: readonly HandlerDefinition[]): reado
         },
       },
       async execute(rawArgs, exec) {
-        // 数组参数可能被模型序列化成 JSON 字符串；能解的就解回数组，解不了的原样交给下游报错。
-        const args = STRINGIFIED_ARRAY_ARGS.reduce((current, key) => decodeArrayArg(current, key), argsOf(rawArgs))
+        // Arrays may arrive as JSON strings and scalars as strings; decode what can be
+        // decoded and pass the rest through so the handler reports the real error.
+        const decodedArrays = STRINGIFIED_ARRAY_ARGS.reduce((current, key) => decodeArrayArg(current, key), argsOf(rawArgs))
+        const args = (Object.keys(SCALAR_ARGS) as Array<keyof typeof SCALAR_ARGS>)
+          .reduce((current, key) => coerceScalarArg(current, key, SCALAR_ARGS[key]), decodedArrays)
         const capability = selected.get(capabilityOf(args))
         if (capability === undefined) throw new Error(`unsupported capability: ${capabilityOf(args)}`)
         if (gateway.name === 'castboard_comment' && capability.capability === 'get') {
