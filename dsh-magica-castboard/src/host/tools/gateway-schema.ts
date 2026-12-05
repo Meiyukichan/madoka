@@ -61,8 +61,11 @@ const tool = (branches: readonly Schema[]): Schema => ({ oneOf: [...branches] })
  * See `stringArray` for why.
  */
 const arrayOrJsonString = (itemSchema: Schema, description: string): Schema => ({
+  // The description sits on the field itself, not inside a branch, so a reader of the
+  // property sees the guidance (limits, what to pass) without descending into `oneOf`.
+  description,
   oneOf: [
-    { type: 'array', description, items: itemSchema },
+    { type: 'array', items: itemSchema },
     // The fallback description says "only" so the model does not take the string form as preferred.
     { type: 'string', description: 'Fallback only: the same array encoded as a JSON string; pass the array itself.' },
   ],
@@ -195,6 +198,11 @@ export const CASTBOARD_ISSUE_SCHEMA = tool([
             type: 'object',
             additionalProperties: true,
             properties: {
+              cron: string('Five-field cron. When set, the issue is planned on that schedule instead of at once.'),
+              checklist: stringArray(
+                'Acceptance checklist as plain texts, at most 30. Becomes the task checklist on convert.',
+                'One acceptance item as plain text.',
+              ),
               acceptanceStrategies: arrayOrJsonString({
                 type: 'object',
                 additionalProperties: false,
@@ -209,7 +217,8 @@ export const CASTBOARD_ISSUE_SCHEMA = tool([
                 },
               }, 'Full inline acceptance strategies; the host mints each id from type + title.'),
             },
-            description: 'Planning metadata. Supports cron, checklist, acceptanceStrategies, and other registered keys.',
+            description: 'Planning metadata. cron schedules the issue, checklist becomes the task checklist, '
+              + 'acceptanceStrategies are carried to the task; other registered keys pass through unchanged.',
           },
           cwd: string('Absolute project path on the target machine. Omit to let the assignee choose.'),
           urgency: { type: 'string', enum: URGENCIES, description: 'Defaults to normal.' },
@@ -219,7 +228,7 @@ export const CASTBOARD_ISSUE_SCHEMA = tool([
           ref: string('Short alias for this issue inside the batch.'),
           dependsOn: stringArray('Issues that must finish before this issue may enter planning.', 'A ref from this batch or an existing issue UUID.'),
         },
-    }, 'Issues to create, 1..20 per call, as a JSON array of objects — not a JSON-encoded string.'),
+    }, 'Issues to create, 1..20 per call. Pass a JSON array of objects; the array form is preferred over a JSON string.'),
     taskId: string('Optional assigner task id; usually inferred from the calling session.'),
   }, ['issues']),
   branch('state', 'Read one issue record and its materialized issue attachments.', {
