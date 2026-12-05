@@ -163,7 +163,6 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       nameOf: id => apps.get(id)?.label,
       chatName: chatId => appClient.chatName(chatId),
       botInfo: () => appClient.botInfo(),
-      appOwner: () => appClient.appOwner(),
       userName: openId => appClient.userName(openId),
       chatMembers: chatId => appClient.chatMembers(chatId),
     })
@@ -263,7 +262,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       void runtime.connect(app.appId).then(async connected => {
         if (!connected) return
         log.logEvent('info', 'lark-ws-ready', app.appId)
-        // 建助手时就能拿到的平台身份（bot open_id / 应用所有者）先写一遍。
+        // Write the bot id now; the owner is bound from the first message (union_id).
         if (app.impAppId !== undefined) {
           await serviceFor(app.appId)?.syncAssistantIdentity(app.impAppId).catch(() => undefined)
         }

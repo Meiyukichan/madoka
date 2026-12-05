@@ -1,27 +1,33 @@
 /**
- * 评论正文里的「发言人」：把 `[id name HH:mm]` 这类前缀解析成给人看的名字。
+ * The speaker prefix of a comment body: `[id (Name) HH:mm]`.
  *
- * 为什么需要：共享库的 `author` 是**登录账号**（桥的身份），API 不接受自定义 author
- * （实测无论怎么传都会被覆盖成账号名）。真正的说话人只能写进正文前缀，
- * 所以在渲染 `<comment author="…">` 时优先用前缀里的名字，取不到再用 id，最后才回落到账号。
+ * Why it exists: the shared library's `author` is the login account (the bridge's own
+ * identity) and the API rejects a custom author, so the real speaker can only be
+ * recorded in the body prefix. When rendering `<comment author="…">` the name from the
+ * prefix wins, then the id, then the cloud account.
+ *
+ * The id is the identity key (a `union_id`); the name is display only.
  *
  * @module dsh-magica-castboard/host/context/speaker
  */
 
-/** `[ou_xxx Yuki 02:10]`、`[ou_xxx 02:10]`、`[Yuki 02:10]` 三类前缀。 */
-const SPEAKER_PREFIX = /^\[([^\]\s]+)(?:\s+([^\]\s][^\]]*?))?\s+(\d{1,2}:\d{2})\]\s*/
+/**
+ * Accepted prefixes: `[id (Name) HH:mm]` (current), `[id Name HH:mm]` and `[id HH:mm]`
+ * (older comments already stored in session history).
+ */
+const SPEAKER_PREFIX = /^\[([^\]\s]+)(?:\s+(?:\(([^\]]*?)\)|([^\]\s][^\]]*?)))?\s+(\d{1,2}:\d{2})\]\s*/
 
 /**
- * 从正文里取发言人名字。
+ * The speaker name from a comment body.
  *
- * @param body - 评论正文（可能以 `[id name HH:mm]` 开头）。
- * @returns 前缀里的名字；没有名字时返回 id；完全不像该格式则 undefined。
+ * @param body - Comment body, possibly starting with `[id (Name) HH:mm]`.
+ * @returns The name from the prefix, else the id, else undefined when the body has no such prefix.
  */
 export function speakerOf(body: string): string | undefined {
   const match = SPEAKER_PREFIX.exec(body)
   if (match === null) return undefined
   const id = match[1]?.trim() ?? ''
-  const name = match[2]?.trim() ?? ''
+  const name = (match[2] ?? match[3] ?? '').trim()
   if (name !== '') return name
   return id === '' ? undefined : id
 }

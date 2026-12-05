@@ -26,6 +26,25 @@ describe('normalizeMessage', () => {
     assert.equal(message?.attachments.length, 0)
   })
 
+  it('keys the sender on union_id and keeps open_id for per-app APIs', () => {
+    // open_id differs per app; union_id is the only id that matches the same person
+    // in a direct chat, a group chat, and under another bot.
+    const message = normalizeMessage({
+      sender: { sender_id: { open_id: 'ou_per_app', union_id: 'on_stable' } },
+      message: { message_id: 'om_u', chat_id: 'oc_1', chat_type: 'p2p', message_type: 'text', content: JSON.stringify({ text: 'hi' }) },
+    })
+    assert.equal(message?.senderId, 'on_stable')
+    assert.equal(message?.senderOpenId, 'ou_per_app')
+  })
+
+  it('falls back to open_id only when the event carries no union_id', () => {
+    const message = normalizeMessage({
+      ...base,
+      message: { message_id: 'om_f', chat_id: 'oc_1', chat_type: 'p2p', message_type: 'text', content: JSON.stringify({ text: 'hi' }) },
+    })
+    assert.equal(message?.senderId, 'ou_sender')
+  })
+
   it('normalizes an image', () => {
     const message = normalizeMessage({
       ...base,

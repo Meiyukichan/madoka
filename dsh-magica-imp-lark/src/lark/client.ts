@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 飞书 API 客户端：tenant_access_token 缓存 + 通用 JSON 调用。
  *
  * @module dsh-magica-imp-lark/lark/client
@@ -78,6 +78,7 @@ export class LarkClient {
    * 发消息的人叫什么：contact:user.base:readonly 权限没开时返回 undefined，
    * 调用方退回 open_id（不能因为拿不到名字就丢掉这条消息）。
    */
+  /** Per-app `open_id` is only accepted here because the contact API keys on it. */
   async userName(openId: string): Promise<string | undefined> {
     try {
       const data = await this.call<{ user?: { name?: string } }>('GET', `/open-apis/contact/v3/users/${openId}?user_id_type=open_id`)
@@ -89,15 +90,16 @@ export class LarkClient {
   }
 
   /**
-   * 群/单聊成员名：`im:chat.members:read` 权限就够，通讯录权限没开也能拿到名字
-   * （实测单聊成员接口直接返回 `name`）。拿不到就返回空表，调用方退回 open_id。
+   * Chat members keyed by `union_id`, so the key matches the sender key of a message
+   * and the owner recorded on the assistant. `open_id` here would be per-app and
+   * silently mismatch. Needs `im:chat.members:read`; returns an empty map otherwise.
    */
   async chatMembers(chatId: string): Promise<Map<string, string>> {
     const names = new Map<string, string>()
     try {
       const data = await this.call<{ items?: readonly { member_id?: string; name?: string }[] }>(
         'GET',
-        `/open-apis/im/v1/chats/${chatId}/members?member_id_type=open_id&page_size=100`,
+        `/open-apis/im/v1/chats/${chatId}/members?member_id_type=union_id&page_size=100`,
       )
       for (const item of data?.items ?? []) {
         const id = item.member_id?.trim()
@@ -106,15 +108,18 @@ export class LarkClient {
         names.set(id, name)
       }
     } catch {
-      // 权限缺失或会话不可见：保持空表
+      // Missing permission or invisible chat: keep the map empty.
     }
     return names
   }
 
-  /** 群主 open_id（群聊的「主人」身份）；单聊没有群主，返回 undefined。 */
+  /** Group owner (`union_id`); a direct chat has no owner, so this returns undefined. */
   async chatOwner(chatId: string): Promise<string | undefined> {
     try {
-      const data = await this.call<{ owner_id?: string; chat_mode?: string }>('GET', `/open-apis/im/v1/chats/${chatId}`)
+      const data = await this.call<{ owner_id?: string; chat_mode?: string }>(
+        'GET',
+        `/open-apis/im/v1/chats/${chatId}?member_id_type=union_id`,
+      )
       const owner = data?.owner_id?.trim()
       return owner === undefined || owner === '' ? undefined : owner
     } catch {

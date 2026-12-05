@@ -99,7 +99,7 @@ describe('send', () => {
     assert.equal(comments.length, 1)
     assert.equal(comments[0]?.role, 'assigner')
     assert.equal(comments[0]?.authorType, 'agent')
-    assert.ok(comments[0]?.body.startsWith('[r1 老板 '))
+    assert.ok(comments[0]?.body.startsWith('[r1 (老板) '))
   })
 
   it('dedupes by msgId', async () => {
@@ -297,8 +297,9 @@ describe('body helpers', () => {
       text: '你好',
       at: new Date(2026, 11, 2, 9, 5).getTime(),
     }, 0)
-    // 评论作者字段只能记桥的账号，所以正文里带「名字 id」。
-    assert.equal(body, '[r1 老板 09:05] 你好')
+    // The comment author field can only hold the bridge account, so the body carries
+    // `id (Name)`: the id is the identity key, the name is display only.
+    assert.equal(body, '[r1 (老板) 09:05] 你好')
     assert.equal(formatClock(new Date(2026, 0, 1, 7, 3).getTime()), '07:03')
   })
 })

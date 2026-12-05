@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 入向 `send()` 与出向 `onResponse()`。
  *
  * 入向只做四件事：去重 → 保证主 issue → 写一条 `role:'assigner'` 的评论 → 记 `lastTurnAt`。
@@ -273,14 +273,16 @@ export function splitBody(body: string, limit = MAX_COMMENT_CHARS): string[] {
   return chunks
 }
 
-/** `[发言人 HH:mm] 正文`；正文为空但有附件时写"发送了 N 个附件"（§7.3 ⑤）。 */
+/** `[id (Name) HH:mm] body`; an empty body with attachments says "sent N attachments" (§7.3 ⑤). */
 export function composeBody(input: ImpInboundMessage, now: number): string {
   const at = input.at ?? now
-  // 评论的作者字段是共享库账号（桥的身份，服务端不接受自定义 author），
-  // 真正的说话人只能写进正文：`id 名字` —— id 稳定可用于核对，名字给人看。
+  // The comment author is the shared-library account (the bridge's own identity; the
+  // server rejects a custom author), so the real speaker goes into the body. Format is
+  // `id (Name)`: the id is the stable identity key the model must compare against the
+  // owner; the name is display only and may change at any time.
   const name = input.author.displayName?.trim() ?? ''
   const account = input.author.account
-  const speaker = name === '' || name === account ? account : `${account} ${name}`
+  const speaker = name === '' || name === account ? account : `${account} (${name})`
   const stamp = formatClock(at)
   const text = input.text?.trim() ?? ''
   if (text !== '') return `[${speaker} ${stamp}] ${text}`

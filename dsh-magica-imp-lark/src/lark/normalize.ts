@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 飞书事件 → 内部消息模型。
  *
  * 只依赖事件体本身，不碰网络与存储，便于单测。
@@ -21,7 +21,14 @@ export interface LarkInboundMessage {
   readonly chatType: LarkChatType
   readonly messageId: string
   readonly messageType: string
+  /**
+   * Sender identity key. Prefer `union_id`: it is stable across every app under the
+   * same developer, so the same person has the same key in a direct chat, a group chat,
+   * and a different bot. `open_id` is per-app and cannot be compared across them.
+   */
   readonly senderId: string
+  /** Per-app `open_id`, kept only for APIs that require it (contact lookup, @mentions). */
+  readonly senderOpenId?: string
   readonly senderName?: string
   readonly text: string
   readonly attachments: readonly LarkAttachmentRef[]
@@ -60,7 +67,7 @@ interface MessagePayload {
     /** 事件体里没有；历史接口用 create_time（毫秒字符串）。 */
     readonly create_time?: string
   }
-  readonly sender?: { readonly sender_id?: { readonly open_id?: string; readonly user_id?: string } }
+  readonly sender?: { readonly sender_id?: { readonly open_id?: string; readonly union_id?: string; readonly user_id?: string } }
 }
 
 interface ContentJson {
@@ -80,7 +87,10 @@ export function normalizeMessage(payload: MessagePayload): LarkInboundMessage | 
   const messageType = message.message_type ?? 'text'
   const content = parseContent(message.content)
   const mentions = message.mentions ?? []
-  const senderId = payload.sender?.sender_id?.open_id ?? payload.sender?.sender_id?.user_id ?? 'unknown'
+  const senderIds = payload.sender?.sender_id
+  const senderOpenId = senderIds?.open_id
+  // union_id first: it is the only id that matches across apps and chat types.
+  const senderId = senderIds?.union_id ?? senderOpenId ?? senderIds?.user_id ?? 'unknown'
 
   const at = Number(message.create_time)
   return {
@@ -91,7 +101,8 @@ export function normalizeMessage(payload: MessagePayload): LarkInboundMessage | 
     messageId: message.message_id,
     messageType,
     senderId,
-    ...(senderNameFromMentions(mentions, senderId) === undefined ? {} : { senderName: senderNameFromMentions(mentions, senderId) }),
+    ...(senderOpenId === undefined ? {} : { senderOpenId }),
+    ...(senderNameFromMentions(mentions, senderOpenId ?? senderId) === undefined ? {} : { senderName: senderNameFromMentions(mentions, senderOpenId ?? senderId) }),
     text: textOf(content, messageType, mentions),
     attachments: attachmentsOf(content, messageType),
     mentions: mentions.map(item => ({

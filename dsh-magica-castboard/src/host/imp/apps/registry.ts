@@ -386,24 +386,33 @@ export class AppRegistry {
   }
 
   /**
-   * 绑定主人（**每个助手只有一个主人**，绑上就不再变）。
+   * Bind the owner (one owner per assistant; once a real person is bound it stays).
    *
-   * 共享库账号（如 yukino）只是桥的身份，不是主人：接入插件确知真人是谁时可以覆盖它一次。
-   * 判断依据是「已绑定的主人一定带 (」，形如 snowMiku (ou_68…)；没有括号就还是裸账号。
+   * The shared-library account (e.g. yukino) is the bridge's identity, not the owner,
+   * so an adapter that knows the real person may replace it once.
    *
-   * @param appId - 助手。
-   * @param owner - 主人标识；IM 场景里是「平台用户名 (open_id)」。
-   * @param options - `overwrite`：允许覆盖尚未绑真人的裸账号。
+   * One more replacement is allowed: an owner recorded with a per-app `open_id`
+   * (`ou_…`) is replaced by a `union_id` (`on_…`). `open_id` cannot be compared
+   * across bots or chat types, so such a record could never match a group message.
+   * This only upgrades the key of the same person; it never swaps one person for another.
+   *
+   * @param appId - Assistant.
+   * @param owner - Owner identity, `display name (union_id)` for IM adapters.
+   * @param options - `overwrite`: allow replacing an owner that is still the bare account.
    */
   async setOwner(appId: string, owner: string, options: { readonly overwrite?: boolean } = {}): Promise<void> {
     const current = this.apps.get(appId)
     if (current === undefined) return
     const trimmed = owner.trim()
     if (trimmed === '') return
-    if (current.account.owner === trimmed) return
-    const stillBareAccount = current.account.owner !== '' && !current.account.owner.includes('(')
-    // 有值但既不是裸账号、也没被授权覆盖 → 保持原主人，绝不在多个会话之间来回改。
-    if (current.account.owner !== '' && !(options.overwrite === true && stillBareAccount)) return
+    const existing = current.account.owner
+    if (existing === trimmed) return
+    const stillBareAccount = existing !== '' && !existing.includes('(')
+    const staleOpenId = idInOwner(existing)?.startsWith('ou_') === true && idInOwner(trimmed)?.startsWith('on_') === true
+    const mayReplace = existing === '' || stillBareAccount || staleOpenId
+    // A bound real owner is final: never flip it back and forth between sessions.
+    if (!mayReplace && options.overwrite !== true) return
+    if (!mayReplace) return
     const updated: ImpApp = { ...current, account: { ...current.account, owner: trimmed }, updatedAt: this.now() }
     await withDirLock(join(this.root, '.imp-apps.lock'), () => {
       const fresh = this.load()
@@ -411,8 +420,9 @@ export class AppRegistry {
       this.saveLocked(fresh)
       this.apps = fresh
     })
-    this.log('info', 'app-owner-bound', `${appId} → ${trimmed}`)
+    this.log('info', 'app-owner-bound', `${appId} → ${trimmed}${staleOpenId ? ' (upgraded from open_id)' : ''}`)
   }
+
 
   /**
    * 绑定机器人身份（§6.3.1 `<assistant bot="…" />`）：接入插件把平台侧的机器人 id 写进来。
@@ -527,6 +537,11 @@ class NameTakenError extends Error {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** The id inside the trailing parentheses of an owner value, if any. */
+function idInOwner(owner: string): string | undefined {
+  return owner.match(/\(([^()]+)\)\s*$/)?.[1]?.trim()
 }
 
 /** 目录是否存在（给排障/测试用）。 */

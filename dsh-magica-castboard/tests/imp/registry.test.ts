@@ -198,4 +198,30 @@ describe('rename / retemplate / remove', () => {
     assert.equal(removed.error, 'template-in-use')
     assert.deepEqual(removed.apps, created.ok ? [created.app.appId] : [])
   })
+
+  it('upgrades an owner recorded with a per-app open_id to a union_id', async () => {
+    // An open_id owner can never match a group message under the same key, so the
+    // upgrade to union_id must be allowed even though a "real" owner is already bound.
+    const created = await apps.create(makeApp({ account: { bot: 'bot-1', owner: 'Yuki (ou_6986abc)' } }))
+    assert.equal(created.ok, true)
+    if (!created.ok) return
+    await apps.setOwner(created.app.appId, 'Yuki (on_77dedef)')
+    assert.equal(apps.get(created.app.appId)?.account.owner, 'Yuki (on_77dedef)')
+  })
+
+  it('does not replace a union_id owner with another id', async () => {
+    const created = await apps.create(makeApp({ account: { bot: 'bot-1', owner: 'Yuki (on_77dedef)' } }))
+    assert.equal(created.ok, true)
+    if (!created.ok) return
+    await apps.setOwner(created.app.appId, 'Someone else (on_0000000)')
+    assert.equal(apps.get(created.app.appId)?.account.owner, 'Yuki (on_77dedef)')
+  })
+
+  it('replaces the bare bridge account with the real owner once', async () => {
+    const created = await apps.create(makeApp())
+    assert.equal(created.ok, true)
+    if (!created.ok) return
+    await apps.setOwner(created.app.appId, 'Yuki (on_77dedef)', { overwrite: true })
+    assert.equal(apps.get(created.app.appId)?.account.owner, 'Yuki (on_77dedef)')
+  })
 })

@@ -49,6 +49,9 @@ export async function listChatHistory(
       container_id: chatId,
       sort_type: 'ByCreateTimeAsc',
       page_size: String(PAGE_SIZE),
+      // Sender ids come back as union_id so a backfilled message gets the same
+      // identity key as the same message delivered live.
+      member_id_type: 'union_id',
     })
     if (sinceMs !== undefined && sinceMs > 0) query.set('start_time', String(Math.floor(sinceMs / 1000)))
     if (pageToken !== undefined) query.set('page_token', pageToken)
@@ -69,7 +72,7 @@ export async function listChatHistory(
           ...(item.mentions === undefined ? {} : { mentions: item.mentions }),
           ...(item.create_time === undefined ? {} : { create_time: item.create_time }),
         },
-        ...(item.sender?.id === undefined ? {} : { sender: { sender_id: { open_id: item.sender.id } } }),
+        ...(item.sender?.id === undefined ? {} : { sender: { sender_id: { union_id: item.sender.id } } }),
       })
       if (normalized === undefined) continue
       if (sinceMs !== undefined && sinceMs > 0 && normalized.at !== undefined && normalized.at < sinceMs) continue

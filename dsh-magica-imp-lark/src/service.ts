@@ -40,17 +40,18 @@ export interface LarkServiceOptions {
     name?: string
   }) => Promise<{ path: string }>
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
-  /** 白名单（空数组=不限制）；命中后只处理这些 open_id。 */
+  /** Allowlist of identity keys (`union_id`); empty means no restriction. */
   readonly allowlist?: () => readonly string[]
-  /** 群名（只影响 issue 标题；拿不到就算了）。 */
+  /** Group name (issue title only; best effort). */
   readonly chatName?: (chatId: string) => Promise<string | undefined>
-  /** 机器人身份（/bot/v3/info）。 */
+  /** Bot identity (/bot/v3/info). */
   readonly botInfo?: () => Promise<{ openId?: string; name?: string }>
-  /** 应用所有者 open_id（需要应用管理权限；拿不到返回 undefined）。 */
-  readonly appOwner?: () => Promise<string | undefined>
-  /** 发消息的人的名字（通讯录，权限常缺）；拿不到就退回 open_id。 */
+  /**
+   * Directory name by per-app `open_id`. Only used as the first choice for display
+   * names; identity is never keyed on it. May fail without contact permission.
+   */
   readonly userName?: (openId: string) => Promise<string | undefined>
-  /** 群/单聊成员名（im:chat.members:read 就够）；通讯录不可用时用它兜底。 */
+  /** Chat member names keyed by `union_id` (needs only `im:chat.members:read`). */
   readonly chatMembers?: (chatId: string) => Promise<Map<string, string>>
   /** 首次为这个 chat 建 imp 助手时用的名字（飞书应用名）。 */
   readonly nameOf?: (appId: string) => string | undefined
@@ -98,8 +99,8 @@ export class LarkService {
       }
       const binding = await this.ensureBinding(message)
 
-      // 评论正文要用「名字 id」：名字来自通讯录（拿不到就退回 open_id）。
-      const senderName = message.senderName?.trim() ?? await this.userNameOf(message.senderId, message.chatId)
+      // The comment body carries "id name": the id is the identity key, the name is for humans.
+      const senderName = message.senderName?.trim() ?? await this.userNameOf(message)
       // 身份补齐要放在**每条消息**上：已绑定的老会话不会再走 ensureBinding 的建单分支，
       // 只在建单时补的话，早期写下的共享库账号名（`yukino`）永远改不回来。
       await this.bindIdentity(binding.appId, { ...message, senderName: senderName ?? message.senderName })
@@ -224,26 +225,35 @@ export class LarkService {
    * 后者只要 im:chat.members:read，实测单聊/群聊都能拿到 
 ame。
    */
-  private async userNameOf(openId: string, chatId: string): Promise<string | undefined> {
-    if (this.nameCache.has(openId)) return this.nameCache.get(openId)
+  /**
+   * Speaker name, cached by identity key (`union_id`). Two sources, cheapest first:
+   * the directory (needs contact permission, keyed by per-app `open_id`), then the chat
+   * member list (needs only `im:chat.members:read`, keyed by `union_id`).
+   */
+  private async userNameOf(message: LarkInboundMessage): Promise<string | undefined> {
+    const key = message.senderId
+    if (this.nameCache.has(key)) return this.nameCache.get(key)
     let name: string | undefined
-    try {
-      name = await this.options.userName?.(openId)
-    } catch {
-      name = undefined
+    const openId = message.senderOpenId
+    if (openId !== undefined) {
+      try {
+        name = await this.options.userName?.(openId)
+      } catch {
+        name = undefined
+      }
     }
     if (name === undefined || name === '') {
       try {
-        const members = this.memberCache.get(chatId) ?? await this.options.chatMembers?.(chatId)
+        const members = this.memberCache.get(message.chatId) ?? await this.options.chatMembers?.(message.chatId)
         if (members !== undefined) {
-          this.memberCache.set(chatId, members)
-          name = members.get(openId)
+          this.memberCache.set(message.chatId, members)
+          name = members.get(key)
         }
       } catch {
         name = undefined
       }
     }
-    this.nameCache.set(openId, name)
+    this.nameCache.set(key, name)
     return name
   }
 
@@ -363,33 +373,37 @@ ame。
   private async bindIdentity(impAppId: string, message: LarkInboundMessage): Promise<void> {
     const apps = this.options.imp.apps
     await apps.setBot?.(impAppId, this.options.appId).catch(() => undefined)
-    await this.bindOwner(impAppId, message.senderId, message.chatId, message.senderName)
+    await this.bindOwner(impAppId, message.senderId, message)
   }
 
   /**
-   * 建助手/加载时把平台侧身份一次性写进 imp（不依赖任何一条消息）：
-   * - ot = 机器人 open_id（/bot/v3/info，人人可调）；
-   * - owner = 应用所有者（/application/v6/applications/:id，需要 pplication:application:self_manage；
-   *   没开权限时拿不到，留给首条消息的发送者兜底）。
+   * Bind the bot id when the assistant is created or loaded.
+   *
+   * The owner is deliberately NOT read from the app-owner API: it only returns a
+   * per-app open_id, which is a different key space from the union_id used
+   * everywhere else. Binding it would make the owner flip between two id types
+   * depending on which path ran last. The owner is bound from a message sender
+   * instead (see bindIdentity), which always carries a union_id.
    */
-  async syncAssistantIdentity(impAppId: string): Promise<{ bot?: string; owner?: string }> {
+  async syncAssistantIdentity(impAppId: string): Promise<{ bot?: string }> {
     const bot = await this.options.botInfo?.() ?? {}
     if (bot.openId !== undefined) await this.options.imp.apps.setBot?.(impAppId, bot.openId).catch(() => undefined)
-    const ownerId = await this.options.appOwner?.()
-    if (ownerId !== undefined) await this.bindOwner(impAppId, ownerId, '')
-    this.log('info', 'assistant-identity', `${impAppId}: bot=${bot.openId ?? '-'} owner=${ownerId ?? '-'}`)
-    return { ...(bot.openId === undefined ? {} : { bot: bot.openId }), ...(ownerId === undefined ? {} : { owner: ownerId }) }
+    this.log('info', 'assistant-identity', `${impAppId}: bot=${bot.openId ?? '-'}`)
+    return bot.openId === undefined ? {} : { bot: bot.openId }
   }
 
-  /** 写 `<assistant owner="名字 (open_id)">`；名字查不到就只写 id，绝不写空。 */
+  /**
+   * Write `<assistant owner="Name (union_id)">`. The id is the identity key and must
+   * match the sender key of every message and the member list; the name is display only.
+   * Never writes an empty owner: fall back to the bare id when the name is unknown.
+   */
   private async bindOwner(
     impAppId: string,
-    openId: string,
-    chatId: string,
-    knownName?: string,
+    senderKey: string,
+    message?: LarkInboundMessage,
   ): Promise<void> {
-    const name = knownName?.trim() ?? await this.userNameOf(openId, chatId)
-    const owner = name === undefined || name.trim() === '' ? openId : `${name.trim()} (${openId})`
+    const name = message?.senderName?.trim() ?? (message === undefined ? undefined : await this.userNameOf(message))
+    const owner = name === undefined || name.trim() === '' ? senderKey : `${name.trim()} (${senderKey})`
     await this.options.imp.apps.setOwner?.(impAppId, owner, { overwrite: true }).catch(() => undefined)
   }
 
