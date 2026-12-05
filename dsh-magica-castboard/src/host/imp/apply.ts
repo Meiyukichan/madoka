@@ -10,6 +10,7 @@ import { createEventLogger } from '@meiyukichan/dsh-magica-spellbook'
 import { IMP_SDK_VERSION, type ImpService as ImpServiceContract } from '@meiyukichan/dsh-magica-imp'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { DefineToolOptions, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { assemble } from './assembly.ts'
@@ -64,8 +65,13 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
 
   // 文档模板：随包发布、启动时落盘一次（内容相同就跳过）
   try {
-    // 资源随 castboard 包发布：`resources/assistant-scaffold`（`lib/` 下要回退两层到包根）。
-    const packageScaffold = join(import.meta.dirname, '..', '..', 'resources', 'assistant-scaffold')
+    // 资源随包发布：`package.json` 的 `files` 里有 `resources`，产物在 `<pkg>/lib/`，
+    // 所以从 `lib/` 回退一层到包根（多退一层会落到包外，目录不存在）。
+    const packageScaffold = join(import.meta.dirname, '..', 'resources', 'assistant-scaffold')
+    if (!existsSync(packageScaffold)) {
+      // 静默跳过会让新环境的助手缺模板，而且只留一条 info 日志。
+      log.logEvent('warn', 'scaffold-missing', packageScaffold)
+    }
     const synced = syncScaffold(packageScaffold, resolved.root, scaffoldDir(resolved.root))
     log.logEvent(synced.written > 0 ? 'info' : 'info',
       synced.written > 0 ? 'scaffold-written' : 'scaffold-skipped',
@@ -167,13 +173,21 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
       agent?: { session?: { id?: string } }
       source?: string
     }) => {
-      const sessionId = payload?.agent?.session?.id
-      if (sessionId === undefined) return
-      // 记录触发频率与来源：这条日志能直接回答「会不会每轮都投」。
-      log.logEvent('info', 'imp-context-recheck', `${sessionId}: ${payload.source ?? 'unknown'}`)
-      reinjector.recheck(sessionId)
-      // 群名变更时会话常常还没起（标题只能先记 issue 侧），这里补一次会话标题。
-      handle.syncSessionTitle(sessionId)
+      // `agent/created` is serial: a throwing listener fails the session creation itself.
+      // Context rendering walks every registered node, so one plugin with an invalid tag
+      // would otherwise stop the assistant from starting at all.
+      try {
+        const sessionId = payload?.agent?.session?.id
+        if (sessionId === undefined) return
+        // 记录触发频率与来源：这条日志能直接回答「会不会每轮都投」。
+        log.logEvent('info', 'imp-context-recheck', `${sessionId}: ${payload.source ?? 'unknown'}`)
+        reinjector.recheck(sessionId)
+        // 群名变更时会话常常还没起（标题只能先记 issue 侧），这里补一次会话标题。
+        handle.syncSessionTitle(sessionId)
+      } catch (error) {
+        log.logEvent('warn', 'imp-context-recheck-failed',
+          error instanceof Error ? error.message : String(error))
+      }
     }, GLOBAL_LISTENER)
     return () => {
       offEvent?.()

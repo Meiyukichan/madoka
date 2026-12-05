@@ -29,7 +29,9 @@ export interface ProxyFetchInit {
 export interface ProxyFetchOptions {
   /** 默认超时；缺省 30 000 ms。 */
   defaultTimeoutMs?: number
-  /** 是否放宽 TLS 校验（企业内网自签）；缺省 `true`。 */
+  /**
+   * 放宽 TLS 校验（企业内网自签）。缺省 `false`：默认安全，需要放宽的调用方显式开启。
+   */
   insecure?: boolean
 }
 

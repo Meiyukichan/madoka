@@ -12,7 +12,7 @@ import { IssueService } from './modules/issue/service.js'
 import { FileService } from './modules/file/service.js'
 
 export const PROTOCOL = 'dsh-teamwork/1' as const
-export const SERVICE_VERSION = '0.2.0-alpha.1' as const
+export const SERVICE_VERSION = '0.2.0-alpha.8' as const
 
 /** 已实现的端点清单（`/version` 的能力探测，也是「50 个是否齐了」的自检） */
 export const ENDPOINTS: readonly string[] = [

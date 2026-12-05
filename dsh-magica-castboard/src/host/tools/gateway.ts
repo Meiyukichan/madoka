@@ -136,9 +136,10 @@ function decodeArrayValue(value: unknown): unknown {
 /**
  * The schema node that carries a value's real shape.
  *
- * A field may be declared as alternatives (`oneOf: [array, string]`) so a string form
- * passes validation. The string alternative is only a fallback, so the structure lives
- * in the other one; return that, or the node itself when there is no alternative.
+ * A field may be declared as alternatives (`oneOf: [array, string]`) because the loose
+ * string form is what models sometimes emit. The string alternative is only a fallback, so
+ * the structure lives in the other one; return that, or the node itself when there is no
+ * alternative.
  *
  * @param node - One schema node.
  * @returns The node with `type` / `items` / `properties`, never the string fallback.
@@ -147,22 +148,26 @@ function typedNodeOf(node: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(node.oneOf)) return node
   const option = (node.oneOf as unknown[]).find(candidate => candidate !== null && typeof candidate === 'object'
     && (candidate as { type?: unknown }).type !== 'string')
-  return (option ?? {}) as Record<string, unknown>
+  if (option === undefined) return {}
+  const next = option as Record<string, unknown>
+  // Nested `oneOf` — `integer()` and `boolean()` are themselves "value or string" pairs — must
+  // be unwrapped too, otherwise the node has no `type` and its string form is never converted.
+  return Array.isArray(next.oneOf) ? typedNodeOf(next) : next
 }
 
 /**
- * Normalise model-generated arguments against the schema they were validated by.
+ * Normalise model-generated arguments against the schema that describes them.
  *
- * DSH validates arguments before `execute` and never coerces. So that a small slip by
- * the model does not fail the whole call, every gateway schema declares arrays as
- * "array or JSON string" and booleans / integers as "value or string". This walk turns
- * those string forms into the real values, driven by the schema itself rather than a
- * hand-kept list of field names, so a field added later is covered automatically.
+ * So that a small slip by the model does not fail the whole call, every gateway schema
+ * declares arrays as "array or JSON string" and booleans / integers as "value or string".
+ * This walk turns those string forms into the real values, driven by the schema itself
+ * rather than a hand-kept list of field names, so a field added later is covered
+ * automatically.
  *
  * Anything that cannot be converted is left exactly as it arrived, so the handler
  * reports the real problem instead of the gateway inventing a default.
  *
- * @param schema - The parameter schema the arguments were validated against.
+ * @param schema - The parameter schema for this position.
  * @param value - The argument value at this position.
  * @returns The normalised value.
  */
@@ -306,10 +311,11 @@ export function buildGatewayTools(handlers: readonly HandlerDefinition[]): reado
         // A field the model named wrongly (`permission` for `decision`) is corrected
         // before conversion, so the converted value lands on the right field.
         const aliased = applyArgAliases(capabilityName, raw)
-        // The schema admits string forms (array-as-JSON-string, "true", "20") so DSH's
-        // validation passes; convert them to the real values, starting from the branch
-        // this capability selected. Anything unconvertible is left as received so the
-        // handler reports the real error.
+        // The schema admits the loose forms models actually emit (array-as-JSON-string,
+        // "true", "20"); convert them to real values, starting from the branch this
+        // capability selected. Anything unconvertible is left as received so the handler
+        // reports the real error — the handler is a `defineTool` and validates the arguments
+        // it is given, which is where the per-field rules live.
         const args = coerceArgs(branchOf(gateway.parameters, capabilityName), aliased) as Args
         const capability = selected.get(capabilityName)
         if (capability === undefined) throw new Error(`unsupported capability: ${capabilityName}`)

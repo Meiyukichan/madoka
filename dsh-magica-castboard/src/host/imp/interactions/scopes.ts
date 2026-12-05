@@ -65,7 +65,9 @@ export function claimWaterfallOnScopes(options: ScopeClaimsOptions): ScopeClaims
     attach(sessionId, agentCtx) {
       if (disposed || watched.has(sessionId)) return false
       if (!isAssistant(sessionId)) return false
-      const off = (agentCtx as CordisScopeLike | undefined)?.on?.(options.event, guard)
+      // `prepend`: cordis 按注册顺序执行 waterfall，而 DSH 的浏览器转发器先于本插件注册。
+      // 不抢先认领，浏览器接管后本层根本不会被调用，IM 卡片和看板待决表就收不到这条提问。
+      const off = (agentCtx as CordisScopeLike | undefined)?.on?.(options.event, guard, { prepend: true })
       if (off === undefined) return false
       watched.set(sessionId, off)
       options.log?.('info', `${options.event}-attached`, sessionId)
@@ -74,8 +76,9 @@ export function claimWaterfallOnScopes(options: ScopeClaimsOptions): ScopeClaims
 
     attachGlobal(ctx) {
       if (disposed || globalOff !== undefined) return false
-      // `global` 无视上下文过滤：根作用域本来就在所有 agent 作用域之上，再加一条兜住过滤差异。
-      const off = (ctx as CordisScopeLike | undefined)?.on?.(options.event, guard, { global: true })
+      // `global` 无视上下文过滤：根作用域本来就在所有 agent 作用域之上，再加一条兜住过滤差异；
+      // `prepend` 同 `attach`，必须排在浏览器转发器之前。
+      const off = (ctx as CordisScopeLike | undefined)?.on?.(options.event, guard, { global: true, prepend: true })
       if (off === undefined) return false
       globalOff = off
       options.log?.('info', `${options.event}-attached-global`, '根作用域兜底已挂')

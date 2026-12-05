@@ -224,13 +224,13 @@ export function ListGate<T>(props: {
   if (state.status === 'error') {
     return (
       <Empty
-        text={state.message ?? '����ʧ��'}
-        action={<Button onClick={props.onRetry}>����</Button>}
+        text={state.message ?? '加载失败'}
+        action={<Button onClick={props.onRetry}>重试</Button>}
       />
     )
   }
-  if (state.value === undefined) return <Empty text={props.emptyText ?? '��������'} />
-  if (props.isEmpty?.(state.value) === true) return <Empty text={props.emptyText ?? '��������'} />
+  if (state.value === undefined) return <Empty text={props.emptyText ?? '暂无数据'} />
+  if (props.isEmpty?.(state.value) === true) return <Empty text={props.emptyText ?? '暂无数据'} />
   return <>{props.children(state.value)}</>
 }
 

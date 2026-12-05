@@ -246,16 +246,20 @@ test('createShellRuntimeExecutor：传入 workdir / permission / stdout 上限�
   assert.equal(result.exitCode, 0)
 })
 
-test('createShellRuntimeExecutor：请求的 permission 超过沙箱上限时拒绝执行', async () => {
+test('createShellRuntimeExecutor：sandboxMode 是默认档而非上限，更高权限照常下发', async () => {
+  // DSH documents `sandboxMode` as the mode the executor applies *by default* (it mirrors
+  // `sandboxPolicy.defaultMode`, whose own default is `read-only`). Treating it as a ceiling
+  // would refuse every workspace-write command on a default install.
+  const calls: unknown[] = []
   const shell: RuntimeShell = {
-    sandboxMode: 'workspace-write',
-    resolve: () => ({}),
+    sandboxMode: 'read-only',
+    resolve: request => { calls.push(request); return { request } },
     execute: async () => ({ result: async () => shellRun }),
   }
-  await assert.rejects(
-    createShellRuntimeExecutor(shell)(bashRequest({ permission: 'danger-full-access' })),
-    /exceeds the instance sandbox maximum/,
-  )
+  const result = await createShellRuntimeExecutor(shell)(bashRequest({ permission: 'workspace-write' }))
+  const request = calls[0] as { sandboxPolicy: { mode: string } }
+  assert.equal(request.sandboxPolicy.mode, 'workspace-write')
+  assert.equal(result.exitCode, 0)
 })
 
 test('runtimeCommandComment：包含命令、exit code、stdout / stderr', () => {

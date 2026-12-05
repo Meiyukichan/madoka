@@ -88,13 +88,13 @@ function questionsOf(item: AgentInteraction | undefined): RawQuestion[] {
 
 export function createAgentInteractionFace(ctx: unknown): InteractionFace {
   const list = async (kind: 'approval' | 'question'): Promise<readonly PendingInteraction[]> => {
+    // Let a read failure propagate: `refreshResult` turns it into `ok:false` and the reporter
+    // keeps its previous snapshot. Returning `[]` instead looks like "everything disappeared",
+    // which the reporter records as `completed` — permanently closing the interaction for the
+    // assigner while the request is still pending.
     const rows = await Promise.all(candidates(ctx).map(async executor => {
-      try {
-        const pending = await executor.listPendingInteractions?.() ?? []
-        return pending.filter(item => item.kind === kind).map(toPending)
-      } catch {
-        return []
-      }
+      const pending = await executor.listPendingInteractions?.() ?? []
+      return pending.filter(item => item.kind === kind).map(toPending)
     }))
     return rows.flat()
   }

@@ -3,7 +3,7 @@
  *
  * 用户侧零手工步骤：目录、数据库、表结构都在这里自动就绪。
  */
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { openDatabase, type DatabaseHandle } from './db/database.js'
@@ -74,9 +74,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
     ...(options.port !== undefined ? { port: options.port } : {}),
   }
 
-  const db = openDatabase({ path: finalConfig.dbPath, log })
-
-  // 单实例锁
+  // 单实例锁必须**先于**开库：第二个实例即便随后退出，也不该对正在服务的数据库跑迁移。
   const runDir = join(finalConfig.dataDir, 'run')
   mkdirSync(runDir, { recursive: true })
   const lockPath = join(runDir, 'server.json')
@@ -92,9 +90,18 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
             `要重启请先调 POST /dsh-teamwork/v1/admin/shutdown。`,
         )
       }
+      // 锁里是死实例：删掉它。留着会让之后每次启动都退化成「锁里的服务不可达」，
+      // 单实例保护失效，而 close() 只在 pid 等于自己时才删，这个文件再也没人清理。
+      try {
+        unlinkSync(lockPath)
+      } catch {
+        /* 已被别人收走 */
+      }
       log(`[server] 接管陈旧锁：pid=${existing.pid} ${alive ? '存在但服务不可达（pid 复用或已僵死）' : '已不存在'}`)
     }
   }
+
+  const db = openDatabase({ path: finalConfig.dbPath, log })
   const lock: LockFile = {
     pid: process.pid,
     host: finalConfig.host,
@@ -141,7 +148,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
       if (existsSync(lockPath)) {
         try {
           const current = safeReadLock(lockPath)
-          if (current?.token === shutdownToken || current?.pid === process.pid) unlinkSync(lockPath)
+          if (current?.shutdownToken === shutdownToken || current?.pid === process.pid) unlinkSync(lockPath)
         } catch {
           /* ignore */
         }
@@ -172,20 +179,31 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
     logLevel: finalConfig.logLevel,
     logFile: finalConfig.logFile,
   }
-  const lockBody = JSON.stringify({ ...lock, pid: process.pid, port: actualPort }, null, 2)
+  const lockBody = (port: number): string => JSON.stringify({ ...lock, pid: process.pid, port }, null, 2)
+
+  /**
+   * Write our own lock atomically.
+   *
+   * The lock describes **the running instance**, not user configuration: unlike `config.json`
+   * it must always be rewritten, otherwise a stale lock taken over at startup would keep
+   * describing the dead instance forever (and `close()` only removes a lock whose pid is ours).
+   */
+  const writeLock = (): void => {
+    try {
+      const tmp = `${lockPath}.tmp`
+      writeFileSync(tmp, lockBody(actualPort), { mode: 0o600 })
+      renameSync(tmp, lockPath)
+    } catch {
+      /* best-effort */
+    }
+  }
 
   // A fresh install should leave a visible, editable file with every effective setting.
   // Never overwrite a user file. Re-check periodically so a deleted file self-heals while
   // the service is already running (dsh dev then sees the same state on every restart).
   const ensureRuntimeFiles = (): void => {
     if (closing) return
-    if (!existsSync(lockPath)) {
-      try {
-        writeFileSync(lockPath, lockBody, { mode: 0o600 })
-      } catch {
-        /* best-effort */
-      }
-    }
+    writeLock()
     if (!existsSync(configPath)) {
       try {
         writeFileSync(configPath, `${JSON.stringify(template, null, 2)}\n`, {
@@ -205,9 +223,9 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   return { app, ctx, db, port: actualPort, host: finalConfig.host, close }
 }
 
-function safeReadLock(path: string): (LockFile & { token?: string }) | null {
+function safeReadLock(path: string): LockFile | null {
   try {
-    return JSON.parse(readFileSync(path, 'utf8')) as LockFile & { token?: string }
+    return JSON.parse(readFileSync(path, 'utf8')) as LockFile
   } catch {
     return null
   }

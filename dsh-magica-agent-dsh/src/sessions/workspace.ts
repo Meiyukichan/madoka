@@ -273,11 +273,14 @@ function steerImpl(message: string | string[]): boolean {
       })
       unsubscribe = composition.unsubscribe
       if (composition.presetId !== undefined) mountedPresetId = composition.presetId
-      if (!reattached && options.prompt !== undefined) {
-        // 续跑也要投调用方 context（D14）：旧实现 `workspace.ts:566` 是总投——
-        // "续跑传 context" 的语义就是"给唤醒轮一批新上下文"，丢掉等于调用方白传。
-        // prompt 省略时走 agent.followup(pluginMessage)，由下面的首轮分支直接发送。
-        delivery = installContextDelivery(agentCtx, contexts)
+      // 投递器必须**常驻安装**：wake 之后 `injectContext` 还要能用。早前用 `!reattached`
+      // 跳过安装，结果 wake 过的会话 injectContext 恒 false（临时会话已踩过同一个坑，
+      // 见 `ephemeral.ts` 的 D11-2）。续跑/wake 时初始队列传空：那批上下文已消费过。
+      if (delivery === null) {
+        // prompt 省略时首轮的具名上下文由下面的首轮分支直接发送，
+        // 再走投递器会重复一遍。
+        const initialContexts = !reattached && options.prompt !== undefined ? contexts : []
+        delivery = installContextDelivery(agentCtx, initialContexts)
       }
       return composition.commit
     }

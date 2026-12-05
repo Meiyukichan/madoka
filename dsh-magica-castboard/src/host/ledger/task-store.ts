@@ -21,7 +21,7 @@
  * @module dsh-magica-castboard/host/ledger/task-store
  */
 import { eventLog } from '../shared/event-log.ts'
-import { readFile, readdir, rename, unlink } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { deepFreeze, persistJsonAsync } from './atomic.ts'
@@ -616,10 +616,18 @@ export class TaskStore {
     return () => { this.subscribers.delete(fn) }
   }
 
-  /** A timestamped full copy next to the index, used as a safety net before an import. */
+  /**
+   * A timestamped full copy under `backups/`, used as a safety net before an import.
+   *
+   * It lives in a subdirectory on purpose: `cleanupArchivedArtifacts` deletes files that
+   * start with `<index>.backup-` (its own pre-import copies), so a user backup written
+   * beside the index would not survive the next start.
+   */
   async backup(): Promise<string> {
     await this.load()
-    const target = `${this.indexFile}.backup-${String(this.now())}`
+    const dir = join(this.root, 'backups')
+    await mkdir(dir, { recursive: true })
+    const target = join(dir, `${basename(this.indexFile)}.backup-${String(this.now())}`)
     await persistJsonAsync(target, this.ledger)
     return target
   }
@@ -701,9 +709,23 @@ export class TaskStore {
    * slow.
    */
   private async writeDetails(tasks: readonly TaskRecord[], removed: readonly string[]): Promise<void> {
-    await mapLimit(tasks, WRITE_CONCURRENCY, task => persistJsonAsync(this.taskFile(task.id), task))
-    await mapLimit(removed, WRITE_CONCURRENCY, id =>
-      unlink(this.taskFile(id)).catch(() => { /* already gone */ }))
+    // A purged task can still appear in `changed` — its mutator returns the record it removed.
+    // Persisting it first would recreate the very file we are about to unlink, and on Windows a
+    // failed unlink (Defender/indexer holding the fresh file) is easy, leaving a deleted card to
+    // be read back on the next start.
+    const removedIds = new Set(removed)
+    const written = tasks.filter(task => !removedIds.has(task.id))
+    await mapLimit(written, WRITE_CONCURRENCY, task => persistJsonAsync(this.taskFile(task.id), task))
+    await mapLimit(removed, WRITE_CONCURRENCY, async id => {
+      try {
+        await unlink(this.taskFile(id))
+      } catch (error) {
+        // ENOENT is the normal case; anything else means the card may come back, so say so.
+        if ((error as { code?: unknown }).code !== 'ENOENT') {
+          note('warn', 'task-detail-unlink-failed', `${id}: ${(error as Error).message}`)
+        }
+      }
+    })
   }
 
   /**

@@ -30,7 +30,7 @@ const zh = {
   online: (n: number) => `${n} 个对话`,
   apps: (n: number) => `${n} / ${n} 在线`,
   editPrompt: '应用名称',
-  allowlistPrompt: '白名单 open_id（逗号分隔，留空表示不限制）',
+  allowlistPrompt: '白名单 union_id（逗号分隔，留空表示不限制）',
   bindPrompt: '要绑定的 chat_id（oc_…）',
   failed: '操作失败：',
   wizardIntro: '为新助手应用命名，然后在飞书中扫码创建：',

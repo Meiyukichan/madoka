@@ -753,8 +753,17 @@ export class IssueRouterService {
     await this.recordFailure(issueId, issue, reason, outcome.ok ? CONVERSION_GRACE_MS : undefined, outcome.ok)
   }
 
-  private converted(issue: IssueRecord, outcome: RouterTurnResult): boolean {
-    return outcome.ok && !blank(issue.assigneeTask)
+  /**
+   * Whether the turn produced a task card.
+   *
+   * The only judge is `assigneeTask`: a turn that called the convert tool and then ended
+   * with max-tokens / error / aborted is still converted. Requiring `outcome.ok` used to
+   * write such an issue back to `pending`, where re-dispatch fails (the convert tool wants
+   * accepted/routing) and the finalizer skips it — leaving a running card whose issue says
+   * abandoned.
+   */
+  private converted(issue: IssueRecord, _outcome: RouterTurnResult): boolean {
+    return !blank(issue.assigneeTask)
   }
 
   private failureReason(outcome: RouterTurnResult): string {

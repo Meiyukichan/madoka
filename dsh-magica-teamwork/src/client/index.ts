@@ -34,4 +34,4 @@ export * from './detail/task-detail.js'
 export * from './auth/login-modal.js'
 
 /** 组件库对外承诺的版本（与 package 版本解耦，界面侧只做能力探测）。 */
-export const TEAMWORK_UI_VERSION = '0.2.0-alpha.1'
+export const TEAMWORK_UI_VERSION = '0.2.0-alpha.8'

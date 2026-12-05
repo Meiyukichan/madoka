@@ -41,6 +41,26 @@ function fakeRegistry(): { face: { register: (item: Registered) => () => void };
 
 const inputFor = (trackId: string) => ({ app: { appId: 'app-1' }, track: { trackId }, issueId: 'issue-1', now: 0 })
 
+/** Minimal XML rendering, matching what imp does, so the length check measures the real thing. */
+interface XmlNode {
+  tag: string
+  attrs?: Record<string, string | undefined>
+  text?: string
+  children?: readonly XmlNode[]
+}
+
+function renderXml(node: XmlNode): string {
+  const attrs = Object.entries(node.attrs ?? {})
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    .map(([key, value]) => ` ${key}="${value}"`)
+    .join('')
+  const children = node.children ?? []
+  const inner = children.length > 0
+    ? children.map(renderXml).join('')
+    : (node.text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return `<${node.tag}${attrs}>${inner}</${node.tag}>`
+}
+
 describe('lark contexts', () => {
   it('renders a dm context with user identity', () => {
     const nodes = buildDmContext(dm)
@@ -57,21 +77,33 @@ describe('lark contexts', () => {
     const tags = (nodes[0]?.children ?? []).map(child => child.tag)
     assert.deepEqual(tags, ['context', 'frequency', 'addressed', 'not_addressed', 'urgent', 'noise', 'peers'])
     const addressed = nodes[0]?.children?.find(child => child.tag === 'addressed')
-    assert.ok(addressed?.text?.includes('@-mentions you'))
+    assert.ok(addressed?.text?.includes('@-mention'))
     const noise = nodes[0]?.children?.find(child => child.tag === 'noise')
     assert.ok(noise?.text?.includes('chatter as tasks'))
     const peers = nodes[0]?.children?.find(child => child.tag === 'peers')
     assert.ok(peers?.text?.includes('main issue id'))
     assert.ok(peers?.text?.includes('role=assigner'))
     const frequency = nodes[0]?.children?.find(child => child.tag === 'frequency')
-    assert.ok(frequency?.attrs?.hint?.includes('come fast'))
+    assert.ok(frequency?.attrs?.hint?.includes('fast'))
     // chat_id 只在属性上出现一次，正文不重复。
     const rendered = JSON.stringify(nodes)
     assert.equal(rendered.split(String(nodes[0]?.attrs?.chat_id)).length - 1, 1)
   })
 
-  it('chooses by chat type', () => {
-    assert.equal(buildLarkContext(dm)[0]?.tag, 'lark_direct_message')
+  it('keeps the group context under imp\'s per-node budget', () => {
+    // imp drops a node that exceeds its budget, silently — no log, no partial node — so every
+    // group chat would simply never receive this block. The budget is 800 rendered chars.
+    // This is a real regression: adding the `peers` line once pushed it over.
+    const nodes = buildGroupContext({
+      ...group,
+      chatId: 'oc_0b86584439781dc537bbbc9be33a728a',
+      label: '神秘中转站',
+    })
+    const rendered = nodes.map(node => renderXml(node as unknown as XmlNode)).join('\n')
+    assert.ok(rendered.length < 800, `rendered ${String(rendered.length)} chars, budget is 800`)
+  })
+
+  it('chooses by chat type', () => {    assert.equal(buildLarkContext(dm)[0]?.tag, 'lark_direct_message')
     assert.equal(buildLarkContext(group)[0]?.tag, 'lark_group')
   })
 

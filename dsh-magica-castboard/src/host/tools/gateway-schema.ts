@@ -1,8 +1,12 @@
 /**
  * Full capability schemas for the four castboard gateways.
  *
- * `defineTool` only accepts a flat property map, so the gateways register these
- * schemas through the raw ToolDefinition surface.
+ * The gateways are registered as raw `ToolDefinition`s because their parameter root is a
+ * `oneOf` keyed by `capability`; `defineTool` fixes the root to a flat object and cannot
+ * express that. The cost is that DSH does not validate these arguments (only `defineTool`
+ * validates, before calling `execute`): each capability's handler is itself a `defineTool`
+ * and validates the arguments it receives, while the gateway only normalises their shape
+ * (see `coerceArgs`).
  *
  * @module dsh-magica-castboard/host/tools/gateway-schema
  */
@@ -13,10 +17,9 @@ const string = (description: string): Schema => ({ type: 'string', description }
 /**
  * Boolean or integer parameter that also accepts its string form.
  *
- * Models sometimes write `"true"` or `"20"` instead of `true` or `20`. DSH validates
- * arguments against the schema before `execute` runs and does not coerce, so a strict
- * `boolean` / `integer` schema fails the whole call with INVALID_ARGS. The schema
- * therefore admits the string form and `coerceScalarArg` in the gateway converts it.
+ * Models sometimes write `"true"` or `"20"` instead of `true` or `20`; `coerceScalarArg`
+ * in the gateway converts them. The string form is declared here so the schema describes
+ * what the gateway actually accepts.
  *
  * Booleans are exact (`"true"` / `"false"`, any case). An integer cannot be constrained
  * to digits here because DSH's schema subset has `enum` but no `pattern`, so any string
@@ -32,14 +35,12 @@ const integer = (description: string): Schema => ({ oneOf: [{ type: 'integer', d
 /**
  * Array parameter that also accepts its JSON-encoded string form.
  *
- * Some models emit an array argument as one JSON string (`answers: "[{…}]"`). DSH
- * validates arguments against the schema before `execute` and never coerces, so a
- * plain `array` schema fails the whole call with INVALID_ARGS. The schema admits the
- * string form and the gateway parses it (see `coerceArgs`), then the handler
+ * Some models emit an array argument as one JSON string (`answers: "[{…}]"`). The schema
+ * admits the string form and the gateway parses it (see `coerceArgs`), then the handler
  * validates the real array as usual.
  *
- * This is the only way to declare an array in the gateway schemas, so every array
- * argument gets the same tolerance without a hand-maintained field list.
+ * Every array argument goes through this helper (or `stringArray`), so no array field has
+ * to be listed by hand.
  */
 const stringArray = (description: string, itemDescription: string): Schema =>
   arrayOrJsonString(string(itemDescription), description)

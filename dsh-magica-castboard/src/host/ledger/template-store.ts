@@ -2,7 +2,7 @@
  * Task templates, merging built-ins shipped with the package with user templates.
  *
  * Built-ins live in `resources/builtin-templates.json` and are read-only; user templates
- * live in `$DSH_HOME/storages/castboard/task-templates.json` and can be added, edited, and
+ * live in `$DSH_HOME/storages/castboard/castboard-templates.json` and can be added, edited, and
  * removed. Every `list()` merges them with the user version winning on a shared id, so
  * deleting a customization restores the built-in content.
  *
@@ -157,7 +157,9 @@ export class TemplateStore {
    */
   async upsert(input: { id?: string; name: string; task: TaskTemplateSpec }): Promise<TaskTemplate> {
     await this.ensure()
-    const templates = this.userTemplates ?? []
+    // Work on a copy: mutating the live list and persisting afterwards would leave `list()`
+    // showing a template that a failed write never stored.
+    const templates = [...(this.userTemplates ?? [])]
     const name = input.name.trim()
     if (name.length === 0 || name.length > 60) throw new Error('模板名必须 1..60 字符')
     const now = Date.now()
@@ -183,7 +185,7 @@ export class TemplateStore {
    */
   async remove(id: string): Promise<boolean> {
     await this.ensure()
-    const templates = this.userTemplates ?? []
+    const templates = [...(this.userTemplates ?? [])]
     const index = templates.findIndex(template => template.id === id)
     if (index < 0) return false
     templates.splice(index, 1)

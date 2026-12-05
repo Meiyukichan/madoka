@@ -47,21 +47,24 @@ export function buildDmContext(chat: LarkContextChat): readonly LarkXmlNode[] {
  * 群聊上下文：群标识 + 群内行为。
  *
  * 子标签与 WeLink 的 `<group_chat>` 一一对应（frequency / addressed / not_addressed / urgent / noise），
- * 内容精简到各自一句：飞书这边一条消息就是一条评论，频率只需提醒"会一条条连续进来"。
+ * 各一句。
+ *
+ * 篇幅是硬约束：imp 对单个上下文节点有总长预算，超预算的节点会被**整条丢弃**（且不记日志），
+ * 群会话就再也收不到这段。所以每句都压到最短，改动后跑 `tests/imp-context-length.test.ts`。
  */
 export function buildGroupContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   return [{
     tag: 'lark_group',
     attrs: { chat_id: chat.chatId, name: chat.label },
     children: [
-      { tag: 'context', text: 'You are in a group chat with several members; group messages are not private.' },
-      { tag: 'frequency', attrs: { hint: 'messages arrive one at a time and can come fast' } },
-      { tag: 'addressed', text: 'A message that @-mentions you is definitely for you: answer it.' },
-      { tag: 'not_addressed', text: 'Without a mention it is usually chatter or context between members: read it, but reply only when needed.' },
-      { tag: 'urgent', text: 'If someone is clearly in a hurry, send a short progress line first, then finish and send the conclusion.' },
-      { tag: 'noise', text: 'Never treat group chatter as tasks.' },
+      { tag: 'context', text: 'Group chat; messages are not private.' },
+      { tag: 'frequency', attrs: { hint: 'one at a time, sometimes fast' } },
+      { tag: 'addressed', text: 'An @-mention is for you: answer it.' },
+      { tag: 'not_addressed', text: 'Otherwise it is usually chatter: read it, reply only when needed.' },
+      { tag: 'urgent', text: 'If someone is in a hurry, send a short progress line, then the conclusion.' },
+      { tag: 'noise', text: 'Never treat chatter as tasks.' },
       // 群里可能还有别的助手 App：允许私聊互通，但先要 main issue id，再在对方 issue 上用 assigner 评论对齐。
-      { tag: 'peers', text: 'Other assistant apps may share this group. You may DM them, but ask for their main issue id first; align in private by commenting there with role=assigner.' },
+      { tag: 'peers', text: 'Other assistant apps may share this group; ask for their main issue id, then align via role=assigner comments.' },
     ],
   }]
 }

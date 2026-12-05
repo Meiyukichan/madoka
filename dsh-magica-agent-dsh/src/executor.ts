@@ -403,7 +403,10 @@ function identityOf(input: AgentStartOptions): {
     approvals: {
       list: async () => (await listPending()).filter(item => item.kind === 'approval'),
       answer: async input => {
-        await answerApproval(input.sessionId, input.id, input.approved ? 'allowed-once' : 'rejected')
+        const result = await answerApproval(input.sessionId, input.id, input.approved ? 'allowed-once' : 'rejected')
+        // Resolving on a failed settle would tell the caller the approval took effect when it
+        // never reached the waiting turn. `AgentExecutorBase`'s rule is "fail loudly".
+        if (result !== 'answered') throw new Error(`approval ${input.id} was not settled: ${result}`)
       },
       snapshot: () => [],
       reset: () => undefined,
@@ -411,9 +414,14 @@ function identityOf(input: AgentStartOptions): {
     questions: {
       list: async () => (await listPending()).filter(item => item.kind === 'question'),
       answer: async input => {
-        if (input.answers !== undefined) await answerQuestion(input.sessionId, input.id, { answers: input.answers } as never)
+        if (input.answers === undefined) return
+        const result = await answerQuestion(input.sessionId, input.id, { answers: input.answers } as never)
+        if (result !== 'answered') throw new Error(`question ${input.id} was not settled: ${result}`)
       },
-      cancel: async input => { cancelQuestion(input.sessionId, input.id) },
+      cancel: async input => {
+        const result = cancelQuestion(input.sessionId, input.id)
+        if (result !== 'cancelled') throw new Error(`question ${input.id} was not cancelled: ${result}`)
+      },
       snapshot: () => [],
       reset: () => undefined,
     },

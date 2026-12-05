@@ -1,4 +1,4 @@
-﻿/**
+/**
  * SDK face adapter: wraps `dsh-magica-teamwork`'s `createCastboardClient` into the four narrow interfaces the pipeline needs.
  *
  * Why this layer exists:
@@ -599,7 +599,11 @@ export async function createSdkFaces(options: {
       },
       publish: async input => {
         // SDK signature is coordinate-style `castboardAddIssueComments(issueId, comments)`.
-        await call(client.castboardAddIssueComments, input.issueId, [{
+        //
+        // It sends each comment on its own and reports per-comment failures in `failed`
+        // while still resolving with `ok: true`. Ignoring that made a 404/timeout look
+        // published: the cursor advanced and the comment was never retried.
+        const result = await call(client.castboardAddIssueComments, input.issueId, [{
           commentId: input.commentId,
           content: input.body,
           // Local datetime (no zone), exactly the shape the shared library expects.
@@ -607,7 +611,11 @@ export async function createSdkFaces(options: {
           // Unknown direction stays NULL in the cloud; forcing `assigner` would rewrite history.
           ...(input.role === null ? {} : { commentRole: input.role }),
           commentAuthorType: input.authorType,
-        }])
+        }]) as { failed?: readonly { code?: string; reason?: string }[] } | undefined
+        const failed = result?.failed?.[0]
+        if (failed !== undefined) {
+          throw new Error(`${failed.code ?? 'comment_not_written'}: ${failed.reason ?? '共享库未写入这条评论'}`)
+        }
       },
     }
   } else {

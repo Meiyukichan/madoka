@@ -124,7 +124,7 @@ test('旧台账里的 settings 仍可读，但写台账时不再落回索引', a
   assert.equal(reopened.settings()?.maxConcurrent, 4, '内存里仍保留旧值，供 SettingsStore 迁移')
 })
 
-test('备份是异步的、写在索引旁边且内容是完整台账', async (t) => {
+test('备份是异步的、写在 backups/ 子目录且内容是完整台账', async (t) => {
   const root = tempRoot(t)
   const store = new TaskStore({ dir: root, now: () => 42_000 })
   const task = taskRecord()
@@ -134,7 +134,9 @@ test('备份是异步的、写在索引旁边且内容是完整台账', async (t
   })
 
   const file = await store.backup()
-  assert.equal(file, join(root, 'castboard-task.json.backup-42000'))
+  // Not beside the index: `cleanupArchivedArtifacts` deletes `<index>.backup-*` on every
+  // start, so a backup written there would not survive a restart.
+  assert.equal(file, join(root, 'backups', 'castboard-task.json.backup-42000'))
   assert.equal(existsSync(file), true)
   const parsed = JSON.parse(readFileSync(file, 'utf8')) as { revision: number; tasks: Array<{ id: string }> }
   assert.equal(parsed.revision, 1)

@@ -80,16 +80,15 @@ export class LarkRuntime {
     for (const appId of [...this.active.keys()]) this.disconnect(appId)
   }
 
-  /** 只保留一条活动连接（当前实现按应用切换，避免同一服务的多应用路由歧义）。 */
-  async connectOnly(appId: string): Promise<boolean> {
-    for (const other of [...this.active.keys()]) {
-      if (other !== appId) this.disconnect(other)
-    }
-    return await this.connect(appId)
-  }
-
+  /**
+   * Reconnect one app.
+   *
+   * Load connects every configured app on its own connection, so this must not disturb the
+   * others: `connectOnly` (which dropped every other connection) made a single "reconnect"
+   * leave all other assistants offline until the plugin reloaded.
+   */
   async reconnect(appId: string): Promise<boolean> {
     this.disconnect(appId)
-    return await this.connectOnly(appId)
+    return await this.connect(appId)
   }
 }

@@ -238,9 +238,14 @@ const PERMISSION_RANK: Readonly<Record<PermissionMode, number>> = {
  * Adapt DSH's shell executor with the issue's permission and cwd.
  *
  * Confined modes fail closed when this host's executor does not advertise a sandbox;
- * running a read-only / workspace-write request unconfined is never an acceptable
- * fallback. A request wider than the executor's advertised sandbox capability is
- * refused before spawning anything.
+ * running a read-only / workspace-write request unconfined is never an acceptable fallback.
+ *
+ * `shell.sandboxMode` is **not** a capability ceiling: DSH documents it as the mode the
+ * executor applies *by default* (it mirrors `sandboxPolicy.defaultMode`, whose own default
+ * is `read-only`). The executor honours the per-call `sandboxPolicy.mode` for all three
+ * modes, so comparing against it would refuse perfectly serviceable requests — on a default
+ * install every workspace-write command would be rejected. It is only used to tell whether
+ * a sandbox is installed at all.
  */
 export function createShellRuntimeExecutor(shell: RuntimeShell): RuntimeCommandExecutor {
   return async (request, signal) => {
@@ -248,12 +253,6 @@ export function createShellRuntimeExecutor(shell: RuntimeShell): RuntimeCommandE
       throw new RuntimeCommandRefusedError(
         `this instance's shell has no sandbox; refusing ${request.permission} runtime command. `
         + 'Install a sandbox backend or explicitly use danger-full-access',
-      )
-    }
-    const maximum = shell.sandboxMode as PermissionMode | undefined
-    if (maximum !== undefined && PERMISSION_RANK[request.permission] > (PERMISSION_RANK[maximum] ?? -1)) {
-      throw new RuntimeCommandRefusedError(
-        `permission ${request.permission} exceeds the instance sandbox maximum ${maximum}; refusing to execute`,
       )
     }
     // Windows PowerShell 5.1 exits 0/1 for `-Command` instead of propagating the

@@ -99,7 +99,7 @@ import { portraitFileWritten } from './host/portrait/runner.ts'
 import { resolveDefaultModel, type ResolvedModel } from './host/shared/default-model.ts'
 import { eventLog } from './host/shared/event-log.ts'
 import { ROUTE_PREFIX, ISSUE_SOURCE_DSH } from './shared/wire.ts'
-import { commentsEnabled, maxConcurrentOf } from './host/rules.ts'
+import { commentsEnabled, commentPollMsOf, DEFAULT_COMMENT_POLL_MS, maxConcurrentOf } from './host/rules.ts'
 import type { CreateIssueBody, PendingInteractionRecord } from './host/model.ts'
 import { buildTools, type CastboardToolDeps, type IssueStateAttachment, type UpstreamIssueComment } from './host/tools/index.ts'
 import { tracePayload, workspaceFace, type ExecutionFace, type WorkspaceFace } from './host/tools/task-tools.ts'
@@ -416,6 +416,20 @@ function envOff(...names: readonly string[]): boolean {
   return false
 }
 
+/**
+ * Opt-in switch: true only when the variable is explicitly on (`1`/`true`/`yes`/`on`).
+ *
+ * The counterpart of `envOff`, for gates whose safe side is "closed" — an unset variable must
+ * not enable them.
+ */
+function envFlag(...names: readonly string[]): boolean {
+  for (const name of names) {
+    const value = (process.env[name] ?? '').trim().toLowerCase()
+    if (value === '1' || value === 'true' || value === 'yes' || value === 'on') return true
+  }
+  return false
+}
+
 /** Positive integer override. */
 function envInt(names: readonly string[]): number | undefined {
   for (const name of names) {
@@ -493,7 +507,6 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
       })
     },
   })
-  lease.start()
 
   const tasks = new TaskStore({
     paths,
@@ -513,6 +526,12 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
       return tasks.settings()
     },
   })
+
+  // Take the lease only once the stores exist: everything after this point may fail, and a
+  // failed build must not leave a heartbeat renewing this instanceId (the next load would see
+  // a live owner and stay read-only until dsh restarts).
+  lease.start()
+  try {
   const templateFile = join(paths.root, 'castboard-templates.json')
   const legacyTemplateFile = join(paths.root, 'task-templates.json')
   if (!existsSync(templateFile) && existsSync(legacyTemplateFile)) {
@@ -762,7 +781,9 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     },
     now: clock,
     hostInstanceId: instanceId,
-    maxConcurrent: () => maxConcurrentOf(settings.get(), maxConcurrentOption()),
+    // `stored()`, not `get()`: `get()` already applies the factory defaults, so it always has a
+    // value and the option/environment fallback could never win.
+    maxConcurrent: () => maxConcurrentOf(settings.stored(), maxConcurrentOption()),
   })
   executionRef.current = execution
 
@@ -1131,11 +1152,10 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
         projection.invalidate(anchorId)
         coordinator.wake('ingested')
       },
-      enabled: () => remoteEnabled && settings.get().commentsEnabled !== false,
+      enabled: () => remoteEnabled && commentsEnabled(settings.get()),
       canPoll: () => lease.isOwner(),
       now: clock,
-      intervalOf: () => settings.get().commentPollMs
-        ?? envInt(['DSH_CASTBOARD_COMMENT_POLL_MS']),
+      intervalOf: () => commentPollMsOf(settings.stored(), envInt(['DSH_CASTBOARD_COMMENT_POLL_MS']) ?? DEFAULT_COMMENT_POLL_MS),
       log: noteAny,
     })
     owner.inbox = inbox
@@ -1147,11 +1167,11 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
       store: {
         load: () => tasks.load(),
         summaries: () => tasks.summaries(),
-        settings: () => settings.get(),
+        settings: () => settings.stored(),
         subscribe: listener => tasks.subscribe(() => { listener() }),
       },
       execution: { run: (taskId, trigger) => execution.run(taskId, trigger) },
-      maxConcurrent: maxConcurrentOf(settings.get(), envInt(['DSH_CASTBOARD_MAX_CONCURRENT'])),
+      maxConcurrent: maxConcurrentOf(settings.stored(), envInt(['DSH_CASTBOARD_MAX_CONCURRENT'])),
     })
     const scheduler = new SchedulerService({
       store: {
@@ -1405,7 +1425,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
             finalize: (issueId, input) => finalizeFace.finalize({ issueId, ...input }),
           }),
         enabled: () => !envOff('DSH_CASTBOARD_RUNTIME'),
-        allowCrossAccount: () => !envOff('DSH_CASTBOARD_RUNTIME_ALLOW_CROSS_ACCOUNT'),
+        allowCrossAccount: () => envFlag('DSH_CASTBOARD_RUNTIME_ALLOW_CROSS_ACCOUNT'),
         isOwner: () => lease.isOwner(),
         now: clock,
         log: noteAny,
@@ -1616,6 +1636,10 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
 
   if (options.startOwner !== false) startOwnerServices()
   return runtime
+  } catch (error) {
+    lease.dispose()
+    throw error
+  }
 }
 
 /**

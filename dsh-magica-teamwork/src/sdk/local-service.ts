@@ -322,11 +322,19 @@ export function readPid(file: string): number | undefined {
   }
 }
 
-/** 默认 spawn：detached + stdio ignore，绝不接管子进程的输出管道�?*/
+/**
+ * 默认 spawn：detached + stdio ignore，绝不接管子进程的输出管道。
+ *
+ * The `error` event must be handled: spawn failures (EACCES, ENOMEM) are reported
+ * asynchronously, and an unhandled one would surface as an uncaught exception inside the
+ * dsh web process. It is only logged — the health probe already reports a service that
+ * never came up.
+ */
 function defaultSpawn(bin: string, args: readonly string[]): number | undefined {
   // 延迟 require：浏览器 bundle 不该解析 node:child_process
   const { spawn } = process.getBuiltinModule('node:child_process') as typeof import('node:child_process')
   const child = spawn(bin, [...args], { detached: true, stdio: 'ignore', windowsHide: true })
+  child.on('error', () => { /* 由健康探测兜底报告 */ })
   child.unref()
   return child.pid
 }
@@ -432,7 +440,7 @@ export async function ensureLocalService(options: EnsureLocalServiceOptions): Pr
     return castboardFail({
       code: 'network_error',
       status: 0,
-      reason: `另一个进程正在启动本地服务，等待超时�?{healthUrlOf(baseUrl)}）：${last.error ?? `status ${String(last.status ?? 0)}`}`,
+      reason: `另一个进程正在启动本地服务，等待超时（${healthUrlOf(baseUrl)}）：${last.error ?? `status ${String(last.status ?? 0)}`}`,
     })
   }
 

@@ -409,7 +409,6 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   /** 装配期注册的监听器，卸载时统一注销。 */
   const disposers: Array<() => void> = []
   let interactionTimer: unknown
-  let projectionTimer: unknown
   const setTimer = options.setTimer ?? ((run, ms) => setTimeout(() => { void run() }, ms))
 
   /**
@@ -523,11 +522,14 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
         }, config.interactionPollMs, 'interaction-poll')
       }
       if (service.projection !== undefined) {
-        projectionTimer = setTimer(() => {
+        // `every`, not `setTimer`: the latter fires once, so the projection would be written
+        // a single time (5s after start, usually before the shared library is reachable) and
+        // every sub-issue status the model reads afterwards would stay stale.
+        every(() => {
           void service.projection?.tick().catch(error => {
             log.logEvent('warn', 'issues-projection-failed', error instanceof Error ? error.message : String(error))
           })
-        }, config.projectionIntervalMs)
+        }, config.projectionIntervalMs, 'issues-projection')
       }
     },
     pollSessions: () => watcher.poll(),
@@ -598,7 +600,6 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
         }
       }
       if (interactionTimer !== undefined) clearTimer(interactionTimer)
-      if (projectionTimer !== undefined) clearTimer(projectionTimer)
       void runner.dispose()
     },
   }

@@ -8,7 +8,7 @@
  *   .credentials.key   32 字节原始密钥的 base64url（0600）
  *   .credentials.json  AES-256-GCM 信封
  */
-import { chmodSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -55,12 +55,10 @@ export function defaultHome(): string {
 export class CredentialStore {
   private readonly keyPath: string
   private readonly filePath: string
-  private readonly lockPath: string
 
   constructor(private readonly home: string = defaultHome()) {
     this.keyPath = join(home, '.credentials.key')
     this.filePath = join(home, '.credentials.json')
-    this.lockPath = join(home, '.credentials.lock')
   }
 
   get paths(): { key: string; file: string } {
@@ -109,18 +107,16 @@ export class CredentialStore {
       ct: ct.toString('base64url'),
     }
 
-    const release = this.acquireLock()
+    // 无需文件锁：临时文件名唯一（进程 + 随机后缀），rename 本身是原子的。
+    // 并发保存是 last-writer-wins，但磁盘上的文件永远是完整的一份——比一把
+    // 会在崩溃后残留、需要忙等的锁更简单，也不会阻塞宿主事件循环。
+    const tmp = `${this.filePath}.${String(process.pid)}.${randomBytes(4).toString('hex')}.tmp`
+    writeFileSync(tmp, JSON.stringify(envelope, null, 2), { mode: 0o600 })
+    renameSync(tmp, this.filePath)
     try {
-      const tmp = `${this.filePath}.tmp`
-      writeFileSync(tmp, JSON.stringify(envelope, null, 2), { mode: 0o600 })
-      renameSync(tmp, this.filePath)
-      try {
-        chmodSync(this.filePath, 0o600)
-      } catch {
-        /* Windows 上 chmod 无效，依赖用户目录 ACL */
-      }
-    } finally {
-      release()
+      chmodSync(this.filePath, 0o600)
+    } catch {
+      /* Windows 上 chmod 无效，依赖用户目录 ACL */
     }
   }
 
@@ -152,27 +148,6 @@ export class CredentialStore {
     }
   }
 
-  private acquireLock(): () => void {
-    for (let i = 0; i < 10; i++) {
-      try {
-        const fd = openSync(this.lockPath, 'wx')
-        closeSync(fd)
-        return () => {
-          try {
-            unlinkSync(this.lockPath)
-          } catch {
-            /* ignore */
-          }
-        }
-      } catch {
-        const until = Date.now() + 100
-        while (Date.now() < until) {
-          /* 100ms 退避 */
-        }
-      }
-    }
-    throw new CredentialError('credential_busy', '凭据文件被其他进程占用')
-  }
 }
 
 function fingerprint(key: Buffer): string {

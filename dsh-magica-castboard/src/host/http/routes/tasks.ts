@@ -817,6 +817,13 @@ export function tasksRoutes(deps: TaskRoutesDeps): readonly Route[] {
             ledger.tasks = ledger.tasks.filter(candidate => candidate.id !== id)
             return [current]
           })
+          // "purge erases physically": the comment log is keyed by the card's anchor and
+          // belongs to the card, so it goes with it. An issue anchor is shared and stays.
+          if (task.issueId === undefined || task.issueId === '') {
+            await deps.comments.remove(task.id).catch(error => {
+              eventLog('warn', 'comment-log-remove-failed', `${task.id}: ${errorText(error)}`)
+            })
+          }
           await detachSourceIssue(deps, task)
           return { purged: true }
         }

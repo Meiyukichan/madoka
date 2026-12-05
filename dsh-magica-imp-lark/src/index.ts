@@ -18,8 +18,7 @@ import { IMP_SDK_VERSION } from '@meiyukichan/dsh-magica-imp'
 
 import { LarkOutbound } from './lark/outbound.ts'
 import { SessionStore } from './store/sessions.ts'
-import { ensureDir, writeJsonAtomic } from './store/atomic.ts'
-import { appsFile } from './store/paths.ts'
+import { ensureDir } from './store/atomic.ts'
 import { LarkService, type ImpFace } from './service.ts'
 import { LarkAppsStore } from './store/apps.ts'
 import { registerLarkContexts } from './imp/context.ts'
@@ -304,7 +303,10 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     }
 
     const apiPath = '/lark-api'
-    host.webServer?.register?.({
+    // `webServer.register` returns a bare disposer and does not tie it to our ctx. Dropping
+    // it leaves `/lark-api` behind after an unload/reload, and the next register throws
+    // `duplicate prefix route`, which fails the fiber.
+    const registered = host.webServer?.register?.({
       kind: 'prefix',
       path: apiPath,
       handler: createApiHandler({
@@ -379,7 +381,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           return { ok: true, trackId: chat.impTrackId }
         },
       }) as never,
-    })
+    }) as (() => void) | undefined
+    if (registered !== undefined) host.effect?.(() => registered, 'dsh-magica-imp-lark: api')
     log.logEvent('info', 'lark-api-ready', apiPath)
 
     // 出向：全插件只注册一次（label 固定 lark），用 route.trackId 找回具体 chat 与所属应用。
@@ -479,11 +482,15 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           return
         }
         // 助手会话只读：审批在 imp 侧已被一律拒绝，这里只发提问卡。
+        const options = (event.interaction.options ?? []).map(option => ({ label: option.label, value: option.label }))
         const input = {
           interactionId: event.interaction.id,
           title: event.interaction.title,
           question: event.interaction.body,
-          options: (event.interaction.options ?? []).map(option => ({ label: option.label, value: option.label })),
+          options,
+          // Without options the card would carry no buttons and no input at all: the user
+          // could neither answer nor dismiss it and had to wait out the TTL.
+          ...(options.length === 0 ? { allowCustom: true } : {}),
           ...(event.interaction.multiSelect === true ? { multiple: true } : {}),
         }
         // 多选提交时要按原题面把 chk_i 映射回 label，所以把题面记在 service 上。
@@ -505,13 +512,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     log.logEvent('warn', 'lark-disabled', '缺少 imp 服务或飞书凭据，未挂路由')
   }
 
-  // 记录本机飞书应用（只存 appId，不写 secret）
-  if (resolved.appId !== undefined) {
-    writeJsonAtomic(appsFile(resolved.root), {
-      version: 1,
-      apps: { [resolved.appId]: { appId: resolved.appId, domain: resolved.domain, label: resolved.label, updatedAt: new Date().toISOString() } },
-    })
-  }
+  // 应用记录由 `LarkAppsStore` 维护（扫码创建、密钥、白名单都在里面）。这里不再写它：
+  // 早先这里会用「只含 appId」的一条记录整体覆盖，把 secret / impAppId / 白名单清掉。
 }
 
 /** 供测试与调试：返回存储根。 */

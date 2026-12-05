@@ -25,6 +25,21 @@ interface NativeQuestionItem {
 interface NativeRequest {
   readonly questions: readonly NativeQuestionItem[]
   readonly agent?: { readonly session?: { readonly id?: string } }
+  /** DSH cancels a pending question through this signal; the answerer must observe it. */
+  readonly signal?: AbortSignal
+}
+
+/**
+ * The error shape DSH's `restoreUserQuestionError` recognises.
+ *
+ * A plain `Error('cancelled')` reaches the tool layer as an anonymous failure instead of a
+ * structured "the question was cancelled" result.
+ */
+function questionError(code: string, message: string): Error {
+  const error = new Error(message) as Error & { code: string }
+  error.name = 'UserQuestionError'
+  error.code = code
+  return error
 }
 
 interface NativeAnswer {
@@ -117,20 +132,34 @@ export function createNativeQuestionSource(options: NativeClientOptions): Native
       }))
       log?.('info', 'native-question-claimed', `${sessionId}: ${String(questions.length)} 个问题`)
       return await new Promise<NativeAnswer>((resolve, reject) => {
+        // DSH aborts the request signal when the turn is cancelled or disposed. Without this
+        // the entry stays pending (and on the card / board) for the whole TTL, and an answer
+        // settles a promise nobody awaits.
+        const onAbort = (): void => {
+          if (!pending.has(id)) return
+          pending.delete(id)
+          log?.('info', 'native-question-aborted', id)
+          reject(questionError('ASK_ABORTED', 'the question was cancelled because its turn ended'))
+        }
+        const detach = (): void => { message.signal?.removeEventListener('abort', onAbort) }
         pending.set(id, {
           id,
           sessionId,
           since: now(),
           questions,
           settle: value => {
+            detach()
             pending.delete(id)
             resolve(value)
           },
           fail: error => {
+            detach()
             pending.delete(id)
             reject(error)
           },
         })
+        if (message.signal?.aborted === true) onAbort()
+        else message.signal?.addEventListener('abort', onAbort, { once: true })
       })
     },
   })
@@ -170,7 +199,7 @@ export function createNativeQuestionSource(options: NativeClientOptions): Native
     },
 
     async cancelQuestion(id) {
-      pending.get(id)?.fail(new Error('cancelled'))
+      pending.get(id)?.fail(questionError('ASK_CANCELLED', 'the question was cancelled'))
     },
   }
 
