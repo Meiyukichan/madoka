@@ -3,7 +3,7 @@
  *
  * 一行一个 JSON，只追加、不改写；行数就是游标单位。
  *
- * @module dsh-magica-imp/host/notes/schema
+ * @module dsh-magica-castboard/host/imp/notes/schema
  */
 export const DEFAULT_CHANNELS = ['persona', 'skill', 'memory'] as const
 export type DefaultChannel = (typeof DEFAULT_CHANNELS)[number]

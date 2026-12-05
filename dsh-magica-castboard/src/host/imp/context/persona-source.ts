@@ -3,7 +3,7 @@
  *
  * 只读：persona 由蒸馏写、`person.md` 由人写；这里不做任何写入。
  *
- * @module dsh-magica-imp/host/context/persona-source
+ * @module dsh-magica-castboard/host/imp/context/persona-source
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

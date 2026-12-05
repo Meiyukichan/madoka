@@ -8,7 +8,7 @@
  *
  * 只读 HTTP 列表，不 import 任何 magica 实现（模块级 bridges 在多副本下读不到）。
  *
- * @module dsh-magica-imp/host/interactions/bridge
+ * @module dsh-magica-castboard/host/imp/interactions/bridge
  */
 import type { SessionRoute, SessionRegistry } from '../sessions/registry.ts'
 

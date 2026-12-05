@@ -3,7 +3,7 @@
  *
  * 它是 `issueId → sessionId` 的唯一权威来源；imp 不落盘会话（docs §5）。
  *
- * @module dsh-magica-imp/host/sessions/link
+ * @module dsh-magica-castboard/host/imp/sessions/link
  */
 import { readFileSync } from 'node:fs'
 

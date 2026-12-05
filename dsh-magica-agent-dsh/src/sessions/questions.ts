@@ -4,7 +4,7 @@
  * ② `request.agent` 是**可选**的 —— 认不出会话只能 `next()`；
  * ③ 提问**没有**审计事件 —— 所以自己记 `question.*` 诊断日志。
  *
- * @module dsh-magica-spellbook/sessions/questions
+ * @module dsh-magica-agent-dsh/sessions/questions
  */
 
 import { randomUUID } from 'node:crypto'

@@ -4,7 +4,7 @@
  * 插件只给**数据**：通道的描述、目标路径、文档模板、以及两个渲染回调
  * （`renderProtocol` / `renderContext` 返回 `ImpXmlNode[]`，由 imp 统一转义）。
  *
- * @module dsh-magica-imp/host/channels/registry
+ * @module dsh-magica-castboard/host/imp/channels/registry
  */
 import { DEFAULT_CHANNELS } from '../notes/schema.ts'
 import { defaultChannels as defaultCuratorChannels, type CuratorChannel } from '../curator/schema.ts'

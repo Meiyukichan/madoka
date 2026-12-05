@@ -6,12 +6,14 @@
  * The comment table has an auto-increment primary key, so the server can return deltas by key:
  *
  * ```text
- * fetchPage({ sinceId: max(0, cursor - 50), limit: 500 })
+ * fetchPage({ sinceId: max(0, cursor - COMMENT_OVERLAP), limit: 500 })
  * ```
  *
  * The interest set is filtered locally instead of putting issue ids in the request: `IN` misses the index on a large
- * table, and the request count would grow with the number of watched issues. Each pull starts at `cursor - 50` to cover
- * transactions committing during the last tick; duplicate rows are handled by comment-stream id deduplication.
+ * table, and the request count would grow with the number of watched issues. Each pull starts at
+ * `cursor - COMMENT_OVERLAP` to cover transactions committing during the last tick (the constant must stay below the
+ * server's page limit, otherwise one page could miss rows); duplicate rows are handled by comment-stream id
+ * deduplication.
  *
  * ## Discipline
  *

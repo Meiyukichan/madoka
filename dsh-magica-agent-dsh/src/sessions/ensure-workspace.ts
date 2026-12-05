@@ -7,7 +7,7 @@
  *
  * 路径只做**纯字符串归一**，不自己做 realpath —— dsh 的 `create()` / `resolveByPath()` 内部才是唯一 canon。
  *
- * @module dsh-magica-spellbook/sessions/ensure-workspace
+ * @module dsh-magica-agent-dsh/sessions/ensure-workspace
  */
 
 import { normalize } from 'node:path'

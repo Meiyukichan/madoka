@@ -3,7 +3,7 @@
  *
  * imp 只感知「接入方 → 账号 → 状态」这一层抽象，不感知平台聊天 id。
  *
- * @module dsh-magica-imp/host/integrations/registry
+ * @module dsh-magica-castboard/host/imp/integrations/registry
  */
 export interface LocalizedText {
   readonly zh: string

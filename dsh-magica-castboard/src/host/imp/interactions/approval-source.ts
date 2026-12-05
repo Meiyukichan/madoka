@@ -10,7 +10,7 @@
  *
  * 非助手会话一律 `next()` 放行，绝不干扰普通任务会话。
  *
- * @module dsh-magica-imp/host/interactions/approval-source
+ * @module dsh-magica-castboard/host/imp/interactions/approval-source
  */
 import { claimWaterfallOnScopes, type ScopeClaims } from './scopes.ts'
 

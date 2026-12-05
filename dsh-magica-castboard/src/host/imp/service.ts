@@ -3,7 +3,7 @@
  *
  * 后续阶段往这里挂 TrackRegistry / 消息路由 / 交互桥 / 馆长。
  *
- * @module dsh-magica-imp/host/service
+ * @module dsh-magica-castboard/host/imp/service
  */
 import type { EventLogger } from '@meiyukichan/dsh-magica-spellbook'
 

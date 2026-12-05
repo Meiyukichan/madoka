@@ -4,7 +4,7 @@
  * 与正式会话的三处刻意差异：不 attach workspace；`cwd` 由调用方随便给；
  * 沙箱缺省**固定** `workspace-write`（不跟随 GUI 全局默认，才可预期）。
  *
- * @module dsh-magica-spellbook/sessions/ephemeral
+ * @module dsh-magica-agent-dsh/sessions/ephemeral
  */
 
 import {

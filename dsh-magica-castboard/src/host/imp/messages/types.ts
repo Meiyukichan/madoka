@@ -1,9 +1,9 @@
-﻿/**
+/**
  * 消息协议的类型：入向 / 出向 / 投递结果。
  *
  * imp 不碰平台：附件在本机给路径，没给路径就由接入插件下载后给路径。
  *
- * @module dsh-magica-imp/host/messages/types
+ * @module dsh-magica-castboard/host/imp/messages/types
  */
 import type { IssueGateway } from '../tracks/schema.ts'
 

@@ -4,7 +4,7 @@
  * 每次重建都**从零开始**（旧 sessionId 自动消失）；只收录我们自己的 issue。
  * 这份表是 `imp_response` 路由、`imp_note` 归属与 persona 注入白名单的共同来源。
  *
- * @module dsh-magica-imp/host/sessions/registry
+ * @module dsh-magica-castboard/host/imp/sessions/registry
  */
 import type { AppRegistry } from '../apps/registry.ts'
 import type { TemplateRegistry } from '../templates/registry.ts'

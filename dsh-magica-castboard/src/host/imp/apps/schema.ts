@@ -3,7 +3,7 @@
  *
  * `appId` 是 UUID v4、创建时生成一次、永不变，且**参与路径**（库目录 = `partner/<appId>/`）。
  *
- * @module dsh-magica-imp/host/apps/schema
+ * @module dsh-magica-castboard/host/imp/apps/schema
  */
 export const APPS_VERSION = 1 as const
 

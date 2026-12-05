@@ -1,7 +1,7 @@
 /**
  * 采集：把两张内存待决表合并成一份可渲染、可传输的列表，并只保留台账里的会话。
  *
- * @module dsh-magica-spellbook/interactions/collect
+ * @module dsh-magica-agent-dsh/interactions/collect
  */
 
 import { listPendingApprovals } from '../sessions/approval.ts'

@@ -4,7 +4,7 @@
  * 每个子 XML 一个函数；父函数只做固定顺序拼接（`\n` 连接、不产生空行）。
  * 所有文本经 `xml.ts` 转义，超预算从后往前截并标 `truncated="true"`。
  *
- * @module dsh-magica-imp/host/context/persona-context
+ * @module dsh-magica-castboard/host/imp/context/persona-context
  */
 import {
   TAG_PATTERN,
@@ -20,7 +20,7 @@ export const PERSONA_MAX = 700
 export const CHARACTER_MAX = 350
 export const LIBRARIES_MAX = 260
 // 文档 §6.3.1 写 memory 块 ≤120 字，但它自己给的示例（5 条文档）已超过 120：
-// 按设计意图（六类文档都要列全）放宽到 480；超了仍按原规则截断并标 truncated。
+// 按设计意图（六类文档都要列全）放宽到 1200；超了仍按原规则截断并标 truncated。
 export const MEMORY_MAX = 1200
 export const SKILLS_MAX = 450
 export const SKILLS_MAX_ITEMS = 15

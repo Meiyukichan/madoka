@@ -4,7 +4,7 @@
  * 主会话：`imp-<label>-persona` / `-protocol` / `-context-<id>`
  * 馆长：`imp-curator-protocol` / `imp-curator-context` / `imp-curator-idle`
  *
- * @module dsh-magica-imp/host/context/sections
+ * @module dsh-magica-castboard/host/imp/context/sections
  */
 export const CURATOR_PROTOCOL_SECTION = 'imp-curator-protocol'
 export const CURATOR_CONTEXT_SECTION = 'imp-curator-context'

@@ -6,7 +6,7 @@
  * - 覆盖 `tmp + fsync + rename`：读到的永远是完整文件；
  * - `rev` 只需要"读 → 加一 → 写"在锁内完成，因此用一把短锁 `templates.lock`。
  *
- * @module dsh-magica-imp/host/templates/registry
+ * @module dsh-magica-castboard/host/imp/templates/registry
  */
 import { unlinkSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'

@@ -8,7 +8,7 @@
  *
  * 会话不在这张表里：`sessionId` 由 castboard 关系表按 issue 反查（docs §5）。
  *
- * @module dsh-magica-imp/host/tracks/registry
+ * @module dsh-magica-castboard/host/imp/tracks/registry
  */
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'

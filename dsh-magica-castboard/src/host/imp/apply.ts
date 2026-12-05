@@ -1,10 +1,11 @@
 /**
  * dsh-magica-imp host 入口：解析配置、落盘目录、装配服务。
  *
- * host-only：没有 `client` 半边，也没有 HTTP 管理面（设置由接入插件自己的页面负责）。
+ * Host half only — the settings page lives in `src/client/imp`, and there is no HTTP
+ * management surface (the IM adapter owns its own admin routes).
  * 只有这里 import `@deepseek-ai/dsh-tools`：装配层只产出纯规格。
  *
- * @module dsh-magica-imp
+ * @module dsh-magica-castboard/host/imp
  */
 import { createEventLogger } from '@meiyukichan/dsh-magica-spellbook'
 import { IMP_SDK_VERSION, type ImpService as ImpServiceContract } from '@meiyukichan/dsh-magica-imp'
@@ -73,7 +74,7 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
       log.logEvent('warn', 'scaffold-missing', packageScaffold)
     }
     const synced = syncScaffold(packageScaffold, resolved.root, scaffoldDir(resolved.root))
-    log.logEvent(synced.written > 0 ? 'info' : 'info',
+    log.logEvent('info',
       synced.written > 0 ? 'scaffold-written' : 'scaffold-skipped',
       `version=${synced.version}${synced.written > 0 ? ` files=${String(synced.written)}` : ''}`)
   } catch (error) {

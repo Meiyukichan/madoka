@@ -11,7 +11,7 @@
  *
  * `root` 只认 `DSH_HOME`（`resolveDshHome`），**永不返回相对路径**。
  *
- * @module dsh-magica-imp/host/storage/paths
+ * @module dsh-magica-castboard/host/imp/storage/paths
  */
 import { join } from 'node:path'
 

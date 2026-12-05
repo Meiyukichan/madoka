@@ -140,8 +140,10 @@ async function workspaceOf(
 }
 
 /**
- * Build a SessionsFace backed by agent executors. Returns undefined when no
- * executor can be resolved; callers can then use the legacy spellbook adapter.
+ * Build a SessionsFace backed by agent executors.
+ *
+ * It always returns a face: an executor that cannot be resolved surfaces as a failed
+ * start, which the caller reports, rather than as a missing face.
  */
 export function createAgentSessions(options: AgentSessionsOptions): SessionsFace | undefined {
   const start = async (input: StartSessionOptions): Promise<SessionHandle> => {

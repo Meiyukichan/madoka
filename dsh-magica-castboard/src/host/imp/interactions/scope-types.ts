@@ -1,7 +1,7 @@
 /**
  * 认领请求时用到的最小宿主类型（不 import DSH / Cordis 的实现）。
  *
- * @module dsh-magica-imp/host/interactions/scope-types
+ * @module dsh-magica-castboard/host/imp/interactions/scope-types
  */
 
 /** waterfall 监听：返回结果即认领，`next()` 表示让给下一个 answerer。 */

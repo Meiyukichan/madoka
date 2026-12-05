@@ -4,7 +4,7 @@
  * 入向只做四件事：去重 → 保证主 issue → 写一条 `role:'assigner'` 的评论 → 记 `lastTurnAt`。
  * **绝不实现投递**：castboard 的 inbox 会轮询到这条评论并送进会话；自己调 followup 反而会被驱动丢弃。
  *
- * @module dsh-magica-imp/host/messages/router
+ * @module dsh-magica-castboard/host/imp/messages/router
  */
 import type { AppRegistry } from '../apps/registry.ts'
 import type { TrackRegistry } from '../tracks/registry.ts'

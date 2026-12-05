@@ -4,7 +4,7 @@
  * 纪律（AGENTS.md 二.1）：原子写用 `tmp + fsync + rename`，**保留同步**——它保证的是
  * 文件完整性，不是吞吐。读侧无锁：rename 原子，读到的永远是完整文件。
  *
- * @module dsh-magica-imp/host/storage/atomic
+ * @module dsh-magica-castboard/host/imp/storage/atomic
  */
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'

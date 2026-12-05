@@ -5,7 +5,7 @@
  * `wrapTool` 由入口注入——只有入口需要 import `@deepseek-ai/dsh-tools`，
  * 这样装配层与单测都不必拖 10 个基线 peer。
  *
- * @module dsh-magica-imp/host/assembly
+ * @module dsh-magica-castboard/host/imp/assembly
  */
 import { join } from 'node:path'
 

@@ -11,7 +11,7 @@
  * 瀑布上 `prepend: true` 注册，`await next()` 之后追加——于是排在 skill-catalog /
  * runtime-context / castboard 的协议之后，成为模型看到的最后几条。
  *
- * @module dsh-magica-imp/host/context/deliver
+ * @module dsh-magica-castboard/host/imp/context/deliver
  */
 import { randomUUID } from 'node:crypto'
 

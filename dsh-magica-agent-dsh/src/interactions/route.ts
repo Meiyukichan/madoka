@@ -4,7 +4,7 @@
  * handler 顺序铁律（字段校验**先于**归属校验：坏请求拿 400 而不是 403，不泄漏会话归属）：
  * `requireString`（400）→ `allowSession`（403）→ 载荷校验（400）→ `settle`（200/404/409/400）。
  *
- * @module dsh-magica-spellbook/interactions/route
+ * @module dsh-magica-agent-dsh/interactions/route
  */
 
 import type { ServerResponse } from 'node:http'

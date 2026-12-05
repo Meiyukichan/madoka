@@ -19,10 +19,10 @@
  *
  * ## Turn order (deliberate)
  *
- * 1. `followup(instruction)` pushes the user message to the agent synchronously -- it must not be awaited; its promise
- *    resolves only at this turn's `turn/end`, so an awaited push would miss this step;
- * 2. `injectContext(contexts)` immediately queues dynamic data at the end of the next step's message;
- * 3. Then await that turn's settlement.
+ * `run()` sends one combined `followupNamedContext([{ name, text }])` per turn -- instruction and dynamic data
+ * together, as a single named context. It must not be awaited before the turn starts, because its promise resolves
+ * only at this turn's `turn/end`. The per-turn `contexts` passed to `run()` are already folded into that entry, so
+ * their individual `name` / `form` / `summary` fields are not used.
  *
  * Session ids are minted by the host session facade (standard UUIDs); this module does not generate them or assume
  * any external naming shape.

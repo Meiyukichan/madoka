@@ -4,7 +4,7 @@
  * 纪律：**只追加**；处理成功只推进游标，不删文件（docs §8.3）。清理只在
  * "全部消费 + >512KB + 5 分钟无写入"时做一次原子清空。
  *
- * @module dsh-magica-imp/host/notes/queue
+ * @module dsh-magica-castboard/host/imp/notes/queue
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { appendFileSync } from 'node:fs'

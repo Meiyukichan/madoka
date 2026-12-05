@@ -636,7 +636,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   ])
 
   if (lease.isOwner()) {
-    // Issues live only in the shared library now; no task鈫抣ocal-issue migration.
+    // Issues live only in the shared library now; there is no local-issue migration.
     // Backfill card sources first, so cards with an unknown source are not counted as occupying slots.
     await backfillTaskSources({ store: tasks, issueSourceOf: id => issues.summary(id)?.source })
       .catch(error => note('warn', 'source-backfill-failed', errorText(error)))

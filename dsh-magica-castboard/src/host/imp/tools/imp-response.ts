@@ -5,7 +5,7 @@
  * 描述里刻意带条件（"只有注入 imp persona 的会话才可用"），因为工具是全局可见的；
  * 绝对式的"工具外文本一定不送达"只写在 protocol 里（§6.6）。
  *
- * @module dsh-magica-imp/host/tools/imp-response
+ * @module dsh-magica-castboard/host/imp/tools/imp-response
  */
 import type { ImpDeliveryResult, ImpOutboundMessage } from '../messages/types.ts'
 

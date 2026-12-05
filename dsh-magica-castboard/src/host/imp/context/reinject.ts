@@ -16,7 +16,7 @@
  *
  * 只处理 imp 自己的助手会话（`routeOf` 判白名单），普通任务会话一律不碰。
  *
- * @module dsh-magica-imp/host/context/reinject
+ * @module dsh-magica-castboard/host/imp/context/reinject
  */
 import {
   installContextDelivery,

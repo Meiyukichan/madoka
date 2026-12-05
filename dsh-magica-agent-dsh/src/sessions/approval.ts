@@ -1,11 +1,11 @@
-﻿/**
+/**
  * 审批接管：用 `{ prepend: true, global: true }` 的 waterfall 监听抢在 `api/remotes` 之前认领
  * `approval/request`，把 Promise 挂住，等看板通过 HTTP 结算。
  *
  * 为什么必须抢：dsh web 的 remote 桥（`packages/api/remotes`）会把请求塞进缓冲等浏览器回答，
  * 而它在监听链里排在后面且没有 `prepend` —— 不抢就永远轮不到我们，看板永远看不到待决项。
  *
- * @module dsh-magica-spellbook/sessions/approval
+ * @module dsh-magica-agent-dsh/sessions/approval
  */
 
 import { randomUUID } from 'node:crypto'

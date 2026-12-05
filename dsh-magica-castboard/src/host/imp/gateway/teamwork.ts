@@ -4,7 +4,7 @@
  * 设计（docs/plan-imp-sdk.md §共享库客户端）：核心机制在 imp 内；
  * 接入插件不需要知道 teamwork。`useGateway` 仍可覆盖（测试或换库）。
  *
- * @module dsh-magica-imp/host/gateway/teamwork
+ * @module dsh-magica-castboard/host/imp/gateway/teamwork
  */
 import { randomUUID } from 'node:crypto'
 

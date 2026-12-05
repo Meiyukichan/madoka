@@ -4,7 +4,7 @@
  * 工具跑在宿主进程里，写盘不过沙箱、不产生审批——这是"只读大脑也能记事"的唯一通道。
  * 它**只往队列追加一行**，不写任何库文档。
  *
- * @module dsh-magica-imp/host/tools/imp-note
+ * @module dsh-magica-castboard/host/imp/tools/imp-note
  */
 import type { ImpNoteEntry } from '../notes/schema.ts'
 

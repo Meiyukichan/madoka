@@ -6,7 +6,7 @@
  *
  * 测试可以注入 `open`（假 executor），生产走 `ensureAgentExecutor(ctx,'dsh')`。
  *
- * @module dsh-magica-imp/host/curator/session-runner
+ * @module dsh-magica-castboard/host/imp/curator/session-runner
  */
 import {
   ensureAgentExecutor,

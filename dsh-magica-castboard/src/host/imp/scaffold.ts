@@ -8,7 +8,7 @@
  *
  * `_template.md` 与 `.version` 是模板元数据：**不复制进助手目录**。
  *
- * @module dsh-magica-imp/host/scaffold
+ * @module dsh-magica-castboard/host/imp/scaffold
  */
 import { copyFileSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'

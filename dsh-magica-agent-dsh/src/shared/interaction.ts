@@ -9,7 +9,7 @@
  * 为什么路径常量和类型要放一处：host 路由（`interactions/route.ts`）与浏览器传输
  * （`client/panel/transport.ts`）共用同一份，永不打两边各写一份而漂移。
  *
- * @module dsh-magica-spellbook/shared/interaction
+ * @module dsh-magica-agent-dsh/shared/interaction
  */
 
 import type { ApprovalOutcome, ApprovalRequestEvent } from '@deepseek-ai/dsh-user-approval/types'

@@ -4,7 +4,7 @@
  * 只读 HTTP：不 import magica 实现（模块级 bridges 在多副本下读不到）。
  * base URL 由调用方给（`interactionBaseUrl`）；拿不到就不轮询，显式 warn。
  *
- * @module dsh-magica-imp/host/interactions/client
+ * @module dsh-magica-castboard/host/imp/interactions/client
  */
 import type { InteractionClient, InteractionRecord } from './bridge.ts'
 

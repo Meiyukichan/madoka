@@ -4,7 +4,7 @@
  * 一段一个函数，固定顺序拼接；动态值全部转义。persona 管"我是谁"，
  * 这里只管"在这条对话里怎么做事"。
  *
- * @module dsh-magica-imp/host/context/protocol-context
+ * @module dsh-magica-castboard/host/imp/context/protocol-context
  */
 import { escapeXml, escapeXmlAttr, renderNode, TAG_PATTERN, type ImpXmlNode } from './xml.ts'
 

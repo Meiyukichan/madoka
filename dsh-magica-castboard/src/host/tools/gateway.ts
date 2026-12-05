@@ -265,9 +265,10 @@ function commentRead(value: unknown, limit: unknown): unknown {
 
 function stripComments(value: unknown): unknown {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return value
-  const record = { ...(value as Record<string, unknown>) }
-  delete record.comments
-  return record
+  // `commentsSource` describes where the rows came from (local vs shared library) — internal
+  // plumbing the model has no use for, and noise in every receipt.
+  const { comments: _comments, commentsSource: _source, ...rest } = value as Record<string, unknown>
+  return rest
 }
 
 function genericRender(value: unknown): Array<{ type: 'text'; text: string }> {

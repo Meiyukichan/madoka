@@ -4,7 +4,7 @@
  * 唯一凭证是会话台账；负缓存只省一次读盘，丢了不影响正确性。
  * 额外的**进程内白名单**用于"台账写失败"这一种放大风险：写不进去也不能让待决项永不可见。
  *
- * @module dsh-magica-spellbook/interactions/ownership
+ * @module dsh-magica-agent-dsh/interactions/ownership
  */
 
 import { getSessionRecord, getSessionStore } from '../sessions/store.ts'

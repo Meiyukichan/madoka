@@ -4,7 +4,7 @@
  * **只投影、不路由**：消息发到哪由 `imp-tracks.json` 决定；这份文件删了也能重建。
  * 蒸馏会话的写域是整个 `partner/<appId>/`，所以指导里必须写"绝不修改 issues.json"。
  *
- * @module dsh-magica-imp/host/issues/projection
+ * @module dsh-magica-castboard/host/imp/issues/projection
  */
 import { join } from 'node:path'
 

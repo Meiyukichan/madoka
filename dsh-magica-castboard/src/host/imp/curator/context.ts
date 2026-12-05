@@ -3,7 +3,7 @@
  *
  * 模板路径全部指向 `scaffold/`（不复制进助手目录）。
  *
- * @module dsh-magica-imp/host/curator/context
+ * @module dsh-magica-castboard/host/imp/curator/context
  */
 import { escapeXml, escapeXmlAttr } from '../context/xml.ts'
 import type { CuratorTarget } from './service.ts'

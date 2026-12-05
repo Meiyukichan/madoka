@@ -6,7 +6,7 @@
  *
  * 会话本身由注入的 `runner` 负责（真实实现走 spellbook agent 契约，测试用假 runner）。
  *
- * @module dsh-magica-imp/host/curator/service
+ * @module dsh-magica-castboard/host/imp/curator/service
  */
 import { readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'

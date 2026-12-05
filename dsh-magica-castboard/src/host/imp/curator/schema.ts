@@ -1,7 +1,7 @@
 /**
  * 馆长台账 `curator.json`：一条常驻临时会话 + 每个队列的游标。
  *
- * @module dsh-magica-imp/host/curator/schema
+ * @module dsh-magica-castboard/host/imp/curator/schema
  */
 export const CURATOR_VERSION = 1 as const
 

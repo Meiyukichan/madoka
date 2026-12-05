@@ -8,7 +8,7 @@
  * 宿主里更准的来源是 Cordis 的 `dshHomePath` 服务（会话门面/交互层优先用它）；
  * 本模块只解决"没有 ctx 时"（纯工具层、测试、CLI）的解析。
  *
- * @module dsh-magica-spellbook/core/home
+ * @module dsh-magica-agent-dsh/core/home
  */
 
 import { homedir } from 'node:os'

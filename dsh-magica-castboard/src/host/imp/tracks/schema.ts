@@ -4,7 +4,7 @@
  * 一个助手频道 = 一条会话线（单聊一个人 / 一个群）；`trackId` 永不变，
  * `issueId` 是消耗品——换了就压进 `previousIssueIds`（≤5）。
  *
- * @module dsh-magica-imp/host/tracks/schema
+ * @module dsh-magica-castboard/host/imp/tracks/schema
  */
 export const TRACKS_VERSION = 1 as const
 

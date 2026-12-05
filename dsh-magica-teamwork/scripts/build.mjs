@@ -61,7 +61,6 @@ function bundle() {
     // 依赖交给 node_modules（单文件只含本包源码）
     // @meiyukichan/dsh-magica-spellbook：出站（TLS/代理/闸）+ 日志 + JSON 路由的发布包，runtime 依赖
     '--external:fastify',
-    '--external:@sinclair/typebox',
     '--external:@meiyukichan/dsh-magica-spellbook',
     '--banner:js=#!/usr/bin/env node',
     '--log-level=info',

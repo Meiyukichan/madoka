@@ -8,7 +8,7 @@
  * 下一个 answerer。imp 只认领**助手（IM）会话**的请求，其余原样放行；已经有人接管时这条
  * 监听根本不会被调用，所以与 agent-dsh 天然不冲突。
  *
- * @module dsh-magica-imp/host/interactions/native-source
+ * @module dsh-magica-castboard/host/imp/interactions/native-source
  */
 import type { InteractionClient, InteractionQuestion, InteractionRecord } from './bridge.ts'
 import { claimWaterfallOnScopes } from './scopes.ts'

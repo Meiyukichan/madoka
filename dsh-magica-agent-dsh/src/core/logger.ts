@@ -6,7 +6,7 @@
  * - 落盘异步、批量、失败一次即熔断（不再重试，也不再刷屏）；
  * - 三层容量控制：周轮转（保留 4 周）/ 单周 256 KiB / 内存 200 条。
  *
- * @module dsh-magica-spellbook/core/logger
+ * @module dsh-magica-agent-dsh/core/logger
  */
 
 import { appendFile, readFile, writeFile } from 'node:fs/promises'

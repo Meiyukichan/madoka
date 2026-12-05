@@ -8,7 +8,7 @@
  *
  * 本文件**不 import 任何同目录模块**（除类型），是纯内核。
  *
- * @module dsh-magica-spellbook/sessions/core
+ * @module dsh-magica-agent-dsh/sessions/core
  */
 
 import { randomUUID } from 'node:crypto'

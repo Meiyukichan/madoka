@@ -3,7 +3,7 @@
  *
  * 与临时会话的差异只在**创建参数**与**生命周期策略**（内核完全共用）。
  *
- * @module dsh-magica-spellbook/sessions/workspace
+ * @module dsh-magica-agent-dsh/sessions/workspace
  */
 
 import {

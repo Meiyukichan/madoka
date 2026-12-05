@@ -4,7 +4,7 @@
  * 严格拒绝未知键，是为了让"加字段"必须配 `version` 升级——否则老版本会静默丢掉
  * 新字段再写回去，两个进程对同一模板的理解就分叉了。
  *
- * @module dsh-magica-imp/host/templates/schema
+ * @module dsh-magica-castboard/host/imp/templates/schema
  */
 export const TEMPLATE_VERSION = 1 as const
 

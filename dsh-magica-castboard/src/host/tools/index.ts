@@ -173,9 +173,10 @@ function interactionToolDeps(deps: CastboardToolDeps): InteractionToolDeps | und
 /**
  * The tool groups merged into one list.
  *
- * The order is the order the model sees: task tools → single-issue conversion → dispatch
- * guidance / queries / batch creation → issue comments → interactions. Registration just
- * consumes this array.
+ * Only the four gateways (`castboard_task`, `castboard_issue`, `castboard_teamwork`,
+ * `castboard_comment`) are registered; the domain tools below are their handlers, reached
+ * through `capability`, and are never exposed to the model on their own. The array order
+ * is therefore irrelevant to what the model sees — it only has to be stable.
  *
  * @param deps - See {@link CastboardToolDeps}.
  */

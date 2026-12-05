@@ -9,7 +9,7 @@
  * waterfall 语义保证两层不打架：前一份返回答案后，后一份根本不会被调用，所以不会重复认领。
  * 只对**助手（IM）会话**生效，其它会话一律 `next()` 放行，绝不干扰普通任务会话。
  *
- * @module dsh-magica-imp/host/interactions/scopes
+ * @module dsh-magica-castboard/host/imp/interactions/scopes
  */
 import type { ClaimHandler, CordisScopeLike } from './scope-types.ts'
 

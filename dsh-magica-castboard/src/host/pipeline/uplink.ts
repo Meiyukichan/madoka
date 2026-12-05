@@ -11,7 +11,7 @@
  *
  * | Rule | Reason |
  * |---|---|
- * | At most 10 per call | Concurrent uploads would fill the libuv thread pool and queue HTTP for every other plugin |
+ * | At most 10 per call | One call is one batch on a serial chain; a bigger batch makes a single schedule walk very long |
  * | At most 50MB per file | A large file stalls the whole chain for minutes, and deliverables are rarely disk images |
  * | Skip empty files | Object storage rejects empty objects; posting one only yields 400 |
  * | Upload serially | Artifacts are infrequent; serial is enough and keeps failures readable in order |

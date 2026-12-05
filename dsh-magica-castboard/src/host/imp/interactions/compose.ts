@@ -8,7 +8,7 @@
  * 两者互斥：agent-dsh 接管提问时，原生服务根本没收到请求，反之亦然。并起来读就能覆盖
  * 两种驱动方式，答复再按 {@link InteractionClient.owns} 路由回来源。
  *
- * @module dsh-magica-imp/host/interactions/compose
+ * @module dsh-magica-castboard/host/imp/interactions/compose
  */
 import type { InteractionClient, InteractionRecord } from './bridge.ts'
 

@@ -181,7 +181,7 @@ export interface ExecutionDeps {
   /** 同一份内容的系统提示词 section：压缩后仍跟着系统提示词回来。 */
   taskSections?: TaskSectionRegistry
   now: () => number
-  /** Tells "still running here" from zombies left by another process; hot reload keeps it stable. */
+  /** Tells "still running here" from zombies left by another process. A new value per build (pid + uuid). */
   hostInstanceId: string
   hostPid?: number
   maxConcurrent?: number | (() => number)
@@ -1276,8 +1276,8 @@ export class ExecutionService {
    * to todo.
    *
    * Candidates come from the index's `hasRunning` flag, then go through the unified
-   * write one at a time. `hostInstanceId` prevents false kills: a hot reload keeps the
-   * same process id, so executions still running here are skipped.
+   * write one at a time. `hostInstanceId` is minted per build (pid + uuid), so only the
+   * executions recorded by *this* instance are skipped; a reload sees them as zombies.
    */
   async reconcile(): Promise<number> {
     // Load first: summaries do not trigger lazy loading, so a cold start would read an

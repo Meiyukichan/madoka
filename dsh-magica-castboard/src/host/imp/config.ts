@@ -3,7 +3,7 @@
  *
  * 运行期设置落在 `<root>/imp.settings.json`（本版先只读，写入在 P1 接上）。
  *
- * @module dsh-magica-imp/host/config
+ * @module dsh-magica-castboard/host/imp/config
  */
 import { impRoot } from './storage/paths.ts'
 

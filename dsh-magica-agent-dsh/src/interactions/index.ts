@@ -1,6 +1,6 @@
 /**
  * 待决交互（host 面）的公开出口。
- * @module dsh-magica-spellbook/interactions
+ * @module dsh-magica-agent-dsh/interactions
  */
 
 export { collectPendingInteractions, clipArgs } from './collect.ts'

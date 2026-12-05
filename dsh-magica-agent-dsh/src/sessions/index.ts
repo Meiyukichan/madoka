@@ -1,6 +1,6 @@
 /**
  * 会话运行内核门面（`sessions` 一级模块的公开出口）。
- * @module dsh-magica-spellbook/sessions
+ * @module dsh-magica-agent-dsh/sessions
  */
 
 export {

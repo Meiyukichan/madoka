@@ -28,7 +28,8 @@ import { canTransition, TASK_STATUSES, type TaskStatus } from '../rules.ts'
 
 export type ParamSpec = Record<string, { type: 'string' | 'number' | 'boolean' | 'array' | 'object'; required?: true; description?: string }>
 
-// Let the tool files pull types from a single entry point (they only import './shared.ts')
+// Re-exported so the tool files can pull their types from one place instead of reaching
+// into `../model.ts` themselves.
 export type { TaskRecord } from '../model.ts'
 
 /** One attachment row in `castboard_issue_state` (target model + derived kind for the model/UI). */

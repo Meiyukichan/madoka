@@ -7,7 +7,7 @@
  * - 解析失败保留旧状态，不瞎猜；
  * - `revision` 没变不重算。
  *
- * @module dsh-magica-imp/host/sessions/watcher
+ * @module dsh-magica-castboard/host/imp/sessions/watcher
  */
 import { readLinkTable, type LinkTable } from './link.ts'
 import type { SessionRegistry } from './registry.ts'

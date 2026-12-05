@@ -9,7 +9,7 @@
  * ④ 锁内写 imp-apps.json；写失败就删掉 ③ 的目录（回滚）
  * ```
  *
- * @module dsh-magica-imp/host/apps/registry
+ * @module dsh-magica-castboard/host/imp/apps/registry
  */
 import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'

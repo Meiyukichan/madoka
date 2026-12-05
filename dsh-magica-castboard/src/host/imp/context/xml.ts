@@ -4,7 +4,7 @@
  * 所有子 XML 都从这里出去：**builder 内部不手写转义**，插件也只给数据（`ImpXmlNode`），
  * 标签名与属性名走 `^[a-z][a-z0-9_]*$`。
  *
- * @module dsh-magica-imp/host/context/xml
+ * @module dsh-magica-castboard/host/imp/context/xml
  */
 export const TAG_PATTERN = /^[a-z][a-z0-9_]*$/
 

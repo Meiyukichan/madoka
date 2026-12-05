@@ -5,7 +5,7 @@
  * DSH 保证同一个助手的会话只有一个进程在跑，所以这里不需要心跳续约，只需要
  * "持锁者崩了以后别人能接管"。
  *
- * @module dsh-magica-imp/host/storage/lock
+ * @module dsh-magica-castboard/host/imp/storage/lock
  */
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

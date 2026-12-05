@@ -8,7 +8,7 @@
  * - `id` 冲突：后注册覆盖前一个，记 `context-overridden`
  * - `render` 抛错：跳过该条，记 `context-render-failed`
  *
- * @module dsh-magica-imp/host/context/registry
+ * @module dsh-magica-castboard/host/imp/context/registry
  */
 import { charLength, renderNode, truncateText, type ImpXmlNode } from './xml.ts'
 import { customContextSectionOf } from './sections.ts'

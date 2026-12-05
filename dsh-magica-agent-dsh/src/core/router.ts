@@ -7,7 +7,7 @@
  * 闸门顺序（不可调整，见 `docs/design/01-core-utils.zh.md` §3.3）：
  * 方法门 → 信任围栏 → 读体闸门 → 匹配 → 业务 → onError。
  *
- * @module dsh-magica-spellbook/core/router
+ * @module dsh-magica-agent-dsh/core/router
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'

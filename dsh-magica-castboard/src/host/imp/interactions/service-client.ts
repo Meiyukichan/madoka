@@ -5,7 +5,7 @@
  * 宿主插件没有凭据；而 `ctx.get('castboard')` 是同进程调用，没有 host、端口与鉴权问题。
  * 结构类型写在 imp 这边，imp 不 import castboard 的实现（§7.6）。
  *
- * @module dsh-magica-imp/host/interactions/service-client
+ * @module dsh-magica-castboard/host/imp/interactions/service-client
  */
 import type { InteractionClient, InteractionRecord } from './bridge.ts'
 

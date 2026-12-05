@@ -14,7 +14,7 @@
  * 地方把它们摊平（品牌在运行时是 no-op，等价于 dsh 自己的铸造函数）；
  * 而 `MessageSourceMap` 本来就是 dsh 官方文档要求生产者用声明合并登记的扩展点。
  *
- * @module dsh-magica-spellbook/shared/dsh
+ * @module dsh-magica-agent-dsh/shared/dsh
  */
 
 import type { Context, EventOptions, LoggerService } from '@deepseek-ai/cordis'
