@@ -894,3 +894,54 @@ test('castboard_issues_help：能注入时把指导送进会话，不能时随�
   assert.equal(fallback.injected, false)
   assert.ok((fallback.guidance ?? '').includes('castboard_issue (capability="create")'))
 })
+
+/** `castboard_get` with its render projection reachable, for text assertions. */
+type RenderedTool = CallableTool & {
+  output: { render: (args: Record<string, unknown>, value: unknown) => Array<{ text: string }> }
+}
+
+async function renderedGet(kit: Fixture, id: string): Promise<string> {
+  const tool = byName(castboardTools(taskDeps({ fixture: kit })), 'castboard_get') as RenderedTool
+  const value = await tool.execute({ id }, execContext())
+  return tool.output.render({ id }, value).map(block => block.text).join('\n')
+}
+
+test('castboard_get：cwd、零条清单与策略、执行 agent 回退都写进渲染', async (t) => {
+  const root = tempRoot(t)
+  const kit = fixture(root)
+  await seedTask(kit.tasks, taskRecord({
+    id: 't-1',
+    title: '空清单',
+    cwd: 'D:/work/proj',
+    executions: [{
+      id: 'e-1',
+      trigger: 'dispatch',
+      outcome: 'succeeded',
+      agent: '@meiyukichan/dsh-magica-agent-dsh',
+      requestedAgent: 'claude',
+      agentFallback: true,
+    }],
+  }))
+
+  const text = await renderedGet(kit, 't-1')
+  // The executor works somewhere concrete; without cwd the reader has to guess from workspaceId.
+  assert.match(text, /工作目录: D:\/work\/proj/)
+  // An omitted section reads as "not loaded" — this already caused two wrong reports.
+  assert.match(text, /验收清单 \(0\/0\):\n {2}（无）/)
+  assert.match(text, /验收策略 \(0\):\n {2}（无）/)
+  // The card can say "claude" while the run was done by the default executor.
+  assert.match(text, /执行 agent: @meiyukichan\/dsh-magica-agent-dsh（请求 claude，未安装已回退）/)
+})
+
+test('castboard_get：验收策略有内容时逐条列出', async (t) => {
+  const root = tempRoot(t)
+  const kit = fixture(root)
+  await seedTask(kit.tasks, taskRecord({
+    id: 't-2',
+    acceptanceStrategies: [{ id: 'a-1', title: '产物核对', type: 'close', description: '通过即可' }],
+  }))
+
+  const text = await renderedGet(kit, 't-2')
+  assert.match(text, /验收策略 \(1\):/)
+  assert.match(text, /- \[close\] 产物核对 — 通过即可 id=a-1/)
+})

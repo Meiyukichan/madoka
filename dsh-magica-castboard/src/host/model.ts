@@ -195,9 +195,9 @@ export type ChecklistItem = {
 export type ExecutionRecord = {
   id: string
   sessionId?: string
-  /** Requested executor id. */
+  /** Executor used for this run, canonical id; set once the session starts. */
   agent?: string
-  /** Executor actually used after fallback. */
+  /** Executor the card asked for; differs from `agent` only when the registry fell back. */
   requestedAgent?: string
   agentFallback?: boolean
   trigger: 'manual' | 'scheduled' | 'dispatch' | 'followup' | 'issue-dispatch' | 'acceptance' | 'issue-comment'

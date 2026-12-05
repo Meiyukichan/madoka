@@ -394,10 +394,32 @@ function commentAuthor(comment: { authorType: string; threadId?: string }): stri
   return 'user'
 }
 
+/**
+ * The executor one run actually used, plus the requested alias when they differ.
+ *
+ * `agent` is the canonical id the registry resolved; `requestedAgent` is what the card asked
+ * for. They differ only after a fallback, and that difference is what a reader needs — the
+ * card can say "claude" while the run was done by the default executor.
+ *
+ * @param execution - One execution record.
+ * @returns A fragment to append to the execution line, or '' when no executor is known.
+ */
+function executorNote(execution: TaskRecord['executions'][number]): string {
+  const executed = execution.agent
+  if (executed === undefined) return ''
+  if (execution.agentFallback !== true || execution.requestedAgent === undefined) {
+    return ` ·执行 agent: ${executed}`
+  }
+  return ` ·执行 agent: ${executed}（请求 ${execution.requestedAgent}，未安装已回退）`
+}
+
 function taskDetail(task: TaskRecord, now: number, comments: readonly { body: string; createdAt: number; authorType: string; threadId?: string; systemKey?: string }[]): string {
   const lines: string[] = [
     `任务 ${task.id} 「${task.title}」`,
     `状态: ${task.status} · 紧急度: ${task.urgency} · 项目: ${task.workspaceId}${task.blocked ? ' · 受阻' : ''}`,
+    // The executor works somewhere concrete; without this the reader has to guess from the
+    // workspace id, and an issue's cwd and a task's cwd are not always the same.
+    ...(task.cwd === undefined ? [] : [`工作目录: ${task.cwd}`]),
     `执行方式: ${task.execution.mode}${task.execution.cron !== undefined ? ` cron=${task.execution.cron}` : ''}`,
   ]
   const holder = isClaimedBy(task)
@@ -411,9 +433,13 @@ function taskDetail(task: TaskRecord, now: number, comments: readonly { body: st
   if (task.permission !== undefined) lines.push(`执行权限: ${task.permission}`)
   lines.push(`描述: ${task.detail.length > 0 ? task.detail : '（无）'}`)
   if (task.tags !== undefined && task.tags.length > 0) lines.push(`标签: ${task.tags.join(' / ')}`)
-  if (task.checklist !== undefined && task.checklist.length > 0) {
-    const progress = checklistProgress(task)
-    lines.push(`验收清单 (${String(progress.done)}/${String(progress.total)}):`)
+  // Zero counts are stated rather than omitted: an absent section reads as "not loaded" and
+  // has already led executors to report an empty checklist or strategy set that was not empty.
+  const progress = checklistProgress(task)
+  lines.push(`验收清单 (${String(progress.done)}/${String(progress.total)}):`)
+  if (task.checklist === undefined || task.checklist.length === 0) {
+    lines.push('  （无）')
+  } else {
     task.checklist.forEach((item, index) => {
       const mark = item.checked ? '☑' : '☐'
       const who = item.checkedBy === undefined
@@ -422,6 +448,15 @@ function taskDetail(task: TaskRecord, now: number, comments: readonly { body: st
       const note = item.note !== undefined ? ` ·证据: ${item.note}` : ''
       lines.push(`  ${mark} [${String(index + 1)}] ${item.text}${who}${note} id=${item.id}`)
     })
+  }
+  const strategies = task.acceptanceStrategies ?? []
+  lines.push(`验收策略 (${String(strategies.length)}):`)
+  if (strategies.length === 0) {
+    lines.push('  （无）')
+  } else {
+    for (const strategy of strategies) {
+      lines.push(`  - [${strategy.type}] ${strategy.title}${strategy.description === '' ? '' : ` — ${strategy.description}`} id=${strategy.id}`)
+    }
   }
   if (comments.length > 0) {
     lines.push(`评论 (${String(comments.length)}):`)
@@ -437,7 +472,7 @@ function taskDetail(task: TaskRecord, now: number, comments: readonly { body: st
       const at = execution.startedAt !== undefined ? new Date(execution.startedAt).toISOString() : '?'
       const report = execution.report !== undefined ? ' [已交报告]' : ''
       const error = execution.error !== undefined ? ` 错误: ${execution.error}` : ''
-      lines.push(`  - [${execution.trigger} ${at}] ${execution.outcome}${report}${error}`)
+      lines.push(`  - [${execution.trigger} ${at}] ${execution.outcome}${report}${executorNote(execution)}${error}`)
     }
   } else {
     lines.push('执行记录: 无')

@@ -423,4 +423,10 @@ test('RuntimeCommandWorker：跨账号默认拒绝；refused 也标记 abandoned
   await refused.worker.settled()
   assert.equal(refused.issues.records.get('issue-1')?.status, 'abandoned')
   assert.match(refused.comments[0]!.body, /no sandbox/)
+  // The shared library only accepts success/failed. A refusal is therefore synced as
+  // `failed` — sending `abandoned` was rejected with invalid_status and left the remote
+  // copy unfinished — while the real outcome rides along in the meta.
+  assert.equal(refused.finalized[0]?.status, 'failed')
+  const runtime = (refused.finalized[0]?.assigneeMeta as { runtime?: { outcome?: string } }).runtime
+  assert.equal(runtime?.outcome, 'abandoned')
 })

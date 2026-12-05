@@ -53,9 +53,17 @@ export interface RuntimeWorkerDeps {
     readonly authorType: 'system'
     readonly createdAt: number
   }) => Promise<void>
+  /**
+   * Sync the outcome to the shared library.
+   *
+   * The remote `issueFinalize` only accepts the terminal states it can represent
+   * (`success` / `failed`). A runtime that refused to run stays `abandoned` locally, but
+   * must be sent as `failed`; the real outcome travels in `assigneeMeta.runtime.outcome`.
+   * Keeping `abandoned` out of this signature makes the contract hold at compile time.
+   */
   readonly finalize?: (
     issueId: string,
-    input: { readonly status: 'success' | 'failed' | 'abandoned'; readonly assigneeMeta: Record<string, unknown> },
+    input: { readonly status: 'success' | 'failed'; readonly assigneeMeta: Record<string, unknown> },
   ) => Promise<void>
   readonly enabled?: () => boolean
   readonly isOwner?: () => boolean
@@ -371,14 +379,18 @@ export class RuntimeCommandWorker {
     body: string,
     runtimeMeta: Record<string, unknown>,
   ): Promise<void> {
+    // The local record keeps the precise outcome; `outcome` rides along so the remote side
+    // (which can only be success/failed) still shows that a run was refused, not broken.
+    const meta: Record<string, unknown> = { ...runtimeMeta, outcome: status }
+    const remoteStatus = status === 'abandoned' ? 'failed' : status
     // Settle the local claim first. If another owner already moved the issue
     // (router recovery, duplicate worker, manual edit), do not publish a second
     // result comment: the execution is no longer ours to report.
     const updated = await this.deps.issues.update(record.id, draft => {
       if (draft.status !== 'routing' && draft.status !== 'running') return false
       draft.status = status
-      draft.assigneeMeta = withRuntimeMeta(draft.assigneeMeta, runtimeMeta)
-      draft.routeError = status === 'success' ? undefined : (runtimeMeta.error as string | undefined)
+      draft.assigneeMeta = withRuntimeMeta(draft.assigneeMeta, meta)
+      draft.routeError = status === 'success' ? undefined : (meta.error as string | undefined)
       return true
     }, status === 'abandoned' ? 'issue-abandoned' : 'issue-updated')
     if (updated === undefined) {
@@ -420,8 +432,8 @@ export class RuntimeCommandWorker {
         'runtime-finalize-remote-failed',
         record.id,
         () => finalize(record.id, {
-          status,
-          assigneeMeta: updated.assigneeMeta ?? withRuntimeMeta(record.assigneeMeta, runtimeMeta),
+          status: remoteStatus,
+          assigneeMeta: updated.assigneeMeta ?? withRuntimeMeta(record.assigneeMeta, meta),
         }),
       )
     }
