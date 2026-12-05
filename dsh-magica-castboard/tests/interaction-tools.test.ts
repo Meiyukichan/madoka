@@ -88,14 +88,12 @@ test('interaction tools：列交互与回答 question', async () => {
     issueId: 'issue-1',
     interactionId: 'i-1',
     answers: [{ questionId: 'q-1', selected: ['a'] }],
-  }, dispatcher)
-  // The request is not pending in this host, so the answer is only recorded.
-  assert.deepEqual(answered, {
-    ok: true,
-    status: 'recorded',
-    interactionId: 'i-1',
-    message: 'The answer is saved as a comment and will be applied by the next reconcile; the request is not released yet.',
-  })
+  }, dispatcher) as { ok: boolean; status: string; interactionId: string }
+  // The request is not pending in this host, so the answer is only recorded. The wording
+  // of the hint is presentation; assert the machine-readable part only.
+  assert.equal(answered.ok, true)
+  assert.equal(answered.status, 'recorded')
+  assert.equal(answered.interactionId, 'i-1')
   assert.equal(controls.length, 1)
   assert.equal(controls[0]!.role, 'assigner')
   const event = decodeInteraction(controls[0]!.body)

@@ -210,7 +210,8 @@ async function answerInteraction(
     ok: true,
     status: applied ? 'applied' : 'recorded',
     interactionId,
-    ...(applied ? {} : { message: 'The answer is saved as a comment and will be applied by the next reconcile; the request is not released yet.' }),
+    // `recorded` 在跨实例时是常态（对端不在本进程），不是失败，措辞不要让人以为要重试。
+    ...(applied ? {} : { message: '答案已记录；执行侧在另一台机器时由对账送达，无需重复提交。' }),
   })
 }
 

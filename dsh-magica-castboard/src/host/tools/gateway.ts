@@ -108,18 +108,15 @@ function capabilityOf(args: Args): string {
   return value
 }
 
-/** Accepted spellings of a boolean argument, case-insensitive. */
-const TRUE_WORDS = new Set(['true'])
-const FALSE_WORDS = new Set(['false'])
-
 /** Convert one scalar argument from its string form to its declared type. */
 function coerceScalarValue(value: unknown, type: 'boolean' | 'integer'): unknown {
   if (typeof value !== 'string') return value
   const text = value.trim()
   if (type === 'boolean') {
+    // The schema admits the common spellings; match any casing so "True" also lands.
     const word = text.toLowerCase()
-    if (TRUE_WORDS.has(word)) return true
-    if (FALSE_WORDS.has(word)) return false
+    if (word === 'true') return true
+    if (word === 'false') return false
     return value
   }
   return /^\d+$/.test(text) ? Number(text) : value
@@ -134,6 +131,23 @@ function decodeArrayValue(value: unknown): unknown {
   } catch {
     return value
   }
+}
+
+/**
+ * The schema node that carries a value's real shape.
+ *
+ * A field may be declared as alternatives (`oneOf: [array, string]`) so a string form
+ * passes validation. The string alternative is only a fallback, so the structure lives
+ * in the other one; return that, or the node itself when there is no alternative.
+ *
+ * @param node - One schema node.
+ * @returns The node with `type` / `items` / `properties`, never the string fallback.
+ */
+function typedNodeOf(node: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(node.oneOf)) return node
+  const option = (node.oneOf as unknown[]).find(candidate => candidate !== null && typeof candidate === 'object'
+    && (candidate as { type?: unknown }).type !== 'string')
+  return (option ?? {}) as Record<string, unknown>
 }
 
 /**
@@ -154,35 +168,19 @@ function decodeArrayValue(value: unknown): unknown {
  */
 function coerceArgs(schema: unknown, value: unknown): unknown {
   const node = (schema !== null && typeof schema === 'object' ? schema : {}) as Record<string, unknown>
-  // A field may be declared as alternatives (array-or-string, boolean-or-string).
-  // Descend through the alternative that carries the structure, so nested definitions
-  // are reachable whichever form the schema author used. An array alternative carries
-  // its items under `items`; an object alternative carries them under `properties`.
-  const structural = Array.isArray(node.oneOf)
-    ? (node.oneOf as unknown[]).find(option => option !== null && typeof option === 'object'
-      && ((option as { items?: unknown }).items !== undefined || (option as { properties?: unknown }).properties !== undefined))
-    : undefined
-  const inner = (structural ?? node) as Record<string, unknown>
-  if (Array.isArray(value)) return value.map(item => coerceArgs(inner.items, item))
+  const typed = typedNodeOf(node)
+  if (Array.isArray(value)) return value.map(item => coerceArgs(typed.items, item))
   if (value !== null && typeof value === 'object') {
-    const properties = (inner.properties ?? {}) as Record<string, unknown>
+    const properties = (typed.properties ?? {}) as Record<string, unknown>
     return Object.fromEntries(Object.entries(value as Record<string, unknown>)
       .map(([key, item]) => [key, coerceArgs(properties[key], item)]))
   }
-  // A schema with alternatives (array-or-string, boolean-or-string): convert against
-  // the alternative that is not the plain string, which is the value's real type.
-  const alternatives = Array.isArray(node.oneOf) ? node.oneOf as unknown[] : [node]
-  const typed = alternatives.find(option => option !== null && typeof option === 'object'
-    && (option as { type?: unknown }).type !== 'string')
-  const typedNode = (typed ?? {}) as Record<string, unknown>
-  const type = typedNode.type
-  if (type === 'array') {
+  if (typed.type === 'array') {
     const decoded = decodeArrayValue(value)
-    // A parsed array was never visited as an array, so its elements still need the walk;
-    // a nested field may itself have arrived as a JSON string.
-    return decoded === value ? value : coerceArgs(typedNode, decoded)
+    // A parsed array is still unvisited: its elements may hold their own string forms.
+    return decoded === value ? value : coerceArgs(typed, decoded)
   }
-  if (type === 'boolean' || type === 'integer') return coerceScalarValue(value, type)
+  if (typed.type === 'boolean' || typed.type === 'integer') return coerceScalarValue(value, typed.type)
   return value
 }
 

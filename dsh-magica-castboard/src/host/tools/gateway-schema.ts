@@ -35,7 +35,7 @@ const integer = (description: string): Schema => ({ oneOf: [{ type: 'integer', d
  * Some models emit an array argument as one JSON string (`answers: "[{…}]"`). DSH
  * validates arguments against the schema before `execute` and never coerces, so a
  * plain `array` schema fails the whole call with INVALID_ARGS. The schema admits the
- * string form and the gateway parses it (see `decodeArrayArg`), then the handler
+ * string form and the gateway parses it (see `coerceArgs`), then the handler
  * validates the real array as usual.
  *
  * This is the only way to declare an array in the gateway schemas, so every array
