@@ -79,11 +79,14 @@ describe('CuratorSessionRunner', () => {
       },
     })
 
-    const first = await runner.run(target)
-    const second = await runner.run({ ...target, channel: 'skill' })
-    // 每轮都报回真实会话 id，调用方据此落台账，下次启动才能续跑。
-    assert.deepEqual(first, { completed: true, sessionId: 'session-1' })
-    assert.deepEqual(second, { completed: true, sessionId: 'session-1' })
+    const reported: Array<[string, boolean]> = []
+    const first = await runner.run(target, undefined, (id, resumed) => { reported.push([id, resumed]) })
+    const second = await runner.run({ ...target, channel: 'skill' }, undefined, (id, resumed) => { reported.push([id, resumed]) })
+    assert.deepEqual(first, { completed: true })
+    assert.deepEqual(second, { completed: true })
+    // Every turn reports the real session id as soon as the session is open, so the
+    // ledger can record it before the outcome of the turn is known.
+    assert.deepEqual(reported, [['session-1', false], ['session-1', false]])
     assert.equal(opens.length, 1)
     // 首轮没有台账会话 id：新建，不带 sessionId。
     assert.equal(opens[0]?.sessionId, undefined)
@@ -93,6 +96,43 @@ describe('CuratorSessionRunner', () => {
     assert.equal(handle.sent.length, 2)
     assert.ok(handle.sent[0]?.startsWith('imp-curator-context:'))
     assert.ok(handle.sent[0]?.includes('Write the documents under memory/'))
+  })
+
+  it('reports the session id even when the turn fails', async () => {
+    // The ledger must learn the id before the outcome is known: recording it only after
+    // success made every failed turn forget the session and open another one.
+    const handle = fakeHandle({ completed: false })
+    const runner = new CuratorSessionRunner({
+      cwd: '/partner',
+      protocolText: 'PROTOCOL',
+      scaffoldDir: '/scaffold',
+      open: async () => handle as never,
+    })
+    const reported: string[] = []
+    const result = await runner.run(target, undefined, id => { reported.push(id) })
+    assert.equal(result.completed, false)
+    assert.deepEqual(reported, ['session-1'])
+  })
+
+  it('drop releases the open session, so the next run opens a fresh one', async () => {
+    let disposed = 0
+    let opened = 0
+    const runner = new CuratorSessionRunner({
+      cwd: '/partner',
+      protocolText: 'PROTOCOL',
+      scaffoldDir: '/scaffold',
+      open: async () => {
+        opened += 1
+        const handle = fakeHandle()
+        handle.dispose = async () => { disposed += 1 }
+        return handle as never
+      },
+    })
+    await runner.run(target)
+    await runner.drop()
+    await runner.run(target)
+    assert.equal(disposed, 1)
+    assert.equal(opened, 2)
   })
 
   it('reports incomplete turns and errors', async () => {

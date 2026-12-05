@@ -99,10 +99,16 @@ export class CuratorSessionRunner implements CuratorRunner {
     this.options = options
   }
 
-  async run(target: CuratorTarget, resumeSessionId?: string): Promise<CuratorRunResult> {
+  async run(
+    target: CuratorTarget,
+    resumeSessionId?: string,
+    onSession?: (sessionId: string, resumed: boolean) => void,
+  ): Promise<CuratorRunResult> {
     try {
       // 打开会话时已等过首轮（见 `openOnce`），这里的句柄可以直接发简报。
       const handle = await this.ensureHandle(resumeSessionId)
+      // 会话一打开就报告出去，早于本轮成败：台账据此立刻记下 id，下一拍才有会话可续。
+      onSession?.(handle.id, handle.resumed)
       // 照 castboard：每轮先自愈重挂静态 section（系统提示词重注入后仍要在），再送本拍简报。
       try {
         ensureSections(this.promptService, this.sections)
@@ -118,7 +124,7 @@ export class CuratorSessionRunner implements CuratorRunner {
         const state = handle.getState?.()
         return { completed: false, error: state?.error ?? `turn ended as ${String(settlement.kind ?? 'unknown')}` }
       }
-      return { completed: true, sessionId: handle.id }
+      return { completed: true }
     } catch (error) {
       const code = (error as { code?: unknown }).code
       return {

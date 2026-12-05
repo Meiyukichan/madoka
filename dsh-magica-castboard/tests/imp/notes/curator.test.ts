@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { Curator } from '../../../src/host/imp/curator/service.ts'
-import { defaultChannels, type CuratorChannel } from '../../../src/host/imp/curator/schema.ts'
+import { FAILED_OPEN_BACKOFF_MS, defaultChannels, type CuratorChannel } from '../../../src/host/imp/curator/schema.ts'
 import { appendNote, lineCount, readSince } from '../../../src/host/imp/notes/queue.ts'
 import type { ImpNoteEntry } from '../../../src/host/imp/notes/schema.ts'
 import { buildImpNoteSpec } from '../../../src/host/imp/tools/imp-note.ts'
@@ -98,6 +98,10 @@ describe('curator', () => {
   function setup(run: (target: { channel: string; writes: readonly string[] }) => Promise<{ completed: boolean; error?: string }>) {
     const channels = defaultChannels()
     let calls = 0
+    // How many sessions the fake runner opened. A real runner opens one whenever the
+    // ledger holds no id it can resume, so the fake reports a fresh id on each `run`.
+    let opened = 0
+    let dropped = 0
     const curator = new Curator({
       root,
       apps: {
@@ -116,14 +120,19 @@ describe('curator', () => {
       templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
       channels,
       runner: {
-        async run(target) {
+        async run(target, resumeSessionId, onSession) {
           calls += 1
+          // Resume when the ledger knows a session, otherwise open a new one — and tell
+          // the ledger right away, before the turn's outcome is known.
+          if (resumeSessionId === undefined) opened += 1
+          onSession?.(resumeSessionId ?? `session-${String(opened)}`, resumeSessionId !== undefined)
           return run(target)
         },
+        async drop() { dropped += 1 },
       },
       now: () => clock,
     })
-    return { curator, calls: () => calls }
+    return { curator, calls: () => calls, opened: () => opened, dropped: () => dropped }
   }
 
   it('advances the cursor only when the channel writes something', async () => {
@@ -152,15 +161,19 @@ describe('curator', () => {
     mkdirSync(appDir(root, 'app-1'), { recursive: true })
     const apps = { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] }
     const templates = { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never }
-    const failing = { async run() { return { completed: false, error: 'boom' } } }
+    const failing = { async run() { return { completed: false, error: 'boom' } }, async drop() {} }
 
     const first = new Curator({ root, apps, templates, channels: defaultChannels(), runner: failing, now: () => clock })
     await first.tick()
+    // A failed turn starts a backoff. The curator runs about once an hour, far longer
+    // than that, so a later tick happens after it has expired.
+    clock += FAILED_OPEN_BACKOFF_MS
     await first.tick()
     assert.equal(first.status().queues['app-1']?.memory?.attempts, 2)
 
     // 重启：新的 Curator 实例从台账读回计数，第三次失败就停车。
     const second = new Curator({ root, apps, templates, channels: defaultChannels(), runner: failing, now: () => clock })
+    clock += FAILED_OPEN_BACKOFF_MS
     const summary = await second.tick()
     assert.equal(summary.parked, 1)
     assert.equal(second.status().queues['app-1']?.memory?.attempts, undefined, 'parking resets the count')
@@ -171,15 +184,44 @@ describe('curator', () => {
     const dir = appDir(root, 'app-1')
     mkdirSync(dir, { recursive: true })
 
-    const { curator } = setup(async () => ({ completed: false, error: 'boom' }))
+    const { curator, opened } = setup(async () => ({ completed: false, error: 'boom' }))
     await curator.tick()
+    clock += FAILED_OPEN_BACKOFF_MS
     await curator.tick()
+    clock += FAILED_OPEN_BACKOFF_MS
     const third = await curator.tick()
     assert.equal(third.parked, 1)
     assert.equal(curator.status().queues['app-1']?.memory?.consumed, 1)
 
     const failed = readdirSync(join(dir, 'queue')).filter(name => name.includes('.failed-'))
     assert.equal(failed.length, 1)
+    // Three failed turns, one session: the id is recorded as soon as the session opens,
+    // so every later turn resumes instead of opening another "我的助手馆长".
+    assert.equal(opened(), 1)
+  })
+
+  it('does not open a session while the failure backoff is running', async () => {
+    appendNote(root, 'app-1', entry({ channel: 'memory' }))
+    const { curator, calls, opened } = setup(async () => ({ completed: false, error: 'boom' }))
+    await curator.tick()
+    assert.equal(opened(), 1)
+    // Ticks inside the backoff window neither run a turn nor count as an attempt.
+    await curator.tick()
+    await curator.tick()
+    assert.equal(calls(), 1)
+    assert.equal(curator.status().queues['app-1']?.memory?.attempts, 1)
+    // Once the window has passed the batch is retried.
+    clock += FAILED_OPEN_BACKOFF_MS
+    await curator.tick()
+    assert.equal(calls(), 2)
+  })
+
+  it('drops the session after a failed turn so the next one starts clean', async () => {
+    appendNote(root, 'app-1', entry({ channel: 'memory' }))
+    mkdirSync(appDir(root, 'app-1'), { recursive: true })
+    const { curator, dropped } = setup(async () => ({ completed: false, error: 'boom' }))
+    await curator.tick()
+    assert.equal(dropped(), 1)
   })
 
   it('skips channels that do not apply to the label', async () => {
@@ -192,25 +234,25 @@ describe('curator', () => {
       apps: { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] },
       templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
       channels,
-      runner: { async run() { return { completed: true } } },
+      runner: { async run() { return { completed: true } }, async drop() {} },
       now: () => clock,
     })
     const summary = await curator.tick()
     assert.equal(summary.scanned, 0)
   })
 
-  it('records the session id in the ledger and hands it back on the next run', async () => {
+  it('records the session id as soon as it opens and hands it back on the next run', async () => {
     appendNote(root, 'app-1', entry({ channel: 'memory' }))
     const dir = appDir(root, 'app-1')
     mkdirSync(dir, { recursive: true })
 
-    // 首拍：台账里没有会话 → runner 新建并报回 id → 落台账。
-    const first = setup(async target => {
+    // 首拍：台账里没有会话 → runner 新建并在打开时就报回 id → 立刻落台账。
+    const first = setup(async () => {
       writeFileSync(join(dir, 'index.md'), 'fresh', 'utf8')
-      return { completed: true, sessionId: 'session-curator' }
+      return { completed: true }
     })
     await first.curator.tick()
-    assert.equal(first.curator.status().sessionId, 'session-curator')
+    assert.equal(first.curator.status().sessionId, 'session-1')
 
     // 下一拍：台账里的 id 原样交给 runner，重启后才能续跑同一条会话。
     appendNote(root, 'app-1', entry({ channel: 'memory' }))
@@ -221,16 +263,34 @@ describe('curator', () => {
       templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
       channels: defaultChannels(),
       runner: {
-        async run(_target, resumeSessionId) {
+        async run(_target, resumeSessionId, onSession) {
           seen.push(resumeSessionId)
+          onSession?.(resumeSessionId ?? 'session-new', resumeSessionId !== undefined)
           writeFileSync(join(dir, 'index.md'), `fresh-${String(seen.length)}`, 'utf8')
           return { completed: true }
         },
+        async drop() {},
       },
       now: () => clock,
     })
     await second.tick()
-    assert.deepEqual(seen, ['session-curator'])
+    assert.deepEqual(seen, ['session-1'])
+  })
+
+  it('keeps the session id when a turn fails, so the next turn resumes instead of opening another', async () => {
+    // This is the bug that stacked up dozens of "我的助手馆长" sessions: the id used to
+    // be recorded only after a successful turn, so each failed turn forgot the session
+    // it had just opened and the next tick opened a new one.
+    appendNote(root, 'app-1', entry({ channel: 'memory' }))
+    mkdirSync(appDir(root, 'app-1'), { recursive: true })
+    const { curator, opened } = setup(async () => ({ completed: false, error: 'boom' }))
+    await curator.tick()
+    assert.equal(curator.status().sessionId, 'session-1', 'the id is on the ledger although the turn failed')
+    clock += FAILED_OPEN_BACKOFF_MS
+    await curator.tick()
+    clock += FAILED_OPEN_BACKOFF_MS
+    await curator.tick()
+    assert.equal(opened(), 1, 'three failed turns, still one session')
   })
 
   it('clears the saved session when it is still live in another process', async () => {
@@ -247,7 +307,7 @@ describe('curator', () => {
       apps: { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] },
       templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
       channels: defaultChannels(),
-      runner: { async run() { return { completed: false, error: 'still live', code: 'SESSION_LIVE' } } },
+      runner: { async run() { return { completed: false, error: 'still live', code: 'SESSION_LIVE' } }, async drop() {} },
       now: () => clock,
     })
     await curator.tick()

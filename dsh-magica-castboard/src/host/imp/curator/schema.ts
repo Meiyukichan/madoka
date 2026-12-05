@@ -17,13 +17,20 @@ export interface QueueCursor {
 
 export interface CuratorFile {
   readonly version: number
-  /** 空串 = 上一拍丢弃了会话，下一拍新建。 */
+  /**
+   * 当前会话。空串 = 下一拍新建。
+   *
+   * 它在会话打开成功的那一刻就写入，而不是等本轮成功：否则一轮失败就记不下 id，
+   * 下一拍因「没有可续的会话」再建一条，失败几次就堆出几条馆长会话。
+   */
   readonly sessionId: string
   readonly queues: Readonly<Record<string, Readonly<Record<string, QueueCursor>>>>
   readonly lastDrainAt?: number
   readonly lastDrainOk?: boolean
   readonly failureCount: number
   readonly lastError?: string
+  /** 上一次失败后的退避截止时间（毫秒时间戳）；早于它不开会话。 */
+  readonly retryNotBefore?: number
 }
 
 export interface CuratorChannel {
@@ -41,6 +48,8 @@ export interface CuratorChannel {
 export const DEFAULT_MAX_ATTEMPTS = 3
 export const QUEUE_COMPACT_BYTES = 512 * 1024
 export const QUEUE_COMPACT_QUIET_MS = 5 * 60_000
+/** 一轮失败后等多久再开会话；与 router 的 `OPEN_RETRY_MS` 取同一个值。 */
+export const FAILED_OPEN_BACKOFF_MS = 30_000
 
 /** 三个默认通道的写入范围与指引。 */
 export function defaultChannels(): readonly CuratorChannel[] {

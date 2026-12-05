@@ -20,6 +20,7 @@ import { appDir, batchFile, curatorFile, queueFile } from '../storage/paths.ts'
 import {
   CURATOR_VERSION,
   DEFAULT_MAX_ATTEMPTS,
+  FAILED_OPEN_BACKOFF_MS,
   QUEUE_COMPACT_BYTES,
   QUEUE_COMPACT_QUIET_MS,
   channelApplies,
@@ -39,25 +40,28 @@ export interface CuratorTarget {
   readonly guidance: string
 }
 
-export interface CuratorRunResult {
-  readonly completed: boolean
-  readonly error?: string
-}
-
 export interface CuratorRunner {
   /**
    * 跑一轮。`resumeSessionId` 是台账里上次的会话：续得上就复用，续不上就新建。
-   * 返回的 `sessionId` 用于写回台账，下次启动才能续跑（与 castboard 肖像会话一致）。
+   *
+   * `onSession` 在会话**打开成功的那一刻**被调用，早于简报是否成功。台账必须在这时
+   * 就记下会话 id：等到本轮成功再记的话，一轮失败就会让下一拍因「没有可续的会话」
+   * 再新建一条，失败几次就堆出几条「我的助手馆长」。
    */
-  run(target: CuratorTarget, resumeSessionId: string | undefined): Promise<CuratorRunResult>
+  run(
+    target: CuratorTarget,
+    resumeSessionId: string | undefined,
+    onSession: (sessionId: string, resumed: boolean) => void,
+  ): Promise<CuratorRunResult>
+  /** 丢弃当前会话：本轮失败后调用，坏会话不会留到下一拍。 */
+  drop(): Promise<void>
 }
 
 export interface CuratorRunResult {
   readonly completed: boolean
-  readonly sessionId?: string
-  readonly error?: string
   /** 会话还活在别的进程里（续跑时才会出现）：调用方据此清掉台账里的会话 id。 */
   readonly code?: 'SESSION_LIVE'
+  readonly error?: string
 }
 
 export interface CuratorOptions {
@@ -180,6 +184,13 @@ export class Curator {
       const compacted = this.maybeCompact(file, appId, channel.id, total)
       return { turn: false, ok: false, parked: false, compacted }
     }
+    // 上一轮失败后的退避期内不开会话：失败多半出在会话本身，立刻重试只会再失败一次。
+    // 积压留在队列里，退避结束后的下一拍照常处理，不会丢。
+    const retryAt = this.ledger.retryNotBefore
+    if (retryAt !== undefined && retryAt > this.now()) {
+      this.log('info', 'curator-backoff', `${appId}/${channel.id} 距上次失败不足 ${String(FAILED_OPEN_BACKOFF_MS / 1000)} 秒，稍后再试`)
+      return { turn: false, ok: false, parked: false, compacted: false }
+    }
 
     const lines = readSince(file, consumed)
     const batch = batchFile(this.root, appId, channel.id, this.now())
@@ -199,21 +210,29 @@ export class Curator {
         writes: channel.writes,
         pending: lines.length,
         guidance: channel.guidance,
-      }, this.ledger.sessionId === '' ? undefined : this.ledger.sessionId)
+      }, this.ledger.sessionId === '' ? undefined : this.ledger.sessionId, sessionId => {
+        // 记在打开成功的那一刻，而不是本轮成功之后：见 `CuratorRunner.run` 的说明。
+        if (sessionId === this.ledger.sessionId) return
+        this.ledger = { ...this.ledger, sessionId }
+        this.save()
+      })
     } catch (error) {
       result = { completed: false, error: errorText(error) }
     }
-    if (result.sessionId !== undefined && result.sessionId !== this.ledger.sessionId) {
-      // 会话 id 落台账：重启后续跑同一条会话，旧会话也不会因无人认领而堆积。
-      this.ledger = { ...this.ledger, sessionId: result.sessionId }
-      this.save()
-    }
     // 续跑的会话还活在别的进程里（SESSION_LIVE）：本进程接管不了，清掉台账里的 id，
     // 下一拍新建一条（与 castboard 肖像会话一致）。不清的话每一拍都会撞在同一个会话上。
-    if (result.error !== undefined && (result as { code?: string }).code === 'SESSION_LIVE') {
+    if (result.code === 'SESSION_LIVE') {
       this.ledger = { ...this.ledger, sessionId: '' }
       this.save()
       this.log('warn', 'curator-session-live', `${result.error}；已清空台账会话，下一拍新建`)
+    } else if (!result.completed) {
+      // 本轮失败：丢弃会话，与 router 的 `discardSession` 一致。失败多半出在会话本身
+      // （预热没起来、句柄已过期），留着它下一拍还会失败。台账里的 id 保留：续得上就续，
+      // 续不上才新建——这样连续失败不会每一拍都堆出一条新会话。
+      await this.runner.drop().catch(() => undefined)
+      // 退避，与 router 的 `OPEN_RETRY_MS` 一致：失败后不要下一拍立刻重试。
+      this.ledger = { ...this.ledger, retryNotBefore: this.now() + FAILED_OPEN_BACKOFF_MS }
+      this.save()
     }
 
     const changed = diffSnapshot(before, snapshot(targets))
@@ -222,6 +241,12 @@ export class Curator {
     if (result.completed && changed) {
       this.setAttempts(appId, channel.id, 0)
       this.setConsumed(appId, channel.id, total)
+      // 成功即走出退避：会话已被证明可用，下一拍不必再等。
+      if (this.ledger.retryNotBefore !== undefined) {
+        const { retryNotBefore: _expired, ...rest } = this.ledger
+        void _expired
+        this.ledger = rest as CuratorFile
+      }
       rmSync(batch, { force: true })
       this.log('info', 'curator-done', `${appId}/${channel.id} ${String(lines.length)} 条`)
       return { turn: true, ok: true, parked: false, compacted: false }
