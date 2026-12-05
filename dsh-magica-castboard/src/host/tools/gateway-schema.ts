@@ -29,11 +29,20 @@ const boolean = (description: string): Schema => ({
   ],
 })
 const integer = (description: string): Schema => ({ oneOf: [{ type: 'integer', description }, string('Fallback only: the same value as a string.')] })
-const stringArray = (description: string, itemDescription: string): Schema => ({
-  type: 'array',
-  description,
-  items: string(itemDescription),
-})
+/**
+ * Array parameter that also accepts its JSON-encoded string form.
+ *
+ * Some models emit an array argument as one JSON string (`answers: "[{…}]"`). DSH
+ * validates arguments against the schema before `execute` and never coerces, so a
+ * plain `array` schema fails the whole call with INVALID_ARGS. The schema admits the
+ * string form and the gateway parses it (see `decodeArrayArg`), then the handler
+ * validates the real array as usual.
+ *
+ * This is the only way to declare an array in the gateway schemas, so every array
+ * argument gets the same tolerance without a hand-maintained field list.
+ */
+const stringArray = (description: string, itemDescription: string): Schema =>
+  arrayOrJsonString(string(itemDescription), description)
 const capability = (name: string, description: string): Schema => ({ type: 'string', enum: [name], description })
 const branch = (
   name: string,
@@ -48,16 +57,14 @@ const branch = (
 })
 const tool = (branches: readonly Schema[]): Schema => ({ oneOf: [...branches] })
 /**
- * 数组参数，但容忍「被模型序列化成 JSON 字符串」的形态。
- *
- * 实测：模型偶尔把长数组（如 `issues`）塞进字符串里，`array` schema 会在
- * 校验阶段直接 `INVALID_ARGS`，整次派单作废。这里放行字符串，由 gateway 解码。
+ * Array parameter of any item type that also accepts its JSON-encoded string form.
+ * See `stringArray` for why.
  */
 const arrayOrJsonString = (itemSchema: Schema, description: string): Schema => ({
   oneOf: [
     { type: 'array', description, items: itemSchema },
-    // 容错分支：描述只写「仅在不得已时」，避免模型以为字符串是推荐写法。
-    { type: 'string', description: 'Fallback only: the same array encoded as a JSON string; prefer the array form.' },
+    // The fallback description says "only" so the model does not take the string form as preferred.
+    { type: 'string', description: 'Fallback only: the same array encoded as a JSON string; pass the array itself.' },
   ],
 })
 
@@ -151,25 +158,21 @@ export const CASTBOARD_TASK_SCHEMA = tool([
       enum: ['add', 'append', 'replace', 'check', 'uncheck'],
       description: 'Checklist operation.',
     },
-    items: {
-      type: 'array',
-      description: 'Item texts or full item snapshots for add/append/replace. At most 30 items.',
-      items: {
-        oneOf: [
-          string('Checklist item text.'),
-          {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              id: string('Existing item id to keep.'),
-              text: string('What must hold for this item.'),
-              checked: boolean('Whether it is already checked.'),
-              note: string('Evidence recorded with the check.'),
-            },
+    items: arrayOrJsonString({
+      oneOf: [
+        string('Checklist item text.'),
+        {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            id: string('Existing item id to keep.'),
+            text: string('What must hold for this item.'),
+            checked: boolean('Whether it is already checked.'),
+            note: string('Evidence recorded with the check.'),
           },
-        ],
-      },
-    },
+        },
+      ],
+    }, 'Item texts or full item snapshots for add/append/replace. At most 30 items.'),
     itemId: string('Checklist item id for check/uncheck.'),
     note: string('Evidence note recorded with check, at most 400 characters.'),
   }, ['taskId', 'action']),
@@ -192,23 +195,19 @@ export const CASTBOARD_ISSUE_SCHEMA = tool([
             type: 'object',
             additionalProperties: true,
             properties: {
-              acceptanceStrategies: {
-                type: 'array',
-                description: 'Full inline acceptance strategies; the host mints each id from type + title.',
-                items: {
-                  type: 'object',
-                  additionalProperties: false,
-                  properties: {
-                    title: string('Strategy title.'),
-                    type: {
-                      type: 'string',
-                      enum: ['issue', 'close'],
-                      description: 'issue = acceptance creates a new issue; close = acceptance closes the task.',
-                    },
-                    description: string('Decision criteria.'),
+              acceptanceStrategies: arrayOrJsonString({
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  title: string('Strategy title.'),
+                  type: {
+                    type: 'string',
+                    enum: ['issue', 'close'],
+                    description: 'issue = acceptance creates a new issue; close = acceptance closes the task.',
                   },
+                  description: string('Decision criteria.'),
                 },
-              },
+              }, 'Full inline acceptance strategies; the host mints each id from type + title.'),
             },
             description: 'Planning metadata. Supports cron, checklist, acceptanceStrategies, and other registered keys.',
           },
@@ -242,22 +241,27 @@ export const CASTBOARD_ISSUE_SCHEMA = tool([
     decision: {
       type: 'string',
       enum: ['allowed-once', 'rejected'],
-      description: 'Approval only.',
+      description: 'Required for an approval. allowed-once grants this one request; rejected refuses it. '
+        + 'This is the answer to the approval, not a sandbox mode.',
     },
-    answers: {
-      type: 'array',
-      description: 'Question answers; one per question id.',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          questionId: string('Question id.'),
-          selected: stringArray('Selected option labels.', 'Option label.'),
-          custom: string('Free-text answer.'),
-        },
-        required: ['questionId'],
+    // Models sometimes put that answer in a field named `permission`, because other
+    // capabilities have a `permission` argument. Admit it here and let the gateway
+    // rename it to `decision`; otherwise validation rejects the call before the rename.
+    permission: {
+      type: 'string',
+      enum: ['allowed-once', 'rejected'],
+      description: 'Fallback only: the same as decision. Prefer decision.',
+    },
+    answers: arrayOrJsonString({
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        questionId: string('Question id.'),
+        selected: stringArray('Selected option labels.', 'Option label.'),
+        custom: string('Free-text answer.'),
       },
-    },
+      required: ['questionId'],
+    }, 'Question answers; one per question id.'),
     note: string('Optional note for approval.'),
   }, ['issueId', 'interactionId']),
   branch('convert', 'Convert one accepted or routing issue into a task.', {
@@ -277,42 +281,34 @@ export const CASTBOARD_ISSUE_SCHEMA = tool([
         proposal: string('Recommended plan, extra context, and caveats.'),
       },
     },
-    checklist: {
-      type: 'array',
-      description: 'Acceptance checklist. Omit to inherit issue.assignerMeta.checklist; [] clears it.',
-      items: {
-        oneOf: [
-          string('Checklist text.'),
-          {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              id: string('Optional item id.'),
-              text: string('What counts as accepted.'),
-              checked: boolean('Usually omitted (false).'),
-            },
+    checklist: arrayOrJsonString({
+      oneOf: [
+        string('Checklist text.'),
+        {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            id: string('Optional item id.'),
+            text: string('What counts as accepted.'),
+            checked: boolean('Usually omitted (false).'),
           },
-        ],
-      },
-    },
-    cron: string('Five-field cron. Omit to inherit issue.assignerMeta.cron; empty string forces queue.'),
-    acceptanceStrategies: {
-      type: 'array',
-      description: 'Omit to inherit issue.assignerMeta.acceptanceStrategies; [] clears them.',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          title: string('Strategy title.'),
-          type: {
-            type: 'string',
-            enum: ['issue', 'close'],
-            description: 'issue = acceptance creates a new issue; close = acceptance closes the task.',
-          },
-          description: string('Decision criteria.'),
         },
+      ],
+    }, 'Acceptance checklist. Omit to inherit issue.assignerMeta.checklist; [] clears it.'),
+    cron: string('Five-field cron. Omit to inherit issue.assignerMeta.cron; empty string forces queue.'),
+    acceptanceStrategies: arrayOrJsonString({
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        title: string('Strategy title.'),
+        type: {
+          type: 'string',
+          enum: ['issue', 'close'],
+          description: 'issue = acceptance creates a new issue; close = acceptance closes the task.',
+        },
+        description: string('Decision criteria.'),
       },
-    },
+    }, 'Omit to inherit issue.assignerMeta.acceptanceStrategies; [] clears them.'),
     tags: stringArray("Omit to inherit the issue's tags.", 'Classification tag.'),
   }, ['issueId', 'title', 'detail', 'cwd']),
 ])

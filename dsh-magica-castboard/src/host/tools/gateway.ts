@@ -108,59 +108,129 @@ function capabilityOf(args: Args): string {
   return value
 }
 
-/** 顶层数组参数：schema 允许它们以 JSON 字符串到达，由 `decodeArrayArg` 解回数组。 */
-const STRINGIFIED_ARRAY_ARGS = ['issues', 'changedFiles', 'checks', 'artifacts'] as const
-
-/**
- * 模型偶尔把数组参数序列化成 JSON 字符串（`issues: "[{…}]"`）。
- *
- * schema 侧已放行字符串形态，这里负责解码；解不出来就原样交给下游，让它报真正的错误。
- */
-function decodeArrayArg(args: Args, key: string): Args {
-  const value = args[key]
-  if (typeof value !== 'string') return args
-  try {
-    const parsed: unknown = JSON.parse(value)
-    return Array.isArray(parsed) ? { ...args, [key]: parsed } : args
-  } catch {
-    return args
-  }
-}
-
-/**
- * Scalar parameters that may arrive as strings (`includeClosed: "true"`, `limit: "20"`).
- *
- * The schema admits the string form so DSH's argument validation passes; the values are
- * converted here so handlers always receive a real boolean or number.
- */
-const SCALAR_ARGS = {
-  includeTrashed: 'boolean',
-  archiveSessions: 'boolean',
-  includeClosed: 'boolean',
-  limit: 'integer',
-} as const
-
 /** Accepted spellings of a boolean argument, case-insensitive. */
 const TRUE_WORDS = new Set(['true'])
 const FALSE_WORDS = new Set(['false'])
 
-/**
- * Convert one scalar argument from its string form to its declared type.
- *
- * An unrecognised string is left untouched, so the handler reports the real problem
- * instead of the gateway silently substituting a default.
- */
-function coerceScalarArg(args: Args, key: string, type: 'boolean' | 'integer'): Args {
-  const value = args[key]
-  if (typeof value !== 'string') return args
+/** Convert one scalar argument from its string form to its declared type. */
+function coerceScalarValue(value: unknown, type: 'boolean' | 'integer'): unknown {
+  if (typeof value !== 'string') return value
   const text = value.trim()
   if (type === 'boolean') {
     const word = text.toLowerCase()
-    if (TRUE_WORDS.has(word)) return { ...args, [key]: true }
-    if (FALSE_WORDS.has(word)) return { ...args, [key]: false }
-    return args
+    if (TRUE_WORDS.has(word)) return true
+    if (FALSE_WORDS.has(word)) return false
+    return value
   }
-  return /^\d+$/.test(text) ? { ...args, [key]: Number(text) } : args
+  return /^\d+$/.test(text) ? Number(text) : value
+}
+
+/** Parse one string that should have been an array; anything else is returned unchanged. */
+function decodeArrayValue(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return Array.isArray(parsed) ? parsed : value
+  } catch {
+    return value
+  }
+}
+
+/**
+ * Normalise model-generated arguments against the schema they were validated by.
+ *
+ * DSH validates arguments before `execute` and never coerces. So that a small slip by
+ * the model does not fail the whole call, every gateway schema declares arrays as
+ * "array or JSON string" and booleans / integers as "value or string". This walk turns
+ * those string forms into the real values, driven by the schema itself rather than a
+ * hand-kept list of field names, so a field added later is covered automatically.
+ *
+ * Anything that cannot be converted is left exactly as it arrived, so the handler
+ * reports the real problem instead of the gateway inventing a default.
+ *
+ * @param schema - The parameter schema the arguments were validated against.
+ * @param value - The argument value at this position.
+ * @returns The normalised value.
+ */
+function coerceArgs(schema: unknown, value: unknown): unknown {
+  const node = (schema !== null && typeof schema === 'object' ? schema : {}) as Record<string, unknown>
+  // A field may be declared as alternatives (array-or-string, boolean-or-string).
+  // Descend through the alternative that carries the structure, so nested definitions
+  // are reachable whichever form the schema author used. An array alternative carries
+  // its items under `items`; an object alternative carries them under `properties`.
+  const structural = Array.isArray(node.oneOf)
+    ? (node.oneOf as unknown[]).find(option => option !== null && typeof option === 'object'
+      && ((option as { items?: unknown }).items !== undefined || (option as { properties?: unknown }).properties !== undefined))
+    : undefined
+  const inner = (structural ?? node) as Record<string, unknown>
+  if (Array.isArray(value)) return value.map(item => coerceArgs(inner.items, item))
+  if (value !== null && typeof value === 'object') {
+    const properties = (inner.properties ?? {}) as Record<string, unknown>
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => [key, coerceArgs(properties[key], item)]))
+  }
+  // A schema with alternatives (array-or-string, boolean-or-string): convert against
+  // the alternative that is not the plain string, which is the value's real type.
+  const alternatives = Array.isArray(node.oneOf) ? node.oneOf as unknown[] : [node]
+  const typed = alternatives.find(option => option !== null && typeof option === 'object'
+    && (option as { type?: unknown }).type !== 'string')
+  const typedNode = (typed ?? {}) as Record<string, unknown>
+  const type = typedNode.type
+  if (type === 'array') {
+    const decoded = decodeArrayValue(value)
+    // A parsed array was never visited as an array, so its elements still need the walk;
+    // a nested field may itself have arrived as a JSON string.
+    return decoded === value ? value : coerceArgs(typedNode, decoded)
+  }
+  if (type === 'boolean' || type === 'integer') return coerceScalarValue(value, type)
+  return value
+}
+
+/**
+ * The schema branch that applies to one capability.
+ *
+ * A gateway schema is `oneOf` over its capabilities, and each branch holds the real
+ * parameter definitions under `properties`. Conversion must start from that branch;
+ * starting from the root would treat the list of branches as alternatives for one value.
+ *
+ * @param schema - The gateway parameter schema.
+ * @param capability - The capability the call selected.
+ * @returns The branch schema, or undefined when the capability is unknown.
+ */
+function branchOf(schema: unknown, capability: string): unknown {
+  const root = (schema !== null && typeof schema === 'object' ? schema : {}) as { oneOf?: unknown }
+  if (!Array.isArray(root.oneOf)) return undefined
+  return root.oneOf.find(branch => {
+    const properties = (branch as { properties?: Record<string, unknown> } | null)?.properties
+    const declared = (properties?.capability as { enum?: unknown } | undefined)?.enum
+    return Array.isArray(declared) && declared.includes(capability)
+  })
+}
+
+/**
+ * Field names the model writes in place of the real one. A wrong name used to reach the
+ * handler as a missing value, and for `decision` that made an approval look accepted
+ * while the sandbox request stayed pending.
+ */
+const ARG_ALIASES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  answer_interaction: { permission: 'decision' },
+}
+
+/** Apply the aliases of one capability: `permission` on answer_interaction means `decision`. */
+function applyArgAliases(capability: string, args: Args): Args {
+  const aliases = ARG_ALIASES[capability]
+  if (aliases === undefined) return args
+  const out = { ...args }
+  for (const [wrong, right] of Object.entries(aliases)) {
+    if (out[wrong] === undefined) continue
+    // Both names given: one of them would be ignored silently, so refuse instead of guessing.
+    if (out[right] !== undefined && out[right] !== out[wrong]) {
+      throw new Error(`pass either ${right} or ${wrong}, not both with different values`)
+    }
+    out[right] = out[wrong]
+    delete out[wrong]
+  }
+  return out
 }
 
 function handlerArgs(args: Args, rename: Readonly<Record<string, string>> | undefined): Args {
@@ -231,13 +301,20 @@ export function buildGatewayTools(handlers: readonly HandlerDefinition[]): reado
         },
       },
       async execute(rawArgs, exec) {
-        // Arrays may arrive as JSON strings and scalars as strings; decode what can be
-        // decoded and pass the rest through so the handler reports the real error.
-        const decodedArrays = STRINGIFIED_ARRAY_ARGS.reduce((current, key) => decodeArrayArg(current, key), argsOf(rawArgs))
-        const args = (Object.keys(SCALAR_ARGS) as Array<keyof typeof SCALAR_ARGS>)
-          .reduce((current, key) => coerceScalarArg(current, key, SCALAR_ARGS[key]), decodedArrays)
-        const capability = selected.get(capabilityOf(args))
-        if (capability === undefined) throw new Error(`unsupported capability: ${capabilityOf(args)}`)
+        // The capability decides which schema branch applies, so read it first; it is a
+        // plain string and needs no conversion.
+        const raw = argsOf(rawArgs)
+        const capabilityName = capabilityOf(raw)
+        // A field the model named wrongly (`permission` for `decision`) is corrected
+        // before conversion, so the converted value lands on the right field.
+        const aliased = applyArgAliases(capabilityName, raw)
+        // The schema admits string forms (array-as-JSON-string, "true", "20") so DSH's
+        // validation passes; convert them to the real values, starting from the branch
+        // this capability selected. Anything unconvertible is left as received so the
+        // handler reports the real error.
+        const args = coerceArgs(branchOf(gateway.parameters, capabilityName), aliased) as Args
+        const capability = selected.get(capabilityName)
+        if (capability === undefined) throw new Error(`unsupported capability: ${capabilityName}`)
         if (gateway.name === 'castboard_comment' && capability.capability === 'get') {
           const target = byName.get(capability.handler)
           if (target === undefined) throw new Error('comment state handler is unavailable')

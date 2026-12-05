@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { interactionTools } from '../src/host/tools/interaction-tools.ts'
+import { interactionTools, type InteractionToolDeps } from '../src/host/tools/interaction-tools.ts'
 import type { InteractionView } from '../src/host/exec/interaction-projection.ts'
 import type { ThreadComment } from '../src/host/ledger/comment-store.ts'
 import { taskRecord } from './helpers.ts'
@@ -29,7 +29,14 @@ const request: InteractionView = {
 const dispatcher = { agent: { session: { id: 'dispatcher' } } } as never
 const observer = { agent: { session: { id: 'observer' } } } as never
 
-function tools(views: readonly InteractionView[] = [request], options: { enabled?: boolean } = {}) {
+function tools(
+  views: readonly InteractionView[] = [request],
+  options: {
+    enabled?: boolean
+    /** Replaces the local pending table, for tests of the same-host apply path. */
+    interactions?: Pick<InteractionToolDeps['interactions'], 'list' | 'answerRemote'>
+  } = {},
+) {
   const controls: Array<{ anchorId: string; body: string; role: string }> = []
   const list = interactionTools({
     projection: {
@@ -42,7 +49,7 @@ function tools(views: readonly InteractionView[] = [request], options: { enabled
         return undefined as unknown as ThreadComment
       },
     },
-    interactions: {
+    interactions: options.interactions ?? {
       list: () => [],
       answerRemote: async () => false,
     },
@@ -82,7 +89,13 @@ test('interaction tools：列交互与回答 question', async () => {
     interactionId: 'i-1',
     answers: [{ questionId: 'q-1', selected: ['a'] }],
   }, dispatcher)
-  assert.deepEqual(answered, { ok: true, status: 'accepted', interactionId: 'i-1' })
+  // The request is not pending in this host, so the answer is only recorded.
+  assert.deepEqual(answered, {
+    ok: true,
+    status: 'recorded',
+    interactionId: 'i-1',
+    message: 'The answer is saved as a comment and will be applied by the next reconcile; the request is not released yet.',
+  })
   assert.equal(controls.length, 1)
   assert.equal(controls[0]!.role, 'assigner')
   const event = decodeInteraction(controls[0]!.body)
@@ -111,8 +124,9 @@ test('interaction tools：approval / 非 assigner / stale / 非法选项', async
     interactionId: 'a-1',
     decision: 'rejected',
     note: '不跑',
-  }, dispatcher)
-  assert.deepEqual(answered, { ok: true, status: 'accepted', interactionId: 'a-1' })
+  }, dispatcher) as { ok: boolean; status: string }
+  assert.equal(answered.ok, true)
+  assert.equal(answered.status, 'recorded')
 
   await assert.rejects(
     () => Promise.resolve(answerTool.execute({
@@ -137,6 +151,52 @@ test('interaction tools：approval / 非 assigner / stale / 非法选项', async
       answers: [{ questionId: 'q-1', selected: ['nope'] }],
     }, dispatcher)),
   )
+
+  // An approval with no usable decision must fail loudly: it used to report success
+  // while the sandbox request stayed pending.
+  await assert.rejects(
+    () => Promise.resolve(tools([approval]).answerTool.execute({
+      issueId: 'issue-1',
+      interactionId: 'a-1',
+      permission: 'allowed-once',
+    }, dispatcher)),
+    /decision/,
+  )
+})
+
+test('interaction tools：本机待决的审批在应答后当场生效（status=applied）', async () => {
+  const approval: InteractionView = {
+    interactionId: 'a-1',
+    issueId: 'issue-1',
+    sessionId: 'executor',
+    kind: 'approval',
+    status: 'pending',
+    requestedAt: 100,
+    request: { toolName: 'bash', reason: '迁移' },
+  }
+  const applied: string[] = []
+  const pending = {
+    id: 'a-1',
+    kind: 'approval' as const,
+    sessionId: 'executor',
+    title: 'bash',
+    body: '迁移',
+    createdAt: 100,
+  }
+  const { controls, answerTool } = tools([approval], {
+    interactions: {
+      list: () => [pending],
+      answerRemote: async input => { applied.push(String((input as { decision?: string }).decision)); return true },
+    },
+  })
+  const answered = await answerTool.execute({
+    issueId: 'issue-1',
+    interactionId: 'a-1',
+    decision: 'allowed-once',
+  }, dispatcher) as { ok: boolean; status: string; interactionId: string }
+  assert.deepEqual(answered, { ok: true, status: 'applied', interactionId: 'a-1' })
+  assert.deepEqual(applied, ['allowed-once'])
+  assert.equal(controls.length, 1)
 })
 
 test('interaction tools：commentsEnabled=false 时拒绝应答', async () => {

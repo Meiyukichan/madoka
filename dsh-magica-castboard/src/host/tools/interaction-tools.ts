@@ -99,6 +99,7 @@ export function interactionTools(deps: InteractionToolDeps): Array<ReturnType<ty
         '回答一条 pending 的 approval / question。'
         + '工具会校验方向（只有 issue 的 assigner 会话能答）、request 形状和答案；'
         + '然后写 answered 控制评论，由 source host 的 bridge 解挂 dsh 交互。'
+        + 'status=applied 表示请求已当场放行或拒绝；status=recorded 表示答案已记录、等待下一次对账才生效。'
         + '已答/已关闭返回 stale，不要重试。',
       parameters: {
         issueId: { type: 'string', required: true, description: 'issue 的 UUID。' },
@@ -179,6 +180,9 @@ async function answerInteraction(
   deps.projection.invalidate(issueId)
 
   // Same host as the source: apply immediately; the coordinator's reconcile is the safety net.
+  // The result says which of the two happened, because they are not equivalent for the
+  // caller: only "applied" means the waiting request has been released or refused now.
+  let applied = false
   if (deps.interactions.list().some(item => item.id === interactionId && item.sessionId === view.sessionId)) {
     try {
       await deps.interactions.answerRemote(event.kind === 'approval'
@@ -195,13 +199,19 @@ async function answerInteraction(
           kind: 'question',
           answers: event.answer.answers,
         })
+      applied = true
     } catch (error) {
-      // The comment is already persisted; the bridge retries.
+      // The comment is already persisted; the coordinator's reconcile applies it later.
       eventLog('warn', 'interaction-tool-local-apply-failed', `${interactionId}: ${errorText(error)}`)
     }
   }
 
-  return json({ ok: true, status: 'accepted', interactionId })
+  return json({
+    ok: true,
+    status: applied ? 'applied' : 'recorded',
+    interactionId,
+    ...(applied ? {} : { message: 'The answer is saved as a comment and will be applied by the next reconcile; the request is not released yet.' }),
+  })
 }
 
 function buildApprovalAnswer(
@@ -213,8 +223,12 @@ function buildApprovalAnswer(
   at: number,
 ): AnsweredApprovalEvent {
   const decision = input.decision
+  // An approval without a usable decision used to fall through here and the tool still
+  // reported "accepted": the answered comment was written but the sandbox request stayed
+  // pending, so the caller believed it had granted the operation. Name the field instead.
   if (decision !== 'allowed-once' && decision !== 'rejected') {
-    throw new HttpFailure('invalid_input', 'approval 必须给 decision：allowed-once 或 rejected', 400)
+    throw new HttpFailure('invalid_input',
+      `approval 需要参数 decision，取值 allowed-once 或 rejected（本次收到 ${typeof decision === 'string' ? `"${decision}"` : '空值'}）`, 400)
   }
   if (input.answers !== undefined && (!Array.isArray(input.answers) || input.answers.length > 0)) {
     throw new HttpFailure('invalid_input', 'approval 不能带 answers', 400)

@@ -27,6 +27,7 @@ const LEGACY_NAMES = [
   'castboard_issue_devices',
   'castboard_issue_workspaces',
   'castboard_interactions_list',
+  'castboard_interaction_answer',
   'castboard_issue_comment_add',
 ] as const
 
@@ -220,6 +221,127 @@ test('gateway：comment.get 的 limit 以字符串到达时按数字截断', asy
     comments: unknown[]
   }
   assert.equal(value.comments.length, Math.min(2, value.comments.length))
+})
+
+test('gateway schema：数组参数接受 JSON 字符串形态（answers / attachments / checklist 等）', () => {
+  // Regression from the 2026-12-05 run: every array argument some models emitted as a
+  // JSON string was rejected by validation, so the whole capability was unusable.
+  const tools = buildGatewayTools(legacyTools([]))
+  const byName = (name: string) => tools.find(tool => tool.name === name)?.parameters
+  const answers = '[{"questionId":"q1","selected":["a"]}]'
+  assert.deepEqual(validateArgs(byName('castboard_issue'), {
+    capability: 'answer_interaction', issueId: 'i-1', interactionId: 'x-1', answers,
+  }), [])
+  assert.deepEqual(validateArgs(byName('castboard_comment'), {
+    capability: 'add', issueId: 'i-1', body: 'hi', attachments: '["C:/a.txt"]',
+  }), [])
+  assert.deepEqual(validateArgs(byName('castboard_issue'), {
+    capability: 'convert', issueId: 'i-1', title: 't', detail: 'd', cwd: 'C:/w', checklist: '["step one"]',
+  }), [])
+  assert.deepEqual(validateArgs(byName('castboard_task'), {
+    capability: 'checklist', taskId: 't-1', action: 'add', items: '["step one"]',
+  }), [])
+})
+
+test('gateway：所有数组参数的字符串形态都在到达 handler 前解回数组', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const tools = buildGatewayTools(legacyTools(calls))
+  const issue = tools.find(tool => tool.name === 'castboard_issue')
+  const comment = tools.find(tool => tool.name === 'castboard_comment')
+  assert.ok(issue !== undefined && comment !== undefined)
+
+  await issue.execute({
+    capability: 'answer_interaction', issueId: 'i-1', interactionId: 'x-1',
+    answers: '[{"questionId":"q1","selected":["a"]}]',
+  }, {} as never)
+  assert.deepEqual(calls.at(-1)?.args.answers, [{ questionId: 'q1', selected: ['a'] }])
+
+  await comment.execute({
+    capability: 'add', issueId: 'i-1', body: 'hi', attachments: '["C:/a.txt","C:/b.txt"]',
+  }, {} as never)
+  assert.deepEqual(calls.at(-1)?.args.attachments, ['C:/a.txt', 'C:/b.txt'])
+})
+
+test('gateway：嵌套在对象里的数组字符串也会被解开', async () => {
+  // assignerMeta.acceptanceStrategies sits inside each element of `issues`, two levels deep.
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const tools = buildGatewayTools(legacyTools(calls))
+  const issue = tools.find(tool => tool.name === 'castboard_issue')
+  assert.ok(issue !== undefined)
+  await issue.execute({
+    capability: 'create',
+    issues: JSON.stringify([{
+      projectId: 1, title: 't', detail: 'd', assignee: 'a', assigneeInstance: 'i:1',
+      assignerMeta: { acceptanceStrategies: '[{"title":"s","type":"close","description":"ok"}]' },
+    }]),
+  }, {} as never)
+  const sent = calls.at(-1)?.args.issues as Array<{ assignerMeta: { acceptanceStrategies: unknown } }>
+  assert.deepEqual(sent[0]?.assignerMeta.acceptanceStrategies, [{ title: 's', type: 'close', description: 'ok' }])
+})
+
+test('gateway：解不出 JSON 的数组字符串原样下传，让 handler 报真正的错误', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const tools = buildGatewayTools(legacyTools(calls))
+  const issue = tools.find(tool => tool.name === 'castboard_issue')
+  assert.ok(issue !== undefined)
+  await issue.execute({
+    capability: 'answer_interaction', issueId: 'i-1', interactionId: 'x-1', answers: 'not json',
+  }, {} as never)
+  assert.equal(calls.at(-1)?.args.answers, 'not json')
+})
+
+test('gateway schema：answer_interaction 接受 permission 作为 decision 的别名', () => {
+  // A model put the approval answer in `permission`; validation used to reject the call.
+  const tools = buildGatewayTools(legacyTools([]))
+  const issue = tools.find(tool => tool.name === 'castboard_issue')
+  assert.ok(issue !== undefined)
+  assert.deepEqual(validateArgs(issue.parameters as never, {
+    capability: 'answer_interaction', issueId: 'i-1', interactionId: 'x-1', permission: 'allowed-once',
+  }), [])
+})
+
+test('gateway schema：空数组与空字符串在 oneOf 下仍只命中一个分支', () => {
+  // DSH requires a value to match exactly one oneOf branch. An empty array must match
+  // the array branch and an empty string the string branch; neither may match both or neither.
+  const tools = buildGatewayTools(legacyTools([]))
+  const byName = (name: string) => tools.find(tool => tool.name === name)?.parameters
+  const convert = { capability: 'convert', issueId: 'i-1', title: 't', detail: 'd', cwd: 'C:/w' }
+  assert.deepEqual(validateArgs(byName('castboard_issue'), { ...convert, checklist: [] }), [])
+  assert.deepEqual(validateArgs(byName('castboard_issue'), { ...convert, checklist: '' }), [])
+  assert.deepEqual(validateArgs(byName('castboard_issue'), { ...convert, acceptanceStrategies: [] }), [])
+  assert.deepEqual(validateArgs(byName('castboard_issue'), { ...convert, tags: [] }), [])
+  assert.deepEqual(validateArgs(byName('castboard_task'), { capability: 'checklist', taskId: 't-1', action: 'replace', items: [] }), [])
+  const answer = { capability: 'answer_interaction', issueId: 'i-1', interactionId: 'x-1' }
+  assert.deepEqual(validateArgs(byName('castboard_issue'), { ...answer, answers: [] }), [])
+  assert.deepEqual(validateArgs(byName('castboard_issue'), { ...answer, answers: '' }), [])
+})
+
+test('gateway：permission 别名在到达 handler 前改名为 decision', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const tools = buildGatewayTools(legacyTools(calls))
+  const issue = tools.find(tool => tool.name === 'castboard_issue')
+  assert.ok(issue !== undefined)
+  await issue.execute({
+    capability: 'answer_interaction', issueId: 'i-1', interactionId: 'x-1', permission: 'allowed-once',
+  }, {} as never)
+  assert.deepEqual(calls.at(-1)?.args, {
+    issueId: 'i-1', interactionId: 'x-1', decision: 'allowed-once',
+  })
+})
+
+test('gateway：decision 与 permission 同时出现且不一致时拒绝，不悄悄取其一', async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const tools = buildGatewayTools(legacyTools(calls))
+  const issue = tools.find(tool => tool.name === 'castboard_issue')
+  assert.ok(issue !== undefined)
+  await assert.rejects(
+    () => issue!.execute({
+      capability: 'answer_interaction', issueId: 'i-1', interactionId: 'x-1',
+      decision: 'rejected', permission: 'allowed-once',
+    }, {} as never),
+    /not both/,
+  )
+  assert.equal(calls.length, 0)
 })
 
 test('gateway：comment.get 走 issue state 并截断评论', async () => {
