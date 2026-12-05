@@ -1,6 +1,6 @@
 {
   "name": "@meiyukichan/dsh-magica-castboard",
-  "version": "0.2.0-alpha.7",
+  "version": "0.2.0-alpha.8",
   "type": "module",
   "license": "MIT",
   "publishConfig": {
@@ -66,10 +66,10 @@
     "lint:tokens": "node ./scripts/lint-tokens.mjs"
   },
   "dependencies": {
-    "@meiyukichan/dsh-magica-agent-dsh": "link:../dsh-magica-agent-dsh",
-    "@meiyukichan/dsh-magica-imp": "link:../dsh-magica-imp",
-    "@meiyukichan/dsh-magica-spellbook": "link:../dsh-magica-spellbook",
-    "@meiyukichan/dsh-magica-teamwork": "link:../dsh-magica-teamwork",
+    "@meiyukichan/dsh-magica-agent-dsh": "^0.2.0-alpha.8",
+    "@meiyukichan/dsh-magica-imp": "^0.2.0-alpha.8",
+    "@meiyukichan/dsh-magica-spellbook": "^0.2.0-alpha.8",
+    "@meiyukichan/dsh-magica-teamwork": "^0.2.0-alpha.8",
     "ajv": "^8.20.0",
     "cron-schedule": "^5.0.4"
   },

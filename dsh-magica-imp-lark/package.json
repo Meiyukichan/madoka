@@ -1,8 +1,20 @@
 {
   "name": "@meiyukichan/dsh-magica-imp-lark",
-  "version": "0.2.0-alpha.1",
-  "private": true,
+  "version": "0.2.0-alpha.8",
   "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "DSH 飞书接入：把飞书群聊/单聊接成助手会话，负责消息收发、卡片交互与应用凭据管理。",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Meiyukichan/madoka.git",
+    "directory": "dsh-magica-imp-lark"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "exports": {
@@ -35,9 +47,9 @@
     "clean": "node scripts/clean.mjs"
   },
   "dependencies": {
-    "@meiyukichan/dsh-magica-imp": "link:../dsh-magica-imp",
+    "@meiyukichan/dsh-magica-imp": "^0.2.0-alpha.8",
     "@larksuiteoapi/node-sdk": "1.77.0",
-    "@meiyukichan/dsh-magica-spellbook": "link:../dsh-magica-spellbook",
+    "@meiyukichan/dsh-magica-spellbook": "^0.2.0-alpha.8",
     "qrcode": "^1.5.4"
   },
   "peerDependencies": {
