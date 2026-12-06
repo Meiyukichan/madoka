@@ -15,4 +15,4 @@ allowBuilds:
   '@primno/dpapi': false
 
 minimumReleaseAgeExclude:
-  - '@meiyukichan/dsh-magica-spellbook@0.2.0-alpha.7'
+  - '@meiyukichan/dsh-magica-spellbook@0.2.0-alpha.7 || 0.2.1-alpha.1'
