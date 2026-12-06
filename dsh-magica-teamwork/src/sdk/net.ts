@@ -4,8 +4,8 @@
  *
  * ## 为什么还要一层门面（而不是到处直接 import）
  *
- * 1. **TLS 语义相反**：spellbook 的 `insecure` 缺省 `true`（默认放宽证书校验），
- *    本 SDK 的 `rejectUnauthorized` 缺省 `true`（**默认严格**）。直接在调用点翻转容易写错。
+ * 1. **TLS 语义相反**：spellbook 的 `insecure` 是"放宽"、缺省 `true`（默认不校验证书），
+ *    本 SDK 的 `rejectUnauthorized` 是"校验"、缺省 `true`（**默认严格**）。直接在调用点翻转容易写错。
  * 2. **最常用路径不该依赖 undici**：spellbook 的 `createProxyFetch` 构造时就要 `require('undici')`
  *    （它总要建 Agent）。而"严格 TLS + 无代理"这条路径用运行时全局 `fetch` 就够，
  *    不该让九成用户为了连 localhost 去装 undici。所以门面按模式分流：

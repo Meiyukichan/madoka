@@ -30,7 +30,10 @@ export interface ProxyFetchOptions {
   /** 默认超时；缺省 30 000 ms。 */
   defaultTimeoutMs?: number
   /**
-   * 放宽 TLS 校验（企业内网自签）。缺省 `false`：默认安全，需要放宽的调用方显式开启。
+   * 放宽 TLS 校验（企业内网自签）。缺省 `true`：内网开箱可用；要严格校验传 `false`。
+   *
+   * The agent is scoped to this handle, so the relaxation never touches the process-wide
+   * `NODE_TLS_REJECT_UNAUTHORIZED`.
    */
   insecure?: boolean
 }
@@ -82,6 +85,9 @@ function proxyFromEnv(): { http: string | null; https: string | null } {
  */
 export function createProxyFetch(options: ProxyFetchOptions = {}): ProxyFetchHandle {
   const defaultTimeoutMs = options.defaultTimeoutMs ?? 30_000
+  // 内网优先可用：缺省放宽证书校验（企业内网自签 IDaaS / InferHub 是常态），
+  // 需要严格校验的调用方显式传 `insecure: false`。放宽只作用于本句柄自己的 Agent，
+  // 不改全局 `NODE_TLS_REJECT_UNAUTHORIZED`。
   const rejectUnauthorized = !(options.insecure ?? true)
   const undiciModule = undici()
   const insecureAgent = new undiciModule.Agent({ connect: { rejectUnauthorized } })
