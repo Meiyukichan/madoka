@@ -416,20 +416,6 @@ function envOff(...names: readonly string[]): boolean {
   return false
 }
 
-/**
- * Opt-in switch: true only when the variable is explicitly on (`1`/`true`/`yes`/`on`).
- *
- * The counterpart of `envOff`, for gates whose safe side is "closed" — an unset variable must
- * not enable them.
- */
-function envFlag(...names: readonly string[]): boolean {
-  for (const name of names) {
-    const value = (process.env[name] ?? '').trim().toLowerCase()
-    if (value === '1' || value === 'true' || value === 'yes' || value === 'on') return true
-  }
-  return false
-}
-
 /** Positive integer override. */
 function envInt(names: readonly string[]): number | undefined {
   for (const name of names) {
@@ -1426,7 +1412,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
             finalize: (issueId, input) => finalizeFace.finalize({ issueId, ...input }),
           }),
         enabled: () => !envOff('DSH_CASTBOARD_RUNTIME'),
-        allowCrossAccount: () => envFlag('DSH_CASTBOARD_RUNTIME_ALLOW_CROSS_ACCOUNT'),
+        allowCrossAccount: () => !envOff('DSH_CASTBOARD_RUNTIME_ALLOW_CROSS_ACCOUNT'),
         isOwner: () => lease.isOwner(),
         now: clock,
         log: noteAny,

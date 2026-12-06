@@ -9,8 +9,10 @@
 | 项 | 说明 | 现状 |
 |---|---|---|
 | `issue` 型验收策略不通过时原 issue 仍 `success` | 见 `dsh-magica-castboard/docs/decisions.md` 的 D-05。要改得先定「`issue` 策略该不该参与收卡判定」 | 保持现状，待决策 |
+| imp-lark 群聊上下文超出 imp 的节点预算 | 群聊上下文渲染后约 889 字，而 imp 对单个上下文节点的预算是 800 字：**超预算的节点会被整条丢弃且不记日志**，也就是说群会话实际收不到 `<lark_group>` 这一段。文案是精心设计的，不宜压缩；要解决应该调 imp 的预算或让它记日志，由 owner 决定 | 文案保持原样，待决策 |
 | spellbook 的 `lib/agent.js` 与 `./directory-browser` | AGENTS.md 一.1 要求 `lib/` 只有 `index.js` / `client.js`，而 spellbook 有第三个 JS，`./directory-browser` 还直接导出未编译的 `.tsx`。两个 README 都写成有意设计 | 保持现状，需决定「改文档」还是「改产物」 |
 | imp-lark 的飞书 WebSocket | AGENTS.md 二.5 禁止插件自建长连接，这条通道是**明确允许的例外**（飞书 SDK 只能长连接） | 无需处理，记录以免后续被重复上报 |
+| 跨账号 runtime 的放行判定 | 由任务创建侧保证「对方是本人 manage 下的实例」并给出 `ip:port` 才能下发，runtime worker 不需要再判一次 | 保持现状（`allowCrossAccount` 仍按环境变量为 OFF 才禁用） |
 | 前端约定整改 | castboard、imp-lark、teamwork 三个包的 client 半侧有相当一部分没用 `ui-primitives`、没走 CSS Modules、部分可见文案未 i18n、跨插件用模块级全局而非 service/slot | 改动量大，未处理 |
 | imp-lark 的前端未纳入类型检查 | `tsconfig.json` 的 `exclude` 排除了 `src/client`，`react` 也不在 devDependencies | 未处理 |
 
