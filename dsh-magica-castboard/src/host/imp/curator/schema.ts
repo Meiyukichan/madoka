@@ -3,6 +3,8 @@
  *
  * @module dsh-magica-castboard/host/imp/curator/schema
  */
+import type { ImpXmlNode } from '../context/xml.ts'
+
 export const CURATOR_VERSION = 1 as const
 
 export interface QueueCursor {
@@ -33,6 +35,14 @@ export interface CuratorFile {
   readonly retryNotBefore?: number
 }
 
+/** 通道扩展节点拿到的助手信息（蒸馏上下文与协议渲染共用）。 */
+export interface CuratorChannelInput {
+  readonly appId: string
+  readonly appName: string
+  /** 助手库目录。 */
+  readonly cwd: string
+}
+
 export interface CuratorChannel {
   readonly id: string
   /** 写哪些路径（相对助手根）；用于成功判定与越界检测。 */
@@ -43,6 +53,12 @@ export interface CuratorChannel {
   readonly labels?: readonly string[]
   /** 失败的批次最多重试几次，超过就停车（缺省 3）。 */
   readonly maxAttempts?: number
+  /**
+   * 每轮蒸馏上下文的扩展节点，插在 `</templates>` 之后。
+   *
+   * 只有自定义通道会提供；内置三通道没有，所以那段 XML 对它们一字不变。
+   */
+  readonly renderContext?: (input: CuratorChannelInput) => readonly ImpXmlNode[] | undefined
 }
 
 export const DEFAULT_MAX_ATTEMPTS = 3

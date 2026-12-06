@@ -56,6 +56,61 @@ export interface ImpUpdateProfilePatch {
   readonly skills?: readonly ImpSkill[]
 }
 
+/** 上下文里的一个数据节点；由 imp 统一转义与截断后写进 XML。 */
+export interface ImpXmlNode {
+  readonly tag: string
+  readonly attrs?: Readonly<Record<string, string>>
+  readonly text?: string
+  readonly children?: readonly ImpXmlNode[]
+}
+
+/** persona 摘要块的条目：`name: description` 一行。 */
+export interface ImpChannelSummary {
+  /** 一句话：什么时候来看这个库。 */
+  readonly hint: string
+  /** 库里有什么；单通道 ≤8 条，与其它通道合计 ≤200 字。 */
+  readonly entries: readonly { readonly name: string; readonly description: string }[]
+}
+
+/** 通道扩展节点的输入：渲染时该通道所属的助手。通道 id 由注册方闭包自知，不在这里重复。 */
+export interface ImpChannelContext {
+  readonly app: {
+    readonly appId: string
+    readonly name: string
+    /** 助手库目录（写 persona / 技能文件的根）。 */
+    readonly libraryDir: string
+  }
+}
+
+/**
+ * 一个自定义蒸馏通道：接入插件用它在助手里声明「自己的库」。
+ *
+ * 四件事各管一段——`targets` 决定写哪、`summary` 让模型知道库里有啥、
+ * `templates` 提供库文件的初始骨架、`renderContext` / `renderProtocol` 追加节点。
+ */
+export interface ImpDistillChannel {
+  /** 小写字母数字与连字符；全局唯一（与内置 persona / skill / memory 也不得重名）。 */
+  readonly id: string
+  /** 展示名；`zh` 用于 `imp_note` 的通道行。 */
+  readonly label: { readonly zh: string; readonly en: string }
+  /** 只对这些模板 label 生效；至少一个。 */
+  readonly labels: readonly string[]
+  /** 写入目标（相对助手库）；至少一个，蒸馏后据此判定「有没有写」。 */
+  readonly targets: readonly string[]
+  /** 蒸馏指引：只写模板里表达不了的事。 */
+  readonly guidance: string
+  /** persona 摘要块：让模型知道这个库里有什么。 */
+  readonly summary?: ImpChannelSummary
+  /** 库文件模板（相对路径 → 内容，≤16 个、单文件 ≤32KB）；加载后落到 `<storages>/imp/scaffold/<id>/`。 */
+  readonly templates?: Readonly<Record<string, string>>
+  /** 每轮蒸馏上下文的扩展节点，插在 `</templates>` 之后。 */
+  readonly renderContext?: (input: ImpChannelContext) => readonly ImpXmlNode[] | undefined
+  /** 助手 protocol 的扩展节点，插在 `</relay>` 之后。 */
+  readonly renderProtocol?: (input: ImpChannelContext) => readonly ImpXmlNode[] | undefined
+  /** `imp_note` 描述里追加的一行。 */
+  readonly toolHint?: string
+}
+
 /**
  * 助手宿主对外暴露的能力面（`ctx.get('imp')` 的形状）。
  *
@@ -133,6 +188,19 @@ export interface ImpService {
     get(templateId: string): ImpTemplate | undefined
     /** 校验一份草稿，返回问题清单（空数组 = 可以发布）。 */
     validate(draft: ImpTemplateDraft): readonly { readonly field: string; readonly code: string }[]
+  }
+
+  /**
+   * 自定义蒸馏通道：接入插件声明「自己的库」。
+   *
+   * 注册失败会抛错（id 重复、`targets` 为空、`summary` / `templates` 超限、路径不安全），
+   * 让插件在启动时而不是首次蒸馏时发现问题。
+   */
+  readonly distillChannels?: {
+    /** 注册一个通道；返回注销函数（进 `ctx.effect`）。 */
+    register(channel: ImpDistillChannel): () => void
+    /** 已注册的自定义通道（不含内置 persona / skill / memory）。 */
+    list(): readonly ImpDistillChannel[]
   }
 }
 

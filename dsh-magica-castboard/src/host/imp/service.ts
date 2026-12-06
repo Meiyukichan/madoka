@@ -16,6 +16,8 @@ import { IssueProjection } from './issues/projection.ts'
 import type { InteractionBridge } from './interactions/bridge.ts'
 import { MessageRouter } from './messages/router.ts'
 import type { MessageGateway } from './messages/types.ts'
+import { writeChannelTemplates } from './scaffold.ts'
+import { scaffoldDir } from './storage/paths.ts'
 import { TemplateRegistry } from './templates/registry.ts'
 import { TrackRegistry } from './tracks/registry.ts'
 
@@ -74,6 +76,14 @@ export class ImpService {
     register: (channel: ImpDistillChannel): (() => void) => {
       const result = this.channels.registerChannel(channel)
       if (!result.ok) throw new Error(`${result.error}${result.detail === undefined ? '' : `: ${result.detail}`}`)
+      // 库文件模板落到 `scaffold/<id>/`：建助手时再复制进 `partner/<appId>/`。
+      // 注销时**不删**这些文件，与 scaffold 既有「不删多余文件」的策略一致。
+      if (channel.templates !== undefined) {
+        const synced = writeChannelTemplates(scaffoldDir(this.config.root), channel.id, channel.templates)
+        if (synced.written > 0) {
+          this.log.logEvent('info', 'channel-templates-written', `${channel.id}: ${String(synced.written)} 个文件`)
+        }
+      }
       return result.dispose
     },
     list: () => this.channels.all(),

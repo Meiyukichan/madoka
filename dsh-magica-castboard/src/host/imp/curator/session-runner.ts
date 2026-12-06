@@ -115,7 +115,10 @@ export class CuratorSessionRunner implements CuratorRunner {
       } catch (error) {
         this.options.log?.('warn', 'curator-section-remount-failed', String(error))
       }
-      const text = [curatorInstruction(target.channel), buildCuratorContext(target, this.options.scaffoldDir)].join('\n\n')
+      const text = [
+        curatorInstruction(target.channel),
+        buildCuratorContext(target, this.options.scaffoldDir, target.extraBlocks ?? []),
+      ].join('\n\n')
       const settlement = await handle.followupNamedContext([{ name: CURATOR_CONTEXT_SECTION, text }])
       if (settlement.completed && handle.waitForQuiescence !== undefined) {
         await handle.waitForQuiescence()

@@ -17,6 +17,7 @@ import { readSince, lineCount, shouldCompact, clearQueue, writeBatch } from '../
 import { readJson, backupCorrupt, writeJsonAtomic } from '../storage/atomic.ts'
 import { withDirLockSync } from '../storage/lock.ts'
 import { appDir, batchFile, curatorFile, queueFile } from '../storage/paths.ts'
+import type { ImpXmlNode } from '../context/xml.ts'
 import {
   CURATOR_VERSION,
   DEFAULT_MAX_ATTEMPTS,
@@ -38,6 +39,8 @@ export interface CuratorTarget {
   readonly writes: readonly string[]
   readonly pending: number
   readonly guidance: string
+  /** 该通道的每轮上下文扩展节点（只有自定义通道会提供）。 */
+  readonly extraBlocks?: readonly ImpXmlNode[]
 }
 
 export interface CuratorRunner {
@@ -199,17 +202,29 @@ export class Curator {
     const targets = channel.writes.map(item => join(appDir(this.root, appId), ...item.split('/')))
     const before = snapshot(targets)
 
+    // 自定义通道的每轮扩展：抛错只跳过这一块，不拖垮整轮蒸馏。
+    const cwd = appDir(this.root, appId)
+    let extraBlocks: readonly ImpXmlNode[] = []
+    if (channel.renderContext !== undefined) {
+      try {
+        extraBlocks = channel.renderContext({ appId, appName, cwd }) ?? []
+      } catch (error) {
+        this.log('warn', 'channel-context-failed', `${appId}/${channel.id}: ${errorText(error)}`)
+      }
+    }
+
     let result: CuratorRunResult
     try {
       result = await this.runner.run({
         appId,
         appName,
         channel: channel.id,
-        cwd: appDir(this.root, appId),
+        cwd,
         batchFile: batch,
         writes: channel.writes,
         pending: lines.length,
         guidance: channel.guidance,
+        ...(extraBlocks.length === 0 ? {} : { extraBlocks }),
       }, this.ledger.sessionId === '' ? undefined : this.ledger.sessionId, sessionId => {
         // 记在打开成功的那一刻，而不是本轮成功之后：见 `CuratorRunner.run` 的说明。
         if (sessionId === this.ledger.sessionId) return

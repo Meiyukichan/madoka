@@ -7,7 +7,9 @@
  * @module dsh-magica-castboard/host/imp/channels/registry
  */
 import { DEFAULT_CHANNELS } from '../notes/schema.ts'
+import type { ImpChannelContext } from '@meiyukichan/dsh-magica-imp'
 import { defaultChannels as defaultCuratorChannels, type CuratorChannel } from '../curator/schema.ts'
+import { templateTagOf } from '../curator/context.ts'
 import type { ImpXmlNode } from '../context/xml.ts'
 import type { PersonaBlockView, PersonaChannelView } from '../context/persona-context.ts'
 
@@ -47,8 +49,8 @@ export interface ImpDistillChannel {
   readonly summary?: ImpChannelSummary
   /** 该通道的文档模板（注册时并入模板 JSON，加载后落 `scaffold/<id>/`）。 */
   readonly templates?: Readonly<Record<string, string>>
-  readonly renderProtocol?: (ctx: unknown) => readonly ImpXmlNode[] | undefined
-  readonly renderContext?: (ctx: unknown) => readonly ImpXmlNode[] | undefined
+  readonly renderProtocol?: (input: ImpChannelContext) => readonly ImpXmlNode[] | undefined
+  readonly renderContext?: (input: ImpChannelContext) => readonly ImpXmlNode[] | undefined
   readonly toolHint?: string
 }
 
@@ -123,7 +125,7 @@ export class ChannelRegistry {
     }
   }
 
-  /** 该 label 可用的通道（含默认三通道，按 id 排序）。 */
+  /** 该 label 可用的**自定义**通道（按 id 排序）；内置三通道由 `curatorChannels` 单独拼。 */
   channelsFor(label: string): readonly ImpDistillChannel[] {
     const custom = [...this.channels.values()]
       .filter(channel => channel.labels.includes(label))
@@ -138,6 +140,11 @@ export class ChannelRegistry {
       writes: channel.targets,
       guidance: channel.guidance,
       labels: channel.labels,
+      // 透传每轮上下文扩展；输入换算成蒸馏侧认得的形状（app 三要素）。
+      ...(channel.renderContext === undefined ? {} : {
+        renderContext: (input: { appId: string; appName: string; cwd: string }) =>
+          channel.renderContext?.({ app: { appId: input.appId, name: input.appName, libraryDir: input.cwd } }),
+      }),
     })) satisfies readonly CuratorChannel[]
     return [...defaultCuratorChannels(), ...custom]
   }
@@ -172,9 +179,14 @@ export class ChannelRegistry {
       })
   }
 
-  /** protocol 的扩展节点（插在 `</relay>` 之后）。 */
-  protocolExtras(ctx: { label: string }): readonly ImpXmlNode[] {
-    return this.channelsFor(ctx.label).flatMap(channel => {
+  /**
+   * protocol 的扩展节点（插在 `</relay>` 之后）。
+   *
+   * `label` 只用来挑出适用于该模板的通道；传给插件的 `ctx` 是契约里的 `ImpChannelContext`
+   * （`{ app }`），插件不需要知道 label。
+   */
+  protocolExtras(label: string, ctx: ImpChannelContext): readonly ImpXmlNode[] {
+    return this.channelsFor(label).flatMap(channel => {
       try {
         return channel.renderProtocol?.(ctx) ?? []
       } catch (error) {
@@ -185,7 +197,7 @@ export class ChannelRegistry {
   }
 
   /** 每轮上下文扩展（由馆长拼在标准字段之后）。 */
-  contextExtras(channelId: string, ctx: unknown): readonly ImpXmlNode[] {
+  contextExtras(channelId: string, ctx: ImpChannelContext): readonly ImpXmlNode[] {
     const channel = this.channels.get(channelId)
     if (channel === undefined) return []
     try {
@@ -237,11 +249,17 @@ function validateChannel(
   const templates = channel.templates ?? {}
   const entries = Object.entries(templates)
   if (entries.length > MAX_TEMPLATE_FILES) return { ok: false, error: 'invalid-channel-templates', detail: 'too many files' }
+  // `<templates>` 的元素名由文件名推导（与内置通道同构）；推导撞名会让两个文件抢同一个标签。
+  const tags = new Set<string>()
   for (const [path, content] of entries) {
     if (!safePath(path)) return { ok: false, error: 'invalid-channel-templates', detail: path }
     if (Buffer.byteLength(content, 'utf8') > MAX_TEMPLATE_BYTES) {
       return { ok: false, error: 'invalid-channel-templates', detail: `${path} too large` }
     }
+    const tag = templateTagOf(path)
+    if (!TAG.test(tag)) return { ok: false, error: 'invalid-channel-templates', detail: `bad tag: ${path}` }
+    if (tags.has(tag)) return { ok: false, error: 'invalid-channel-templates', detail: `tag collision: ${tag}` }
+    tags.add(tag)
   }
   if (channel.summary !== undefined && channel.summary.entries.length > MAX_SUMMARY_ENTRIES) {
     return { ok: false, error: 'invalid-channel-summary' }

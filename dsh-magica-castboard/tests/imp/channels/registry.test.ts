@@ -65,9 +65,10 @@ describe('registerChannel', () => {
       toolHint: 'doc conventions',
     }))
     const ctx = { appId: 'a1', appName: 'A', label: 'qq', libraryDir: '/lib' }
+    const channelCtx = { app: { appId: 'a1', name: 'A', libraryDir: '/lib' } }
     assert.deepEqual(registry.summariesFor(ctx).map(item => item.name), ['docs'])
-    assert.deepEqual(registry.protocolExtras({ label: 'qq' }).map(node => node.tag), ['docs_rules'])
-    assert.deepEqual(registry.contextExtras('docs', {}).map(node => node.tag), ['scope'])
+    assert.deepEqual(registry.protocolExtras('qq', channelCtx).map(node => node.tag), ['docs_rules'])
+    assert.deepEqual(registry.contextExtras('docs', channelCtx).map(node => node.tag), ['scope'])
     assert.deepEqual(registry.toolLines(), ['- docs (文档): doc conventions'])
   })
 
@@ -78,7 +79,7 @@ describe('registerChannel', () => {
         throw new Error('boom')
       },
     }))
-    assert.deepEqual(registry.protocolExtras({ label: 'qq' }), [])
+    assert.deepEqual(registry.protocolExtras('qq', { app: { appId: 'a1', name: 'A', libraryDir: '/lib' } }), [])
   })
 
   it('registers persona blocks with order and rejects duplicates', () => {
@@ -106,5 +107,31 @@ describe('registerChannel', () => {
     const ids = registry.curatorChannels().map(item => item.id)
     assert.deepEqual(ids, ['persona', 'skill', 'memory', 'docs'])
     assert.deepEqual(registry.curatorChannels().find(item => item.id === 'docs')?.writes, ['docs', 'docs/index.md'])
+  })
+
+  it('rejects template files whose derived tags collide', () => {
+    const registry = new ChannelRegistry()
+    // `index.md` 与 `index.markdown` 推导出同一个元素名，会让两个文件抢一个标签。
+    const result = registry.registerChannel(channel({
+      templates: { 'index.md': '# a', 'index.markdown': '# b' },
+    }))
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.equal(result.error, 'invalid-channel-templates')
+  })
+
+  it('passes renderContext through to the curator with the app shape', () => {
+    const registry = new ChannelRegistry()
+    const seen: unknown[] = []
+    registry.registerChannel(channel({
+      renderContext: input => {
+        seen.push(input)
+        return [{ tag: 'scope', text: 'y' }]
+      },
+    }))
+    const curator = registry.curatorChannels().find(item => item.id === 'docs')
+    // 蒸馏侧拿到的是 { appId, appName, cwd }，通道侧看到的是 { app: { appId, name, libraryDir } }。
+    const nodes = curator?.renderContext?.({ appId: 'a1', appName: 'A', cwd: '/lib' })
+    assert.deepEqual(nodes?.map(node => node.tag), ['scope'])
+    assert.deepEqual(seen, [{ app: { appId: 'a1', name: 'A', libraryDir: '/lib' } }])
   })
 })

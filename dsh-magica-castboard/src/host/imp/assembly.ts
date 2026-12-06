@@ -648,7 +648,9 @@ function sectionsFor(
     mainIssueId: track.issueId ?? '',
     issuesPath: 'issues.json',
     disciplinePath: 'persona/discipline.md',
-    extraBlocks: service.channels.protocolExtras({ label }),
+    extraBlocks: service.channels.protocolExtras(label, {
+      app: { appId: app.appId, name: app.name, libraryDir: app.libraryDir },
+    }),
   })
   const rendered = service.contexts.renderFor({
     app: { appId: app.appId, name: app.name, templateId: app.templateId, libraryDir: app.libraryDir },
