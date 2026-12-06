@@ -35,7 +35,8 @@ import type { TaskStore } from '../ledger/task-store.ts'
 import type { ExecutionRecord, TaskRecord, TaskStatus } from '../model.ts'
 
 export interface FinalizeRemoteInput {
-  status: 'success' | 'failed' | 'abandoned'
+  /** 共享库的 `issueFinalize` 只接受这两个值；本地多出来的 `abandoned` 记在 `assigneeMeta.outcome`。 */
+  status: 'success' | 'failed'
   assigneeMeta: Record<string, unknown>
 }
 
@@ -59,11 +60,21 @@ export interface IssueFinalizeDeps {
   readonly isOwner?: () => boolean
 }
 
-/** Task terminal state -> issue terminal state (unlisted states are not handled). */
-const TERMINAL_TARGET: Readonly<Partial<Record<TaskStatus, FinalizeRemoteInput['status']>>> = {
-  done: 'success',
-  canceled: 'failed',
-  abandoned: 'abandoned',
+/**
+ * 任务终态 → (本地 issue 终态, 远端终态)。
+ *
+ * 两者不总相同：本地区分 `success / failed / abandoned`，而共享库的 `issueFinalize` 只接受
+ * `success / failed`。原先把 `abandoned` 原样发给远端，被 400 `invalid_status` 拒绝后每拍重试
+ * （实测刷了 236 条日志且永不收敛）。被遗弃的卡在远端记 `failed`，真实终态写进
+ * `assigneeMeta.outcome`，与 runtime-worker 的处理一致。
+ */
+const TERMINAL_TARGET: Readonly<Partial<Record<TaskStatus, {
+  readonly local: IssueStatus
+  readonly remote: FinalizeRemoteInput['status']
+}>>> = {
+  done: { local: 'success', remote: 'success' },
+  canceled: { local: 'failed', remote: 'failed' },
+  abandoned: { local: 'abandoned', remote: 'failed' },
 }
 
 /** Issue states that are still "in flight" -- only these may be finalized. */
@@ -147,8 +158,8 @@ export class IssueFinalizer {
   private async finalizeOne(task: TaskRecord): Promise<void> {
     const issueId = task.issueId
     if (issueId === undefined || issueId === '') return
-    const target = TERMINAL_TARGET[task.status]
-    if (target === undefined) return
+    const entry = TERMINAL_TARGET[task.status]
+    if (entry === undefined) return
     if (this.deps.isOwner !== undefined && !this.deps.isOwner()) return
 
     // No execution records = the card never ran; dragging it to a terminal state is a scheduling action, so do not overwrite the issue status with it.
@@ -163,7 +174,7 @@ export class IssueFinalizer {
     if (issue === undefined) return
     // Idempotence: only finalize issues still in flight.
     if (!(IN_FLIGHT as readonly string[]).includes(issue.status)) return
-    if (issue.status === target) return
+    if (issue.status === entry.local) return
 
     // The conclusion belongs to the executor, so it goes into `assigneeMeta` (the output column), not `assignerMeta` (requirements from the dispatcher).
     // Only report fields and `executions` are overwritten: other `assigneeMeta` keys may have been written during
@@ -185,6 +196,8 @@ export class IssueFinalizer {
       ...(sessionExecution?.sessionId !== undefined ? { sessionId: sessionExecution.sessionId } : {}),
       settledAt: this.deps.now(),
       executions: taskExecutions(task),
+      // 远端把 abandoned 记成 failed；真实终态放这里，别让它丢了。
+      ...(entry.remote === entry.local ? {} : { outcome: entry.local }),
     }
     // Cloud first: the local mirror is updated only after the shared library accepted the
     // terminal status. A missing face / failed write reaches the caller and is retried.
@@ -192,7 +205,7 @@ export class IssueFinalizer {
       throw new Error('共享库不可用：不能更新 issue 终态')
     }
     await this.deps.issueFinalize(issueId, {
-      status: target,
+      status: entry.remote,
       assigneeMeta: meta,
     })
 
@@ -208,13 +221,13 @@ export class IssueFinalizer {
     }
 
     const updated: IssueRecord | undefined = await this.deps.issues.update(issueId, draft => {
-      draft.status = target
+      draft.status = entry.local
       draft.assigneeMeta = meta
       // Pin the lineage again: the task is certainly still in the ledger at finalization.
       draft.assigneeTask = task.id
     }, 'issue-updated')
     if (updated === undefined) throw new Error(`issue ${issueId} 的本地镜像更新失败`)
-    note('info', 'issue-finalized', `${issueId} → ${target}（任务 ${task.id} ${task.status}）`)
+    note('info', 'issue-finalized', `${issueId} → ${entry.local}（远端 ${entry.remote}；任务 ${task.id} ${task.status}）`)
   }
 
   /** Wait for queued finalizations to finish (for tests; production does not need to await this). */

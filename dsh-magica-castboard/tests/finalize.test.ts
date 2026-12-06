@@ -115,13 +115,15 @@ test('收尾：没跑过的卡、非主人、已 success 的 issue 都不动', a
   assert.deepEqual(calls, [])
 })
 
-test('收尾：abandoned → abandoned', async (t) => {
+test('收尾：abandoned 本地记 abandoned，远端只收到 failed', async (t) => {
   const { issues, tasks, issue, task } = await setup(t)
-  const finalized: Array<{ issueId: string; status: string }> = []
+  const finalized: Array<{ issueId: string; status: string; meta: Record<string, unknown> }> = []
   const finalizer = new IssueFinalizer({
     issues,
     now: () => 3_000,
-    issueFinalize: async (issueId, input) => { finalized.push({ issueId, status: input.status }) },
+    issueFinalize: async (issueId, input) => {
+      finalized.push({ issueId, status: input.status, meta: input.assigneeMeta })
+    },
   })
   finalizer.attach(tasks)
   await tasks.mutate('task-moved', ledger => {
@@ -131,6 +133,12 @@ test('收尾：abandoned → abandoned', async (t) => {
     return [current]
   })
   await finalizer.settled()
-  assert.deepEqual(finalized, [{ issueId: issue.id, status: 'abandoned' }])
+  // The shared library only accepts success / failed: sending 'abandoned' was rejected with
+  // 400 invalid_status and retried forever (236 log lines observed).
+  assert.deepEqual(finalized.map(item => ({ issueId: item.issueId, status: item.status })), [
+    { issueId: issue.id, status: 'failed' },
+  ])
+  // The real terminal state is still visible remotely, and locally it stays abandoned.
+  assert.equal(finalized[0]?.meta['outcome'], 'abandoned')
   assert.equal((await issues.get(issue.id))?.status, 'abandoned')
 })
