@@ -17,7 +17,7 @@ export const inject: readonly string[] = []
 const STYLE_ID = 'dsh-magica-imp-lark-settings'
 const REGISTER = '__IMP_REGISTER_ASSISTANT__'
 const API = '/lark-api'
-const VERSION = 'v0.2.0-alpha.1'
+const VERSION = 'v0.2.0-alpha.8'
 
 const zh = {
   title: '飞书助手',

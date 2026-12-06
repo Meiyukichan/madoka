@@ -1,4 +1,4 @@
-# dsh-magica-spellbook（0.2.0-alpha.7）
+# dsh-magica-spellbook（0.2.0-alpha.8）
 
 面向 **DSH 0.2.1-rc.5** 的插件 SDK。它提供三样东西：
 
