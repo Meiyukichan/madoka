@@ -39,7 +39,7 @@ export function conclusionXml(): string {
 }
 
 export function beforeWorkXml(): string {
-  return '<before_work>Before working or dispatching a child issue, check your libraries for related material: lessons / errors / topics in memory, the skills list, discipline / goals in persona, and any custom library listed in your persona context. When you are unsure about a fact, a past decision, or where something lives, search your own library directory first — the answer is often already written there rather than guessed. If you do not know which file to open, read index.md first. Follow what you find instead of reinventing it.</before_work>'
+  return '<before_work>Before working or dispatching a child issue, check your libraries (memory, skills, persona, and any custom library in your persona context). When unsure about a fact, a past decision, or where something lives, glob / grep your own library directory before guessing; read index.md if unsure which file to open. Follow what you find instead of reinventing it.</before_work>'
 }
 
 export function issuesXml(input: ProtocolContextInput): string {
