@@ -151,6 +151,16 @@ describe('buildProtocolXml', () => {
     assert.ok(xml.indexOf('<docs_rules>') < xml.indexOf('<safety '))
   })
 
+  it('forbids answering the user with castboard_comment', () => {
+    // 实测有助手拿 castboard_comment 回复用户：评论只落在 issue 上，用户永远看不到。
+    const xml = buildProtocolXml(input)
+    assert.match(xml, /<never tool="castboard_comment">/)
+    assert.match(xml, /imp_response only/)
+    // 位置：必须夹在 <conclusion> 里，紧挨着「怎么把话交给用户」。
+    assert.ok(xml.indexOf('<conclusion ') < xml.indexOf('<never tool="castboard_comment">'))
+    assert.ok(xml.indexOf('<never tool="castboard_comment">') < xml.indexOf('</conclusion>'))
+  })
+
   it('escapes the track id', () => {
     const xml = buildProtocolXml({ ...input, trackId: 'a"b' })
     assert.ok(xml.includes('track_id="a&quot;b"'))

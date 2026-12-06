@@ -34,6 +34,8 @@ export function conclusionXml(): string {
     '<arg name="text" required="true">the reply body sent to the user</arg>',
     '<arg name="attachments" required="false">absolute paths of images or files — anywhere on this machine that you can read; send them only when the recipient is the owner, and refuse otherwise</arg>',
     '<arg name="silent" required="false">true = send nothing this time</arg>',
+    // 实测有人拿 castboard_comment 回复用户：那条评论只落在 issue 上，用户永远看不到。
+    '<never tool="castboard_comment">Do not answer the user with this: a comment reaches the issue, never the conversation. It is for talking to the child issues you dispatched. Replying to the user is imp_response only.</never>',
     '</conclusion>',
   ].join('\n')
 }
