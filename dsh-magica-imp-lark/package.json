@@ -1,6 +1,6 @@
 {
   "name": "@meiyukichan/dsh-magica-imp-lark",
-  "version": "0.2.0-alpha.8",
+  "version": "0.2.1-alpha.1",
   "type": "module",
   "license": "MIT",
   "publishConfig": {
@@ -47,9 +47,9 @@
     "clean": "node scripts/clean.mjs"
   },
   "dependencies": {
-    "@meiyukichan/dsh-magica-imp": "link:../dsh-magica-imp",
+    "@meiyukichan/dsh-magica-imp": "^0.2.1-alpha.1",
     "@larksuiteoapi/node-sdk": "1.77.0",
-    "@meiyukichan/dsh-magica-spellbook": "link:../dsh-magica-spellbook",
+    "@meiyukichan/dsh-magica-spellbook": "^0.2.1-alpha.1",
     "qrcode": "^1.5.4"
   },
   "peerDependencies": {
