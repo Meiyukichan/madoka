@@ -154,14 +154,6 @@ export async function applySettlement(
         const cancelled = plan.outcome === 'cancelled'
         const reason = plan.error ?? '执行已取消'
         const abandoned = task.status === 'abandoned'
-        // The session may already have moved the card on (handed off to review, or straight
-        // to done) before this settlement runs. Nothing to revert then: release the claim and
-        // stay silent, instead of writing "已退回待办" onto a card that is not in the todo list.
-        if (!abandoned && task.status !== 'in_progress') {
-          delete task.claimedBy
-          delete task.claimedAt
-          return [task]
-        }
         // 失败不许无限重试：一张卡连续失败到阈值就停在这里，否则调度器会
         // 「起会话 → 失败 → 退回待办 → 再起会话」刷屏（实测把 UI 刷出一屏会话）。
         const failedBefore = task.executions.filter(entry => entry.outcome === 'failed').length
@@ -214,6 +206,11 @@ export async function applySettlement(
           task.updatedAt = now
           task.updatedBy = { kind: 'system' }
         }
+      } else {
+        // cancelled / failed, but the session already moved the card out of
+        // in_progress: release the claim only.
+        delete task.claimedBy
+        delete task.claimedAt
       }
       return [task]
     }

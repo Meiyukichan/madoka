@@ -148,11 +148,7 @@ function typedNodeOf(node: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(node.oneOf)) return node
   const option = (node.oneOf as unknown[]).find(candidate => candidate !== null && typeof candidate === 'object'
     && (candidate as { type?: unknown }).type !== 'string')
-  if (option === undefined) return {}
-  const next = option as Record<string, unknown>
-  // Nested `oneOf` — `integer()` and `boolean()` are themselves "value or string" pairs — must
-  // be unwrapped too, otherwise the node has no `type` and its string form is never converted.
-  return Array.isArray(next.oneOf) ? typedNodeOf(next) : next
+  return (option ?? {}) as Record<string, unknown>
 }
 
 /**

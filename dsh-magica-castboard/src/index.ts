@@ -99,7 +99,7 @@ import { portraitFileWritten } from './host/portrait/runner.ts'
 import { resolveDefaultModel, type ResolvedModel } from './host/shared/default-model.ts'
 import { eventLog } from './host/shared/event-log.ts'
 import { ROUTE_PREFIX, ISSUE_SOURCE_DSH } from './shared/wire.ts'
-import { commentsEnabled, commentPollMsOf, DEFAULT_COMMENT_POLL_MS, maxConcurrentOf } from './host/rules.ts'
+import { commentsEnabled, maxConcurrentOf } from './host/rules.ts'
 import type { CreateIssueBody, PendingInteractionRecord } from './host/model.ts'
 import { buildTools, type CastboardToolDeps, type IssueStateAttachment, type UpstreamIssueComment } from './host/tools/index.ts'
 import { tracePayload, workspaceFace, type ExecutionFace, type WorkspaceFace } from './host/tools/task-tools.ts'
@@ -1155,7 +1155,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
       enabled: () => remoteEnabled && commentsEnabled(settings.get()),
       canPoll: () => lease.isOwner(),
       now: clock,
-      intervalOf: () => commentPollMsOf(settings.stored(), envInt(['DSH_CASTBOARD_COMMENT_POLL_MS']) ?? DEFAULT_COMMENT_POLL_MS),
+      intervalOf: () => settings.stored().commentPollMs
+        ?? envInt(['DSH_CASTBOARD_COMMENT_POLL_MS']),
       log: noteAny,
     })
     owner.inbox = inbox

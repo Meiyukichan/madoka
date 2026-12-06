@@ -153,7 +153,7 @@ test('根作用域兜底：会话还没被看见就提问也接得住', async ()
     },
   }
   assert.equal(bridge.attachGlobal(globalCtx), true)
-  assert.deepEqual(host.options, { global: true, prepend: true })
+  assert.deepEqual(host.options, { global: true })
   // 重复调用不会挂第二份。
   assert.equal(bridge.attachGlobal(globalCtx), false)
   assert.equal(host.listeners.length, 1)

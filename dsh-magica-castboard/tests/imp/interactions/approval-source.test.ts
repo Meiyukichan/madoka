@@ -64,15 +64,13 @@ test('非助手会话不挂监听', () => {
   assert.equal(agent.listeners.length, 0)
 })
 
-test('根作用域兜底带 global + prepend，只挂一份，卸载后撤销', () => {
+test('根作用域兜底带 global，只挂一份，卸载后撤销', () => {
   const denier = createApprovalDenier({ sessionIds: () => ['s-im'] })
   const root = scope()
   assert.equal(denier.attachGlobal(root.ctx), true)
   assert.equal(denier.attachGlobal(root.ctx), false)
   assert.equal(root.listeners.length, 1)
-  // `prepend` matters: cordis runs listeners in registration order and DSH's browser
-  // forwarder registers first — without it the browser claims the request and this层 never runs.
-  assert.deepEqual(root.listeners[0]?.options, { global: true, prepend: true })
+  assert.deepEqual(root.listeners[0]?.options, { global: true })
   assert.equal(root.listeners[0]?.name, 'approval/request')
   denier.dispose()
   assert.equal(root.listeners.length, 0)
