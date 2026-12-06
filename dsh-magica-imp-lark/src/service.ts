@@ -72,6 +72,9 @@ export interface IngestResult {
 export class LarkService {
   private readonly options: LarkServiceOptions
   private readonly sessions: SessionStore
+  /** 自己的 bot open_id（懒解析一次）；undefined = 还没拿到或拿不到。 */
+  private ownBotId: string | undefined
+  private ownBotIdResolved = false
 
   constructor(options: LarkServiceOptions) {
     this.options = options
@@ -81,6 +84,13 @@ export class LarkService {
   async ingest(message: LarkInboundMessage): Promise<IngestResult> {
     try {
       await this.sessions.ready()
+      // 自己发的消息不再回灌：飞书 `group_msg.include_bot:read` 本就不推自己发的，
+      // 但历史回填与边界情况可能拿到，这条是双保险。其他机器人的消息照常处理——
+      // 同一个群里两个助手要靠它看见对方说了什么。
+      if (await this.isOwnMessage(message)) {
+        this.log('info', 'message-self-skipped', `${message.chatId} ${message.messageId}`)
+        return { ok: true }
+      }
       const allowlist = this.options.allowlist?.() ?? []
       if (allowlist.length > 0 && !allowlist.includes(message.senderId)) {
         this.log('info', 'message-blocked', `${message.chatId} sender=${message.senderId}`)
@@ -390,6 +400,31 @@ ame。
     if (bot.openId !== undefined) await this.options.imp.apps.setBot?.(impAppId, bot.openId).catch(() => undefined)
     this.log('info', 'assistant-identity', `${impAppId}: bot=${bot.openId ?? '-'}`)
     return bot.openId === undefined ? {} : { bot: bot.openId }
+  }
+
+  /**
+   * 这条消息是不是自己发的。
+   *
+   * 认自己靠 `sender_type === 'bot'` 加上自己的 bot `open_id`；open_id 只在第一次用时
+   * 取一次（`/bot/v3/info`），拿不到就退化成「不过滤」——宁可多处理一条，也不要因为
+   * 接口抖动把用户的消息吞掉。
+   */
+  private async isOwnMessage(message: LarkInboundMessage): Promise<boolean> {
+    if (message.senderType !== 'bot') return false
+    const ownId = await this.ownBotOpenId()
+    return ownId !== undefined && message.senderOpenId === ownId
+  }
+
+  private async ownBotOpenId(): Promise<string | undefined> {
+    if (this.ownBotIdResolved) return this.ownBotId
+    this.ownBotIdResolved = true
+    try {
+      const bot = await this.options.botInfo?.() ?? {}
+      this.ownBotId = bot.openId
+    } catch (error) {
+      this.log('warn', 'bot-identity-unavailable', error instanceof Error ? error.message : String(error))
+    }
+    return this.ownBotId
   }
 
   /**

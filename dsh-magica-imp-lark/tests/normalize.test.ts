@@ -154,6 +154,28 @@ describe('normalizeMessage', () => {
     assert.equal(normalizeMessage({ message: { chat_id: 'oc_1' } }), undefined)
   })
 
+  it('keeps the sender type so a caller can tell bots from people', () => {
+    // 事件体是 `user` / `bot`，历史接口是 `user` / `app`；两种都归一成 user / bot。
+    const botEvent = normalizeMessage({
+      message: { message_id: 'om_b', chat_id: 'oc_1', chat_type: 'group', message_type: 'text', content: JSON.stringify({ text: 'hi' }) },
+      sender: { sender_id: { open_id: 'ou_bot' }, sender_type: 'bot' },
+    })
+    assert.equal(botEvent?.senderType, 'bot')
+    assert.equal(botEvent?.senderOpenId, 'ou_bot')
+
+    const fromHistory = normalizeMessage({
+      message: { message_id: 'om_h', chat_id: 'oc_1', chat_type: 'group', message_type: 'text', content: JSON.stringify({ text: 'hi' }) },
+      sender: { sender_id: { union_id: 'on_bot' }, sender_type: 'app' },
+    })
+    assert.equal(fromHistory?.senderType, 'bot', '历史接口的 app 也是机器人')
+
+    const person = normalizeMessage({
+      message: { message_id: 'om_u', chat_id: 'oc_1', chat_type: 'group', message_type: 'text', content: JSON.stringify({ text: 'hi' }) },
+      sender: { sender_id: { open_id: 'ou_user' }, sender_type: 'user' },
+    })
+    assert.equal(person?.senderType, 'user')
+  })
+
   it('renderMentions handles at tags and placeholders', () => {
     assert.equal(renderMentions('<at user_id="ou_x">Tom</at> 你好', []), '@Tom 你好')
     assert.equal(renderMentions('@_user_2 在吗', [{ key: '@_user_2', name: '小明' }]), '@小明 在吗')

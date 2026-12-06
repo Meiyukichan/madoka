@@ -15,6 +15,7 @@ import {
   markDelayed,
 } from '../src/lark/arrival.ts'
 import type { LarkClient } from '../src/lark/client.ts'
+import { listChatHistory } from '../src/lark/history.ts'
 import type { LarkInboundMessage } from '../src/lark/normalize.ts'
 
 const T0 = new Date(2026, 11, 5, 12, 56, 34).getTime()
@@ -38,10 +39,12 @@ function message(overrides: Partial<LarkInboundMessage> = {}): LarkInboundMessag
 /** A client whose history page is fixed; `listChatHistory` reads `request`. */
 function historyClient(items: readonly Record<string, unknown>[]): LarkClient {
   return {
+    appId: 'cli_self',
     request: async () => ({
       code: 0,
       data: {
-        items: items.map(item => ({ chat_type: 'group', msg_type: 'text', ...item })),
+        // `chat_id` 必填：normalizeMessage 缺了它会直接返回 undefined。
+        items: items.map(item => ({ chat_id: 'oc_1', chat_type: 'group', msg_type: 'text', ...item })),
         has_more: false,
       },
     }),
@@ -136,5 +139,21 @@ describe('backfillArrival', () => {
     })
     assert.equal(result.recovered, 0)
     assert.deepEqual(logs, ['warn:lark-arrival-backfill-failed'])
+  })
+})
+
+describe('listChatHistory sender filter', () => {
+  it('drops only its own bot messages, keeping other bots and users', async () => {
+    // 原来是「跳过所有 sender_type === 'app'」，把同群另一个助手的发言也一起吞了
+    // （两个助手互相看不见对方）。现在只按自己的应用 id 剔除。
+    const client = historyClient([
+      { message_id: 'om_self', sender: { id: 'cli_self', sender_type: 'app' }, create_time: '1000', body: { content: '{"text":"我的回复"}' } },
+      { message_id: 'om_other_bot', sender: { id: 'cli_other', sender_type: 'app' }, create_time: '2000', body: { content: '{"text":"另一个助手"}' } },
+      { message_id: 'om_user', sender: { id: 'on_user', sender_type: 'user' }, create_time: '3000', body: { content: '{"text":"用户"}' } },
+    ])
+    const list = await listChatHistory(client, 'oc_1')
+    assert.deepEqual(list.map(item => item.messageId), ['om_other_bot', 'om_user'])
+    assert.equal(list[0]?.senderType, 'bot', '历史接口的 app 归一成 bot')
+    assert.equal(list[1]?.senderType, 'user')
   })
 })

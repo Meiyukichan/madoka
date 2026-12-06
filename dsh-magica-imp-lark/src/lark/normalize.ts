@@ -29,6 +29,13 @@ export interface LarkInboundMessage {
   readonly senderId: string
   /** Per-app `open_id`, kept only for APIs that require it (contact lookup, @mentions). */
   readonly senderOpenId?: string
+  /**
+   * 发送者类型：`user` 或 `bot`。
+   *
+   * 事件体里是 `sender.sender_type`，值是 `user` / `bot`（历史接口用的是 `app`）。
+   * 用来剔除「自己发的」消息——同一个群里其他机器人的消息要照常收下。
+   */
+  readonly senderType?: 'user' | 'bot'
   readonly senderName?: string
   readonly text: string
   readonly attachments: readonly LarkAttachmentRef[]
@@ -67,7 +74,11 @@ interface MessagePayload {
     /** 事件体里没有；历史接口用 create_time（毫秒字符串）。 */
     readonly create_time?: string
   }
-  readonly sender?: { readonly sender_id?: { readonly open_id?: string; readonly union_id?: string; readonly user_id?: string } }
+  readonly sender?: {
+    readonly sender_id?: { readonly open_id?: string; readonly union_id?: string; readonly user_id?: string }
+    /** `user` / `bot`（事件体）；历史接口给的是 `user` / `app`。 */
+    readonly sender_type?: string
+  }
 }
 
 interface ContentJson {
@@ -95,6 +106,7 @@ export function normalizeMessage(payload: MessagePayload): LarkInboundMessage | 
   const senderId = senderIds?.union_id ?? senderOpenId ?? senderIds?.user_id ?? 'unknown'
 
   const at = Number(message.create_time)
+  const senderType = senderTypeOf(payload.sender?.sender_type)
   return {
     kind: 'message',
     ...(Number.isFinite(at) && at > 0 ? { at } : {}),
@@ -104,6 +116,7 @@ export function normalizeMessage(payload: MessagePayload): LarkInboundMessage | 
     messageType,
     senderId,
     ...(senderOpenId === undefined ? {} : { senderOpenId }),
+    ...(senderType === undefined ? {} : { senderType }),
     ...(senderNameFromMentions(mentions, senderOpenId ?? senderId) === undefined ? {} : { senderName: senderNameFromMentions(mentions, senderOpenId ?? senderId) }),
     text: textOf(content, messageType, mentions),
     attachments: attachmentsOf(content, messageType),
@@ -157,6 +170,13 @@ function textOf(content: ContentJson, messageType: string, mentions: readonly La
   if (messageType === 'media') return `[视频${durationSuffix(content.duration)}]`
   if (typeof content.title === 'string') return renderMentions(content.title, mentions)
   return ''
+}
+
+function senderTypeOf(raw: string | undefined): 'user' | 'bot' | undefined {
+  // 事件体是 `user` / `bot`；历史接口是 `user` / `app`。两种来源都归一到这里。
+  if (raw === 'user') return 'user'
+  if (raw === 'bot' || raw === 'app') return 'bot'
+  return undefined
 }
 
 function attachmentsOf(content: ContentJson, messageType: string): readonly LarkAttachmentRef[] {

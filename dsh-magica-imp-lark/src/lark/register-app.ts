@@ -66,7 +66,12 @@ const ADDONS = {
     tenant: [
       'im:message.p2p_msg:readonly',
       'im:message.group_at_msg:readonly',
+      // `group_at_msg.include_bot` 只在被 @ 时推送；`group_msg.include_bot` 才能拿到
+      // 群里**其他机器人**没 @ 自己的消息——同一个群里两个助手要靠它互相看见。
+      // 飞书文档：https://open.feishu.cn/document/server-docs/im-v1/message/events/receive
+      // 「接收群聊中所有用户和其他机器人发送的消息」，不含当前机器人自己发的。
       'im:message.group_at_msg.include_bot:readonly',
+      'im:message.group_msg.include_bot:read',
       'im:message.group_msg',
       'im:message:readonly',
       'im:message:send_as_bot',

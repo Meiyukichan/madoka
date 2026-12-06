@@ -264,4 +264,44 @@ describe('LarkService', () => {
     // imp 按 `kind` 区分图片与文件：这里必须一起带过去。
     assert.deepEqual(sent.attachments, [{ kind: 'image', path: '/tmp/img_1' }])
   })
+
+  it('skips its own messages but accepts another bot in the same group', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
+    roots.push(root)
+    const { imp, sends } = fakeImp()
+    const service = new LarkService({
+      appId: 'cli_a',
+      botName: 'DSH',
+      templateId: 'lark-assistant',
+      label: 'lark',
+      imp,
+      sessions: new SessionStore(root),
+      outbound: { sendText: async () => [''] } as never,
+      attachments: async input => ({ path: `/tmp/${input.key}` }),
+      botInfo: async () => ({ openId: 'ou_self' }),
+    })
+
+    // 自己发的：不回灌，避免把自己的回复又当新消息发一遍评论。
+    const self = await service.ingest(message({
+      chatType: 'group',
+      messageId: 'om_self',
+      senderId: 'on_self',
+      senderOpenId: 'ou_self',
+      senderType: 'bot',
+    }))
+    assert.equal(self.ok, true)
+    assert.equal(sends.length, 0, '自己的消息不产生评论')
+
+    // 同群另一个机器人：照常当成一条普通消息处理——两个助手要靠它互相看见。
+    const other = await service.ingest(message({
+      chatType: 'group',
+      messageId: 'om_other',
+      senderId: 'on_other',
+      senderOpenId: 'ou_other',
+      senderType: 'bot',
+      text: '我这边收到了',
+    }))
+    assert.equal(other.ok, true)
+    assert.equal(sends.length, 1, '其他机器人的消息照常进评论')
+  })
 })

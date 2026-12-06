@@ -60,8 +60,10 @@ export async function listChatHistory(
     if (response.code !== 0) throw new Error(`lark history failed: ${String(response.code)} ${response.msg}`)
     const items = response.data?.items ?? []
     for (const item of items) {
-      // 只补**别人**发来的消息：机器人自己的回复已经作为评论存在，补回来会重复。
-      if (item.sender?.sender_type === 'app') continue
+      // 只跳过**自己**发的消息：自己的回复已经作为评论存在，补回来会重复。
+      // 群里其他机器人的消息要保留——两个助手要靠它看见对方说了什么。
+      // 机器人消息的 `sender.id` 是应用 id（`cli_…`），不是 open_id。
+      if (item.sender?.sender_type === 'app' && item.sender.id === client.appId) continue
       const normalized = normalizeMessage({
         message: {
           ...(item.message_id === undefined ? {} : { message_id: item.message_id }),
@@ -72,7 +74,12 @@ export async function listChatHistory(
           ...(item.mentions === undefined ? {} : { mentions: item.mentions }),
           ...(item.create_time === undefined ? {} : { create_time: item.create_time }),
         },
-        ...(item.sender?.id === undefined ? {} : { sender: { sender_id: { union_id: item.sender.id } } }),
+        ...(item.sender === undefined ? {} : {
+          sender: {
+            ...(item.sender.id === undefined ? {} : { sender_id: { union_id: item.sender.id } }),
+            ...(item.sender.sender_type === undefined ? {} : { sender_type: item.sender.sender_type }),
+          },
+        }),
       })
       if (normalized === undefined) continue
       if (sinceMs !== undefined && sinceMs > 0 && normalized.at !== undefined && normalized.at < sinceMs) continue

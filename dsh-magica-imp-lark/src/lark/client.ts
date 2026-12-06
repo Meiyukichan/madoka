@@ -18,12 +18,20 @@ export interface LarkResponse<T = unknown> {
 }
 
 export class LarkClient {
+  /**
+   * 自己的应用 id（`cli_…`）。
+   *
+   * 历史回填里机器人消息的 `sender.id` 是**应用 id**，用它剔除「自己发的消息」；
+   * 同一个群里其他机器人的消息要保留（两个助手需要看见对方的发言）。
+   */
+  readonly appId: string
   private readonly options: LarkClientOptions
   private token: string | undefined
   private expiresAt = 0
 
   constructor(options: LarkClientOptions) {
     this.options = options
+    this.appId = options.appId
   }
 
   /** 取 token；提前 2 分钟过期，避免边界失效。token 字段在响应顶层（不在 data 里）。 */
