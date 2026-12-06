@@ -82,6 +82,36 @@ const IN_FLIGHT: readonly IssueStatus[] = ['routing', 'running']
 
 const STATUS_CHANGING_KINDS = new Set(['task-moved', 'task-updated', 'execution-recorded'])
 
+/**
+ * 远端返回的「这次请求本身不成立」类错误码（`call()` 抛的是 `${code}: ${reason}`）。
+ *
+ * 这类错误重试多少次结果都一样。原来不分类型、固定 5 秒无限重试，一个
+ * `invalid_status` 就能把日志刷成洪水。认不出来的错误仍然重试（可能是网络抖动）。
+ */
+const PERMANENT_FAILURE = /^(invalid_|not_found|forbidden|unauthorized|permission_|conflict|stale|unsupported)/
+
+/** 重试节奏，次数即上限（见 `scheduleRetry`）。 */
+const RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 20_000, 40_000, 60_000]
+
+/**
+ * 这个错误值不值得重试。
+ *
+ * 4xx 校验类（远端明确说请求不成立）重试多少次结果都一样，只会把日志刷成洪水；
+ * 认不出来的错误按临时错误处理（可能是网络抖动）。
+ */
+export function isPermanentFinalizeFailure(error: unknown): boolean {
+  return PERMANENT_FAILURE.test(errorText(error))
+}
+
+/**
+ * 第 `attempt` 次重试前该等多久；返回 `undefined` 表示已经到上限，应当放弃。
+ *
+ * @param attempt - 已经重试过的次数（0 = 第一次重试）
+ */
+export function finalizeRetryDelayOf(attempt: number): number | undefined {
+  return attempt < RETRY_DELAYS_MS.length ? RETRY_DELAYS_MS[attempt] : undefined
+}
+
 function note(level: 'info' | 'warn', event: string, detail: string): void {
   eventLog(level, event, detail)
 }
@@ -104,6 +134,8 @@ export class IssueFinalizer {
   private chain: Promise<void> = Promise.resolve()
   /** Retry timers for a transient cloud write failure; a terminal task may never emit another event. */
   private readonly retries = new Map<string, ReturnType<typeof setTimeout>>()
+  /** 每个 issue 已重试的次数（配合 `RETRY_DELAYS_MS` 的退避与上限）。 */
+  private readonly attempts = new Map<string, number>()
 
   constructor(deps: IssueFinalizeDeps) {
     this.deps = deps
@@ -125,7 +157,7 @@ export class IssueFinalizer {
           if (this.disposed) return
           await this.finalizeOne(task).catch((error: unknown) => {
             note('warn', 'issue-finalize-failed', `${task.issueId ?? '?'}: ${errorText(error)}`)
-            this.scheduleRetry(task)
+            this.scheduleRetry(task, error)
           })
         }
       })
@@ -135,22 +167,46 @@ export class IssueFinalizer {
       unsubscribe()
       for (const timer of this.retries.values()) clearTimeout(timer)
       this.retries.clear()
+      this.attempts.clear()
     }
   }
 
-  private scheduleRetry(task: TaskRecord): void {
+  /**
+   * 远端失败后的重试节奏：5s → 10s → 20s → 40s → 60s（封顶），最多 5 次。
+   *
+   * 原先固定 5 秒、失败就重新排、**没有上限也不区分错误类型**：一次
+   * `invalid_status: issueFinalize 的 status 只能是 success / failed` 被 400 拒掉之后
+   * 每 5 秒重试一次，实测刷了 283 条日志且永不收敛。校验类错误重试多少次结果都一样，
+   * 所以先分类，再退避。
+   */
+  private scheduleRetry(task: TaskRecord, error: unknown): void {
     if (this.disposed) return
     const key = task.issueId ?? ''
     if (key === '' || this.retries.has(key)) return
+    const detail = error === undefined ? '' : errorText(error)
+    // 4xx 校验类错误：远端明确说这次请求不成立，重试是纯粹的噪声。
+    if (isPermanentFinalizeFailure(error)) {
+      this.attempts.delete(key)
+      note('warn', 'issue-finalize-rejected', `${key}: 不再重试（${detail}）`)
+      return
+    }
+    const attempt = this.attempts.get(key) ?? 0
+    const delay = finalizeRetryDelayOf(attempt)
+    if (delay === undefined) {
+      this.attempts.delete(key)
+      note('warn', 'issue-finalize-gave-up', `${key}: 重试 ${String(attempt)} 次仍失败，放弃（${detail}）`)
+      return
+    }
     const timer = setTimeout(() => {
       this.retries.delete(key)
       if (this.disposed) return
+      this.attempts.set(key, attempt + 1)
       void this.finalizeOne(task)
-        .catch((error: unknown) => {
-          note('warn', 'issue-finalize-retry-failed', `${key}: ${errorText(error)}`)
-          this.scheduleRetry(task)
+        .catch((next: unknown) => {
+          note('warn', 'issue-finalize-retry-failed', `${key}: ${errorText(next)}`)
+          this.scheduleRetry(task, next)
         })
-    }, 5_000)
+    }, delay)
     timer.unref?.()
     this.retries.set(key, timer)
   }
@@ -173,8 +229,15 @@ export class IssueFinalizer {
     const issue = await this.deps.issues.get(issueId)
     if (issue === undefined) return
     // Idempotence: only finalize issues still in flight.
-    if (!(IN_FLIGHT as readonly string[]).includes(issue.status)) return
-    if (issue.status === entry.local) return
+    if (!(IN_FLIGHT as readonly string[]).includes(issue.status)) {
+      // 已经不是 in-flight：这轮没有可做的事，之前攒下的重试计数也一并作废。
+      this.attempts.delete(issueId)
+      return
+    }
+    if (issue.status === entry.local) {
+      this.attempts.delete(issueId)
+      return
+    }
 
     // The conclusion belongs to the executor, so it goes into `assigneeMeta` (the output column), not `assignerMeta` (requirements from the dispatcher).
     // Only report fields and `executions` are overwritten: other `assigneeMeta` keys may have been written during
@@ -227,6 +290,8 @@ export class IssueFinalizer {
       draft.assigneeTask = task.id
     }, 'issue-updated')
     if (updated === undefined) throw new Error(`issue ${issueId} 的本地镜像更新失败`)
+    // 这一轮彻底成功：清掉重试计数，别让它影响下一次。
+    this.attempts.delete(issueId)
     note('info', 'issue-finalized', `${issueId} → ${entry.local}（远端 ${entry.remote}；任务 ${task.id} ${task.status}）`)
   }
 

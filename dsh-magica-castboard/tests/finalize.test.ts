@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { IssueFinalizer } from '../src/host/pipeline/finalize.ts'
+import { IssueFinalizer, finalizeRetryDelayOf, isPermanentFinalizeFailure } from '../src/host/pipeline/finalize.ts'
 import { IssueStore } from '../src/host/ledger/issue-store.ts'
 import { TaskStore } from '../src/host/ledger/task-store.ts'
 import type { TaskRecord } from '../src/host/model.ts'
@@ -141,4 +141,27 @@ test('收尾：abandoned 本地记 abandoned，远端只收到 failed', async (t
   // The real terminal state is still visible remotely, and locally it stays abandoned.
   assert.equal(finalized[0]?.meta['outcome'], 'abandoned')
   assert.equal((await issues.get(issue.id))?.status, 'abandoned')
+})
+
+test('收尾：重试策略——校验类错误不重试，临时错误退避且封顶', async (t) => {
+  // 退避与上限是纯函数决定的，直接测这两条规则比驱动定时器可靠。
+  // 认不出来的失败按临时错误处理（可能是网络抖动）。
+  assert.equal(isPermanentFinalizeFailure(new Error('fetch failed: socket hang up')), false)
+  assert.equal(isPermanentFinalizeFailure(new Error('503 service unavailable')), false)
+
+  // 第一次重试等 5s，之后逐次翻倍到 60s 封顶；第 6 次（attempt=5）没有延迟 = 放弃。
+  assert.equal(finalizeRetryDelayOf(0), 5_000)
+  assert.equal(finalizeRetryDelayOf(1), 10_000)
+  assert.equal(finalizeRetryDelayOf(2), 20_000)
+  assert.equal(finalizeRetryDelayOf(3), 40_000)
+  assert.equal(finalizeRetryDelayOf(4), 60_000)
+  assert.equal(finalizeRetryDelayOf(5), undefined, '上限：首次 + 5 次重试')
+  assert.equal(finalizeRetryDelayOf(99), undefined)
+
+  // 校验类错误一次都不重试。
+  assert.equal(isPermanentFinalizeFailure(
+    new Error('invalid_status: issueFinalize 的 status 只能是 success / failed'),
+  ), true)
+  assert.equal(isPermanentFinalizeFailure(new Error('invalid_input: 没有一条 issue 能创建')), true)
+  assert.equal(isPermanentFinalizeFailure(new Error('not_found: issue 不存在')), true)
 })
