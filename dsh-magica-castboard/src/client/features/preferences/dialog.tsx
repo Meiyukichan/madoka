@@ -14,7 +14,7 @@
 import { IconChecklistOutlineRegular, IconTrashOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useRef, useState } from 'react'
 
-import type { BoardSettings } from '../../../shared/wire.ts'
+import { DEFAULT_SETTINGS, type BoardSettings } from '../../../shared/wire.ts'
 import { ActionButton, Dropdown, Sheet } from '../../kit/index.ts'
 import type { AcceptanceEntry, DispatchedRow, IssueTargets, RouterStrategyEntry, WorkspaceNoteEntry } from '../../data/index.ts'
 import type { BoardStore } from '../../data/state/index.ts'
@@ -61,16 +61,8 @@ function sameRecord(a: Record<string, string>, b: Record<string, string>): boole
 export function SettingsSheet({ store, t, lang }: { store: BoardStore; t: Translate; lang: 'zh' | 'en' }) {
   const state = store.getSnapshot()
   const [tab, setTab] = useState<TabId>('exec')
-  const settings: BoardSettings = state.settings ?? {
-    defaultPermission: 'workspace-write',
-    runtimeMaxPermission: 'workspace-write',
-    maxConcurrent: 4,
-    autoRoute: true,
-    portraitRunOnStart: false,
-    commentsEnabled: true,
-    commentPollMs: 5000,
-    interactionReportEnabled: true,
-  }
+  // 兜底值同样取自 `shared/wire.ts` 的 DEFAULT_SETTINGS，不在组件里另抄一份。
+  const settings: BoardSettings = state.settings ?? DEFAULT_SETTINGS
   const [conc, setConc] = useState(String(settings.maxConcurrent))
   const [auto, setAuto] = useState(settings.autoRoute)
   const [portraitOnStart, setPortraitOnStart] = useState(settings.portraitRunOnStart)

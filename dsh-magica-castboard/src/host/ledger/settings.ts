@@ -25,13 +25,9 @@
  */
 import { readFile } from 'node:fs/promises'
 
-import {
-  DEFAULT_MAX_CONCURRENT,
-  DEFAULT_PERMISSION,
-  DEFAULT_RUNTIME_MAX_PERMISSION,
-  type BoardSettings,
-} from '../model.ts'
-import { DEFAULT_COMMENT_POLL_MS, asBoardSettings } from '../rules.ts'
+import type { BoardSettings } from '../model.ts'
+import { asBoardSettings } from '../rules.ts'
+import { DEFAULT_SETTINGS } from '../../shared/wire.ts'
 import { eventLog } from '../shared/event-log.ts'
 import { persistAtomicAsync } from './atomic.ts'
 import { parseSettingsYaml, serializeSettingsYaml } from './settings-yaml.ts'
@@ -40,19 +36,14 @@ import { ReadOnlyError } from './task-store.ts'
 /**
  * The complete fallback value, shared by UI display and execution.
  *
+ * **单一来源**：`shared/wire.ts` 的 `DEFAULT_SETTINGS`。这里原先另抄了一份，字段集还不一样
+ * （少了 `interactionReportEnabled`）；加设置项时漏改一处就会漂移，且只会在某条断言上才暴露。
+ *
  * Environment overrides (concurrency, poll interval) are runtime policy handled by the
  * `*Of` helpers and deliberately do not live here.
  */
 export function factorySettings(): BoardSettings {
-  return {
-    defaultPermission: DEFAULT_PERMISSION,
-    runtimeMaxPermission: DEFAULT_RUNTIME_MAX_PERMISSION,
-    maxConcurrent: DEFAULT_MAX_CONCURRENT,
-    autoRoute: true,
-    portraitRunOnStart: false,
-    commentsEnabled: true,
-    commentPollMs: DEFAULT_COMMENT_POLL_MS,
-  }
+  return { ...DEFAULT_SETTINGS }
 }
 
 export interface SettingsStoreOptions {
