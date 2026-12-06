@@ -56,7 +56,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "@meiyukichan/dsh-magica-spellbook": "^0.2.0-alpha.8",
+    "@meiyukichan/dsh-magica-spellbook": "link:../dsh-magica-spellbook",
     "fastify": "^5.12.8"
   },
   "repository": {

@@ -41,7 +41,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@meiyukichan/dsh-magica-spellbook": "^0.2.0-alpha.8"
+    "@meiyukichan/dsh-magica-spellbook": "link:../dsh-magica-spellbook"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.4",

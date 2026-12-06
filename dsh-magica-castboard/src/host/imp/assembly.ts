@@ -408,7 +408,6 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
 
   /** 装配期注册的监听器，卸载时统一注销。 */
   const disposers: Array<() => void> = []
-  let interactionTimer: unknown
   const setTimer = options.setTimer ?? ((run, ms) => setTimeout(() => { void run() }, ms))
 
   /**
@@ -599,7 +598,6 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
           // 已卸载
         }
       }
-      if (interactionTimer !== undefined) clearTimer(interactionTimer)
       void runner.dispose()
     },
   }

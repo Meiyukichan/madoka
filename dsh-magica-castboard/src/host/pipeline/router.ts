@@ -795,7 +795,9 @@ export class IssueRouterService {
     const attempt = (issue.routeAttempts ?? 0) + 1
     const gaveUp = attempt >= this.maxAttempts
     const retryAt = this.now() + (delayMs ?? RETRY_STEP_MS * attempt)
-    if (gaveUp) await this.abandonRemote(issueId, attempt, reason)
+    // Local state first. The remote abandon used to run before this write, so a shared library
+    // that rejected (or a missing face that threw) left the issue in `routing` with no backoff:
+    // the next tick re-planned it immediately, spending a full router turn on every pass.
     await this.deps.issues.update(issueId, draft => {
       draft.routeAttempts = attempt
       draft.routeError = reason
@@ -805,6 +807,13 @@ export class IssueRouterService {
       draft.status = gaveUp ? 'abandoned' : (keepRouting ? 'routing' : 'pending')
     })
     if (!gaveUp) this.cooldowns.set(issueId, retryAt)
+    if (gaveUp) {
+      // Best-effort: the issue is abandoned here regardless. A cloud that cannot record it is
+      // reported, not allowed to undo the decision.
+      await this.abandonRemote(issueId, attempt, reason).catch((error: unknown) => {
+        this.logger('warn', 'router-abandon-remote-failed', `${issueId}: ${errorText(error)}`)
+      })
+    }
     this.logger('warn', gaveUp ? 'router-give-up' : 'router-retry',
       `${issueId} 第 ${String(attempt)}/${String(this.maxAttempts)} 次失败：${reason}`)
     await this.deps.issues.saveRouter({ failures: this.turnFaults, lastError: reason }).catch(() => { /* best-effort */ })

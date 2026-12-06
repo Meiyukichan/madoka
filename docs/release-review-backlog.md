@@ -117,9 +117,17 @@
 
 ## 六、发布前的操作项（非代码）
 
-1. 仓库本地分支领先远端 244 个提交且没有 tag；发布物对应的源码尚未推送。
-2. `imp-lark/tools/` 下约 60 个一次性脚本已入库（不在 `files` 里，不会发布），其中一个写死了飞书 appId 与一个 `open_id`。
-3. `imp-lark/.lark-app.json`、`.lark-app.v1.json` 是旧版明文凭据（已忽略、未跟踪）。建议删除并轮换对应 secret。
-4. 根 `.gitignore` 的注释仍写「本仓只发布 dsh-magica-rune」，根 `README.md` 只列了 4 个包。
-5. `teamwork/.build-fix.mjs` 是一次性补丁脚本，已入库；匹配条件已对不上当前构建脚本。
-6. 根目录有四个未跟踪的空目录（`dsh-magica-agent-claude` 等）。
+1. **把内部依赖从 `link:` 改成真实版本范围**。现在四个包用的是 `link:../dsh-magica-*`：
+   - `castboard` → agent-dsh、imp、spellbook、teamwork
+   - `imp-lark` → imp、spellbook
+   - `teamwork`、`agent-dsh` → spellbook
+
+   `link:` 原样发布出去谁装不上；但**不能提前改成 `^0.2.0-alpha.8`**——那个版本还没上 npm，
+   一改 `pnpm install` 就解析失败、构建也跑不动。正确顺序是：先发布 spellbook 与 imp，
+   再把这四个包的依赖改成对应版本范围，重新构建后发布其余包。
+2. 仓库本地分支领先远端 244 个提交且没有 tag；发布物对应的源码尚未推送。
+3. `imp-lark/tools/` 下约 60 个一次性脚本已入库（不在 `files` 里，不会发布），其中一个写死了飞书 appId 与一个 `open_id`。
+4. `imp-lark/.lark-app.json`、`.lark-app.v1.json` 是旧版明文凭据（已忽略、未跟踪）。建议删除并轮换对应 secret。
+5. 根 `.gitignore` 的注释仍写「本仓只发布 dsh-magica-rune」，根 `README.md` 只列了 4 个包。
+6. `teamwork/.build-fix.mjs` 是一次性补丁脚本，已入库；匹配条件已对不上当前构建脚本。
+7. 根目录有四个未跟踪的空目录（`dsh-magica-agent-claude` 等）。

@@ -228,12 +228,6 @@ export interface RuntimeShell {
   execute(spec: unknown): Promise<RuntimeShellExecution>
 }
 
-const PERMISSION_RANK: Readonly<Record<PermissionMode, number>> = {
-  'read-only': 0,
-  'workspace-write': 1,
-  'danger-full-access': 2,
-}
-
 /**
  * Adapt DSH's shell executor with the issue's permission and cwd.
  *

@@ -1,20 +1,22 @@
 /**
- * `@meiyukichan/dsh-magica-imp-sdk`：IM 接入插件与 imp 之间的**纯类型契约**。
+ * `@meiyukichan/dsh-magica-imp`：IM 接入插件与助手宿主之间的**契约**。
  *
- * 只有类型与少量常量——**没有运行时**。接入插件这样用：
+ * 几乎只有类型与少量常量——实现（服务、交互桥、上下文注册）在 `@meiyukichan/dsh-magica-castboard`
+ * 里。接入插件这样用：
  *
  * ```ts
- * import type { ImpService } from '@meiyukichan/dsh-magica-imp-sdk'
+ * import type { ImpService } from '@meiyukichan/dsh-magica-imp'
  * const imp = ctx.get('imp') as ImpService | undefined
  * ```
  *
- * 为什么单独成包：契约原来由每个接入插件手抄一份，改了 imp 的签名也不会有任何编译错误，
+ * 为什么单独成包：契约原来由每个接入插件手抄一份，改了宿主的签名也不会有任何编译错误，
  * 只能等运行时静默降级。类型集中到这里之后，签名一变，所有接入方在编译期就会报错。
  *
- * 为什么纯类型：跨插件只允许 `import type`（0.2 的 purity 规则）；没有运行时代码就不会被
- * Node 解析成第二份模块实例，也就不存在「两份状态」的问题。
+ * 为什么几乎纯类型：跨插件只允许 `import type`（0.2 的 purity 规则）；没有运行时代码就不会被
+ * Node 解析成第二份模块实例，也就不存在「两份状态」的问题。唯一的运行时导出是
+ * `IMP_SDK_VERSION`，供握手判定。
  *
- * @module dsh-magica-imp-sdk
+ * @module dsh-magica-castboard/host/imp 契约包（实现在 castboard）
  */
 
 /** SDK 与实现之间的握手版本：接口有破坏性变更时 +1，接入方可据此判断是否兼容。 */

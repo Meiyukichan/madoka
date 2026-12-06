@@ -111,12 +111,14 @@ node scripts/sdk-saturate.mjs --url http://<host>:<port>/dsh-teamwork/v1
 > 前置：先 `node ./node_modules/typescript/bin/tsc -p tsconfig.tests.json`（脚本会检查 `lib-tests/`）。
 > 详见 [`docs/design/sdk-design.zh.md`](docs/design/sdk-design.zh.md) §16.9。
 
-构建产物只有两个文件：
+构建产物：
 
 | 文件 | 说明 |
 |---|---|
 | `lib/index.js` | 服务端 + SDK 打成一个**压缩 ESM**，`bin` 指向它（`node lib/index.js` 直接起服务；被 import 时只导出 API） |
 | `lib/index.d.ts` | 合并后的类型声明 |
+| `lib/client.js` | 前端半侧（协作库页面），lazy-CJS 工厂 |
+| `lib/client.d.ts` | `./client` 的类型声明 |
 
 迁移 SQL 在构建期内联成字符串（`src/server/db/migrations.generated.ts`），所以单文件产物不依赖任何外部资源文件；`fastify` 作为外部依赖留在 `node_modules`。
 

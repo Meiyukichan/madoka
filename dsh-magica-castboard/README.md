@@ -8,7 +8,7 @@ Castboard 不是一块看板，也不是单机待办列表。它定义的是：
 
 看板只是这套框架的一个**可视化投影**。同一套状态还会通过模型工具、`/api/castboard` HTTP 面和跨机事件流，被 Agent、其他 DSH 实例和外部系统使用。
 
-> 当前包版本：`0.2.0-alpha.6`  
+> 当前包版本：`0.2.0-alpha.8`  
 > 适用 DSH：`0.2.0 ~ 0.2.2`（开发和测试基线：`0.2.1-rc.5`）  
 > 技术设计：[`docs/technical/overall-design.md`](docs/technical/overall-design.md)
 
@@ -146,10 +146,12 @@ castboard_issue(create)
 - 用 npm / dshmarket 安装不需要 pnpm；从源码开发需要 pnpm `>= 11`；
 - 同一 `DSH_HOME` 建议只跑一个可写实例：Castboard 通过租约保证单写者。
 
-Castboard 依赖两个同系列包：
+Castboard 依赖四个同系列包：
 
 - `@meiyukichan/dsh-magica-spellbook`：DSH 会话、交互与工具 SDK；
-- `@meiyukichan/dsh-magica-teamwork`：本地协作服务与客户端 SDK。
+- `@meiyukichan/dsh-magica-teamwork`：本地协作服务与客户端 SDK；
+- `@meiyukichan/dsh-magica-agent-dsh`：DSH 原生执行者；
+- `@meiyukichan/dsh-magica-imp`：IM 接入与助手宿主之间的契约（实现在本包里）。
 
 ## 安装
 
@@ -162,13 +164,13 @@ Castboard 依赖两个同系列包：
 普通安装直接用 npm 包：
 
 ```bash
-dsh plugin --profile <profile> add @meiyukichan/dsh-magica-castboard@0.2.0-alpha.6
+dsh plugin --profile <profile> add @meiyukichan/dsh-magica-castboard@0.2.0-alpha.8
 ```
 
 例如：
 
 ```bash
-dsh plugin --profile web add @meiyukichan/dsh-magica-castboard@0.2.0-alpha.6
+dsh plugin --profile web add @meiyukichan/dsh-magica-castboard@0.2.0-alpha.8
 ```
 
 也可以不写版本，跟随 npm 的 `latest`：

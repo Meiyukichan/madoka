@@ -47,9 +47,9 @@
     "clean": "node scripts/clean.mjs"
   },
   "dependencies": {
-    "@meiyukichan/dsh-magica-imp": "^0.2.0-alpha.8",
+    "@meiyukichan/dsh-magica-imp": "link:../dsh-magica-imp",
     "@larksuiteoapi/node-sdk": "1.77.0",
-    "@meiyukichan/dsh-magica-spellbook": "^0.2.0-alpha.8",
+    "@meiyukichan/dsh-magica-spellbook": "link:../dsh-magica-spellbook",
     "qrcode": "^1.5.4"
   },
   "peerDependencies": {

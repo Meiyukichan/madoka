@@ -6,7 +6,7 @@
  *
  * 契约（AGENTS.md 一.1）：`lib/` 只有 `index.js` 与 `types/`，**不产出 `*.js.map`**。
  *
- * @module dsh-magica-imp-sdk/scripts/build
+ * @module dsh-magica-imp/scripts/build
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'

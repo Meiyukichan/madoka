@@ -8,6 +8,7 @@
  *
  * @module dsh-magica-castboard/host/exec/interactions
  */
+import { eventLog } from '../shared/event-log.ts'
 import type { PendingInteractionRecord } from '../model.ts'
 import type { InteractionQuestionAnswerItem } from '../../shared/interaction-protocol.ts'
 
@@ -141,8 +142,11 @@ export class InteractionService {
         // 归属判错会让别的会话的审批被当成我们的（面板常亮 / 被误拒）。
         .filter(item => this.deps.ownsInteraction?.(item) ?? true)
       return { items: this.cache, ok: true }
-    } catch {
+    } catch (error) {
       // Keep the last snapshot on a failed read (do not blank the UI), but report failure.
+      // A silent freeze left no trace of why the pending list stopped updating.
+      eventLog('warn', 'interactions-refresh-failed',
+        error instanceof Error ? error.message : String(error))
       return { items: this.cache, ok: false }
     }
   }
