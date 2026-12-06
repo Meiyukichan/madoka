@@ -314,6 +314,8 @@ export class ExecutionService {
   /** Comments already delivered in references (anchor → max createdAt; 0 = none). */
   private readonly seededUntil = new Map<string, number>()
   private readonly pendingTurns = new Set<Promise<unknown>>()
+  /** 因并发满没能启动的验收轮：名额释放后补跑（见 `drainPendingAcceptance`）。 */
+  private readonly pendingAcceptance = new Set<string>()
   private disposed = false
 
   constructor(deps: ExecutionDeps) {
@@ -654,12 +656,46 @@ export class ExecutionService {
         context,
       )
       if (result.ok) await this.markAcceptanceInjected(taskId)
-      else note('warn', 'acceptance-round-not-started', `${taskId}: ${result.error}`)
+      else {
+        note('warn', 'acceptance-round-not-started', `${taskId}: ${result.error}`)
+        // 并发满是可以等一等的：名额一释放就补跑。其它失败（没有保留会话、任务没了）
+        // 补多少次都一样，不进队列。
+        if (/concurrency limit/i.test(result.error)) this.pendingAcceptance.add(taskId)
+      }
       return result
     } catch (error) {
       const message = errorText(error)
       note('warn', 'acceptance-round-failed', `${taskId}: ${message}`)
       return { ok: false, error: message }
+    }
+  }
+
+  /**
+   * 补跑之前因并发满而没启动的验收轮。
+   *
+   * 原先只在结算的收尾调一次 `startAcceptanceRound`，名额满就只记一条日志、之后没有任何
+   * 重试：卡片永远停在 `in_review`，依赖它的下游也永远不放行（实测 H2、I1 上游都卡住）。
+   * 这里在每次名额释放之后重试一遍；`start()` 自己会在锁内再判并发，所以多试无害。
+   */
+  private drainPendingAcceptance(): void {
+    if (this.pendingAcceptance.size === 0) return
+    for (const taskId of [...this.pendingAcceptance]) {
+      const task = this.deps.tasks.get(taskId)
+      // 卡已经离开 in_review、或已经跑过这一轮，就不用补了。
+      if (task === undefined
+        || task.trashedAt !== undefined
+        || task.status !== 'in_review'
+        || task.acceptanceInjectedAt !== undefined) {
+        this.pendingAcceptance.delete(taskId)
+        continue
+      }
+      void this.startAcceptanceRound(taskId)
+        .then(result => {
+          if (result.ok) this.pendingAcceptance.delete(taskId)
+        })
+        .catch(() => {
+          // 单张卡失败不影响其它待补的卡；下一轮名额释放时会再试。
+        })
     }
   }
 
@@ -1211,11 +1247,13 @@ export class ExecutionService {
           const settledTask = this.deps.tasks.get(taskId)
           if (releasesSession(settledTask)) {
             await this.releaseSession(sessionId, handle, settledTask === undefined ? '任务已不存在' : settledTask.trashedAt !== undefined ? '任务已删除' : `卡片已进入 ${settledTask.status}`)
-            return
+          } else if (acceptancePending) {
+            // Card stayed in review: run the acceptance round as a normal auxiliary execution
+            // (own record, own settlement); it wakes the retained session with the named context.
+            void this.startAcceptanceRound(taskId)
           }
-          // Card stayed in review: run the acceptance round as a normal auxiliary execution
-          // (own record, own settlement); it wakes the retained session with the named context.
-          if (acceptancePending) void this.startAcceptanceRound(taskId)
+          // 名额刚空出来：给之前被并发挡住的验收一次机会。
+          this.drainPendingAcceptance()
         } catch (error) {
           note('warn', 'settlement-cleanup-failed', `${taskId}: ${errorText(error)}`)
         }
