@@ -60,7 +60,10 @@ export interface ImpUpdateProfilePatch {
 export interface ImpXmlNode {
   readonly tag: string
   readonly attrs?: Readonly<Record<string, string>>
+  /** 单行正文；与 `lines` / `children` 三选一。 */
   readonly text?: string
+  /** 多行正文（每条渲染成一行）；与 `text` / `children` 三选一。 */
+  readonly lines?: readonly string[]
   readonly children?: readonly ImpXmlNode[]
 }
 

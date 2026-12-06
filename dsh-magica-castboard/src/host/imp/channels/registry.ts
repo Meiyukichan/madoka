@@ -7,7 +7,7 @@
  * @module dsh-magica-castboard/host/imp/channels/registry
  */
 import { DEFAULT_CHANNELS } from '../notes/schema.ts'
-import type { ImpChannelContext } from '@meiyukichan/dsh-magica-imp'
+import type { ImpChannelContext, ImpChannelSummary, ImpDistillChannel } from '@meiyukichan/dsh-magica-imp'
 import { defaultChannels as defaultCuratorChannels, type CuratorChannel } from '../curator/schema.ts'
 import { templateTagOf } from '../curator/context.ts'
 import type { ImpXmlNode } from '../context/xml.ts'
@@ -34,25 +34,8 @@ export interface ImpPersonaBlock {
   readonly render: (ctx: ImpPersonaBlockContext) => ImpPersonaBlockContent | undefined
 }
 
-export interface ImpChannelSummary {
-  readonly hint: string
-  readonly entries: readonly { readonly name: string; readonly description: string }[]
-}
-
-export interface ImpDistillChannel {
-  readonly id: string
-  readonly labels: readonly string[]
-  readonly label: { readonly zh: string; readonly en: string }
-  /** 写入目标（相对助手根）；至少一个。 */
-  readonly targets: readonly string[]
-  readonly guidance: string
-  readonly summary?: ImpChannelSummary
-  /** 该通道的文档模板（注册时并入模板 JSON，加载后落 `scaffold/<id>/`）。 */
-  readonly templates?: Readonly<Record<string, string>>
-  readonly renderProtocol?: (input: ImpChannelContext) => readonly ImpXmlNode[] | undefined
-  readonly renderContext?: (input: ImpChannelContext) => readonly ImpXmlNode[] | undefined
-  readonly toolHint?: string
-}
+/** 通道类型来自契约包：插件注册的与本包注册的必须是同一套形状。 */
+export type { ImpChannelSummary, ImpDistillChannel }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/
 const TAG = /^[a-z][a-z0-9_]*$/
@@ -196,7 +179,12 @@ export class ChannelRegistry {
     })
   }
 
-  /** 每轮上下文扩展（由馆长拼在标准字段之后）。 */
+  /**
+   * 该通道的一轮上下文扩展节点。
+   *
+   * 馆长走 `curatorChannels()` 直接透传 `renderContext`（它需要 `writes` / `guidance` 一起），
+   * 所以这里没有生产调用方——保留是为了让 registry 能独立回答「某通道的扩展节点是什么」。
+   */
   contextExtras(channelId: string, ctx: ImpChannelContext): readonly ImpXmlNode[] {
     const channel = this.channels.get(channelId)
     if (channel === undefined) return []

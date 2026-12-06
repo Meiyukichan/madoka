@@ -51,7 +51,21 @@ describe('templateTagOf', () => {
     assert.equal(templateTagOf('relationships/_template.md'), 'new_relationship')
     assert.equal(templateTagOf('item/_template.md'), 'new_item')
   })
+
+  it('handles edge cases the registry then validates', () => {
+    // 没有扩展名：基名直接用。
+    assert.equal(templateTagOf('README'), 'readme')
+    // 顶层的 `_template.md` 没有父目录可单数化 —— 推导出非法标签，注册会被拒。
+    assert.equal(TAG_HOLDS(templateTagOf('_template.md')), false)
+    // 中文文件名推导出空标签，同样由注册校验拦下。
+    assert.equal(TAG_HOLDS(templateTagOf('文档.md')), false)
+  })
 })
+
+/** 与 registry 的 `TAG` 一致：`^[a-z][a-z0-9_]*$`。 */
+function TAG_HOLDS(tag: string): boolean {
+  return /^[a-z][a-z0-9_]*$/.test(tag)
+}
 
 describe('channel templates on disk', () => {
   it('writes templates under scaffold/<id>/ and lists them back', () => {

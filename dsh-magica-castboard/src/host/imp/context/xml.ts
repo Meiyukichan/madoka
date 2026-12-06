@@ -31,14 +31,14 @@ export function escapeXmlAttr(text: string): string {
   return escapeXml(text).replace(/"/g, '&quot;')
 }
 
-/** 渲染单元：`text` / `lines` / `children` 三选一。 */
-export interface ImpXmlNode {
-  readonly tag: string
-  readonly attrs?: Readonly<Record<string, string>>
-  readonly text?: string
-  readonly lines?: readonly string[]
-  readonly children?: readonly ImpXmlNode[]
-}
+/**
+ * 渲染单元：`text` / `lines` / `children` 三选一。
+ *
+ * 类型来自契约包——插件与本包渲染的是同一套节点，不允许各定义一份（那样一改就漂移）。
+ */
+import type { ImpXmlNode } from '@meiyukichan/dsh-magica-imp'
+
+export type { ImpXmlNode }
 
 /**
  * 把一个节点渲染成单根 XML。非法标签抛错（由调用方转成 warn 并跳过该条）。
