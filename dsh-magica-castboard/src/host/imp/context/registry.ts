@@ -10,7 +10,7 @@
  *
  * @module dsh-magica-castboard/host/imp/context/registry
  */
-import { charLength, renderNode, truncateText, type ImpXmlNode } from './xml.ts'
+import { charLength, renderNode, type ImpXmlNode } from './xml.ts'
 import { customContextSectionOf } from './sections.ts'
 
 export interface ImpContextInput {
@@ -35,10 +35,14 @@ export interface RenderedContext {
   readonly text: string
 }
 
-const MAX_NODES = 8
-const MAX_DEPTH = 2
-const MAX_NODE_TEXT = 200
-const MAX_TOTAL = 800
+/**
+ * 总字数的**软阈值**：超过只记一条 warn，**不丢内容、也不裁剪**。
+ *
+ * 原先按节点数 / 深度 / 单节点字数 / 总量四重裁剪，超了就把整条上下文丢掉。群聊上下文渲染后
+ * 约 889 字、旧预算 800，于是每个群会话都静默少了这一段——现象上只表现为「少了一段上下文」。
+ * 注入什么、多长，是注册插件的行为，imp 不替它决定。
+ */
+const TOTAL_WARN = 1600
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/
 
 export class ContextRegistry {
@@ -95,57 +99,38 @@ export class ContextRegistry {
     return { before: before.sort(byOrder), after: after.sort(byOrder) }
   }
 
-  /** 包一层 `<imp_<label>_context_<id>>`，并做节点数/深度/文本/总量约束。 */
+  /**
+   * 包一层 `<imp_<label>_context_<id>>`。
+   *
+   * **不做内容裁剪**：注入什么、多长，是注册插件的行为，imp 不替它决定。这里只做两件事：
+   * 渲染成 XML（非法节点跳过并记原因），以及在明显偏长时留一条 warn。
+   *
+   * 之前按节点数 / 深度 / 单节点字数 / 总量四重裁剪，结果群聊上下文（约 889 字）被整条丢掉，
+   * 群会话静默少一段——从现象上根本看不出是被谁截的。
+   */
   private wrap(label: string, id: string, nodes: readonly ImpXmlNode[]): string | undefined {
     const tag = `imp_${safeLabel(label)}_context_${id.replace(/-/g, '_')}`
     const rendered: string[] = []
-    let total = 0
-    let clipped = nodes.length > MAX_NODES
-    for (const node of nodes.slice(0, MAX_NODES)) {
-      const result = clipNode(node, 1)
-      if (result.clipped) clipped = true
-      const xml = renderNode(result.node)
-      const size = charLength(xml)
-      // 超预算就连同这个节点一起丢：宁缺勿溢出，并标 truncated。
-      if (total + size > MAX_TOTAL) {
-        clipped = true
-        break
+    for (const node of nodes) {
+      try {
+        rendered.push(renderNode(node))
+      } catch (error) {
+        // 非法节点（tag / 属性名不合规）是插件 bug：跳过它，别拖垮同一条里的其它节点。
+        this.log?.('warn', 'context-node-invalid',
+          `${id}: ${error instanceof Error ? error.message : String(error)}（跳过该节点）`)
       }
-      total += size
-      rendered.push(xml)
     }
     if (rendered.length === 0) return undefined
-    if (clipped) {
-      this.log?.('info', 'context-truncated', `${id}: ${String(total)} 字 / ${String(rendered.length)} 节点`)
+    const total = charLength(rendered.join('\n'))
+    if (total > TOTAL_WARN) {
+      this.log?.('warn', 'context-long',
+        `${id}: ${String(total)} 字，超过建议值 ${String(TOTAL_WARN)}（仍完整注入）`)
     }
-    const attrs = clipped ? ' truncated="true"' : ''
-    return `<${tag}${attrs}>\n${rendered.join('\n')}\n</${tag}>`
+    return `<${tag}>\n${rendered.join('\n')}\n</${tag}>`
   }
 }
 
 function safeLabel(label: string): string {
   const cleaned = label.toLowerCase().replace(/[^a-z0-9_]/g, '_')
   return cleaned === '' ? 'app' : cleaned
-}
-
-function clipNode(node: ImpXmlNode, depth: number): { node: ImpXmlNode; clipped: boolean } {
-  if (depth > MAX_DEPTH) return { node: { tag: 'note', text: '' }, clipped: true }
-  const text = node.text === undefined ? undefined : truncateText(node.text, MAX_NODE_TEXT)
-  const lines = node.lines?.map(line => truncateText(line, MAX_NODE_TEXT))
-  let clipped = text?.truncated === true || (lines ?? []).some(line => line.truncated)
-  const children = node.children?.map(child => {
-    const result = clipNode(child, depth + 1)
-    if (result.clipped) clipped = true
-    return result.node
-  })
-  return {
-    clipped,
-    node: {
-      tag: node.tag,
-      ...(node.attrs === undefined ? {} : { attrs: node.attrs }),
-      ...(text === undefined ? {} : { text: text.text }),
-      ...(lines === undefined ? {} : { lines: lines.map(line => line.text) }),
-      ...(children === undefined ? {} : { children }),
-    },
-  }
 }
