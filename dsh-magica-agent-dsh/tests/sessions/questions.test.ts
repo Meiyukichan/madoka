@@ -29,10 +29,16 @@ function askOnce(ctx: ReturnType<typeof fakeCtx>, sessionId: string): Promise<un
 }
 
 describe('交互日志落盘', () => {
+  /**
+   * 提到 describe 级，因为日志根目录是**进程级事实**：`questions.ts` 的 `logRoot` 在第一次
+   * 装监听时解析并记住，之后重建只沿用它（避免日志分裂成两处、原文件不再增长）。所以在同一个
+   * 进程里，第二个测试拿不到自己的 home —— 它只能沿用这个。
+   */
+  const home = mkdtempSync(join(tmpdir(), 'spellbook-log-home-'))
   const SESSION = 'log-probe'
   const SESSION2 = 'log-probe-2'
+
   it('日志根目录取自宿主的 dshHomePath，且目录名是单段（不再有 questions 子目录）', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'spellbook-log-home-'))
     const ctx = fakeCtx({ dshHomePath: (...segments: string[]) => join(home, ...segments) })
     disposeInteractionLogger()
 
@@ -53,7 +59,10 @@ describe('交互日志落盘', () => {
     assert.match(text, /"event":"question\.fail-fast"/)
   })
 
-  it('没有 dshHomePath 时落到 $DSH_HOME（测试进程已由 setup.mjs 隔离到临时目录）', async () => {
+  it('重建时沿用第一次解析出的根目录，不会落回 $DSH_HOME', async () => {
+    // 上面那个测试已经把 `logRoot` 钉在这个 home 下。这里故意不给 `dshHomePath`：
+    // 共享日志实例被回收后重建时本来就拿不到 ctx，按设计应当沿用上次的根目录。
+    // 退回默认策略会让日志落到另一处，而原文件从此不再增长——那正是要避免的。
     const ctx = fakeCtx()
     disposeInteractionLogger()
     installFailFastQuestionAnswerer(ctx, SESSION2)
@@ -61,9 +70,9 @@ describe('交互日志落盘', () => {
     await assert.rejects(askOnce(ctx, SESSION2), /does not accept human input/)
     disposeInteractionLogger()
 
-    const home = resolveDshHome()
     const dirs = readdirSync(join(home, 'logs'))
-    assert.deepEqual(dirs, ['dsh-magica-spellbook'], '单段目录，没有 questions 子命名空间')
-    assert.notEqual(home, join(homedir(), '.dsh'), 'setup.mjs 应把 DSH_HOME 指到临时目录')
+    assert.deepEqual(dirs, ['dsh-magica-spellbook'], '沿用同一个根目录，没有分裂出第二个')
+    // setup.mjs 把 DSH_HOME 指到了临时目录；这条顺便确认测试环境没有碰真实用户目录。
+    assert.notEqual(resolveDshHome(), join(homedir(), '.dsh'))
   })
 })
