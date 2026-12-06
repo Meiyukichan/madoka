@@ -49,15 +49,21 @@ describe('syncScaffold', () => {
 })
 
 describe('scaffold content', () => {
-  it('keeps guidance in comments so injection stays small', async () => {
-    const { readFileSync } = await import('node:fs')
-    const character = readFileSync(join(PKG_SCAFFOLD, 'persona', 'character.md'), 'utf8')
-    assert.ok(character.includes('<!--'))
+  it('ships the two identity files empty', () => {
+    // 这两个是最底层的助手设定：不许有任何注释、标题或示例文字。空着就空着——
+    // 模板里写指引，设置页会原样读出来，用户还得先删掉才能写自己的内容。
+    for (const name of ['person.md', 'character.md']) {
+      assert.equal(readFileSync(join(PKG_SCAFFOLD, 'persona', name), 'utf8'), '')
+    }
+  })
+
+  it('still keeps guidance in comments for the other persona files', async () => {
     const { stripComments } = await import('../../src/host/imp/context/persona-source.ts')
-    const injected = stripComments(character)
+    const discipline = readFileSync(join(PKG_SCAFFOLD, 'persona', 'discipline.md'), 'utf8')
+    assert.ok(discipline.includes('<!--'))
+    const injected = stripComments(discipline)
     assert.ok(!injected.includes('<!--'))
-    assert.ok(injected.length < character.length)
-    assert.ok(injected.length <= 350)
+    assert.ok(injected.length < discipline.length)
   })
 })
 
@@ -74,6 +80,22 @@ describe('copyScaffoldContent', () => {
     assert.equal(existsSync(join(app, 'persona', 'discipline.md')), true)
     assert.equal(existsSync(join(app, 'memory', 'topics', '_template.md')), false)
     assert.equal(existsSync(join(app, '.version')), false)
+  })
+
+  it('leaves the two identity files empty, without the template guidance', () => {
+    // `person.md` 与 `character.md` 属于这个助手自己；模板里的标题与示例注释是写作指引，
+    // 复制进去会被设置页原样读出来，用户得先删掉才能写自己的内容。
+    const scaffold = join(root, 'scaffold')
+    const app = join(root, 'app')
+    ensureDir(scaffold)
+    ensureDir(app)
+    syncScaffold(PKG_SCAFFOLD, root, scaffold)
+    copyScaffoldContent(scaffold, app)
+
+    assert.equal(readFileSync(join(app, 'persona', 'person.md'), 'utf8'), '')
+    assert.equal(readFileSync(join(app, 'persona', 'character.md'), 'utf8'), '')
+    // 其余 persona 文件照常带模板内容。
+    assert.ok(readFileSync(join(app, 'persona', 'discipline.md'), 'utf8').length > 0)
   })
 
   it('never overwrites an existing file', () => {

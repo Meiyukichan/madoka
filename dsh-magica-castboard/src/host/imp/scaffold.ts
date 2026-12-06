@@ -96,10 +96,14 @@ export function copyScaffoldContent(scaffoldRoot: string, targetDir: string): st
     const destination = join(targetDir, ...relativePath.split('/'))
     if (readIfExists(destination) !== undefined) continue
     ensureDir(dirname(destination))
-    // `persona/character.md` 是**这个助手自己**的性格：只建空文件。
-    // 模板里的分节标题与示例注释是写作指引，属于模板不属于助手的库。
-    if (relativePath === 'persona/character.md') writeFileAtomic(destination, '')
-    else copyFileSync(source, destination)
+    // `persona/character.md` 与 `persona/person.md` 是**这个助手自己**的：只建空文件。
+    // 模板里的分节标题与示例注释是写作指引，属于模板不属于助手的库——留着会被设置页原样
+    // 读出来，用户还得先删掉指引才能写自己的内容。
+    if (relativePath === 'persona/character.md' || relativePath === 'persona/person.md') {
+      writeFileAtomic(destination, '')
+    } else {
+      copyFileSync(source, destination)
+    }
     copied.push(relativePath)
   }
   return copied

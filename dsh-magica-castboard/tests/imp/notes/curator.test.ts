@@ -118,7 +118,7 @@ describe('curator', () => {
         }],
       },
       templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
-      channels,
+      channels: () => channels,
       runner: {
         async run(target, resumeSessionId, onSession) {
           calls += 1
@@ -163,7 +163,7 @@ describe('curator', () => {
     const templates = { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never }
     const failing = { async run() { return { completed: false, error: 'boom' } }, async drop() {} }
 
-    const first = new Curator({ root, apps, templates, channels: defaultChannels(), runner: failing, now: () => clock })
+    const first = new Curator({ root, apps, templates, channels: () => defaultChannels(), runner: failing, now: () => clock })
     await first.tick()
     // A failed turn starts a backoff. The curator runs about once an hour, far longer
     // than that, so a later tick happens after it has expired.
@@ -172,7 +172,7 @@ describe('curator', () => {
     assert.equal(first.status().queues['app-1']?.memory?.attempts, 2)
 
     // 重启：新的 Curator 实例从台账读回计数，第三次失败就停车。
-    const second = new Curator({ root, apps, templates, channels: defaultChannels(), runner: failing, now: () => clock })
+    const second = new Curator({ root, apps, templates, channels: () => defaultChannels(), runner: failing, now: () => clock })
     clock += FAILED_OPEN_BACKOFF_MS
     const summary = await second.tick()
     assert.equal(summary.parked, 1)
@@ -198,6 +198,45 @@ describe('curator', () => {
     // Three failed turns, one session: the id is recorded as soon as the session opens,
     // so every later turn resumes instead of opening another "我的助手馆长".
     assert.equal(opened(), 1)
+  })
+
+  it('never lets distillation reach person.md', () => {
+    // person.md 只来自创建参数、之后归人：它不在 writes 里，判定「写没写」时根本不参与，
+    // <writes> 告诉模型的路径里也没有它。这比指引里的一句 never-touch 更硬。
+    const persona = defaultChannels().find(channel => channel.id === 'persona')
+    assert.ok(persona !== undefined)
+    assert.equal(persona.writes.some(path => path.includes('person.md')), false)
+    assert.ok(persona.guidance.includes('Never touch person.md'))
+  })
+
+  it('carries the character.md format in the guidance, since its template is empty', () => {
+    // character.md 的模板是空文件（底层设定不许有注释或示例），写法只能写在指引里。
+    const persona = defaultChannels().find(channel => channel.id === 'persona')
+    assert.ok(persona !== undefined)
+    assert.ok(persona.guidance.includes('character.md'))
+    assert.ok(persona.guidance.includes('350'))
+    assert.ok(persona.guidance.includes('[observed YYYY-MM-DD]'))
+  })
+
+  it('sees a channel registered after the curator was constructed', async () => {
+    // Access plugins register their channels during apply, i.e. after this object exists.
+    // Snapshotting the list made a freshly registered channel invisible forever: its tool and
+    // its scaffold existed, but nobody ever drained its queue.
+    mkdirSync(appDir(root, 'app-1'), { recursive: true })
+    let live: readonly CuratorChannel[] = []
+    const curator = new Curator({
+      root,
+      apps: { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] },
+      templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
+      channels: () => live,
+      runner: { async run() { return { completed: true } }, async drop() {} },
+      now: () => clock,
+    })
+    assert.equal((await curator.tick()).scanned, 0)
+    live = [{ id: 'docs', writes: ['docs'], guidance: 'write docs', labels: ['qq'] }]
+    appendNote(root, 'app-1', entry({ channel: 'docs' }))
+    // Scanned counts applicable channels; the point is that the new one is picked up.
+    assert.equal((await curator.tick()).scanned, 1)
   })
 
   it('does not open a session while the failure backoff is running', async () => {
@@ -233,7 +272,7 @@ describe('curator', () => {
       root,
       apps: { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] },
       templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
-      channels,
+      channels: () => channels,
       runner: { async run() { return { completed: true } }, async drop() {} },
       now: () => clock,
     })
@@ -261,7 +300,7 @@ describe('curator', () => {
       root,
       apps: { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] },
       templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
-      channels: defaultChannels(),
+      channels: () => defaultChannels(),
       runner: {
         async run(_target, resumeSessionId, onSession) {
           seen.push(resumeSessionId)
@@ -306,7 +345,7 @@ describe('curator', () => {
       root,
       apps: { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] },
       templates: { get: () => ({ templateId: 'qq-butler', label: 'qq' }) as never },
-      channels: defaultChannels(),
+      channels: () => defaultChannels(),
       runner: { async run() { return { completed: false, error: 'still live', code: 'SESSION_LIVE' } }, async drop() {} },
       now: () => clock,
     })

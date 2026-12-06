@@ -71,7 +71,13 @@ export interface CuratorOptions {
   readonly root: string
   readonly apps: Pick<AppRegistry, 'list'>
   readonly templates: Pick<TemplateRegistry, 'get'>
-  readonly channels: readonly CuratorChannel[]
+  /**
+   * 通道列表，**每次读**。
+   *
+   * 接入插件在 apply 阶段才注册自定义通道，而馆长在装配时就构造好了；传快照会让后注册的通道
+   * 永远不参与蒸馏（工具建好了、库也落了盘，却没人处理它的队列）。
+   */
+  readonly channels: () => readonly CuratorChannel[]
   readonly runner: CuratorRunner
   readonly now?: () => number
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
@@ -92,7 +98,7 @@ export class Curator {
   private readonly root: string
   private readonly apps: Pick<AppRegistry, 'list'>
   private readonly templates: Pick<TemplateRegistry, 'get'>
-  private readonly channels: readonly CuratorChannel[]
+  private readonly channels: () => readonly CuratorChannel[]
   private readonly runner: CuratorRunner
   private readonly now: () => number
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
@@ -142,7 +148,7 @@ export class Curator {
     for (const app of apps) {
       const label = this.templates.get(app.templateId)?.label
       if (label === undefined) continue
-      for (const channel of this.channels) {
+      for (const channel of this.channels()) {
         if (!channelApplies(channel, label)) continue
         scanned += 1
         const result = await this.drain(app.appId, app.name, app.templateId, channel)

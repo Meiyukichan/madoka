@@ -72,9 +72,21 @@ export function defaultChannels(): readonly CuratorChannel[] {
   return [
     {
       id: 'persona',
-      writes: ['persona'],
+      // `person.md` **不在可写范围内**：它是「蒸馏永不碰」的文件，只来自创建参数、之后归人。
+      // 用 `writes` 排除比在指引里写一句 "never touch" 更硬——判定「写没写」时它根本不参与，
+      // `<writes>` 告诉模型的路径里也没有它。
+      writes: [
+        'persona/character.md',
+        'persona/discipline.md',
+        'persona/goals.md',
+        'persona/places.md',
+        'persona/relationships',
+      ],
       labels: undefined,
-      guidance: 'Update persona/ in place. Only durable self-facts: character, discipline (only explicit must/never, tagged [observed YYYY-MM-DD]), goals, places, relationships. Never touch person.md.',
+      guidance: 'Update persona/ in place. Only durable self-facts: character, discipline (only explicit must/never, tagged [observed YYYY-MM-DD]), goals, places, relationships. Never touch person.md.\n'
+        // character.md 的模板是空文件（底层设定不含任何注释），写法只能写在这里：
+        // 一条一个持久特质的格式、350 字预算、以及「什么才算持久」。
+        + 'character.md: one durable trait per line, tagged [observed YYYY-MM-DD] or [inferred]; a trait is durable when it would still be true next month, so moods and task facts do not belong; keep the whole file under 350 characters and merge near-duplicates instead of appending.',
     },
     {
       id: 'skill',

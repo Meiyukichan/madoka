@@ -329,7 +329,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     ...(options.clearTimer === undefined ? {} : { clearTimer: options.clearTimer }),
   })
 
-  const channels = service.channels.curatorChannels()
+  // 惰性：接入插件在 apply 阶段才注册自定义通道，快照会让它们永远不参与蒸馏。
+  const channelsOf = (): readonly CuratorChannel[] => service.channels.curatorChannels()
   const runner = new CuratorSessionRunner({
     ctx: options.ctx,
     cwd: partnerRoot(config.root),
@@ -343,12 +344,15 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     root: config.root,
     apps: service.apps,
     templates: service.templates,
-    channels,
+    channels: channelsOf,
     runner,
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
 
   registerTools(options, service, sessions, log)
+
+  /** 装配期注册的监听器，卸载时统一注销。 */
+  const disposers: Array<() => void> = []
 
   // 通道/扩展块变化 → 重建 `imp_note` 描述（旧注册先撤）
   let toolDisposers: Array<() => void> = []
@@ -364,6 +368,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     log.logEvent('info', 'imp-note-rebuilt', `channels=${String(service.channels.size)}`)
   }
   const offChannels = service.channels.onChange(rebuildTools)
+  disposers.push(offChannels)
 
   // 交互来源：同包内直接取 castboard 的 `InteractionService`。
   // **必须延迟解析**：装配时 runtime 还没建，构造期判断「不存在」会把这条路整个砍掉。
@@ -406,11 +411,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   // 接入插件从服务上取交互桥（`imp.interactions.onInteraction(...)`），与 doc 的 ImpService 面一致。
   service.interactions = interactions
 
-  /** 装配期注册的监听器，卸载时统一注销。 */
-  const disposers: Array<() => void> = []
-  const setTimer = options.setTimer ?? ((run, ms) => setTimeout(() => { void run() }, ms))
-
-  /**
+  const setTimer = options.setTimer ?? ((run, ms) => setTimeout(() => { void run() }, ms))  /**
    * 周期任务：`setTimer` 是**一次性**的（默认就是 setTimeout），跑完必须自己续一次，
    * 否则整个定时链路只执行一拍（交互轮询/馆长/投影都踩过）。
    *
@@ -594,6 +595,14 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       for (const off of disposers.splice(0)) {
         try {
           off()
+        } catch {
+          // 已卸载
+        }
+      }
+      // 工具注册同样要还原：`rebuildTools` 每次重建会换掉这一批，卸载时最后一次得由这里收。
+      for (const dispose of toolDisposers.splice(0)) {
+        try {
+          dispose()
         } catch {
           // 已卸载
         }
