@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute, relative } from 'node:path'
 
 import type { IssueStore } from '../ledger/issue-store.ts'
-import type { IssueRecord, IssueSummary } from '../model.ts'
+import type { IssueMeta, IssueRecord, IssueSummary, PermissionMode } from '../model.ts'
 import {
   RuntimeCommandRefusedError,
   createShellRuntimeExecutor,
@@ -486,7 +486,17 @@ export class RuntimeCommandWorker {
   }
 }
 
-/** Production adapter: DSH `ctx.shell` -> RuntimeCommandExecutor. */
-export function shellExecutor(shell: RuntimeShell | undefined): RuntimeCommandExecutor | undefined {
-  return shell === undefined ? undefined : createShellRuntimeExecutor(shell)
+/**
+ * Production adapter: DSH `ctx.shell` -> RuntimeCommandExecutor.
+ *
+ * `maxPermission` is a **getter** so the board setting is read per command rather than
+ * frozen at construction: the owner may raise or lower it while the process runs.
+ */
+export function shellExecutor(
+  shell: RuntimeShell | undefined,
+  maxPermission?: () => PermissionMode | undefined,
+): RuntimeCommandExecutor | undefined {
+  return shell === undefined
+    ? undefined
+    : createShellRuntimeExecutor(shell, maxPermission === undefined ? {} : { maxPermission })
 }

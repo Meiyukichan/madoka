@@ -30,6 +30,16 @@ export const RUNTIME_STDOUT_BYTES = 64 * 1024
 const PERMISSIONS: readonly PermissionMode[] = ['read-only', 'workspace-write', 'danger-full-access']
 const ARGUMENT_KEYS = new Set(['command', 'description', 'workdir', 'timeoutMs'])
 
+/** 权限的宽严次序；用来判断「申请的权限是否超过实例上限」。 */
+const PERMISSION_RANK: Readonly<Record<PermissionMode, number>> = {
+  'read-only': 0,
+  'workspace-write': 1,
+  'danger-full-access': 2,
+}
+
+/** 没有配置上限时的默认值：允许写工作目录，不允许完全访问。 */
+export const DEFAULT_RUNTIME_MAX_PERMISSION: PermissionMode = 'workspace-write'
+
 export interface RuntimeCommandSpec {
   readonly arguments: Record<string, unknown>
   /** Optional for future runtime tools; omitted = target's default command tool. */
@@ -240,9 +250,26 @@ export interface RuntimeShell {
  * modes, so comparing against it would refuse perfectly serviceable requests — on a default
  * install every workspace-write command would be rejected. It is only used to tell whether
  * a sandbox is installed at all.
+ *
+ * The ceiling comes from the board's `runtimeMaxPermission` setting instead. A runtime issue
+ * has no session, hence no approval channel: it cannot escalate mid-run, only run at
+ * whatever permission it declared. So the limit is a hard boundary — refuse, and tell the
+ * dispatcher to either dispatch a normal task (whose session can escalate with approval) or
+ * have the instance owner raise the setting.
  */
-export function createShellRuntimeExecutor(shell: RuntimeShell): RuntimeCommandExecutor {
+export function createShellRuntimeExecutor(
+  shell: RuntimeShell,
+  options: { readonly maxPermission?: () => PermissionMode | undefined } = {},
+): RuntimeCommandExecutor {
   return async (request, signal) => {
+    const maxPermission = options.maxPermission?.() ?? DEFAULT_RUNTIME_MAX_PERMISSION
+    if (PERMISSION_RANK[request.permission] > PERMISSION_RANK[maxPermission]) {
+      throw new RuntimeCommandRefusedError(
+        `runtime permission ${request.permission} exceeds this instance's limit (${maxPermission}). `
+        + 'Dispatch a normal task instead — its session can request escalation and get your approval — '
+        + 'or have the instance owner raise runtimeMaxPermission.',
+      )
+    }
     if (request.permission !== 'danger-full-access' && shell.sandboxMode === undefined) {
       throw new RuntimeCommandRefusedError(
         `this instance's shell has no sandbox; refusing ${request.permission} runtime command. `

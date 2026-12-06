@@ -1387,7 +1387,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
       const runtimeWorker = new RuntimeCommandWorker({
         issues,
         instance: () => deviceInstance,
-        execute: shellExecutor(runtimeShell),
+        // 每次执行读一次设置：管理者随时可以在面板上调高/调低 runtime 上限。
+        execute: shellExecutor(runtimeShell, () => settings.get().runtimeMaxPermission),
         validateToolArgs,
         resolveWorkspace: async cwd => {
           const found = await workspaces.resolveByPath(cwd)

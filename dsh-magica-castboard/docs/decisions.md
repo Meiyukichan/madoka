@@ -81,3 +81,30 @@
 **若后续要改，候选方向**：
 - **B.** 派生出返工后，原卡标记 `blocked` 并注明「已派生返工」，而不是 `done`
 - **C.** `issue` 策略也参与闸门：不通过就不许收卡，等返工完成后一并收口
+
+---
+
+## D-06 runtime issue 的权限受 `runtimeMaxPermission` 硬限
+
+**日期** 2026-12-06 · **结论** 已实现
+
+**背景**：`0.2.0-alpha.8` 之前有一道「申请权限超过实例沙箱上限就拒绝」的检查，比较对象是 `shell.sandboxMode`。那个比较选错了：DSH 文档里 `sandboxMode` 是执行器**默认**使用的模式（镜像 `sandboxPolicy.defaultMode`，默认值本身是 `read-only`），不是能力上限。用它比较会在默认安装上拒掉所有正常的 `workspace-write` 命令，所以 `4ace21a` 把它删了。
+
+删掉之后，runtime 通道对 `danger-full-access` 就没有任何约束了——任何 runtime issue 只要写这个值，就会在目标实例上以完全访问权限执行，全程没有审批。回归测试 C3 因此从「被拒绝」变成「照常执行」。
+
+**为什么不能靠审批解决**：runtime 是一条命令跑完就结束、**没有会话**，也就没有 `ask_user_question` 通道。它只能在「建单时申请多少权限、就跑多少」之间选，不存在执行中途提权。普通任务能提权，是因为它有会话可以问人。
+
+**结论**：加一道显式的、由实例管理者控制的硬边界。
+
+- 设置项 `runtimeMaxPermission`，默认 `workspace-write`（`src/shared/wire.ts` 的 `DEFAULT_SETTINGS`、`src/host/ledger/settings.ts` 的 `factorySettings()`）
+- 检查在**执行端**做（`src/host/pipeline/runtime-command.ts` 的 `createShellRuntimeExecutor`），拿 issue 申请的权限和这道上限比宽严次序
+- 超出就抛 `RuntimeCommandRefusedError`，命令**不执行**；issue 本地记 `abandoned`、远端同步为 `failed`（与运行时拒绝的既有路径一致）
+- 拒绝文案给出两条出路：改派普通任务（可走审批），或由实例管理者调高 `runtimeMaxPermission`
+- 上限是**每次命令读取**的，改设置不需要重启
+
+**代价**：把 `runtimeMaxPermission` 留在默认值之后，原先能在 runtime 里跑的高权限命令会开始失败。需要长期高权限运维的实例，得显式调高这一项。
+
+**代码依据**：
+- 设置与默认值：`src/shared/wire.ts`、`src/host/model.ts`（`DEFAULT_RUNTIME_MAX_PERMISSION`）、`src/host/ledger/settings.ts`、`src/host/ledger/settings-yaml.ts`
+- 校验与拒绝：`src/host/pipeline/runtime-command.ts`（`PERMISSION_RANK`、`createShellRuntimeExecutor`）
+- 接线：`src/index.ts` 的 `shellExecutor(runtimeShell, () => settings.get().runtimeMaxPermission)`

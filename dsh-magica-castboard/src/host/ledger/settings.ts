@@ -28,6 +28,7 @@ import { readFile } from 'node:fs/promises'
 import {
   DEFAULT_MAX_CONCURRENT,
   DEFAULT_PERMISSION,
+  DEFAULT_RUNTIME_MAX_PERMISSION,
   type BoardSettings,
 } from '../model.ts'
 import { DEFAULT_COMMENT_POLL_MS, asBoardSettings } from '../rules.ts'
@@ -45,6 +46,7 @@ import { ReadOnlyError } from './task-store.ts'
 export function factorySettings(): BoardSettings {
   return {
     defaultPermission: DEFAULT_PERMISSION,
+    runtimeMaxPermission: DEFAULT_RUNTIME_MAX_PERMISSION,
     maxConcurrent: DEFAULT_MAX_CONCURRENT,
     autoRoute: true,
     portraitRunOnStart: false,

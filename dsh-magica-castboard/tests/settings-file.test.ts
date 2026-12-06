@@ -69,6 +69,21 @@ test('写出：只有显式字段，带格式头，且能被自己读回', () =>
   assert.deepEqual(parseSettingsYaml(text), { ...value })
 })
 
+test('runtime 权限上限：默认 workspace-write，可显式调高并往返', async (t) => {
+  // runtime 没有会话与审批通道，这道上限是它唯一的权限边界。
+  assert.equal(factorySettings().runtimeMaxPermission, 'workspace-write')
+
+  const root = tempRoot(t)
+  const store = storeAt(root)
+  await store.write({ runtimeMaxPermission: 'danger-full-access' })
+  assert.equal(store.get().runtimeMaxPermission, 'danger-full-access')
+  // 手改文件同样生效：面板保存走整份覆盖，但会展开现有设置，所以这个键不会丢。
+  assert.match(readFileSync(join(root, FILE_NAME), 'utf8'), /^runtimeMaxPermission: danger-full-access$/m)
+
+  // 非法取值被拒，不会静默回落。
+  await assert.rejects(store.write({ runtimeMaxPermission: 'root' }))
+})
+
 test('读到缺省：文件不存在时全是出厂默认，且不凭空写文件', async (t) => {
   const root = tempRoot(t)
   const store = storeAt(root)

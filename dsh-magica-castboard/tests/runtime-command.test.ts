@@ -8,6 +8,7 @@ import {
   createShellRuntimeExecutor,
   createToolArgsValidator,
   parseRuntimeCommand,
+  RuntimeCommandRefusedError,
   runtimeCommandComment,
   type RuntimeCommandRequest,
   type RuntimeCommandResult,
@@ -260,6 +261,53 @@ test('createShellRuntimeExecutor：sandboxMode 是默认档而非上限，更高
   const request = calls[0] as { sandboxPolicy: { mode: string } }
   assert.equal(request.sandboxPolicy.mode, 'workspace-write')
   assert.equal(result.exitCode, 0)
+})
+
+test('createShellRuntimeExecutor：超过 runtimeMaxPermission 的申请被拒绝，不执行', async () => {
+  // A runtime issue has no session and no approval channel, so it cannot escalate mid-run.
+  // The board setting is therefore a hard ceiling, not a negotiation.
+  let executed = 0
+  const shell: RuntimeShell = {
+    sandboxMode: 'workspace-write',
+    resolve: request => ({ request }),
+    execute: async () => { executed += 1; return { result: async () => shellRun } },
+  }
+  await assert.rejects(
+    createShellRuntimeExecutor(shell, { maxPermission: () => 'workspace-write' })(
+      bashRequest({ permission: 'danger-full-access' }),
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof RuntimeCommandRefusedError)
+      // 拒绝文案必须指出两条出路，否则分发者只会看到「exceeds」就卡住。
+      assert.match(error.message, /normal task/)
+      assert.match(error.message, /runtimeMaxPermission/)
+      return true
+    },
+  )
+  assert.equal(executed, 0)
+})
+
+test('createShellRuntimeExecutor：上限内放行，未配置上限时默认 workspace-write', async () => {
+  const shell: RuntimeShell = {
+    sandboxMode: 'workspace-write',
+    resolve: request => ({ request }),
+    execute: async () => ({ result: async () => shellRun }),
+  }
+  // 上限内
+  const allowed = await createShellRuntimeExecutor(shell, { maxPermission: () => 'workspace-write' })(
+    bashRequest({ permission: 'workspace-write' }),
+  )
+  assert.equal(allowed.exitCode, 0)
+  // 没给上限 → 默认 workspace-write；danger-full-access 仍被拒
+  await assert.rejects(
+    createShellRuntimeExecutor(shell)(bashRequest({ permission: 'danger-full-access' })),
+    RuntimeCommandRefusedError,
+  )
+  // 管理者把上限调高后放行
+  const raised = await createShellRuntimeExecutor(shell, { maxPermission: () => 'danger-full-access' })(
+    bashRequest({ permission: 'danger-full-access' }),
+  )
+  assert.equal(raised.exitCode, 0)
 })
 
 test('runtimeCommandComment：包含命令、exit code、stdout / stderr', () => {

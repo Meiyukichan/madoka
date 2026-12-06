@@ -23,6 +23,7 @@ import type { BoardSettings } from '../model.ts'
 /** Emission order: stable diffs across saves, and roughly "most interesting first". */
 const FIELD_ORDER = [
   'defaultPermission',
+  'runtimeMaxPermission',
   'maxConcurrent',
   'autoRoute',
   'portraitRunOnStart',
@@ -41,6 +42,9 @@ const HEADER = [
   '#   commentPollMs      评论轮询间隔毫秒，1000..3600000（出厂 5000）',
   '#   interactionReportEnabled task 执行会话的交互上报，true / false（出厂 true）',
   '#   defaultPermission  新卡默认权限：workspace-write | read-only | danger-full-access',
+  '#   runtimeMaxPermission runtime issue 能申请的最高权限（出厂 workspace-write）。',
+  '#                      runtime 没有会话与审批通道，超出的命令会被拒绝；需要更高权限请改派普通任务，',
+  '#                      或由实例管理者显式调高这一项。',
 ].join('\n')
 
 const PAIR = /^([A-Za-z][A-Za-z0-9_-]*)\s*:(?:\s+(.*))?$/

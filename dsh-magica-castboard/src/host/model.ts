@@ -73,12 +73,27 @@ export type PermissionMode = 'workspace-write' | 'read-only' | 'danger-full-acce
 export const DEFAULT_PERMISSION: PermissionMode = 'workspace-write'
 
 /**
+ * runtime issue 能申请的最高权限的出厂值。
+ *
+ * 与 `DEFAULT_PERMISSION` 同值但**含义不同**：那是新卡的默认权限，这是 runtime 通道的硬边界。
+ * runtime 没有会话与审批通道，超出这条边界的命令会直接被拒。
+ */
+export const DEFAULT_RUNTIME_MAX_PERMISSION: PermissionMode = 'workspace-write'
+
+/**
  * Persisted to `castboard.settings.yaml`. Only explicitly changed fields are present;
  * consumers apply factory defaults to the rest (see the `*Of` / `*Enabled` helpers in
  * `rules.ts`).
  */
 export type BoardSettings = {
   defaultPermission?: PermissionMode
+  /**
+   * runtime issue 能申请的最高权限（默认 `workspace-write`）。
+   *
+   * runtime 没有会话，也就没有审批通道，只能在「建单时申请多少权限就跑多少」之间选。
+   * 这道上限是硬边界：超出直接拒绝，并提示改派普通任务——那边可以走 ask_user_question 审批。
+   */
+  runtimeMaxPermission?: PermissionMode
   /** Each execution is a whole agent session. */
   maxConcurrent?: number
   autoRoute?: boolean

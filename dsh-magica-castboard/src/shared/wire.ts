@@ -213,6 +213,14 @@ export interface TaskRecord extends TaskSummary {
 /** 看板设置。 */
 export interface BoardSettings {
   defaultPermission: Permission
+  /**
+   * runtime issue 能申请的最高权限。
+   *
+   * runtime 是一条命令跑完就结束、没有会话，也就没有审批通道：它只能在「建单时申请多少
+   * 权限、就跑多少」之间选，不存在执行中途提权。所以这里是一道硬边界，超出的直接拒绝，
+   * 并提示改派普通任务（那边可以走 ask_user_question 审批）。
+   */
+  runtimeMaxPermission: Permission
   maxConcurrent: number
   autoRoute: boolean
   portraitRunOnStart: boolean
@@ -224,6 +232,7 @@ export interface BoardSettings {
 /** 设置默认值（空设置对象 = 出厂默认）。 */
 export const DEFAULT_SETTINGS: BoardSettings = {
   defaultPermission: 'workspace-write',
+  runtimeMaxPermission: 'workspace-write',
   maxConcurrent: 4,
   autoRoute: true,
   portraitRunOnStart: false,

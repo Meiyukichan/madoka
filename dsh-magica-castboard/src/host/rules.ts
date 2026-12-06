@@ -231,6 +231,9 @@ export function asBoardSettings(raw: unknown): BoardSettings {
   if (source.defaultPermission !== undefined) {
     settings.defaultPermission = asPermission(source.defaultPermission)
   }
+  if (source.runtimeMaxPermission !== undefined) {
+    settings.runtimeMaxPermission = asPermission(source.runtimeMaxPermission)
+  }
   if (source.maxConcurrent !== undefined) {
     const value = source.maxConcurrent
     if (
