@@ -73,6 +73,61 @@ describe('normalizeMessage', () => {
     assert.deepEqual(message?.attachments, [{ kind: 'file', key: 'file_1', name: 'a.md' }])
   })
 
+  it('normalizes a voice message: a duration line plus an opus attachment', () => {
+    // 语音没有正文。留一行说明，否则这条消息会变成空评论——用户明明发了东西，模型却看不见。
+    // 名字必须显式给扩展名：下载器在缺名时会退化成裸 file_key，下游认不出文件类型。
+    const message = normalizeMessage({
+      ...base,
+      message: {
+        message_id: 'om_voice',
+        chat_id: 'oc_1',
+        chat_type: 'p2p',
+        message_type: 'audio',
+        content: JSON.stringify({ file_key: 'file_voice', duration: 3200 }),
+      },
+    })
+    assert.equal(message?.text, '[语音 3 秒]')
+    assert.deepEqual(message?.attachments, [{ kind: 'file', key: 'file_voice', name: 'voice.opus' }])
+  })
+
+  it('normalizes a video message with its cover image', () => {
+    const message = normalizeMessage({
+      ...base,
+      message: {
+        message_id: 'om_video',
+        chat_id: 'oc_1',
+        chat_type: 'group',
+        message_type: 'media',
+        content: JSON.stringify({
+          file_key: 'file_video',
+          image_key: 'img_cover',
+          file_name: 'demo.mp4',
+          duration: 8000,
+        }),
+      },
+    })
+    assert.equal(message?.text, '[视频 8 秒]')
+    // 视频文件 + 封面：封面是图片，模型能直接看。
+    assert.deepEqual(message?.attachments, [
+      { kind: 'file', key: 'file_video', name: 'demo.mp4' },
+      { kind: 'image', key: 'img_cover' },
+    ])
+  })
+
+  it('falls back to a plain label when the duration is missing', () => {
+    const message = normalizeMessage({
+      ...base,
+      message: {
+        message_id: 'om_voice_2',
+        chat_id: 'oc_1',
+        chat_type: 'p2p',
+        message_type: 'audio',
+        content: JSON.stringify({ file_key: 'file_voice_2' }),
+      },
+    })
+    assert.equal(message?.text, '[语音]')
+  })
+
   it('normalizes rich text with images and files', () => {
     const message = normalizeMessage({
       ...base,

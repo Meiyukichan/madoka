@@ -78,6 +78,8 @@ interface ContentJson {
   readonly image_key?: string
   readonly file_key?: string
   readonly file_name?: string
+  /** 语音 / 视频的时长（毫秒）。 */
+  readonly duration?: number
 }
 
 export function normalizeMessage(payload: MessagePayload): LarkInboundMessage | undefined {
@@ -126,6 +128,14 @@ function parseContent(content: string | undefined): ContentJson {
   }
 }
 
+/** 语音 / 视频的时长标注：`2000` → ` 2 秒`；缺失或非法时为空串。 */
+function durationSuffix(duration: number | undefined): string {
+  const ms = Number(duration)
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  const seconds = Math.round(ms / 1000)
+  return seconds < 1 ? '' : ` ${String(seconds)} 秒`
+}
+
 function textOf(content: ContentJson, messageType: string, mentions: readonly LarkMention[]): string {
   if (typeof content.text === 'string') return renderMentions(content.text, mentions)
   if (messageType === 'post') {
@@ -141,6 +151,10 @@ function textOf(content: ContentJson, messageType: string, mentions: readonly La
     }
     return renderMentions(lines.join('\n'), mentions)
   }
+  // 语音 / 视频没有正文：留一行说明，否则这条消息会变成一条空评论，模型看不出用户发过东西。
+  // 内容本身随附件一起下载，交给下游（子 issue）处理。
+  if (messageType === 'audio') return `[语音${durationSuffix(content.duration)}]`
+  if (messageType === 'media') return `[视频${durationSuffix(content.duration)}]`
   if (typeof content.title === 'string') return renderMentions(content.title, mentions)
   return ''
 }
@@ -150,8 +164,20 @@ function attachmentsOf(content: ContentJson, messageType: string): readonly Lark
   if (messageType === 'image' && typeof content.image_key === 'string') {
     result.push({ kind: 'image', key: content.image_key })
   }
-  if ((messageType === 'file' || messageType === 'media') && typeof content.file_key === 'string') {
+  if (messageType === 'file' && typeof content.file_key === 'string') {
     result.push({ kind: 'file', key: content.file_key, ...(content.file_name === undefined ? {} : { name: content.file_name }) })
+  }
+  if (messageType === 'audio' && typeof content.file_key === 'string') {
+    // 飞书客户端录的语音是 opus；下载器在没给 name 时会退化成裸 file_key（没有扩展名），
+    // 下游就看不出这是什么文件，所以这里显式给名。
+    result.push({ kind: 'file', key: content.file_key, name: 'voice.opus' })
+  }
+  if (messageType === 'media') {
+    if (typeof content.file_key === 'string') {
+      result.push({ kind: 'file', key: content.file_key, name: content.file_name ?? 'video.mp4' })
+    }
+    // 封面是图片资源，模型能直接看，值得一并带上。
+    if (typeof content.image_key === 'string') result.push({ kind: 'image', key: content.image_key })
   }
   if (messageType === 'post') {
     for (const line of content.content ?? []) {
