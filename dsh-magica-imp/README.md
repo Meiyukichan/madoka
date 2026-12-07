@@ -6,37 +6,88 @@ IM 接入插件与**助手宿主**之间的契约。**只有类型，没有实�
 通过 `ctx.provide('imp', …)` 把能力面暴露出来。接入方（如
 [`@meiyukichan/dsh-magica-imp-lark`](../dsh-magica-imp-lark)）只依赖本包的类型。
 
+```
+你的插件 ──import type──▶ dsh-magica-imp ◀──implements── castboard（宿主）
+    │                                                          │
+    └──────────── ctx.get('imp') / ctx.provide('imp') ──────────┘
+```
+
+**这个包没有任何运行时代码**。`lib/index.js` 是一个空模块，契约的全部内容都在
+`lib/types/index.d.ts` 里。唯一的运行时导出是 `IMP_SDK_VERSION`（握手号）。
+
 ---
+
+## 安装
+
+```bash
+pnpm add @meiyukichan/dsh-magica-imp
+```
+
+依赖本包意味着**编译期**就能发现宿主的签名变化；运行时不引入任何代码。
 
 ## 一分钟接入
 
 ```ts
-import type { ImpService } from '@meiyukichan/dsh-magica-imp'
+import type { ImpService, ImpSendInput } from '@meiyukichan/dsh-magica-imp'
+
+export const inject = ['imp']          // 硬依赖：宿主没装就不启动
 
 export function apply(ctx: Context): void {
-  const imp = ctx.get('imp') as ImpService | undefined
-  if (imp === undefined) return          // 宿主没装：降级，不要抛错
+  const imp = ctx.get('imp') as ImpService
 
-  // ① 模板：一个平台一个 label，出向消息按 label 投递
+  // ① 模板：一个平台一个 label，出向消息按 label 路由
   void imp.templates?.publish({
     templateId: 'my-assistant',
     label: 'my',
     name: { zh: '我的助手', en: 'My Assistant' },
-    description: '……',
+    description: '接在某平台上的 DSH 助手',
     plugin: '@example/dsh-magica-my',
   })
 
   // ② 入向：平台消息 → imp（去重、落评论、唤起会话）
-  await imp.messages.send({ appId, trackId, author: { account: senderId }, text })
+  const send = async (input: ImpSendInput): Promise<void> => {
+    const result = await imp.messages.send(input)
+    if (!result.ok) log.warn(result.error)
+  }
 
-  // ③ 出向：会话里 `imp_response` 发出的内容送回平台
-  ctx.effect(() => imp.messages.onResponse('my', async payload => {
-    await sendToPlatform(payload.trackId, payload.text)
+  // ③ 出向：会话里 imp_response 发出的内容送回平台
+  ctx.effect(() => imp.messages.onResponse('my', async (message, route) => {
+    if (route === undefined) return { ok: false, error: 'no-route' }
+    await sendToPlatform(route.trackId, message.text, message.attachments)
+    return { ok: true, deliveredTo: route.trackId }
   }))
 }
 ```
 
-`ctx.effect` 的返回值是注销函数——**所有 `onXxx` 注册都必须走它**，否则插件卸载后监听器还在。
+如果宿主是可选的（插件在没装 castboard 时也要能启动），用：
+
+```ts
+const imp = ctx.get('imp') as ImpService | undefined
+if (imp === undefined) return          // 降级，不要抛错
+```
+
+---
+
+## 类型总览
+
+| 类型 | 用途 |
+|---|---|
+| `ImpService` | 能力面（下面详述） |
+| `ImpAppSummary` | 助手概要：`appId` / `name` / `templateId` / `libraryDir` |
+| `ImpAppProfile` | 助手设定：`name` / `persona` / `skills` |
+| `ImpCreateAppInput` / `ImpCreateAppResult` | 建助手 |
+| `ImpUpdateProfilePatch` | 改设定（只传要改的字段） |
+| `ImpTrackView` | 频道概要：`trackId` / `label` / `issueId` / `lastMsgAt` |
+| `ImpSendInput` / `ImpSendResult` | 入向消息 |
+| `ImpRemoteAttachment` / `ImpAttachmentKind` | 入向附件 |
+| `ImpDownloadInput` / `ImpPlatformCapabilities` | 附件下载与平台能力 |
+| `ImpResponseDeliver` | 出向回调 |
+| `ImpInteractionFace` / `ImpInteractionEvent` / `ImpInteractionDeliver` | 提问与审批 |
+| `ImpTemplateDraft` / `ImpTemplate` / `ImpPublishTemplateResult` | 模板 |
+| `ImpDistillChannel` / `ImpChannelSummary` / `ImpChannelContext` | 自定义蒸馏通道 |
+| `ImpXmlNode` | 上下文节点的数据形状 |
+| `ImpSkill` | 技能条目 |
+| `IMP_SDK_VERSION` | 握手常量 |
 
 ---
 
@@ -44,140 +95,329 @@ export function apply(ctx: Context): void {
 
 ### `apps` — 助手本身
 
-一个助手 = 一个库目录（`partner/<appId>/`，存 persona / skills / memory）+ 平台侧的身份。
+一个助手 = 一个库目录（`partner/<appId>/`，存 persona / skills / memory）+ 平台侧身份。
 
-| 方法 | 说明 |
-|---|---|
-| `create(input)` | 建助手：复制骨架、写 persona、登记。`account.bot` / `account.owner` 是**平台侧 id**，写进 `<assistant bot/owner>` |
-| `list()` / `get(appId)` / `byName(name)` | 查询 |
-| `onChange(listener)` | 助手表变化（增删改设定），返回注销函数 |
-| `setBot` / `setOwner` | 补写平台身份（早期助手没有这一栏） |
-| `readProfile` / `updateProfile` / `reinitialize` | 设置面板读写；改完磁盘上的 persona/skills 后调 `reinitialize` 重新落盘 |
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| `create` | `(input: ImpCreateAppInput) => Promise<ImpCreateAppResult>` | 建助手。返回 `{ ok: true, app }` 或 `{ ok: false, error }` |
+| `list` | `() => readonly ImpAppSummary[]` | 全部助手 |
+| `get` | `(appId) => ImpAppSummary \| undefined` | 按 id 取 |
+| `byName` | `(name) => ImpAppSummary \| undefined` | 按名字取（重名取第一个） |
+| `onChange` | `(listener) => () => void` | 助手表变化，返回注销函数 |
+| `setBot?` | `(appId, bot) => Promise<void>` | 补 `<assistant bot>` |
+| `setOwner?` | `(appId, owner, { overwrite? }) => Promise<void>` | 绑定主人；`overwrite` 纠正旧的账号名 |
+| `readProfile?` | `(appId) => ImpAppProfile \| undefined` | 读设定，设置面板回填用 |
+| `updateProfile?` | `(appId, patch) => Promise<{ ok, error? }>` | 改设定 |
+| `reinitialize?` | `(appId) => readonly string[]` | 按磁盘上的 persona/skills 重新落盘 |
 
-`create` 是幂等的：同一个 `templateId` + 名字重复调用不会建出两份。
-
-### `tracks` — 对话频道
-
-一个 `chat_id`（单聊或群）= 一个 track，绑定到一条 issue。
-
-| 方法 | 说明 |
-|---|---|
-| `createTrack(appId, { label })` | 建频道 |
-| `getTrack` / `tracksOf` / `trackOfIssue` | 查询；`trackOfIssue` 用于出向时反查频道 |
-| `hasSeen` / `markSeen` | **去重游标**：平台推送可能重复，按 `msgId` 去重 |
-| `touchTurn` / `relabel` / `retitle` | 活跃时间、频道标签、issue 标题（`助手名 - 频道标签`） |
-| `allIssueIds()` | 当前所有助手 issue |
-| `removeApp(appId)` | 删助手时一并清频道 |
-
-### `messages` — 收发
+建助手的入参：
 
 ```ts
-await imp.messages.send({
-  appId, trackId,
-  author: { account: senderId, displayName: '张三' },  // account 是身份键，displayName 只给人看
-  text,
-  attachments: [{ kind: 'image', path: '/abs/path.png' }],
-  msgId: platformMessageId,     // 去重靠它
-  at: platformTimestamp,        // 历史回填的游标
+await imp.apps.create({
+  name: '知识管家',
+  templateId: 'my-assistant',          // 必须是已发布的模板
+  persona: '……',                       // 可选；不填就留空文件给用户写
+  account: { bot: 'ou_xxx', owner: 'on_xxx' },   // 平台侧 id
 })
 ```
 
-`attachments` 的两种给法：
+`account.bot` / `account.owner` 会写进 `<assistant bot="…" owner="…">`，是**平台侧的身份键**，
+不是 imp 内部的 id。
 
-- `path`：**频道已经下载好**，直接给绝对路径（推荐）；
-- `url` + `kind`：交给宿主下载，但需要事先通过 `onDownload(label, …)` 登记下载器。
+`persona` **只在创建时使用**。如果你希望用户自己写人格，就别填——宿主会把
+`persona/person.md` 建成**空文件**（而不是塞一段默认人格），用户之后在设置里填。
 
-出向订阅：
+### `tracks` — 对话频道
+
+一个 IM 频道（单聊或群）= 一个 track，绑定到一条 issue。
+
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| `createTrack` | `(appId, { label? }) => { trackId }` | 建频道 |
+| `getTrack` | `(appId, trackId) => ImpTrackView \| undefined` | 读频道（含 `lastMsgAt` 游标） |
+| `tracksOf` | `(appId) => readonly ImpTrackView[]` | 一个助手的全部频道 |
+| `trackOfIssue` | `(issueId) => { appId, track } \| undefined` | 出向反查 |
+| `allIssueIds` | `() => readonly string[]` | 所有助手 issue（含历史） |
+| `hasSeen` | `(appId, trackId, msgId, at?) => boolean` | 去重：这条消息处理过吗 |
+| `markSeen` | `(appId, trackId, msgId, at?) => boolean` | 记下一条已处理的消息 |
+| `touchTurn` | `(appId, trackId) => void` | 一轮结束，更新活跃时间 |
+| `relabel` | `(appId, trackId, label) => void` | 只改频道标签 |
+| `retitle` | `(appId, trackId) => Promise<{ ok, error? }>` | 用 `助手名 - 频道标签` 重写 issue 标题 |
+| `removeApp` | `(appId) => void` | 删助手时清频道 |
+
+**去重必须用 `hasSeen` / `markSeen`**：平台推送可能重复，靠 `msgId` 挡。先 `hasSeen`，
+处理成功后再 `markSeen`——顺序反了会丢消息。
+
+### `messages` — 收发
+
+**入向**：
 
 ```ts
-imp.messages.onResponse(label, async payload => { … })
-imp.messages.onDownload?.(label, async input => ({ path }))
-imp.messages.setCapabilities?.(label, { group: true, image: true, file: true })
+const result = await imp.messages.send({
+  appId,
+  trackId,
+  author: { account: 'ou_sender', displayName: '张三' },
+  text: '你好',
+  attachments: [{ kind: 'image', path: '/abs/path.png' }],
+  msgId: 'om_xxx',        // 去重键
+  at: 1735689600000,      // 平台时间戳（毫秒），历史回填的游标
+})
+// result: { ok: boolean; duplicate?: boolean; warnings?: readonly string[] }
 ```
 
-`label` 必须与模板的 `label` 一致——它是出向路由的键。
+- `author.account` 是**身份键**（去重、owner 判定都靠它），`displayName` 只给人看；
+- `attachments` 两种给法：
+  - `path`：**频道已经下载好**，直接给绝对路径（推荐，快）；
+  - `url` + `kind`：交给宿主下载，但必须先用 `onDownload(label, …)` 登记下载器；
+- `msgId` 用来挡重复推送；`at` 让历史回填知道从哪儿接上。
+
+`ImpRemoteAttachment` 的完整字段：`kind`（`image` / `file` / `link`）、`name`、`url`、`path`、
+`size`、`mime`。
+
+**出向**：
+
+```ts
+ctx.effect(() => imp.messages.onResponse('my', async (message, route) => {
+  // message: { text: string; attachments?: readonly string[] }
+  // route:   { label, appId, trackId } | undefined
+  await deliver(route!.trackId, message)
+  return { ok: true, deliveredTo: route!.trackId }
+}))
+```
+
+返回 `{ ok, deliveredTo?, error? }`；`ok` 为 false 时宿主会把 `error` 记进日志。
+
+**附件能力与下载器**：
+
+```ts
+imp.messages.setCapabilities?.('my', { group: true, image: true, file: true, link: true })
+imp.messages.onDownload?.('my', async input => ({ path: await download(input.url!) }))
+```
+
+`onDownload` / `setCapabilities` / `capabilitiesOf` 都是**可选**的（旧宿主可能没有），
+用 `?.` 调用。
 
 ### `interactions` — 提问与审批
 
-宿主把待决交互渲染成卡片推给平台，平台的应答回到这里：
+宿主把待决交互渲染成卡片推给平台；平台的应答回到这里：
 
 ```ts
-imp.interactions?.answer({ interactionId, approved: true })
-imp.interactions?.cancel(interactionId)
+const outcome = await imp.interactions?.answer({
+  interactionId,
+  approved: true,            // 审批
+  // 或 answer: '自由文本' / selected: ['选项A']   —— 提问
+})
+// → 'answered' | 'not-found' | 'invalid'
+
+await imp.interactions?.cancel(interactionId)
+// → 'cancelled' | 'not-found'
 ```
 
-事件侧用 `ImpInteractionEvent`（`requested` / `closed`）驱动卡片更新。
+事件侧（驱动卡片更新与清理）：
+
+```ts
+type ImpInteractionEvent = {
+  event: 'requested' | 'closed'
+  sessionId?: string; appId?: string; trackId?: string; label?: string
+  interaction: {
+    id: string
+    kind: 'approval' | 'question'
+    title: string; body: string
+    options?: readonly { label: string; description?: string }[]
+    multiSelect?: boolean
+    createdAt: number
+  }
+  outcome?: 'answered' | 'rejected' | 'cancelled' | 'expired'
+}
+```
+
+`interactions` 整体是**可选**的：宿主没接交互面时它就是 `undefined`，调用方要判空。
 
 ### `templates` — 模板
 
-| 方法 | 说明 |
-|---|---|
-| `publish(draft)` | 发布或更新；`label` 全局唯一，`templateId` 也唯一 |
-| `list()` / `get(id)` | 查询 |
-| `validate(draft)` | 只校验不写盘，返回问题清单 |
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| `publish` | `(draft) => Promise<ImpPublishTemplateResult>` | 发布或更新 |
+| `list` | `() => readonly ImpTemplate[]` | 全部 |
+| `get` | `(templateId) => ImpTemplate \| undefined` | 按 id |
+| `validate` | `(draft) => readonly { field, code }[]` | 只校验不写盘 |
 
-`persona` 字段**只在新建助手时使用**。如果你希望用户自己写人格，就别填它——宿主会把
-`persona/person.md` 建成空文件，而不是塞一段默认人格进去。
+草稿字段：`templateId`、`label`、`name`（`{ zh, en? }`）、`description`、`plugin`、`persona?`、
+`channels?`。
+
+发布结果：
+
+| 结果 | 含义 |
+|---|---|
+| `{ ok: true, template, created, unchanged }` | 成功；`unchanged` 表示内容没变，rev 没动 |
+| `{ ok: false, error: 'template-id-taken', owner }` | id 被别的插件占了 |
+| `{ ok: false, error: 'label-taken', owner }` | label 被占了（一个平台一个） |
+| `{ ok: false, error: 'invalid', problems }` | 校验不过，`problems` 给出字段与错误码 |
+
+**`label` 是出向路由的键**，必须与你 `onResponse(label, …)` 注册的一致。
 
 ### `distillChannels` — 自定义蒸馏通道
 
-给你的库声明一个「通道」：蒸馏时写哪些路径、库里有什么、模板文件放哪。
+给你的库声明一个通道：蒸馏时写哪些路径、库里有什么、模板文件放哪。
 
 ```ts
 ctx.effect(() => imp.distillChannels!.register({
-  id: 'docs',                                    // 小写字母数字连字符，全局唯一
+  id: 'docs',
   label: { zh: '文档', en: 'Docs' },
-  labels: ['my'],                                // 只对哪些模板生效（至少一个）
-  targets: ['docs'],                             // 写哪些路径（相对助手库）
-  guidance: 'Write docs/ pages.',                // 蒸馏指引
-  summary: { hint: '查文档规范时看这里。', entries: [{ name: 'a', description: 'b' }] },
-  templates: { 'index.md': '# Docs\n', 'item/_template.md': '# item\n' },
+  labels: ['my'],                                  // 只对哪些模板生效（至少一个）
+  targets: ['docs'],                               // 写哪些路径（相对助手库）
+  guidance: 'Write docs/ pages.',                  // 蒸馏指引
+  summary: {
+    hint: '查文档规范或既有设计时先看这里。',
+    entries: [{ name: 'api-conventions', description: '接口命名与错误码约定' }],
+  },
+  templates: {
+    'index.md': '# Docs\n',
+    'item/_template.md': '# item\n',
+  },
   renderContext: ({ app }) => [{ tag: 'docs_scope', text: app.name }],
+  renderProtocol: ({ app }) => [{ tag: 'docs_rules', text: app.name }],
   toolHint: '文档规范',
 }))
 ```
 
-**四处联动**，都是自动的：
+**字段完整说明**：
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `id` | ✓ | `^[a-z0-9][a-z0-9-]{0,31}$`，全局唯一（不能与 `persona` / `skill` / `memory` 重名） |
+| `label` | ✓ | 展示名：`{ zh, en }`，`zh` 用于 `imp_note` 描述 |
+| `labels` | ✓ | 至少一个；只对这些模板生效 |
+| `targets` | ✓ | 至少一个，相对助手库；禁 `..`、禁绝对路径、禁 `\` |
+| `guidance` | ✓ | 非空；蒸馏时注入 `<channel_guidance>` |
+| `summary` | | `entries` 最多 8 条；与其它通道合计 ≤200 字 |
+| `templates` | | 最多 16 个文件、单文件 ≤32KB；键是相对路径 |
+| `renderContext` | | 每轮蒸馏上下文的扩展节点，插在 `</templates>` 之后 |
+| `renderProtocol` | | 助手 protocol 的扩展节点，插在 `</relay>` 之后 |
+| `toolHint` | | `imp_note` 描述里那行的说明（缺省用 `guidance` 前 80 字） |
+
+**四处联动**，注册后自动生效：
 
 | 位置 | 效果 |
 |---|---|
-| `imp_note` 工具 | 描述里多一行 `- docs (文档): <toolHint 或 guidance>` |
+| `imp_note` 工具 | 描述里多一行 `- docs (文档): <toolHint 或 guidance>`；注册/注销后重建工具 |
 | persona 摘要 | 渲染成 `<channel name="docs" path="docs/" hint="…">` + 条目 |
-| 蒸馏上下文 | `<writes>` 用 `targets`；`templates` 落到 `scaffold/docs/`，`<templates>` 里按文件名推导元素名 |
+| 蒸馏上下文 | `<writes>` 用 `targets`；`templates` 落到 `scaffold/docs/<id>/` |
 | 助手 protocol | `renderProtocol` 的节点插在 `</relay>` 之后 |
 
-**几个约定**：
+**模板文件的约定**：
 
-- `templates` 的键是**相对路径**（禁 `..`、禁绝对路径、禁 `\`），最多 16 个文件、单个 ≤32KB；
-- 落到 `scaffold/<id>/`，建助手时复制进库；`_template.md` 这类以下划线开头的不复制（它们是模板，不是内容）；
-- `<templates>` 的元素名从文件名推导，与内置通道同构：`index.md → <index>`、`item/_template.md → <new_item>`。
-  两个文件推导出同一个名字会在**注册时**被拒绝；
-- `renderContext` 只在蒸馏时调用，输入是 `{ app }`；抛错只跳过这一块，不影响整轮；
-- 注销时**不删除**已经落盘的文件（和 scaffold 既有策略一致）。
+- 落到 `scaffold/<id>/`，**建助手时复制进库**；
+- 以下划线开头的（`_template.md` 等）**不复制**——它们是模板而不是内容，蒸馏时按绝对路径读；
+- `<templates>` 的元素名从文件名推导，与内置通道同构：
+  `index.md → <index>`、`item/_template.md → <new_item>`（目录名单数化）、`character.md → <character>`；
+- **两个文件推导出同一个元素名会在注册时被拒绝**（`invalid-channel-templates`），
+  因为那会让两个文件抢同一个标签。
+
+**注册失败会抛错**（不是返回错误对象），这样插件在启动时就能发现问题：
+
+| 情况 | 错误 |
+|---|---|
+| id 重复 / 保留 | `channel-id-taken` |
+| `labels` 为空 | `invalid-channel-labels` |
+| `targets` 为空 | `channel-targets-empty` |
+| `targets` 路径不安全 | `invalid-channel-target` |
+| `guidance` 为空 | `invalid-channel-guidance` |
+| 模板超限 / 路径不安全 / 元素名冲突 | `invalid-channel-templates` |
+| `summary.entries` 超 8 条 | `invalid-channel-summary` |
+
+**注销**：`register` 返回注销函数，只移除注册；**已经落盘的文件不删**（与 scaffold 既有策略一致）。
 
 ---
 
 ## 契约约束
 
-1. **只 `import type`，不要 import 运行时的值**（`IMP_SDK_VERSION` 除外）。接入插件与宿主必须共用
-   同一份模块实例；再引一份实现就会有两份状态。
-2. **不要在契约里加实现**。需要新能力就在 `ImpService` 上加方法，由宿主实现；不要暴露注册表类、
-   不要 `new` 宿主的对象。
-3. **`ctx.get('imp')` 可能返回 `undefined`**（宿主没装或被禁用）。缺了就降级，不要抛错。
-4. **全部注册都要可回收**：`onChange` / `onResponse` / `onDownload` / `register` 都返回注销函数，
-   用 `ctx.effect` 绑定。
-5. **版本不要另设整型握手常量**。要判断兼容性，读 `IMP_SDK_VERSION` 或 `package.json` 的 `version`。
+### 1. 只 `import type`
 
-`IMP_SDK_VERSION` 是宿主与接入方之间的握手号：宿主把当前版本挂在服务上（`imp.sdkVersion`），
-接入方比对不一致就记一条 warn。它**只用于告警**，不阻断——接口的破坏性变更仍然靠类型检查发现。
+```ts
+import type { ImpService } from '@meiyukichan/dsh-magica-imp'   // ✓
+import { IMP_SDK_VERSION } from '@meiyukichan/dsh-magica-imp'   // ✓（唯一例外）
+```
+
+运行时的值不能用——跨插件 import 会产生第二份模块实例、两份状态。需要能力就通过
+`ctx.get('imp')` 拿。
+
+### 2. 不要在契约里加实现
+
+要新能力就在 `ImpService` 上加方法，由宿主实现。**不要**暴露注册表类、**不要**让接入方
+`new` 宿主的对象——那等于把状态泄漏出去。
+
+### 3. 宿主可能不在
+
+```ts
+const imp = ctx.get('imp') as ImpService | undefined
+if (imp === undefined) return
+```
+
+宿主没装、被禁用、或版本不匹配时都会是 `undefined`。缺了就降级，不要抛错。
+
+可选能力（`interactions`、`templates`、`distillChannels`、`onDownload` 等）用 `?.`，
+它们在不同版本里可能缺席。
+
+### 4. 注册必须可回收
+
+所有注册都返回注销函数：`onChange`、`onResponse`、`onDownload`、`setCapabilities`、
+`distillChannels.register`。用 `ctx.effect(() => …, 'label')` 绑定，否则插件卸载后监听器还在。
+
+### 5. 版本不要另设整型握手常量
+
+`IMP_SDK_VERSION` 是宿主与接入方之间的握手号：宿主把它挂在服务上（`imp.sdkVersion`），
+接入方比对不一致就记一条 warn。
+
+它**只用于告警，不阻断**——接口的破坏性变更仍然靠类型检查发现。要判断兼容性，读
+`IMP_SDK_VERSION` 或 `package.json` 的 `version`，不要自己再造一个。
 
 ---
 
-## 为什么单独成包
+## 常见集成模式
 
-- **契约单一来源**：以前每个接入插件手抄一份接口，宿主改了签名也没有编译错误，只能等运行时静默降级；
-- **零实现**：这里没有运行时代码（只有一个握手常量），不会被 Node 解析出第二份实例；
-- **可版本对齐**：接入方依赖本包的版本号即可表达「我需要哪一代契约」。
+### 纯推送平台（无交互、无自定义库）
+
+```ts
+await imp.templates?.publish({ templateId: 'push-only', label: 'push', … })
+await imp.messages.send({ appId, trackId, author: { account }, text })
+ctx.effect(() => imp.messages.onResponse('push', async (msg, route) => {
+  await send(route!.trackId, msg.text)
+  return { ok: true }
+}))
+```
+
+### 带交互（审批 / 提问）
+
+额外做两件事：把 `ImpInteractionEvent` 渲染成平台卡片，把卡片上的选择送回 `interactions.answer`。
+宿主负责维护待决状态，你不用存。
+
+### 带自定义库
+
+注册一个 `distillChannels`，提供 `targets` + `templates`。助手建好后库里就有你的骨架文件，
+用户往里写的内容会被蒸馏进这些文件。
+
+---
+
+## 版本策略
+
+| 项 | 值 |
+|---|---|
+| 当前版本 | `0.2.1-alpha.1` |
+| 主版本 | 跟随 DSH `0.2.x` |
+| 预发布 | `alpha.N`，六个包同版本发布 |
+| peer 范围 | `>=0.2.0-rc.2 <0.3.0-0 \|\| >=0.2.1-rc.5 <0.3.0-0 \|\| >=0.2.2-rc.1 <0.3.0-0` |
+
+## 开发
+
+```sh
+node scripts/typecheck.mjs
+node --test --test-isolation=none "tests/**/*.ts"
+node scripts/build.mjs      # lib/index.js（空模块）+ lib/types/**
+```
+
+`lib/index.js` 是**空模块**（`export {}`）：这个包没有运行时导出。不要因为它「几乎是空的」
+就把源码放进 `files`——`main` 指向它、`import type` 不看它，但删了会让模块解析失败。
 
 ## 许可
 

@@ -400,59 +400,118 @@ Castboard 不只是看板——它同时是**助手宿主**：通过 `ctx.provid
 
 ### 一个助手是什么
 
-一个助手 = **一个库目录** + 平台侧身份：
+一个助手 = **一个库目录** + 平台侧身份。库目录就是它的全部记忆：
 
 ```
-~/.dsh/storages/imp/partner/<appId>/
-├─ persona/          # 我是谁：person.md（只归人）、character.md、discipline.md、goals.md…
-├─ memory/           # 发生过什么：index.md、lessons、errors、topics/、projects/、events/
-├─ skills.json       # 会什么
-├─ docs/ …           # 自定义通道（可选，接入插件声明）
-└─ attachments/      # 平台下载下来的图片 / 文件
+$DSH_HOME/storages/imp/partner/<appId>/
+├─ persona/
+│  ├─ person.md          # 人格底座：创建时写一次，之后只有人能改
+│  ├─ character.md       # 性格：一行一个持久特质
+│  ├─ discipline.md      # 纪律：什么必须做、什么绝对不做
+│  ├─ goals.md           # 目标
+│  ├─ places.md          # 常去的地方（仓库、服务、路径）
+│  └─ relationships/     # 对每个人的印象
+├─ memory/
+│  ├─ index.md           # 目录：先读它才知道去哪儿找
+│  ├─ lessons.md         # 经验
+│  ├─ errors.md          # 踩过的坑
+│  ├─ topics/            # 一个主题一篇
+│  ├─ projects/          # 一个项目一篇
+│  └─ events/<月>/<日>.md
+├─ skills.json           # 会什么（名字 + 一句描述）
+├─ docs/ …               # 自定义通道（接入插件声明，可选）
+└─ attachments/          # 平台下载下来的图片、文件
 ```
 
-一个 IM 频道（单聊或群）对应一条 **track**，track 绑定到一条 issue：这就是「跟助手说话」的容器。
+一个 IM 频道（单聊或群）对应一条 **track**，track 绑定到一条 issue——这就是「跟助手说话」的容器。
+一条 issue 上累积的就是那段对话。
 
 ### 三类内置通道 + 自定义通道
 
 蒸馏时按「通道」分批处理，每个通道声明自己写哪些路径、怎么写：
 
-| 通道 | 写哪里 | 内容 |
-|---|---|---|
-| `persona` | `persona/` | 性格、纪律、目标、关系、空间 |
-| `memory` | `memory/` | 事件、经验、主题、项目 |
-| `skill` | `skills.json` | 技能、MCP、工作流 |
+| 通道 | 写哪里 | 内容 | 注入预算 |
+|---|---|---|---|
+| `persona` | `persona/` | 性格、纪律、目标、关系、空间 | `person.md` ≤700 字、`character.md` ≤350 字 |
+| `memory` | `memory/` | 事件、经验、主题、项目 | 索引按需读取，不全量注入 |
+| `skill` | `skills.json` | 技能、MCP、工作流 | 与自定义通道合计 ≤200 字 |
 
-`person.md` **不在可写范围内**——它是唯一「蒸馏永不碰」的文件，只来自创建参数、之后归人。
+**`person.md` 不在可写范围内**——它是唯一「蒸馏永不碰」的文件。它的 `writes` 列表里根本没有它，
+所以蒸馏既不监视它、也不会把「改了它」算作成功。它只来自创建参数（模板或建助手时填的），
+之后归人。新建助手时它是**空文件**，不是一段默认人格。
 
-接入插件还可以注册**自定义通道**（比如「文档库」）：声明 `targets`、`guidance`、`templates`，
-imp 会自动把它接进 `imp_note` 工具、persona 摘要、蒸馏上下文和助手 protocol 四处。
-完整字段与约定见 [契约文档](../dsh-magica-imp/README.md)。
+接入插件还可以注册**自定义通道**（比如「文档库」）：声明 `targets` / `guidance` / `templates` /
+`summary` / `renderContext`，imp 会自动把它接进四处：
+
+1. `imp_note` 工具描述里多一行；
+2. persona 摘要里多一个 `<channel>` 块；
+3. 蒸馏上下文的 `<writes>` / `<templates>`；
+4. 助手 protocol 的扩展节点。
+
+完整字段、约束与错误码见 [契约文档](../dsh-magica-imp/README.md#能力面)。
 
 ### 蒸馏：馆长按队列写库
 
-助手每轮对话里用 `imp_note` 记一条笔记（`task` / `reflection` / `person` / `trait` / `skill`），
+助手在对话里用 `imp_note` 记一条笔记（`task` / `reflection` / `person` / `trait` / `skill`），
 笔记进队列；**馆长**（curator）周期性把队列按通道蒸馏成文档：
 
 ```
-imp_note  →  queue/<channel>.jsonl  →  馆长会话（每通道一批）
-                                      ↓
-                             persona/ · memory/ · docs/ …
+imp_note  →  partner/<appId>/queue/<channel>.jsonl
+                          │
+                          ▼
+                   馆长会话（一次处理一个通道的一批）
+                          │
+                          ▼
+            persona/ · memory/ · docs/ …（按通道的 writes 落盘）
 ```
 
-- 队列只追加，消费进度是游标（`curator.json`），所以历史内容留在文件里是正常的；
-- **没有积压就不开馆长会话**——启动后首拍 15 秒、之后每小时一拍，攒够才跑；
-- 一个通道一批，失败会退避重试，超过次数就停车。
+几个容易误解的点：
+
+- **队列只追加**：消费进度是游标（`curator.json`），所以 queue 文件里有历史内容是正常的——
+  「有内容」不等于「有积压」；
+- **没积压就不开会话**：启动后 15 秒跑首拍、之后每小时一拍；某拍没东西可做就直接返回，
+  连会话都不打开；
+- **一个通道一批**：persona 和 memory 是两次独立的蒸馏，互不影响；
+- **失败会退避**：开不起会话时等 30 秒再试；同一批连错 3 次就停车，不会无限重试；
+- **会话复用**：同一时间只有一个馆长会话，跨批续跑，不会越攒越多。
 
 ### 项目肖像
 
 除了助手自己的库，castboard 还会为**项目**生成「肖像」：把项目的 issue、协作历史归纳成一份
-可注入的摘要，供派活时参考。启动时可选补跑一次（`portraitRunOnStart`）。
+可注入的摘要，供派活时参考。启动时可选补跑一次（`portraitRunOnStart`），之后按批次更新；
+已经是最新的项目不会重复跑。
 
 ### 与看板的关系
 
-助手派活走的是同一条看板链路：`castboard_issue` 建子 issue → 执行者会话干活 → 验收 → 结论回到对话。
-所以**助手、卡片、issue 是同一套台账**，看板上看到的和你跟助手聊的是同一件事。
+助手派活走的是同一条看板链路：
+
+```
+用户在飞书说「帮我把这个改了」
+   → 助手用 castboard_issue 建一张子 issue
+   → 路由器规划 / 执行者会话干活
+   → 验收
+   → 结论作为评论回到那条 issue，助手用 imp_response 复述给用户
+```
+
+所以**助手、卡片、issue 是同一套台账**：看板上看到的「待办 / 进行中 / 待验收」，
+和你跟助手聊出来的任务是同一批东西。
+
+### 常见问题
+
+**库文件能手动改吗？**
+能，除了 `person.md` 之外的文件宿主不会「锁」它们——但下次蒸馏可能覆盖你手改的内容。
+要长期保留的改动，让助手记进 memory 比手改更稳。
+
+**助手为什么不动？**
+先看它绑没绑上：设置里的助手列表 → 库目录是否存在 → 日志里有没有 `message-blocked`（白名单）
+或 `message-self-skipped`（收到自己发的）。
+
+**蒸馏为什么没反应？**
+看 `queue/*.jsonl` 的行数与 `curator.json` 里的游标：相等就是没有积压。
+再确认馆长定时器在跑（日志里的 `curator-skip` 表示「跑了但没东西做」）。
+
+**能同时有多台机器跑吗？**
+台账是单写者租约：同一 `DSH_HOME` 只有一个可写 owner。多实例之间通过 teamwork 的共享库同步。
 
 ## 界面使用指南
 
