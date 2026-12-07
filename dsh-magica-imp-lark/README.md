@@ -1,78 +1,149 @@
 # @meiyukichan/dsh-magica-imp-lark
 
-飞书单聊 / 群聊助手，基于 `@meiyukichan/dsh-magica-imp` 的抽象助手 SDK。
+把飞书变成 DSH 的前台：**一个飞书机器人 = 一个助手**，在单聊或群聊里跟它说话，
+它会自己查资料、记笔记，需要动手时派子任务出去，把结论回给你。
 
-## 形态
+支持图片、文件、语音、视频、富文本和交互卡片。
 
-- 一个飞书 bot = 一个 imp app；
-- 一个 `chat_id`（单聊或群）= 一个 imp track（对话频道）；
-- 只注册一个模板 `lark-assistant`，label 固定 `lark`；
-- 事件走 **WebSocket 长连接**（实时；生命周期挂 `ctx.effect`，卸载即关闭）；
-- 不注册蒸馏通道；自定义上下文用 `after`（单聊 `lark_dm` / 群聊 `lark_group`）。
+---
 
-## 目录
+## 创建助手
 
+### 1. 装插件
+
+```bash
+dsh plugin --profile web add @meiyukichan/dsh-magica-imp-lark
 ```
-src/
-├─ index.ts            # apply：配置、client、WS、模板发布、provide('imp-lark')
-├─ config.ts           # appId/appSecret/domain/label/eventPath/附件上限
-├─ service.ts          # 绑定、入向 imp.send、出向、卡片回调
-├─ store/
-│  ├─ paths.ts         # ~/.dsh/storages/lark 布局
-│  ├─ sessions.ts      # lark-sessions.json（先读后改、原子写、按 trackId 反查）
-│  ├─ attachments.ts   # 下载到 attachments/<chatId>/<fileKey>/<文件名>
-│  └─ atomic.ts
-├─ lark/
-│  ├─ client.ts        # tenant_access_token 缓存
-│  ├─ normalize.ts     # 事件 → 消息（文本/图片/文件/富文本/@）
-│  ├─ outbound.ts      # 发文本/图片/文件、切分、@
-│  ├─ ws.ts            # 长连接传输
-│  └─ cards.ts         # 问题/审批/结果卡片
-└─ imp/
-   ├─ template.ts      # lark-assistant 模板
-   ├─ context.ts       # lark_dm / lark_group 渲染
-   ├─ inject.ts        # after 上下文的 section 名与消息体
-   └─ interactions.ts  # card.action.trigger 解析
-```
+
+重启 `dsh web`。
+
+### 2. 创建助手
+
+打开设置里的 **飞书助手** 页，点「创建助手」：
+
+1. 填名字，可选地填人格、勾技能；
+2. 插件会调飞书的应用注册接口，**在页面上生成一个二维码**；
+3. 用飞书扫码，在手机上确认创建；
+4. 页面轮询到完成后，插件自动收尾：把应用凭据加密存下来、回调地址指向本机的插件路由、
+   在 imp 里建好对应的助手（库目录 + persona + 模板）。
+
+整个过程不需要你手动去开放平台点十几个开关。如果二维码过期或创建失败，页面会提示，重新生成即可。
+
+建好之后，在飞书里搜索这个机器人开一个单聊，或者把它拉进群，就能开始说话了。
+
+已有应用也可以直接接进来：填 `appId` / `appSecret` 即可（前提是那个应用的权限和事件订阅
+已经按下面的清单配好）。
+
+### 3. 它需要哪些权限
+
+扫码建应用时自动申请（也可以在你的应用后台手工加上）：
+
+| 权限 | 用途 |
+|---|---|
+| `im:message.p2p_msg:readonly` | 收单聊消息 |
+| `im:message.group_at_msg:readonly` | 收群里 @ 机器人的消息 |
+| `im:message.group_at_msg.include_bot:readonly` | 群内**其他机器人** @ 它的消息 |
+| `im:message.group_msg.include_bot:read` | 群里所有用户**和其他机器人**的消息（不含自己发的） |
+| `im:message.group_msg` | 群里所有用户消息 |
+| `im:message:readonly` | 读消息内容 |
+| `im:message:send_as_bot` / `im:resource` | 发消息、传附件 |
+| `im:chat:readonly` | 读群名、群成员 |
+| `cardkit:card:write` | 交互卡片 |
+
+事件订阅：`im.message.receive_v1`、`im.chat.member.bot.added_v1`、`im.chat.member.bot.deleted_v1`。
+
+> 权限变更**必须发布应用版本**才生效。改权限后记得在开放平台点一次「创建版本并发布」。
+
+---
+
+## 它能收什么
+
+| 消息类型 | 处理方式 |
+|---|---|
+| 文本 | 原文；`@某人` 会还原成 `@名字` |
+| 图片 | 下载到助手库的附件目录，模型能看图 |
+| 文件 | 下载，保留原文件名（没有扩展名时按类型补） |
+| 富文本 | 提取文字、链接、图片、文件、@ |
+| **语音** | 记为 `[语音 3 秒]`，同时下载 `voice.opus` 附件 |
+| **视频** | 记为 `[视频 8 秒]`，下载视频文件 + **封面图**（模型能看封面） |
+| 交互卡片 | 提问与审批的按钮回调 |
+| 其他（表情、投票、位置…） | 目前忽略 |
+
+语音和视频**不会自动转成文字**：飞书的语音识别接口只收 pcm、限 60 秒、要单独付费权限，
+视频也没有理解接口。插件把文件原样交下去，需要理解内容时由助手派子任务处理
+（比如让它抽帧、转写、看封面）。
+
+## 它能回什么
+
+| 出向 | 说明 |
+|---|---|
+| 文本 | 自动分片（长回复不会被截断） |
+| 图片 / 文件 | 从助手库读文件发出去 |
+| 卡片 | 提问（单选 / 多选 / 自由输入）、审批（批准 / 拒绝） |
+
+---
+
+## 怎么跟它说话
+
+**单聊**：直接发消息。
+
+**群聊**：两种工作方式，取决于你申请的权限。
+
+- 只 @ 它 → 它才醒（`group_at_msg`）；
+- 拿到 `group_msg` 之后，群里的消息它都能看到，可以像普通群成员一样参与。
+
+**多个助手在同一个群**：都申请 `im:message.group_msg.include_bot:read` 之后，
+它们互相能看见对方的发言——这正是「让两个助手互相推进对话」的前提。
+
+> ⚠️ 已知行为：两个助手在同一群里，用户说一句话可能会**都回复**（抢答），
+> 而且它们回对方时会**一直对话下去**。这是当前设计，暂未做限流。
+
+它自己能做的事：
+
+- 回答、解释、查资料；
+- 记笔记（`imp_note`）——写进它的 persona / memory / skill 库，下次还记得；
+- 派子任务（`castboard_issue`）——需要写文件、跑命令时，交给一个执行者会话去做，
+  完成后结论会回到对话里；
+- 问你问题、请你批准（走卡片）。
+
+---
 
 ## 配置
 
+插件配置（`dsh` 的 profile 配置里）：
+
 ```jsonc
 {
-  "appId": "cli_…",
+  "appId": "cli_…",            // 已有应用时直接用
   "appSecret": "…",
-  "domain": "feishu",      // 或 lark
-  "label": "lark",
+  "domain": "feishu",          // 或 lark（国际版）
+  "label": "lark",             // 模板 label，出向路由用它
   "eventPath": "/plugins/dsh-magica-imp-lark"
 }
 ```
 
-存储根：`$DSH_HOME/storages/lark`。
+数据目录：`$DSH_HOME/storages/lark/`
 
-## 数据
+```
+lark-sessions.json     # chatId → 绑定的助手 / track / issue
+attachments/<chatId>/<fileKey>/<文件名>
+```
 
-- `lark-sessions.json`：`chatId → { appId, chatType, label, impAppId, impTrackId, userId, userName, currentIssueId, recentIssueIds }`
-- `attachments/<chatId>/<fileKey>/<filename>`
+## 已知限制
+
+- **长连接断线期间的消息不补收**：只有被判定为「明显延迟」的消息才触发历史回拉；
+- **一次提问含多个问题时，卡片只呈现第一题**；
+- 语音/视频不转写、不抽帧（见上文）；
+- 群里多个助手存在抢答与互相追问，未做限流。
 
 ## 开发
 
 ```sh
 node scripts/typecheck.mjs
-node --test --test-isolation=none "tests/*.test.ts"
-node scripts/build.mjs
+node --test --test-isolation=none "tests/**/*.ts"
+node scripts/build.mjs        # lib/index.js + lib/client.js
 ```
 
-## 状态
+## 许可
 
-已接入的能力：
-
-- 飞书应用（扫码创建、加密存储凭据、多应用并存）与局域网/内网域名选择；
-- 长连接收发（文本、图片、文件、卡片回调）、@ 前缀分片、附件下载与上传；
-- 单聊 / 群聊上下文（`imp-lark-context-dm` / `imp-lark-context-group`）；
-- 交互卡片：提问（含无选项时的自由输入）与审批回执，并入 castboard 待决表；
-- 会话标题跟随群名、延迟消息补历史。
-
-已知限制：
-
-- 长连接断线后不补收断线期间的消息（只有明确的延时消息会触发历史补拉）；
-- 一次提问含多个问题时，卡片只呈现第一题。
+[MIT](../LICENSE)

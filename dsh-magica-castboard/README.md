@@ -392,6 +392,68 @@ Castboard 里的“多系统”不是简单把几个服务拼在一起，而是�
 - **至少一次投递**：评论投递允许重试，但靠 `commentId` 保证幂等；
 - **失败可解释**：超时、sandbox 拒绝、权限超限、cwd 不合法都会落到明确的 issue 状态与评论，而不是静默失败。
 
+## 助手宿主（imp）
+
+Castboard 不只是看板——它同时是**助手宿主**：通过 `ctx.provide('imp', …)` 把「一个助手需要的一切」
+暴露给 IM 接入插件（如 [`dsh-magica-imp-lark`](../dsh-magica-imp-lark)）。契约在
+[`dsh-magica-imp`](../dsh-magica-imp/README.md)。
+
+### 一个助手是什么
+
+一个助手 = **一个库目录** + 平台侧身份：
+
+```
+~/.dsh/storages/imp/partner/<appId>/
+├─ persona/          # 我是谁：person.md（只归人）、character.md、discipline.md、goals.md…
+├─ memory/           # 发生过什么：index.md、lessons、errors、topics/、projects/、events/
+├─ skills.json       # 会什么
+├─ docs/ …           # 自定义通道（可选，接入插件声明）
+└─ attachments/      # 平台下载下来的图片 / 文件
+```
+
+一个 IM 频道（单聊或群）对应一条 **track**，track 绑定到一条 issue：这就是「跟助手说话」的容器。
+
+### 三类内置通道 + 自定义通道
+
+蒸馏时按「通道」分批处理，每个通道声明自己写哪些路径、怎么写：
+
+| 通道 | 写哪里 | 内容 |
+|---|---|---|
+| `persona` | `persona/` | 性格、纪律、目标、关系、空间 |
+| `memory` | `memory/` | 事件、经验、主题、项目 |
+| `skill` | `skills.json` | 技能、MCP、工作流 |
+
+`person.md` **不在可写范围内**——它是唯一「蒸馏永不碰」的文件，只来自创建参数、之后归人。
+
+接入插件还可以注册**自定义通道**（比如「文档库」）：声明 `targets`、`guidance`、`templates`，
+imp 会自动把它接进 `imp_note` 工具、persona 摘要、蒸馏上下文和助手 protocol 四处。
+完整字段与约定见 [契约文档](../dsh-magica-imp/README.md)。
+
+### 蒸馏：馆长按队列写库
+
+助手每轮对话里用 `imp_note` 记一条笔记（`task` / `reflection` / `person` / `trait` / `skill`），
+笔记进队列；**馆长**（curator）周期性把队列按通道蒸馏成文档：
+
+```
+imp_note  →  queue/<channel>.jsonl  →  馆长会话（每通道一批）
+                                      ↓
+                             persona/ · memory/ · docs/ …
+```
+
+- 队列只追加，消费进度是游标（`curator.json`），所以历史内容留在文件里是正常的；
+- **没有积压就不开馆长会话**——启动后首拍 15 秒、之后每小时一拍，攒够才跑；
+- 一个通道一批，失败会退避重试，超过次数就停车。
+
+### 项目肖像
+
+除了助手自己的库，castboard 还会为**项目**生成「肖像」：把项目的 issue、协作历史归纳成一份
+可注入的摘要，供派活时参考。启动时可选补跑一次（`portraitRunOnStart`）。
+
+### 与看板的关系
+
+助手派活走的是同一条看板链路：`castboard_issue` 建子 issue → 执行者会话干活 → 验收 → 结论回到对话。
+所以**助手、卡片、issue 是同一套台账**，看板上看到的和你跟助手聊的是同一件事。
+
 ## 界面使用指南
 
 ### 任务面板
