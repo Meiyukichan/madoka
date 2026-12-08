@@ -81,10 +81,19 @@ test('gateway：只暴露四个工具，schema 可被 DSH 接受', () => {
     'castboard_comment',
   ])
   for (const tool of tools) {
-    assert.doesNotThrow(() => assertSupportedJsonSchema(tool.parameters as never))
+    // 根必须是 `type: 'object'`：OpenAI function calling 的硬要求，严格后端（InferHub /
+    // Volcano-MaaS）没有它就 400；而工具清单随每个请求发送，等于每一轮都挂。
+    //
+    // 不再对 parameters 跑 `assertSupportedJsonSchema`：那是 DSH 的 **author spec** 子集
+    // （禁止 `type` 与 `oneOf` 并存），而 gateway 用的是 raw JSON Schema —— 注册时 DSH
+    // 只校验 `output.schema`，execute 前也不校验 parameters，所以两者互不干涉。
     assert.doesNotThrow(() => assertSupportedJsonSchema(tool.output.schema as never))
-    const oneOf = (tool.parameters as { oneOf?: unknown[] }).oneOf
-    assert.ok(Array.isArray(oneOf) && oneOf.length > 0)
+    const root = tool.parameters as { type?: unknown; oneOf?: unknown[] }
+    assert.equal(root.type, 'object', `${tool.name} 的 parameters 根必须是 type: object`)
+    assert.ok(
+      Array.isArray(root.oneOf) && root.oneOf.length > 0,
+      `${tool.name} 应保留 oneOf 分支（每个 capability 一份）`,
+    )
   }
   const task = tools.find(tool => tool.name === 'castboard_task')
   assert.ok(task !== undefined)

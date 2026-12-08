@@ -56,7 +56,22 @@ const branch = (
   additionalProperties: false,
   properties: { capability: capability(name, description), ...properties },
 })
-const tool = (branches: readonly Schema[]): Schema => ({ oneOf: [...branches] })
+/**
+ * One gateway schema: a `type: 'object'` root over the per-capability `oneOf` branches.
+ *
+ * The `type` is not decoration. OpenAI function calling requires
+ * `tools[].function.parameters` to be a JSON Schema of `type: "object"`, and strict backends
+ * (InferHub / Volcano-MaaS) reject the whole request — every turn — without it: a bare
+ * `oneOf` root has no `type`, so the tool list itself is refused with 400.
+ *
+ * Keeping the branches alongside it is safe: `type` + `oneOf` is valid JSON Schema, and a
+ * gateway's parameters never go through DSH's author-spec subset check
+ * (`assertSupportedJsonSchema` forbids the combination) — `tools.register()` validates only
+ * `output.schema`, and a raw tool's parameters are not validated before `execute` either.
+ * `validateJsonSchemaValue` handles `type` + `oneOf` correctly, so branch-level `required`
+ * and the `capability` enums still apply wherever that validator runs.
+ */
+const tool = (branches: readonly Schema[]): Schema => ({ type: 'object', oneOf: [...branches] })
 /**
  * Array parameter of any item type that also accepts its JSON-encoded string form.
  * See `stringArray` for why.
