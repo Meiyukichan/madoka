@@ -12,7 +12,7 @@ import {
 import { createDshExecutor, type DshExecutorOptions } from './executor.ts'
 import { AGENT_ALIASES, AGENT_ID } from './identity.ts'
 
-export interface Config extends DshExecutorOptions {}
+export interface Config extends DshExecutorOptions { }
 
 export const name = 'dsh-magica-agent-dsh'
 
@@ -39,3 +39,4 @@ export function apply(ctx: unknown, config: Config = {}): void {
 
 export { createDshExecutor, AGENT_ALIASES, AGENT_ID }
 export type { DshExecutorOptions }
+export * from './sessions/index.ts'
