@@ -33,6 +33,9 @@ const zh = {
   allowlistPrompt: '白名单 union_id（逗号分隔，留空表示不限制）',
   bindPrompt: '要绑定的 chat_id（oc_…）',
   failed: '操作失败：',
+  openWarning: '白名单为空：未确认前，任意飞书用户的消息都会被拒绝。确认后则不限制，群里所有人都可以和这个助手对话。',
+  openWarningAck: '我已了解，开放给所有飞书用户',
+  openAcknowledged: '已开放：任意飞书用户都能给它发消息',
   wizardIntro: '为新助手应用命名，然后在飞书中扫码创建：',
   editIntro: '修改助手名称、人格与技能库，确定后立即生效。',
   nameLabel: '助手名称',
@@ -65,9 +68,12 @@ const en = {
   online: (n: number) => `${n} chat(s)`,
   apps: (n: number) => `${n} / ${n} online`,
   editPrompt: 'App label',
-  allowlistPrompt: 'Allowlisted open_id (comma separated, empty = no restriction)',
+  allowlistPrompt: 'Allowlisted open_id (comma separated, empty = open to everyone)',
   bindPrompt: 'chat_id to bind (oc_…)',
   failed: 'Failed: ',
+  openWarning: 'The allowlist is empty: until you confirm, every message from any Lark user is rejected. Once confirmed there is no restriction — anyone in the group can talk to this assistant.',
+  openWarningAck: 'I understand — open it to every Lark user',
+  openAcknowledged: 'Open: any Lark user can message it',
   wizardIntro: 'Name the new assistant app, then scan the QR code in Lark:',
   editIntro: 'Edit the assistant name, persona and skill library. Saved immediately.',
   nameLabel: 'Assistant name',
@@ -96,6 +102,8 @@ interface AssistantState {
   readonly connected: boolean
   readonly error?: string
   readonly allowlist: readonly string[]
+  /** 用户是否确认过「空白名单 = 任意飞书用户都能驱动本机 Agent」；未确认时入站一律被拒。 */
+  readonly allowlistAcknowledged?: boolean
   readonly persona?: string
   readonly skills?: readonly string[]
   readonly sessions: number
@@ -140,6 +148,11 @@ const CSS = `
 .imp-lark-btn:disabled { opacity: .5; cursor: default; }
 .imp-lark-online { margin-left: 4px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .imp-lark-notice { margin-top: 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; }
+.imp-lark-warning { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--dsw-alias-state-warn, var(--dsw-alias-border-l2)); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); display: flex; flex-direction: column; gap: 8px; }
+.imp-lark-warningText { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.imp-lark-warningAction { align-self: flex-start; padding: 5px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-bg-layer-2)); cursor: pointer; }
+.imp-lark-warningAction:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.imp-lark-openNote { margin-top: 8px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
 .imp-lark-wizard { display: flex; flex-direction: column; gap: 14px; }
 .imp-lark-wizardIntro { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
 .imp-lark-field { display: flex; flex-direction: column; gap: 6px; }
@@ -494,7 +507,21 @@ function LarkPanel(): React.ReactElement {
           React.createElement('span', { className: 'imp-lark-dot' }),
           assistant.connected ? copy.connected : copy.disconnected)),
       React.createElement('div', { className: 'imp-lark-meta' },
-        `${copy.channel} · ${copy.online(assistant.sessions)}${assistant.error === undefined ? '' : ` · ${assistant.error}`}`)),
+        `${copy.channel} · ${copy.online(assistant.sessions)}${assistant.error === undefined ? '' : ` · ${assistant.error}`}`),
+      // 空白名单 = 对全飞书开放。确认之前入站一律被拒，所以这里必须给出明确提示与一键确认，
+      // 而不是让用户以为「装好就能用」却收不到任何消息。
+      assistant.allowlist.length === 0 && assistant.allowlistAcknowledged !== true
+        ? React.createElement('div', { className: 'imp-lark-warning' },
+            React.createElement('div', { className: 'imp-lark-warningText' }, copy.openWarning),
+            React.createElement('button', {
+              type: 'button',
+              className: 'imp-lark-warningAction',
+              onClick: () => { void run(copy.openWarningAck, '/acknowledge', { appId: assistant.appId }) },
+            }, copy.openWarningAck))
+        : null,
+      assistant.allowlist.length === 0 && assistant.allowlistAcknowledged === true
+        ? React.createElement('div', { className: 'imp-lark-openNote' }, copy.openAcknowledged)
+        : null),
     React.createElement('div', { className: 'imp-lark-menuWrap', ref: menuFor === assistant.appId ? menuRef : undefined },
       React.createElement('button', {
         type: 'button',

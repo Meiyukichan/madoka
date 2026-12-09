@@ -160,6 +160,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       },
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
       allowlist: () => apps.get(appId)?.allowlist ?? [],
+      // 空白名单在用户确认前不放行：默认不是「静默开放」，而是「告知并确认后才开放」。
+      allowlistAcknowledged: () => apps.get(appId)?.allowlistAcknowledged ?? false,
       nameOf: id => apps.get(id)?.label,
       chatName: chatId => appClient.chatName(chatId),
       botInfo: () => appClient.botInfo(),

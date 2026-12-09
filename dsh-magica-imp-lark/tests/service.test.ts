@@ -92,6 +92,43 @@ function message(overrides: Partial<LarkInboundMessage> = {}): LarkInboundMessag
 }
 
 describe('LarkService', () => {
+  it('refuses an empty allowlist until the open mode is acknowledged', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
+    roots.push(root)
+    const { imp, sends } = fakeImp()
+    const open = new LarkService({
+      appId: 'cli_a',
+      botName: 'DSH',
+      templateId: 'lark-assistant',
+      label: 'lark',
+      imp,
+      sessions: new SessionStore(root),
+      outbound: { sendText: async () => ['om_out'] } as never,
+      attachments: async () => ({ path: '/tmp/a' }),
+      allowlist: () => [],
+      allowlistAcknowledged: () => false,
+    })
+    const refused = await open.ingest(message())
+    assert.equal(refused.ok, false)
+    assert.equal(refused.error, 'not-acknowledged')
+    assert.equal(sends.length, 0)
+
+    const confirmed = new LarkService({
+      appId: 'cli_a',
+      botName: 'DSH',
+      templateId: 'lark-assistant',
+      label: 'lark',
+      imp,
+      sessions: new SessionStore(root),
+      outbound: { sendText: async () => ['om_out'] } as never,
+      attachments: async () => ({ path: '/tmp/a' }),
+      allowlist: () => [],
+      allowlistAcknowledged: () => true,
+    })
+    assert.equal((await confirmed.ingest(message())).ok, true)
+    assert.equal(sends.length, 1)
+  })
+
   it('binds a chat and forwards author id/name to imp', async () => {
     const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
     roots.push(root)
@@ -101,7 +138,7 @@ describe('LarkService', () => {
       appId: 'cli_a',
       botName: 'DSH',
       templateId: 'lark-assistant',
-      label: 'lark',
+      label: 'lark', allowlistAcknowledged: () => true,
       imp,
       sessions: new SessionStore(root),
       outbound: { sendText: async (_target: unknown, text: string) => { sentText.push(text); return ['om_out'] } } as never,
@@ -124,7 +161,7 @@ describe('LarkService', () => {
     const { imp, sends } = fakeImp()
     const asked: string[] = []
     const service = new LarkService({
-      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark', imp,
+      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark', allowlistAcknowledged: () => true, imp,
       sessions: new SessionStore(root),
       outbound: { sendText: async () => ['om_out'] } as never,
       attachments: async () => ({ path: '/tmp/a' }),
@@ -144,7 +181,7 @@ describe('LarkService', () => {
     const retitles: string[] = []
     let chatName = '旧群名'
     const service = new LarkService({
-      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark',
+      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark', allowlistAcknowledged: () => true,
       imp: {
         ...imp,
         tracks: {
@@ -165,7 +202,7 @@ describe('LarkService', () => {
     chatName = '新群名'
     const store = new SessionStore(root)
     const reloaded = new LarkService({
-      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark',
+      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark', allowlistAcknowledged: () => true,
       imp: {
         ...imp,
         tracks: {
@@ -192,7 +229,7 @@ describe('LarkService', () => {
     const { imp } = fakeImp()
     const answers: Array<{ interactionId: string; approved?: boolean; answer?: string; selected?: readonly string[] }> = []
     const service = new LarkService({
-      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark',
+      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark', allowlistAcknowledged: () => true,
       imp: {
         ...imp,
         interactions: {
@@ -228,7 +265,7 @@ describe('LarkService', () => {
     roots.push(root)
     const { imp } = fakeImp()
     const service = new LarkService({
-      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark',
+      appId: 'cli_a', botName: 'DSH', templateId: 'lark-assistant', label: 'lark', allowlistAcknowledged: () => true,
       imp: {
         ...imp,
         interactions: {
@@ -253,7 +290,7 @@ describe('LarkService', () => {
       appId: 'cli_a',
       botName: 'DSH',
       templateId: 'lark-assistant',
-      label: 'lark',
+      label: 'lark', allowlistAcknowledged: () => true,
       imp,
       sessions: new SessionStore(root),
       outbound: { sendText: async () => [''] } as never,
@@ -273,7 +310,7 @@ describe('LarkService', () => {
       appId: 'cli_a',
       botName: 'DSH',
       templateId: 'lark-assistant',
-      label: 'lark',
+      label: 'lark', allowlistAcknowledged: () => true,
       imp,
       sessions: new SessionStore(root),
       outbound: { sendText: async () => [''] } as never,

@@ -42,6 +42,13 @@ export interface LarkServiceOptions {
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   /** Allowlist of identity keys (`union_id`); empty means no restriction. */
   readonly allowlist?: () => readonly string[]
+  /**
+   * 用户是否已确认「空 allowlist = 任意飞书用户都能驱动本机 Agent」。
+   *
+   * 空名单且未确认时入站消息一律拒绝（`allowlist-unconfirmed`），避免刚装好的助手在用户
+   * 不知情时对全飞书开放；确认后回到「不限制」，群里所有人照常发言。
+   */
+  readonly allowlistAcknowledged?: () => boolean
   /** Group name (issue title only; best effort). */
   readonly chatName?: (chatId: string) => Promise<string | undefined>
   /** Bot identity (/bot/v3/info). */
@@ -92,6 +99,12 @@ export class LarkService {
         return { ok: true }
       }
       const allowlist = this.options.allowlist?.() ?? []
+      // 空名单不等于安全：它意味着「任意飞书用户都能驱动本机 Agent」。在用户明确确认之前
+      // 一律不放行，而不是静默开放；确认后回到「不限制」，群里所有人照常发言。
+      if (allowlist.length === 0 && !(this.options.allowlistAcknowledged?.() ?? false)) {
+        this.log('warn', 'allowlist-unconfirmed', `${message.chatId} sender=${message.senderId}: open mode not acknowledged`)
+        return { ok: false, error: 'not-acknowledged' }
+      }
       if (allowlist.length > 0 && !allowlist.includes(message.senderId)) {
         this.log('info', 'message-blocked', `${message.chatId} sender=${message.senderId}`)
         return { ok: false, error: 'not-allowed' }

@@ -17,6 +17,14 @@ export interface LarkAppRecord {
   readonly label?: string
   readonly domain: 'feishu' | 'lark'
   readonly allowlist?: readonly string[]
+  /**
+   * 用户是否已明确知晓「白名单为空 = 任意飞书用户都能驱动本机 Agent」。
+   *
+   * 为 `false` 时空白名单**不生效**：入站消息被拒并记 `allowlist-unconfirmed`。默认因此
+   * 不是「静默开放」，而是「明确告知并确认后才开放」——群里所有人自由发言的设计保留，
+   * 但一个刚装上的助手不会在用户不知情时对全飞书开放。
+   */
+  readonly allowlistAcknowledged?: boolean
   /** 这个飞书助手在 imp 侧的助手应用 id（首次来消息时创建）；设定全在 imp，lark 不存。 */
   readonly impAppId?: string
   readonly secret: EncryptedValue
@@ -96,7 +104,7 @@ export class LarkAppsStore {
     this.flush()
   }
 
-  /** 设置白名单（空数组表示不限制）。 */
+  /** 设置白名单（空数组表示不限制；但空数组要等 `acknowledgeAllowlist` 后才会真的放行）。 */
   setAllowlist(appId: string, ids: readonly string[]): void {
     const current = this.state[appId]
     if (current === undefined) return
@@ -104,6 +112,19 @@ export class LarkAppsStore {
       ...this.state,
       [appId]: { ...current, allowlist: [...new Set(ids.map(id => id.trim()).filter(id => id !== ''))], updatedAt: Date.now() },
     }
+    this.flush()
+  }
+
+  /**
+   * 用户确认「白名单为空时任意飞书用户都能驱动本机 Agent」。
+   *
+   * 空白名单在这一步之前是不放行的：入站被拒并记 `allowlist-unconfirmed`。确认之后行为
+   * 回到原来的「不限制」，所以群成员自由发言的用法完全保留。
+   */
+  acknowledgeAllowlist(appId: string): void {
+    const current = this.state[appId]
+    if (current === undefined) return
+    this.state = { ...this.state, [appId]: { ...current, allowlistAcknowledged: true, updatedAt: Date.now() } }
     this.flush()
   }
 

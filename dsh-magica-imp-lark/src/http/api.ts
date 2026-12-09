@@ -101,6 +101,14 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         deps.apps.setAllowlist(appId, ids)
         return send(res, 200, { ok: true, state: await state(deps) })
       }
+      // 用户确认「白名单为空 = 任意飞书用户都能驱动本机 Agent」；确认前空名单不放行。
+      if (method === 'POST' && path.endsWith('/acknowledge')) {
+        if (appId === undefined) return send(res, 404, { ok: false, error: 'no-app' })
+        if (deps.apps.get(appId) === undefined) return send(res, 404, { ok: false, error: 'app-not-found' })
+        deps.apps.acknowledgeAllowlist(appId)
+        deps.log?.('info', 'allowlist-acknowledged', appId)
+        return send(res, 200, { ok: true, state: await state(deps) })
+      }
       if (method === 'POST' && path.endsWith('/delete')) {
         if (appId === undefined) return send(res, 404, { ok: false, error: 'no-app' })
         deps.runtime.disconnect(appId)
@@ -203,6 +211,7 @@ async function state(deps: ApiDeps): Promise<Record<string, unknown>> {
       connected: deps.runtime.isConnected(app.appId),
       error: deps.runtime.errorOf(app.appId),
       allowlist: app.allowlist ?? [],
+      allowlistAcknowledged: app.allowlistAcknowledged ?? false,
       persona: profile?.persona ?? '',
       skills: (profile?.skills ?? []).map(skill => skill.name),
       sessions: deps.sessions.list(app.appId).length,
