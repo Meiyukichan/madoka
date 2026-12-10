@@ -466,6 +466,9 @@ ctx.effect(() => imp.messages.onResponse('push', async (msg, route) => {
 注册一个 `distillChannels`，提供 `targets` + `templates`。助手建好后库里就有你的骨架文件，
 用户往里写的内容会被蒸馏进这些文件——这就是「抽象助手 → 场景助手插件」的全部机制。
 
+再往上一步（设计/开发/测试多角色互相派活、子助手交互经评论回传）属于**设想，尚未实现**，
+地图见[根 README 的「设想」章节](../README.md#设想让项目自己长出一支助手团队未实现欢迎-fork)。
+
 ---
 
 ## 接入手册
