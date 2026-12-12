@@ -14,7 +14,7 @@
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { homedir, networkInterfaces } from 'node:os'
+import { homedir, networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseDomain } from '../shared/domain.js'
 
@@ -295,21 +295,104 @@ function readDeviceIdentityFile(): DeviceIdentityFile | null {
 
 let localIpCache: string | null = null
 
-/** 本机第一个非内网 IPv4；拿不到回落 `127.0.0.1`（进程内缓存） */
-export function getLocalIp(): string {
-  if (localIpCache !== null) return localIpCache
-  const interfaces = networkInterfaces()
+/**
+ * 代理 TUN 网卡的「假 IP」网段：`198.18.0.0/15`。
+ *
+ * Clash / Surge / sing-box 之类在 TUN 模式下把域名解析成这个段里的地址（RFC 2544
+ * 基准测试段），本机就会出现一块 `198.18.0.1` 的网卡。它不是可被其他机器访问的本机地址，
+ * 拿它当设备标识会让别的实例找不到我们，也会让本机的 issue 永远认领不上。
+ */
+function isProxyFakeRange(address: string): boolean {
+  const [a, b] = splitIpv4(address)
+  return a === 198 && (b === 18 || b === 19)
+}
+
+/** CGNAT 段 `100.64.0.0/10`：部分 TUN / 容器网关也用它，同样不是局域网地址。 */
+function isCarrierGradeNat(address: string): boolean {
+  const [a, b] = splitIpv4(address)
+  return a === 100 && b >= 64 && b <= 127
+}
+
+/** 私网段（RFC 1918）：这才是其他机器能连到的本机地址。 */
+function privateLanRank(address: string): number {
+  const [a, b] = splitIpv4(address)
+  if (a === 192 && b === 168) return 3
+  if (a === 10) return 2
+  if (a === 172 && b >= 16 && b <= 31) return 1
+  return 0
+}
+
+/**
+ * 虚拟网卡的名字特征，Windows / Linux / macOS 都要覆盖。IP 段先筛掉大部分情况，名字只在
+ * 同分段之间做优先级区分（代理的 TUN 网卡名字千奇百怪，不能只靠它）。
+ *
+ * - Windows：`CordC`（代理 TUN，靠 IP 段识别）、`vEthernet (WSL)`、`VMware Network Adapter`
+ * - Linux：`tun0` / `tap0` / `wg0` / `docker0` / `br-xxxx` / `vethxxx` / `virbr0` / `tailscale0` / `ztxxxx`
+ * - macOS：`utunN`
+ */
+const VIRTUAL_NAME = /(^|[\s(])(tun|tap|wg|utun|docker|br-|veth|virbr|zt|tailscale|clash|surge|singbox|sing-box|wintun|vpn|proxy|zerotier|vmnet|vethernet|hyper-v)/i
+
+function splitIpv4(address: string): [number, number] {
+  const [a = 0, b = 0] = address.split('.').map(part => Number.parseInt(part, 10))
+  return [Number.isFinite(a) ? a : 0, Number.isFinite(b) ? b : 0]
+}
+
+/** 这个 IPv4 能不能当本机对外身份（排除内部、链路本地、代理假 IP、CGNAT）。 */
+function usableLocalIpv4(address: string): boolean {
+  if (address === '' || address === '0.0.0.0' || address === '255.255.255.255') return false
+  if (address.startsWith('169.254.')) return false
+  if (address.startsWith('127.')) return false
+  if (isProxyFakeRange(address)) return false
+  if (isCarrierGradeNat(address)) return false
+  return true
+}
+
+/** IPv4 判定：Node 18.4 之前 `family` 是数字 `4`，之后是 `'IPv4'`，两种都认。 */
+function isIpv4(addr: NetworkInterfaceInfo): boolean {
+  const family = addr.family as unknown
+  return family === 'IPv4' || family === 4
+}
+
+/**
+ * 从一张网卡表里挑出最像「本机局域网地址」的那个。
+ *
+ * 做成纯函数是为了能测：代理开着的时候网卡表里会多出 `198.18.0.1`，而 `os.networkInterfaces()`
+ * 的枚举顺序不保证，之前「取第一个」的实现因此会把设备身份写成代理假 IP。
+ *
+ * 排序依据：私网段优先（192.168 > 10 > 172.16/12），同分段里物理网卡优先于虚拟网卡。
+ *
+ * @param interfaces - `os.networkInterfaces()` 的返回值（可注入，便于测试）。
+ * @returns 选中的 IPv4；一个可用的都没有时回落 `127.0.0.1`。
+ */
+export function pickLocalIp(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): string {
+  let best: { address: string; score: number } | undefined
   for (const [name, addrs] of Object.entries(interfaces)) {
     if (name === 'lo') continue
+    const virtual = VIRTUAL_NAME.test(name)
     for (const addr of addrs ?? []) {
-      if (addr.family !== 'IPv4' || addr.internal) continue
-      if (addr.address.startsWith('169.254.')) continue
-      localIpCache = addr.address
-      return localIpCache
+      if (!isIpv4(addr) || addr.internal) continue
+      if (!usableLocalIpv4(addr.address)) continue
+      const score = privateLanRank(addr.address) * 10 + (virtual ? 0 : 1)
+      if (best === undefined || score > best.score) best = { address: addr.address, score }
     }
   }
-  localIpCache = DEFAULT_SERVER_HOST
+  return best?.address ?? DEFAULT_SERVER_HOST
+}
+
+/**
+ * 本机对外 IPv4：局域网私网地址优先，代理的假 IP 段不计入；拿不到回落 `127.0.0.1`。
+ *
+ * 进程内缓存：网卡变化（连上 Wi-Fi、开关代理）需要重启进程才能反映，这与原来的行为一致。
+ */
+export function getLocalIp(): string {
+  if (localIpCache !== null) return localIpCache
+  localIpCache = pickLocalIp(networkInterfaces())
   return localIpCache
+}
+
+/** 清掉缓存（测试用；生产路径不调用）。 */
+export function resetLocalIpCache(): void {
+  localIpCache = null
 }
 
 /** 端口回退链：`DSH_TEAMWORK_PORT` > `DSH_PORT` > `PORT` > 身份文件 */

@@ -14,6 +14,8 @@ import {
   CASTBOARD_DEFAULT_PREFIX,
   castboardInstanceName,
   normalizeBaseUrl,
+  getLocalIp,
+  pickLocalIp,
   resetEnvCache,
   teamworkBaseUrl,
   teamworkDefaultDevice,
@@ -215,4 +217,99 @@ test('DSH_TEAMWORK_INSTANCE 显式覆盖一切', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+})
+
+/** 造一张 `os.networkInterfaces()` 形状的网卡表；`internal` 默认 false。 */
+function nic(address: string, options: { internal?: boolean; family?: 'IPv4' | 'IPv6' } = {}) {
+  return {
+    address,
+    netmask: '255.255.255.0',
+    family: options.family ?? 'IPv4',
+    mac: '00:00:00:00:00:00',
+    internal: options.internal ?? false,
+    cidr: `${address}/24`,
+  } as never
+}
+
+test('getLocalIp：开着代理 TUN 时不会把假 IP 当本机地址', () => {
+  // 这台机器的真实网卡表：CordC（代理 TUN）198.18.0.1 排在 WLAN 前面。
+  const interfaces = {
+    'CordC': [nic('198.18.0.1')],
+    'WLAN': [nic('192.168.3.7')],
+    '以太网': [nic('169.254.43.61')],
+    '本地连接* 10': [nic('169.254.207.56')],
+  }
+  assert.equal(pickLocalIp(interfaces), '192.168.3.7')
+})
+
+test('getLocalIp：只有代理假 IP 时回落 127.0.0.1', () => {
+  const interfaces = {
+    'CordC': [nic('198.18.0.1')],
+    '本地连接* 9': [nic('169.254.186.79')],
+  }
+  assert.equal(pickLocalIp(interfaces), '127.0.0.1')
+})
+
+test('getLocalIp：排除 198.18/15 整段与 CGNAT 段', () => {
+  assert.equal(pickLocalIp({ a: [nic('198.19.5.5')], b: [nic('10.0.0.5')] }), '10.0.0.5')
+  assert.equal(pickLocalIp({ a: [nic('100.64.1.1')], b: [nic('172.20.1.2')] }), '172.20.1.2')
+})
+
+test('getLocalIp：私网段优先级 192.168 > 10 > 172.16/12', () => {
+  assert.equal(pickLocalIp({
+    'CordC': [nic('198.18.0.1')],
+    'vEthernet (WSL)': [nic('172.28.0.1')],
+    '以太网': [nic('10.1.2.3')],
+    'WLAN': [nic('192.168.3.7')],
+  }), '192.168.3.7')
+  assert.equal(pickLocalIp({ '以太网': [nic('10.1.2.3')], 'vEthernet (WSL)': [nic('172.28.0.1')] }), '10.1.2.3')
+})
+
+test('getLocalIp：同分段里物理网卡优先于虚拟网卡', () => {
+  // 两块都是 192.168：代理/虚拟机网卡名字命中虚拟特征，排在后面。
+  assert.equal(pickLocalIp({
+    'VMware Network Adapter VMnet8': [nic('192.168.3.9')],
+    'WLAN': [nic('192.168.3.7')],
+  }), '192.168.3.7')
+})
+
+test('getLocalIp：忽略 internal / IPv6 / 回环', () => {
+  assert.equal(pickLocalIp({
+    'lo': [nic('127.0.0.1')],
+    '以太网': [nic('10.9.8.7', { internal: true })],
+    'WLAN': [nic('fe80::1', { family: 'IPv6' })],
+  }), '127.0.0.1')
+  assert.equal(pickLocalIp({}), '127.0.0.1')
+})
+
+test('getLocalIp：Linux 网卡名与数值型 family 也认', () => {
+  // Node 18.4 之前 family 是数字 4；老运行时上跑不能把物理网卡漏掉。
+  const numeric = {
+    eth0: [{ address: '192.168.1.5', family: 4, internal: false, netmask: '255.255.255.0', mac: '', cidr: '' } as never],
+    tun0: [nic('198.18.0.1')],
+  }
+  assert.equal(pickLocalIp(numeric), '192.168.1.5')
+  // Linux 上常见的虚拟网卡：docker0 / br-xxx / vethxxx / virbr0 / wg0，同分段时让位给 eth0。
+  assert.equal(pickLocalIp({
+    'docker0': [nic('10.0.0.1')],
+    'br-3f2a': [nic('10.0.0.2')],
+    'veth1a2b3c': [nic('10.0.0.3')],
+    'virbr0': [nic('10.0.0.4')],
+    'wg0': [nic('10.8.0.1')],
+    'eth0': [nic('10.0.0.5')],
+  }), '10.0.0.5')
+  // 只有 wg0 可用时也不能返回空。
+  assert.equal(pickLocalIp({ 'wg0': [nic('10.8.0.1')] }), '10.8.0.1')
+})
+
+test('getLocalIp：本机真实网卡表上不落在代理假 IP 段', () => {
+  // 这条跑在真实环境上：开着代理的机器必须仍然给出局域网地址（本机是 192.168.3.7）。
+  const actual = getLocalIp()
+  const [a, b] = actual.split('.').map(part => Number.parseInt(part, 10))
+  assert.ok(
+    !(a === 198 && (b === 18 || b === 19)),
+    `getLocalIp() 不该返回代理假 IP 段，实际拿到 ${actual}`,
+  )
+  assert.ok(!actual.startsWith('169.254.'), `getLocalIp() 不该返回链路本地地址，实际 ${actual}`)
+  assert.ok(!actual.startsWith('100.'), `getLocalIp() 不该返回 CGNAT 段，实际 ${actual}`)
 })
