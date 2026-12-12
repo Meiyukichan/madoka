@@ -17,6 +17,11 @@ export interface CreateAssistantInput {
   readonly persona?: string
   /** 名字与描述一起带：`skills.json` 需要 `{ name, description }`，描述不能等到蒸馏才补。 */
   readonly skills?: readonly { readonly name: string; readonly description: string }[]
+  /**
+   * 用户在创建向导里选了「所有人可用」：空白名单即放行，等于当场确认过开放行为。
+   * 选「仅白名单」时为 false/缺省，空白名单不放行，等用户填名单。
+   */
+  readonly openToEveryone?: boolean
 }
 
 export type RegistrationState = 'pending' | 'success' | 'failed' | 'expired'
@@ -56,6 +61,8 @@ export interface AppRegistrarOptions {
     name?: string
     persona?: string
     skills?: readonly { name: string; description: string }[]
+    /** 创建时选定了「所有人可用」：调用方据此把空白名单记为已确认。 */
+    openToEveryone?: boolean
   }) => Promise<void> | void
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
 }
@@ -131,6 +138,7 @@ export class AppRegistrar {
           ...(input.name === undefined ? {} : { name: input.name }),
           ...(input.persona === undefined ? {} : { persona: input.persona }),
           ...(input.skills === undefined ? {} : { skills: input.skills }),
+          openToEveryone: input.openToEveryone === true,
         })
         this.options.log?.('info', 'lark-app-created', result.client_id)
       }).catch((error: unknown) => {

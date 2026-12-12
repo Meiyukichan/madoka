@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -49,5 +49,38 @@ describe('LarkAppsStore', () => {
     assert.equal(reopened.list().length, 1)
     assert.equal(reopened.secretOf('cli_b'), 's2')
     assert.equal(reopened.secretOf('cli_a'), undefined)
+  })
+
+  it('records the open-to-everyone choice made at creation time', () => {
+    const root = mkdtempRoot()
+    const store = new LarkAppsStore(root)
+    // 创建向导里选了「所有人可用」：不必事后再去设置页点一次确认。
+    store.upsert({ appId: 'cli_open', secret: 's1', openToEveryone: true })
+    assert.equal(store.get('cli_open')?.allowlistAcknowledged, true)
+    // 缺省（选了「仅白名单」，或手工 /connect 接入）：留给用户自己决定，不当场放行。
+    store.upsert({ appId: 'cli_restricted', secret: 's2' })
+    assert.notEqual(store.get('cli_restricted')?.allowlistAcknowledged, true)
+  })
+
+  it('grandfathers assistants created before the opt-in existed', () => {
+    const root = mkdtempRoot()
+    const key = readOrCreateKey(root)
+    // 模拟旧版写下的记录：没有 allowlistAcknowledged 字段。
+    const legacy = {
+      version: 1,
+      apps: {
+        cli_old: {
+          appId: 'cli_old',
+          domain: 'feishu',
+          secret: encryptField('s1', key),
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    }
+    writeFileSync(appsFile(root), `${JSON.stringify(legacy)}\n`, 'utf8')
+    const store = new LarkAppsStore(root)
+    // 它在「空白名单 = 不限制」的行为下已经跑了很久，升级不该把它锁死。
+    assert.equal(store.get('cli_old')?.allowlistAcknowledged, true)
   })
 })

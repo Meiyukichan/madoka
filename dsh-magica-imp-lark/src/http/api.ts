@@ -137,6 +137,8 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
           ...(typeof body['name'] === 'string' && body['name'].trim() !== '' ? { name: body['name'].trim() } : {}),
           ...(typeof body['persona'] === 'string' ? { persona: body['persona'] } : {}),
           ...(Array.isArray(body['skills']) ? { skills: skillsOf(body['skills']) } : {}),
+          // 创建向导里选「所有人可用」才传 true；缺省表示只用白名单。
+          openToEveryone: body['openToEveryone'] === true,
         })
         return send(res, 200, { ok: true, ...snapshot })
       }

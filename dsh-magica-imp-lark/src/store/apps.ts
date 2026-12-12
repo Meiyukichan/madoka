@@ -47,7 +47,12 @@ export class LarkAppsStore {
     this.key = readOrCreateKey(root)
     const loaded = readJson<AppsFile>(this.file)
     if (loaded !== undefined && typeof loaded.apps === 'object' && loaded.apps !== null) {
-      this.state = { ...loaded.apps }
+      // 早于这个字段的助手是在「空白名单 = 不限制」的行为下建的，也已经那样用了很久：
+      // 给它们补成已确认，免得升级后被自己的默认值锁死。新助手走创建向导里的选择。
+      this.state = Object.fromEntries(Object.entries(loaded.apps).map(([appId, record]) => [
+        appId,
+        record.allowlistAcknowledged === undefined ? { ...record, allowlistAcknowledged: true } : record,
+      ]))
     }
   }
 
@@ -71,14 +76,18 @@ export class LarkAppsStore {
     secret: string
     label?: string
     domain?: 'feishu' | 'lark'
+    /** 创建时用户就选定了「所有人可用」：直接记为已确认，不再要求事后再点一次。 */
+    openToEveryone?: boolean
   }): LarkAppRecord {
     const now = Date.now()
     const previous = this.state[input.appId]
+    const acknowledged = input.openToEveryone === true ? true : previous?.allowlistAcknowledged
     const record: LarkAppRecord = {
       appId: input.appId,
       ...((input.label ?? previous?.label) === undefined ? {} : { label: input.label ?? previous?.label }),
       domain: input.domain ?? previous?.domain ?? 'feishu',
       ...(previous?.allowlist === undefined ? {} : { allowlist: previous.allowlist }),
+      ...(acknowledged === undefined ? {} : { allowlistAcknowledged: acknowledged }),
       ...(previous?.impAppId === undefined ? {} : { impAppId: previous.impAppId }),
       secret: encryptField(input.secret, this.key),
       createdAt: previous?.createdAt ?? now,

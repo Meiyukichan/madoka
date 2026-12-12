@@ -33,6 +33,11 @@ const zh = {
   allowlistPrompt: '白名单 union_id（逗号分隔，留空表示不限制）',
   bindPrompt: '要绑定的 chat_id（oc_…）',
   failed: '操作失败：',
+  accessLabel: '谁可以使用',
+  accessOpen: '所有人可用',
+  accessOpenHint: '任意飞书用户都能给它发消息；群成员都可以直接对话。',
+  accessRestricted: '仅白名单',
+  accessRestrictedHint: '只响应白名单里的人；创建后到「白名单设置」填 union_id，未填之前不接收消息。',
   openWarning: '白名单为空：未确认前，任意飞书用户的消息都会被拒绝。确认后则不限制，群里所有人都可以和这个助手对话。',
   openWarningAck: '我已了解，开放给所有飞书用户',
   openAcknowledged: '已开放：任意飞书用户都能给它发消息',
@@ -71,6 +76,11 @@ const en = {
   allowlistPrompt: 'Allowlisted open_id (comma separated, empty = open to everyone)',
   bindPrompt: 'chat_id to bind (oc_…)',
   failed: 'Failed: ',
+  accessLabel: 'Who can use it',
+  accessOpen: 'Everyone',
+  accessOpenHint: 'Any Lark user can message it; everyone in the group can talk to it.',
+  accessRestricted: 'Allowlist only',
+  accessRestrictedHint: 'Answers only allowlisted people. Fill in union_ids under Allowlist after creating; until then it receives nothing.',
   openWarning: 'The allowlist is empty: until you confirm, every message from any Lark user is rejected. Once confirmed there is no restriction — anyone in the group can talk to this assistant.',
   openWarningAck: 'I understand — open it to every Lark user',
   openAcknowledged: 'Open: any Lark user can message it',
@@ -153,6 +163,9 @@ const CSS = `
 .imp-lark-warningAction { align-self: flex-start; padding: 5px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-bg-layer-2)); cursor: pointer; }
 .imp-lark-warningAction:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .imp-lark-openNote { margin-top: 8px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.imp-lark-accessRow { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); cursor: pointer; }
+.imp-lark-accessName { display: block; font-weight: 600; }
+.imp-lark-accessHint { display: block; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
 .imp-lark-wizard { display: flex; flex-direction: column; gap: 14px; }
 .imp-lark-wizardIntro { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
 .imp-lark-field { display: flex; flex-direction: column; gap: 6px; }
@@ -210,6 +223,9 @@ function LarkPanel(): React.ReactElement {
   const [editTarget, setEditTarget] = React.useState<string | undefined>(undefined)
   const [name, setName] = React.useState('')
   const [persona, setPersona] = React.useState('')
+  // 创建时选一次可见范围：默认「所有人可用」（群成员自由发言的原设计），点「生成二维码」
+  // 这一步就是明确确认；选「仅白名单」则要等填了 union_id 才收消息。
+  const [openToEveryone, setOpenToEveryone] = React.useState(true)
   const [skills, setSkills] = React.useState<readonly SkillInfo[]>([])
   const [picked, setPicked] = React.useState<readonly string[]>([])
   const [skillOpen, setSkillOpen] = React.useState(false)
@@ -379,6 +395,7 @@ function LarkPanel(): React.ReactElement {
         name: name.trim() === '' ? undefined : name.trim(),
         persona,
         skills: pickedSkills(),
+        openToEveryone,
       })
       if (result['ok'] === false) {
         setNotice(`${copy.failed}${String(result['error'] ?? 'unknown')}`)
@@ -445,6 +462,30 @@ function LarkPanel(): React.ReactElement {
                         React.createElement('span', { className: 'imp-lark-skillRowName', title: skill.name }, skill.name),
                         React.createElement('span', { className: 'imp-lark-skillRowDesc', title: skill.description }, skill.description))))
               : null)),
+        mode === 'create'
+          ? React.createElement('div', { className: 'imp-lark-field' },
+              React.createElement('span', { className: 'imp-lark-fieldLabel' }, copy.accessLabel),
+              React.createElement('label', { className: 'imp-lark-accessRow' },
+                React.createElement('input', {
+                  type: 'radio',
+                  name: 'imp-lark-access',
+                  checked: openToEveryone,
+                  onChange: () => { setOpenToEveryone(true) },
+                }),
+                React.createElement('span', null,
+                  React.createElement('span', { className: 'imp-lark-accessName' }, copy.accessOpen),
+                  React.createElement('span', { className: 'imp-lark-accessHint' }, copy.accessOpenHint))),
+              React.createElement('label', { className: 'imp-lark-accessRow' },
+                React.createElement('input', {
+                  type: 'radio',
+                  name: 'imp-lark-access',
+                  checked: !openToEveryone,
+                  onChange: () => { setOpenToEveryone(false) },
+                }),
+                React.createElement('span', null,
+                  React.createElement('span', { className: 'imp-lark-accessName' }, copy.accessRestricted),
+                  React.createElement('span', { className: 'imp-lark-accessHint' }, copy.accessRestrictedHint))))
+          : null,
         React.createElement('div', { className: 'imp-lark-actions' },
           React.createElement('button', {
             type: 'button',

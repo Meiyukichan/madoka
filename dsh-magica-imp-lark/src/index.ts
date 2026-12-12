@@ -276,6 +276,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           secret: created.secret,
           label: created.name ?? '飞书助手',
           domain: resolved.domain,
+          // 创建向导里选了「所有人可用」：当场记为已确认，用户不必事后再点一次确认条。
+          openToEveryone: created.openToEveryone === true,
         })
         await provisionAssistant(created)
         await runtime.connect(created.appId)
