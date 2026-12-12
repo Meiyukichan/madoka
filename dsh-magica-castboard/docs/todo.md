@@ -157,6 +157,94 @@ Error: invalid_transition: illegal transition in_review → in_review
 
 ---
 
+## 来源：2026-12-12 IM 助手全线不通（新建助手收不到回复）
+
+现象：新建助手（蓝色大肥鱼）在飞书里发消息，会话起来了、也进了工作区，但**没有任何回复**；会话记录里只有 castboard 的五条上下文，imp 的三条（protocol / persona / channel）完全没有，助手随后调 `imp_response` 得到 `no-session`，退化成写评论。
+
+### U-12 imp 的上下文注册被删了，只剩一段注释【主因，未修】
+
+**现象** `providers=0` 从进程启动起就没变过，整份日志里 `task-section-provider-registered` 一次都没有。
+
+```
+host/exec/engine.ts:1025  providers=${this.deps.taskContexts?.size}   → 永远是 0
+host/imp/assembly.ts:320  // 上下文注入只有一条腿：随 castboard 建会话时作为具名上下文交进去
+                          // （`castboard` 服务的 `contexts.register`，与 `castboard-task-protocol` 同路）。
+                          // 运行时再 inject/pre-step 追加是重复的，已删除。
+```
+
+注释描述的注册**在代码里不存在**：`grep -r "\.register(" src/host/imp/` 零命中。castboard 侧的面是好的（`index.ts:450` 建 `TaskContextRegistry`，`index.ts:465` 通过 `CASTBOARD_SERVICE` 暴露 `contexts.register`），只是没人来注册。
+
+**影响** 新建的助手会话拿不到 imp 协议，于是：
+- 模型不知道要用 `imp_response` 回话；
+- `imp_response` 解析 sessionId → 频道失败，返回 `no-session`（`imp-response.ts:64`）；
+- 只能退回 `castboard_comment` 写评论，用户在飞书端看不到任何东西。
+
+老助手（桑多涅）不受影响：它们的会话建立时这条腿还在，历史里已经有注入过的上下文，所以照样能回。
+
+**为什么先放着** 2026-12-12 只做定位，未动代码。修复要碰装配期注册，需要连测试一起补，不宜仓促。
+
+**方向**
+- 在 imp 装配时真正调用一次 `castboard.contexts.register(provider)`，provider 用现成的 `sectionsFor(service, {...})`（`taskContextsOf` 里已经在用它）
+- 同时补系统提示词那条腿（`taskSections.register`），否则压缩后 section 不会重建
+- 回归用例：新建一个助手 → 断言 `providers >= 1`、会话上下文里出现 imp 协议、`imp_response` 不返回 `no-session`
+
+### U-13 首条消息投递撞会话启动窗口，欠账不重投（已修，未发布）
+
+**现象** 新助手的第一条消息必然走这条路径：
+
+```
+12:32:07  会话启动（关系表还没有 assigneeSessionId）
+12:32:20  deliver.pending-no-target  → 记欠账
+12:32:2x  那一轮跑完退出（succeeded，期间没收到任何评论）
+```
+
+`retryPending()` 里原来是 `if (this.liveOf(sessionId) === undefined) continue`，会话一旦跑完退出就永远跳过，欠账再也发不出去。而 `route()` 本来就会处理「不在内存但可唤醒」的执行会话。
+
+**处理** 判断改成 `liveOf === undefined && !this.resumable(sessionId)`，只挡真正唤不回来的用户会话。新增两条用例（可唤醒 → 续跑并清欠账；唤不回来 → 保留欠账）。`657` 项测试通过。
+
+**遗留** 未发布，需要重启 `dsh web` 才能生效。
+
+### U-14 实例地址被代理 TUN 的假 IP 污染（已修，未发布）
+
+**现象** `getLocalIp()` 取「第一个非内部 IPv4」，代理开着时网卡表里 `198.18.0.1`（Clash/Surge TUN，RFC 2544 段）排在 WLAN 前面，于是设备身份、issue 的 `assignee_instance` 全被写成代理假 IP。
+
+实测对比（本机）：
+
+```
+CordC 198.18.0.1 / WLAN 192.168.3.7
+旧实现 → 198.18.0.1   ❌
+新实现 → 192.168.3.7  ✅
+```
+
+**影响** 本地认领用的实例串与 issue 上的 `assignee_instance` 不一致（`sdk.ts:397` 是字符串全等），pending issue 永远认领不上 → 不进本地台账 → 评论被兴趣集过滤掉；teamwork 里还会留下两台「本机」设备记录。
+
+**处理** 抽出纯函数 `pickLocalIp(interfaces)`：排除 `198.18/15`、`100.64/10`、`169.254/16`，私网段按 `192.168 > 10/8 > 172.16/12` 排序，同分段里物理网卡优先；`family` 同时接受 `'IPv4'` 与数值 `4`。新增 6 条用例，其中一条直接跑**真实网卡表**。`147` 项测试通过。
+
+**遗留** 未发布；另外 teamwork 里那条脏设备记录（`198.18.0.1:3080`）还在，需要手动清。
+
+### U-15 同名助手「删除后重建」，issue 仍指向旧助手的会话（未修）
+
+**现象** 哥伦比娅 被删掉后重建同名，`lark-sessions.json` 里 track 被复用，issue `6623857d` 的 `assigneeSessionId` 仍是旧助手那次的会话。新消息能投递（`deliver.pushed mode=followup`），但那是旧会话在跑旧助手的上下文，回复到不了飞书。
+
+**为什么先放着** 属于「删除时的清理不彻底」，与 U-12 叠在一起不好判断因果。等 U-12 修完再看是否还需要单独处理。
+
+**方向** 删除助手时清掉该 track 的 issue 绑定，或让 `lark-sessions` / `imp-tracks` 在助手 id 变化时强制轮换 issue。
+
+### U-16 兴趣集丢弃评论时仍推进游标（未修，会永久丢消息）
+
+**现象** `pipeline/inbox.ts:228-231`：
+
+```ts
+const fresh = page.items.filter(item => interest.has(item.issueId))   // 不在兴趣集 → 丢掉
+if (!ingested.failed) this.deps.cursor.advance(page.nextSinceId)       // 照样推进
+```
+
+**影响** 任何「尚未进本地台账」的 issue，它的评论被丢弃后游标仍然越过它们，之后即使 issue 进了台账也捞不回来。这是 U-14 期间「消息永久丢失」的直接机制。
+
+**方向** 游标只推到**本页最后一个真正落库的 id**；被兴趣集过滤掉的行不计入推进依据。
+
+---
+
 ## 手册本身待补的场景
 
 回归报告末尾列了 12 项手册没覆盖的场景，值得逐步加进 `castboard-scenario-test-plan.md`。优先级最高的三项：
