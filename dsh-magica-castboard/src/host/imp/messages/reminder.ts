@@ -14,7 +14,12 @@
  * @module dsh-magica-castboard/host/imp/messages/reminder
  */
 
-/** Append the reminder on every Nth user message. */
+/**
+ * Append the reminder on the first user message, then every {@link REMINDER_EVERY} after it.
+ *
+ * That is messages 1, 6, 11, …: a new conversation is told the rules immediately, before the
+ * model has a chance to settle into the wrong habits, and the restatement is spaced from there.
+ */
 export const REMINDER_EVERY = 5
 
 /**
@@ -26,7 +31,7 @@ export const REMINDER_EVERY = 5
 export const ASSISTANT_REMINDER = [
   '<reminder>',
   'Dispatch complex read-only investigation to a subagent — searching the contents of a session log, for example.',
-  'Dispatch mixed read-write work to a child issue — editing files, running shell commands, driving a browser with Playwright such as.',
+  'Dispatch a child issue for mixed read-write work — editing files, running shell commands, driving a browser with Playwright etc.',
   'Answer the user only with imp_response; reply to a child issue with castboard_comment (add, assigner).',
   '</reminder>',
 ].join('\n')
@@ -43,13 +48,14 @@ export class ReminderTally {
   /**
    * Record one user message for this assistant.
    *
-   * @returns The reminder to append when this message is a multiple of {@link REMINDER_EVERY},
-   *          otherwise undefined.
+   * @returns The reminder to append on the first message and on every
+   *          {@link REMINDER_EVERY}th message after it (1, 6, 11, …), otherwise undefined.
    */
   next(appId: string): string | undefined {
     const count = (this.counts.get(appId) ?? 0) + 1
     this.counts.set(appId, count)
-    return count % REMINDER_EVERY === 0 ? ASSISTANT_REMINDER : undefined
+    // 从第 1 条就开始：新对话先被告知规则，别让模型先养成坏习惯再纠正。
+    return (count - 1) % REMINDER_EVERY === 0 ? ASSISTANT_REMINDER : undefined
   }
 
   /** How many user messages have been counted for this assistant (tests and diagnostics). */
