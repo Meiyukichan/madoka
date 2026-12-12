@@ -3,6 +3,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bootHarness, isCode, PASSWORD, PASSWORD2, signToken } from './helpers.js'
 
+/**
+ * `/health` 报的是服务端常量 `SERVICE_VERSION`，与 package.json 的版本**不是**同一条线：
+ * 前者标识协议/能力面，后者是发包号。这里直接对齐常量，避免把两者混为一谈。
+ */
+import { SERVICE_VERSION } from '../src/server/context.js'
+
 test('M1 健康：公开；含 db 与缓存统计；user_version=1', async (t) => {
   const h = await bootHarness()
   t.after(() => h.close())
@@ -10,7 +16,7 @@ test('M1 健康：公开；含 db 与缓存统计；user_version=1', async (t) =
   assert.equal(res.status, 200)
   const body = res.body as { ok: boolean; version: string; db: { userVersion: number; journalMode: string }; authCache: { ttlMs: number } }
   assert.equal(body.ok, true)
-  assert.equal(body.version, '0.2.0-alpha.1')
+  assert.equal(body.version, SERVICE_VERSION)
   assert.equal(body.db.userVersion, 1)
   assert.equal(body.db.journalMode, 'wal')
   assert.equal(body.authCache.ttlMs, 60_000)
