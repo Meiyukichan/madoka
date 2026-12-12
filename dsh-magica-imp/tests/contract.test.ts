@@ -67,7 +67,8 @@ const fakeImp: ImpService = {
 
 test('ImpService 的最小实现可用，握手版本是正整数', () => {
   assert.equal(fakeImp.tracks.createTrack('app-1', { label: '单聊' }).trackId, 'track-1')
-  assert.equal(IMP_SDK_VERSION, 1)
+  // 2：tracks 面新增了按频道配置提醒的可选方法（setReminder / reminderOf）。
+  assert.equal(IMP_SDK_VERSION, 2)
 })
 
 test('交互事件形状覆盖接入方推卡片需要的字段', () => {
