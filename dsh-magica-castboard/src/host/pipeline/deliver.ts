@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Comment delivery: which session a new comment should wake, and how.
  *
  * Delivery always goes **across**: the side that wrote the comment already has the content; only the other side needs
@@ -256,8 +256,13 @@ export class CommentDeliverer {
         if (since === undefined) continue
         const sessionId = side === 'assigner' ? link.assignerSessionId : link.assigneeSessionId
         if (sessionId === undefined) continue
-        // Target is not in this process: retry on the tick it comes back, and never clear the debt.
-        if (this.liveOf(sessionId) === undefined) continue
+        // 这里以前只看「会话在不在内存」，于是有一条必然会踩的漏：新助手的首条消息撞上
+        // 「会话已启动、关系表还没写回 sessionId」的窗口时记成债务；等 sessionId 写回来，
+        // 那一轮**已经跑完退出**，liveOf 永远 undefined，债务再也发不出去。
+        //
+        // `route()` 本来就处理「不在内存但可唤醒」的执行会话（resume + 注入上下文），
+        // 所以这里只挡真的唤不回来的会话（用户自己的会话），其余交给 route 去续跑。
+        if (this.liveOf(sessionId) === undefined && !this.resumable(sessionId)) continue
         if (this.cooling(anchorId, side)) continue
 
         let all: readonly ThreadComment[]

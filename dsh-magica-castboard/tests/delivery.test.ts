@@ -249,6 +249,48 @@ test('无目标：先记欠账，目标出现后补投', async (t) => {
   assert.equal(links.get(ISSUE)?.assigneePendingSince, undefined)
 })
 
+test('欠账补投：会话已经跑完退出时，可唤醒的执行会话要重新拉起来', async (t) => {
+  // 线上踩过的形状：新助手首条消息撞上「会话已启动、sessionId 还没写回」的窗口 →
+  // 记成欠账；等 sessionId 写回来，那一轮已经 succeeded 退出，live 为 undefined。
+  // 旧逻辑在 retryPending 里就看 live，直接 continue，欠账永远发不出去 → 助手空转不回复。
+  const root = tempRoot(t)
+  const links = new LinkStore({ dir: root })
+  await links.patch(ISSUE, { assigneeSessionId: 'session-done', assigneePendingSince: 100 })
+  const resumed: Array<{ sessionId: string; hasContext: boolean }> = []
+  const deliverer = new CommentDeliverer({
+    links,
+    // 会话不在本进程了：上一轮已经结束。
+    liveSession: () => undefined,
+    canResume: () => true,
+    resume: async (sessionId, input) => {
+      resumed.push({ sessionId, hasContext: (input?.context?.length ?? 0) > 0 })
+      return true
+    },
+    commentsOf: async () => [threadComment({ id: 'c-1', role: 'assigner', createdAt: 120 })],
+    mergeWindowMs: 0,
+  })
+
+  assert.equal(await deliverer.retryPending(), 1, '应当真的补投出去')
+  assert.deepEqual(resumed, [{ sessionId: 'session-done', hasContext: true }], '续跑要带上评论上下文')
+  assert.equal(links.get(ISSUE)?.assigneePendingSince, undefined, '投递成功要清掉欠账')
+})
+
+test('欠账补投：唤不回来的会话（用户自己的）继续留欠账', async (t) => {
+  const root = tempRoot(t)
+  const links = new LinkStore({ dir: root })
+  await links.patch(ISSUE, { assigneeSessionId: 'session-user', assigneePendingSince: 100 })
+  const deliverer = new CommentDeliverer({
+    links,
+    liveSession: () => undefined,
+    canResume: () => false,
+    resume: async () => true,
+    commentsOf: async () => [threadComment({ id: 'c-1', role: 'assigner', createdAt: 120 })],
+    mergeWindowMs: 0,
+  })
+  assert.equal(await deliverer.retryPending(), 0)
+  assert.equal(links.get(ISSUE)?.assigneePendingSince, 100, '欠账不能被清掉')
+})
+
 test('续跑：会话不在本进程但允许 resume 时走续跑，否则留欠账', async (t) => {
   const root = tempRoot(t)
   const links = new LinkStore({ dir: root })
