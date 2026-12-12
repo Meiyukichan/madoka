@@ -59,16 +59,10 @@ export interface ImpTrack {
 /**
  * 一条频道的提醒设置（`setReminder` 的入参）。
  *
- * 与 `@meiyukichan/dsh-magica-imp` 的 `ImpTrackReminder` 同形：本包按结构兼容实现，不直接
- * import 那个类型——依赖解析到的是已发布的 imp 版本，而契约会先于它更新。形状一致时
- * TypeScript 的结构检查会把两者视为同一个类型。
+ * 直接复用契约里的 `ImpTrackReminder`：依赖已经 link 到本地 imp，两边永远同源，不需要再
+ * 维护一份同形声明。
  */
-export interface TrackReminder {
-  /** 每 N 条用户消息提醒一次；`1` = 每条，`0` = 这条频道不提醒。 */
-  readonly every?: number
-  /** 提醒正文（不含 `<reminder>` 标签）。 */
-  readonly text?: string
-}
+export type { ImpTrackReminder } from '@meiyukichan/dsh-magica-imp'
 
 export interface TracksFile {
   readonly version: number

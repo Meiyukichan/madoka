@@ -227,15 +227,10 @@ export class LarkService {
     // 频道标签进 issue 标题（`助手名 - 频道标签`）：群用真群名，单聊用对方名字。
     const label = await this.channelLabel(message)
     const track = this.options.imp.tracks.createTrack(impAppId, { label })
-    // 提醒周期按频道落地：单聊稀、群聊密，各配一档。旧版 castboard 没有这个方法
-    // （属性就是 undefined），于是退回宿主默认值，不影响消息收发。
+    // 提醒周期按频道落地：单聊稀、群聊密，各配一档。方法本身是可选的（旧宿主没有），
+    // 用 `?.` 调用即可退回宿主默认值，不影响消息收发。
     const reminder = this.options.reminder?.(message.chatType)
-    if (reminder !== undefined) {
-      const tracks = this.options.imp.tracks as typeof this.options.imp.tracks & {
-        setReminder?: (appId: string, trackId: string, value: { every?: number; text?: string }) => void
-      }
-      tracks.setReminder?.(impAppId, track.trackId, reminder)
-    }
+    if (reminder !== undefined) this.options.imp.tracks.setReminder?.(impAppId, track.trackId, reminder)
     this.sessions.upsert({
       appId: this.options.appId,
       chatId: message.chatId,

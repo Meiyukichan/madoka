@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 助手频道账本：`imp-tracks.json`。
  *
  * 只做三件事：
@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { backupCorrupt, readJson, writeJsonAtomic } from '../storage/atomic.ts'
 import { withDirLockSync } from '../storage/lock.ts'
 import { tracksFile } from '../storage/paths.ts'
+import type { ImpTrackReminder } from '@meiyukichan/dsh-magica-imp'
 import type { AppRegistry } from '../apps/registry.ts'
 import {
   MAX_PREVIOUS_ISSUES,
@@ -30,7 +31,6 @@ import {
   type ImpTrack,
   type IssueGateway,
   type RetitleResult,
-  type TrackReminder,
   type TracksFile,
 } from './schema.ts'
 
@@ -330,7 +330,7 @@ export class TrackRegistry {
    *
    * 按频道存（不是按助手）：单聊和群的消息密度差一个量级，同一个周期在群里会刷屏。
    */
-  setReminder(appId: string, trackId: string, reminder: TrackReminder | undefined): void {
+  setReminder(appId: string, trackId: string, reminder: ImpTrackReminder | undefined): void {
     this.ready()
     const track = this.tracks.get(appId)?.get(trackId)
     if (track === undefined) return
@@ -348,7 +348,7 @@ export class TrackRegistry {
   }
 
   /** 读一条频道的提醒设置；没设过返回 `undefined`（= 用默认）。 */
-  reminderOf(appId: string, trackId: string): TrackReminder | undefined {
+  reminderOf(appId: string, trackId: string): ImpTrackReminder | undefined {
     this.ready()
     const track = this.tracks.get(appId)?.get(trackId)
     if (track === undefined) return undefined
