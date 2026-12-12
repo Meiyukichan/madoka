@@ -8,6 +8,7 @@
  */
 import type { AppRegistry } from '../apps/registry.ts'
 import type { TrackRegistry } from '../tracks/registry.ts'
+import { ReminderTally, withReminder } from './reminder.ts'
 import type {
   ImpAttachmentDownloader,
   ImpDeliveryResult,
@@ -51,6 +52,8 @@ export class MessageRouter {
   private resolver: ((sessionId: string) => ImpRoute | undefined) | undefined
   private labelOfResolver: ((appId: string) => string | undefined) | undefined
   private gateway: MessageGateway | undefined
+  /** 每 5 条用户消息提醒一次「子代理 / 子 issue / imp_response」；按助手分开计数。 */
+  private readonly reminders = new ReminderTally()
 
   constructor(options: MessageRouterOptions) {
     this.apps = options.apps
@@ -171,6 +174,14 @@ export class MessageRouter {
 
     const body = composeBody(input, this.now())
     const chunks = splitBody(body)
+    // 每 5 条用户消息在**最后一段**正文末尾追一次提醒：长篇对话里模型的习惯会漂移，
+    // 隔几条重述一次成本很低。计数只覆盖用户消息——执行报告与 handler 写的评论不走这里。
+    const reminder = this.reminders.next(input.appId)
+    if (reminder !== undefined) {
+      const lastIndex = chunks.length - 1
+      chunks[lastIndex] = withReminder(chunks[lastIndex] ?? '', reminder)
+      this.log('info', 'assistant-reminder', `${input.appId}/${input.trackId} after ${String(this.reminders.countOf(input.appId))}`)
+    }
     // 附件先下载到本地：写评论时把它们一起传进去（gateway 会**先挂附件、再写评论**，
     // 与 castboard 的评论工具同序；评论一旦可见，castboard 的 inbox 就能同步到附件）。
     const warnings: string[] = []

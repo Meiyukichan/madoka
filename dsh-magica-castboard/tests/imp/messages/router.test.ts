@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { MAX_COMMENT_CHARS, MessageRouter, composeBody, formatClock, splitBody } from '../../../src/host/imp/messages/router.ts'
+import { ReminderTally } from '../../../src/host/imp/messages/reminder.ts'
 import type { MessageGateway } from '../../../src/host/imp/messages/types.ts'
 import { TrackRegistry } from '../../../src/host/imp/tracks/registry.ts'
 import { buildImpResponseSpec, sessionIdOf } from '../../../src/host/imp/tools/imp-response.ts'
@@ -100,6 +101,40 @@ describe('send', () => {
     assert.equal(comments[0]?.role, 'assigner')
     assert.equal(comments[0]?.authorType, 'agent')
     assert.ok(comments[0]?.body.startsWith('[r1 (老板) '))
+  })
+
+  it('reminds every fifth user message, at the end of the body', async () => {
+    const { router, trackId } = make()
+    for (let index = 1; index <= 4; index += 1) {
+      await router.send(inbound(trackId, { text: `第${String(index)}条`, msgId: `m${String(index)}` }))
+      assert.ok(!comments[index - 1]?.body.includes('<reminder>'), `第 ${String(index)} 条不该带提醒`)
+    }
+    await router.send(inbound(trackId, { text: '第5条', msgId: 'm5' }))
+    const fifth = comments[4]?.body ?? ''
+    assert.ok(fifth.endsWith('</reminder>'), '提醒应贴在正文末尾（最后一段）')
+    assert.ok(fifth.includes('\n\n<reminder>\n'), '提醒前要空一行，块内要换行')
+    assert.ok(fifth.includes('Dispatch complex read-only investigation to a subagent'))
+    assert.ok(fifth.includes('Dispatch mixed read-write work to a child issue'))
+    assert.ok(fifth.includes('Answer the user only with imp_response'))
+    assert.ok(fifth.includes('castboard_comment (add, assigner)'))
+    // 第 6 条不带，第 10 条再带一次：周期是 5，不是「之后每一条」。
+    await router.send(inbound(trackId, { text: '第6条', msgId: 'm6' }))
+    assert.ok(!(comments[5]?.body ?? '').includes('<reminder>'))
+    for (let index = 7; index <= 10; index += 1) {
+      await router.send(inbound(trackId, { text: `第${String(index)}条`, msgId: `m${String(index)}` }))
+    }
+    assert.ok((comments[9]?.body ?? '').endsWith('</reminder>'))
+  })
+
+  it('counts reminders per assistant, not per track', async () => {
+    const tally = new ReminderTally()
+    for (let index = 1; index <= 4; index += 1) assert.equal(tally.next('app-1'), undefined)
+    // 另一个助手自己从 1 开始数，不受 app-1 的进度影响。
+    assert.equal(tally.next('app-2'), undefined)
+    assert.equal(tally.countOf('app-2'), 1)
+    // app-1 的第 5 条到点，app-2 的第一条不会因此提前触发。
+    assert.ok(tally.next('app-1')?.startsWith('<reminder>'))
+    assert.equal(tally.countOf('app-1'), 5)
   })
 
   it('dedupes by msgId', async () => {
