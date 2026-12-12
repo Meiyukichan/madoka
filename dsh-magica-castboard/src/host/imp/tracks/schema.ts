@@ -45,6 +45,29 @@ export interface ImpTrack {
   readonly updatedAt: number
   /** 最后一次 `send()` 成功写完评论的时间。 */
   readonly lastTurnAt?: number
+  /**
+   * 这条频道的提醒周期：每 N 条用户消息在评论末尾追一次 `<reminder>`。
+   *
+   * 没设过时用宿主默认（第 1 条 + 之后每 5 条）；`0` 表示这条频道不提醒。按频道分开是因为
+   * 单聊消息稀、群聊消息密，同一个周期在群里会变成刷屏。
+   */
+  readonly reminderEvery?: number
+  /** 自定义提醒正文（不含 `<reminder>` 标签）；缺省用宿主内置文案。 */
+  readonly reminderText?: string
+}
+
+/**
+ * 一条频道的提醒设置（`setReminder` 的入参）。
+ *
+ * 与 `@meiyukichan/dsh-magica-imp` 的 `ImpTrackReminder` 同形：本包按结构兼容实现，不直接
+ * import 那个类型——依赖解析到的是已发布的 imp 版本，而契约会先于它更新。形状一致时
+ * TypeScript 的结构检查会把两者视为同一个类型。
+ */
+export interface TrackReminder {
+  /** 每 N 条用户消息提醒一次；`1` = 每条，`0` = 这条频道不提醒。 */
+  readonly every?: number
+  /** 提醒正文（不含 `<reminder>` 标签）。 */
+  readonly text?: string
 }
 
 export interface TracksFile {

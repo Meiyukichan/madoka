@@ -20,7 +20,30 @@
  */
 
 /** SDK 与实现之间的握手版本：接口有破坏性变更时 +1，接入方可据此判断是否兼容。 */
-export const IMP_SDK_VERSION = 1
+export const IMP_SDK_VERSION = 2
+
+/**
+ * 一条频道（单聊 / 群）的提醒节奏。
+ *
+ * 助手在长对话里会漂移：把复杂的只读查询当普通问题直接答、把读写混合的活留在主会话里干、
+ * 用评论而不是 `imp_response` 回应用户。宿主每隔几条用户消息在评论末尾追一块 `<reminder>`
+ * 把规则重述一次。
+ *
+ * 为什么按频道配而不是全局：单聊消息少、刷新慢，群聊消息密、刷新快——同一个周期在群里会
+ * 变成刷屏。频道各配一份，互不影响。
+ */
+export interface ImpTrackReminder {
+  /**
+   * 每 N 条用户消息提醒一次；`1` = 每条都提醒，`0` = 这条频道不提醒。
+   *
+   * 缺省用宿主的默认值（第 1 条 + 之后每 5 条）。
+   */
+  readonly every?: number
+  /**
+   * 提醒正文（**不含** `<reminder>` 标签，宿主自己包）。缺省用宿主的内置文案。
+   */
+  readonly text?: string
+}
 
 /** 助手技能：名字 + 一句描述。 */
 export interface ImpSkill {
@@ -164,6 +187,14 @@ export interface ImpService {
     relabel(appId: string, trackId: string, label: string): void
     /** 用 `助手名 - 频道标签` 重写 issue 标题。 */
     retitle(appId: string, trackId: string): Promise<{ readonly ok: boolean; readonly error?: string }>
+    /**
+     * 设定一条频道的提醒节奏与文案；传 `undefined` 恢复宿主默认。
+     *
+     * 可选方法：更早的宿主没有它，调用方用 `?.` 判断即可（0.2 里按频道配置提醒是新增能力）。
+     */
+    setReminder?(appId: string, trackId: string, reminder: ImpTrackReminder | undefined): void
+    /** 读一条频道的提醒设置；从没设过时返回 `undefined`（表示用默认值）。 */
+    reminderOf?(appId: string, trackId: string): ImpTrackReminder | undefined
     /** 删掉一个助手的全部频道（删助手时用）。 */
     removeApp(appId: string): void
   }

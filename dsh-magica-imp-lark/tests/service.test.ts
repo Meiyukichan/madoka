@@ -92,6 +92,37 @@ function message(overrides: Partial<LarkInboundMessage> = {}): LarkInboundMessag
 }
 
 describe('LarkService', () => {
+  it('writes the per-chat-type reminder cadence when it creates a track', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
+    roots.push(root)
+    const written: Array<{ appId: string; trackId: string; every?: number; text?: string }> = []
+    const tracks = Object.assign({}, fakeTracks(), {
+      setReminder(appId: string, trackId: string, value: { every?: number; text?: string }) {
+        written.push({ appId, trackId, ...value })
+      },
+    })
+    const { imp } = fakeImp({ tracks: tracks as never })
+    const service = new LarkService({
+      appId: 'cli_a',
+      botName: 'DSH',
+      templateId: 'lark-assistant',
+      label: 'lark',
+      imp,
+      sessions: new SessionStore(root),
+      outbound: { sendText: async () => ['om_out'] } as never,
+      attachments: async () => ({ path: '/tmp/a' }),
+      allowlistAcknowledged: () => true,
+      // 群消息密：20 条提醒一次；单聊 5 条。
+      reminder: chatType => ({ every: chatType === 'p2p' ? 5 : 20, text: 'nudge' }),
+    })
+    await service.ingest(message({ chatType: 'group', chatId: 'oc_group' }))
+    assert.equal(written.length, 1)
+    assert.equal(written[0]?.every, 20)
+    assert.equal(written[0]?.text, 'nudge')
+    await service.ingest(message({ chatType: 'p2p', chatId: 'oc_p2p', messageId: 'om_2' }))
+    assert.equal(written[1]?.every, 5)
+  })
+
   it('refuses an empty allowlist until the open mode is acknowledged', async () => {
     const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
     roots.push(root)

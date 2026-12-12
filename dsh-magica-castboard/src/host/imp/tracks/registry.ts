@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 助手频道账本：`imp-tracks.json`。
  *
  * 只做三件事：
@@ -30,6 +30,7 @@ import {
   type ImpTrack,
   type IssueGateway,
   type RetitleResult,
+  type TrackReminder,
   type TracksFile,
 } from './schema.ts'
 
@@ -322,6 +323,40 @@ export class TrackRegistry {
     const track = this.tracks.get(appId)?.get(trackId)
     if (track === undefined) return
     this.writeTrack(appId, { ...track, label: label.trim(), updatedAt: this.now() })
+  }
+
+  /**
+   * 设定一条频道的提醒节奏/文案；传 `undefined` 清掉，恢复宿主默认。
+   *
+   * 按频道存（不是按助手）：单聊和群的消息密度差一个量级，同一个周期在群里会刷屏。
+   */
+  setReminder(appId: string, trackId: string, reminder: TrackReminder | undefined): void {
+    this.ready()
+    const track = this.tracks.get(appId)?.get(trackId)
+    if (track === undefined) return
+    const { reminderEvery: _every, reminderText: _text, ...rest } = track
+    const next: ImpTrack = reminder === undefined
+      ? { ...rest, updatedAt: this.now() }
+      : {
+          ...rest,
+          ...(reminder.every === undefined ? {} : { reminderEvery: reminder.every }),
+          ...(reminder.text === undefined || reminder.text.trim() === '' ? {} : { reminderText: reminder.text }),
+          updatedAt: this.now(),
+        }
+    this.writeTrack(appId, next)
+    this.log('info', 'track-reminder', `${appId}/${trackId} every=${String(next.reminderEvery ?? 'default')}`)
+  }
+
+  /** 读一条频道的提醒设置；没设过返回 `undefined`（= 用默认）。 */
+  reminderOf(appId: string, trackId: string): TrackReminder | undefined {
+    this.ready()
+    const track = this.tracks.get(appId)?.get(trackId)
+    if (track === undefined) return undefined
+    if (track.reminderEvery === undefined && track.reminderText === undefined) return undefined
+    return {
+      ...(track.reminderEvery === undefined ? {} : { every: track.reminderEvery }),
+      ...(track.reminderText === undefined ? {} : { text: track.reminderText }),
+    }
   }
 
   /**

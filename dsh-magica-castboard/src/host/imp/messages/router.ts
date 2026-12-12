@@ -8,7 +8,7 @@
  */
 import type { AppRegistry } from '../apps/registry.ts'
 import type { TrackRegistry } from '../tracks/registry.ts'
-import { ReminderTally, withReminder } from './reminder.ts'
+import { ReminderTally, reminderXml, resolveReminder, withReminder } from './reminder.ts'
 import type {
   ImpAttachmentDownloader,
   ImpDeliveryResult,
@@ -174,13 +174,16 @@ export class MessageRouter {
 
     const body = composeBody(input, this.now())
     const chunks = splitBody(body)
-    // 每 5 条用户消息在**最后一段**正文末尾追一次提醒：长篇对话里模型的习惯会漂移，
-    // 隔几条重述一次成本很低。计数只覆盖用户消息——执行报告与 handler 写的评论不走这里。
-    const reminder = this.reminders.next(input.appId)
-    if (reminder !== undefined) {
+    // 在**最后一段**正文末尾追提醒：长篇对话里模型的习惯会漂移，隔几条重述一次成本很低。
+    // 周期与文案按频道取（单聊稀、群聊密，同一个周期在群里会刷屏），没设过用默认值。
+    // 计数只覆盖用户消息——执行报告与 handler 写的评论不走这里。
+    const setting = resolveReminder(this.tracks.reminderOf(input.appId, input.trackId))
+    const channelKey = `${input.appId}/${input.trackId}`
+    if (this.reminders.due(channelKey, setting.every)) {
       const lastIndex = chunks.length - 1
-      chunks[lastIndex] = withReminder(chunks[lastIndex] ?? '', reminder)
-      this.log('info', 'assistant-reminder', `${input.appId}/${input.trackId} after ${String(this.reminders.countOf(input.appId))}`)
+      chunks[lastIndex] = withReminder(chunks[lastIndex] ?? '', reminderXml(setting.text))
+      this.log('info', 'assistant-reminder',
+        `${channelKey} every=${String(setting.every)} after ${String(this.reminders.countOf(channelKey))}`)
     }
     // 附件先下载到本地：写评论时把它们一起传进去（gateway 会**先挂附件、再写评论**，
     // 与 castboard 的评论工具同序；评论一旦可见，castboard 的 inbox 就能同步到附件）。

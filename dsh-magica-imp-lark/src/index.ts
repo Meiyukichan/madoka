@@ -167,6 +167,11 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       botInfo: () => appClient.botInfo(),
       userName: openId => appClient.userName(openId),
       chatMembers: chatId => appClient.chatMembers(chatId),
+      // 单聊消息稀、群聊消息密：同一个周期在群里会刷屏，所以两档分开。
+      reminder: chatType => ({
+        every: chatType === 'p2p' ? resolved.reminderP2pEvery : resolved.reminderGroupEvery,
+        ...(resolved.reminderText === undefined ? {} : { text: resolved.reminderText }),
+      }),
     })
     services.set(appId, created)
     return created

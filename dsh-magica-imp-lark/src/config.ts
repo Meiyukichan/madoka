@@ -29,6 +29,20 @@ export interface LarkConfig {
   readonly devInject?: boolean
   /** 重连后按 track 的时间游标补历史消息；缺省开启。 */
   readonly historyBackfill?: boolean
+  /**
+   * 单聊的提醒周期：每 N 条用户消息在评论末尾追一次 `<reminder>`；`0` 关闭。缺省 5。
+   *
+   * 单聊消息稀，按条数提醒不会显得吵。
+   */
+  readonly reminderP2pEvery?: number
+  /**
+   * 群聊的提醒周期；缺省 20。
+   *
+   * 群消息密，用单聊的 5 会在群里变成刷屏——两档分开配就是为这个。
+   */
+  readonly reminderGroupEvery?: number
+  /** 自定义提醒正文（不含 `<reminder>` 标签）；缺省用宿主内置文案。 */
+  readonly reminderText?: string
 }
 
 export interface ResolvedLarkConfig {
@@ -43,6 +57,9 @@ export interface ResolvedLarkConfig {
   readonly maxAttachmentBytes: number
   readonly devInject: boolean
   readonly historyBackfill: boolean
+  readonly reminderP2pEvery: number
+  readonly reminderGroupEvery: number
+  readonly reminderText?: string
 }
 
 export const DEFAULT_DOMAIN: 'feishu' | 'lark' = 'feishu'
@@ -50,6 +67,8 @@ export const DEFAULT_LABEL = 'lark'
 export const DEFAULT_EVENT_PATH = '/plugins/dsh-magica-imp-lark'
 export const DEFAULT_MAX_ATTACHMENTS = 10
 export const DEFAULT_MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
+export const DEFAULT_REMINDER_P2P_EVERY = 5
+export const DEFAULT_REMINDER_GROUP_EVERY = 20
 
 export function resolveConfig(config: LarkConfig = {}): ResolvedLarkConfig {
   const domain = config.domain ?? DEFAULT_DOMAIN
@@ -65,11 +84,19 @@ export function resolveConfig(config: LarkConfig = {}): ResolvedLarkConfig {
     maxAttachmentBytes: positive(config.maxAttachmentBytes, DEFAULT_MAX_ATTACHMENT_BYTES),
     devInject: config.devInject ?? process.env['DSH_LARK_DEV_INJECT'] === '1',
     historyBackfill: config.historyBackfill ?? true,
+    // 0 是合法值（关闭提醒），所以用「非负」而不是「正数」校验。
+    reminderP2pEvery: nonNegative(config.reminderP2pEvery, DEFAULT_REMINDER_P2P_EVERY),
+    reminderGroupEvery: nonNegative(config.reminderGroupEvery, DEFAULT_REMINDER_GROUP_EVERY),
+    ...(config.reminderText === undefined || config.reminderText.trim() === '' ? {} : { reminderText: config.reminderText }),
   }
 }
 
 function positive(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback
+}
+
+function nonNegative(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback
 }
 
 function normalizePath(value: string): string {

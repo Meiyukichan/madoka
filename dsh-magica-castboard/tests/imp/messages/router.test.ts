@@ -127,15 +127,42 @@ describe('send', () => {
     assert.ok((comments[10]?.body ?? '').endsWith('</reminder>'), '第 11 条带提醒')
   })
 
-  it('counts reminders per assistant, not per track', async () => {
+  it('counts reminders per channel, not per assistant', async () => {
     const tally = new ReminderTally()
-    assert.ok(tally.next('app-1')?.startsWith('<reminder>'), '助手的第一条就带提醒')
-    for (let index = 2; index <= 5; index += 1) assert.equal(tally.next('app-1'), undefined)
-    // 另一个助手自己从 1 开始数，不受 app-1 的进度影响。
-    assert.ok(tally.next('app-2')?.startsWith('<reminder>'))
-    assert.equal(tally.countOf('app-2'), 1)
-    assert.ok(tally.next('app-1')?.startsWith('<reminder>'), 'app-1 的第 6 条')
-    assert.equal(tally.countOf('app-1'), 6)
+    assert.equal(tally.due('app-1/track-a', 5), true, '频道的第一条就带提醒')
+    for (let index = 2; index <= 5; index += 1) assert.equal(tally.due('app-1/track-a', 5), false)
+    // 同一个助手的另一条频道自己从 1 开始数，不受上面进度影响。
+    assert.equal(tally.due('app-1/track-b', 5), true)
+    assert.equal(tally.countOf('app-1/track-b'), 1)
+    assert.equal(tally.due('app-1/track-a', 5), true, 'track-a 的第 6 条')
+    assert.equal(tally.countOf('app-1/track-a'), 6)
+    // every: 0 关闭，且不推进计数。
+    assert.equal(tally.due('app-1/track-a', 0), false)
+    assert.equal(tally.countOf('app-1/track-a'), 6)
+  })
+
+  it('honours a per-channel cadence and text from the track record', async () => {
+    const { router, trackId } = make()
+    const tracks = (router as unknown as { tracks: TrackRegistry }).tracks
+    tracks.setReminder('app-1', trackId, { every: 2, text: 'Custom nudge.' })
+    assert.deepEqual(tracks.reminderOf('app-1', trackId), { every: 2, text: 'Custom nudge.' })
+
+    await router.send(inbound(trackId, { text: '第一条', msgId: 'c1' }))
+    assert.ok((comments[0]?.body ?? '').endsWith('<reminder>\nCustom nudge.\n</reminder>'), '第一条带自定义文案')
+    await router.send(inbound(trackId, { text: '第二条', msgId: 'c2' }))
+    assert.ok(!(comments[1]?.body ?? '').includes('<reminder>'), '周期 2：第二条不带')
+    await router.send(inbound(trackId, { text: '第三条', msgId: 'c3' }))
+    assert.ok((comments[2]?.body ?? '').includes('Custom nudge.'), '第三条又到点')
+  })
+
+  it('turns the reminder off with every: 0', async () => {
+    const { router, trackId } = make()
+    const tracks = (router as unknown as { tracks: TrackRegistry }).tracks
+    tracks.setReminder('app-1', trackId, { every: 0 })
+    for (let index = 1; index <= 3; index += 1) {
+      await router.send(inbound(trackId, { text: `第${String(index)}条`, msgId: `o${String(index)}` }))
+      assert.ok(!(comments[index - 1]?.body ?? '').includes('<reminder>'), '关掉之后一条都不带')
+    }
   })
 
   it('dedupes by msgId', async () => {

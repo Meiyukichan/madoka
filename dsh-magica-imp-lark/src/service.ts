@@ -12,7 +12,7 @@ import type { LarkInboundMessage } from './lark/normalize.ts'
 import type { LarkOutbound } from './lark/outbound.ts'
 import { answeredCard, type QuestionCardInput } from './lark/cards.ts'
 import { parseCardAction } from './imp/interactions.ts'
-import { SessionStore, type LarkSession } from './store/sessions.ts'
+import { SessionStore, type LarkChatType, type LarkSession } from './store/sessions.ts'
 
 /**
  * imp 的能力面：**只从 SDK 取**，本包不再手抄一份。
@@ -60,6 +60,12 @@ export interface LarkServiceOptions {
   readonly userName?: (openId: string) => Promise<string | undefined>
   /** Chat member names keyed by `union_id` (needs only `im:chat.members:read`). */
   readonly chatMembers?: (chatId: string) => Promise<Map<string, string>>
+  /**
+   * 这条频道的提醒设置（周期 / 文案）。建成 track 时写进去，之后按频道生效。
+   *
+   * 单聊与群聊消息密度差一个量级，所以由调用方按 `chatType` 给不同的周期。
+   */
+  readonly reminder?: (chatType: LarkChatType) => { readonly every?: number; readonly text?: string } | undefined
   /** 首次为这个 chat 建 imp 助手时用的名字（飞书应用名）。 */
   readonly nameOf?: (appId: string) => string | undefined
   /** 该飞书助手对应的 imp 应用 id（已创建过时）。 */
@@ -221,6 +227,15 @@ export class LarkService {
     // 频道标签进 issue 标题（`助手名 - 频道标签`）：群用真群名，单聊用对方名字。
     const label = await this.channelLabel(message)
     const track = this.options.imp.tracks.createTrack(impAppId, { label })
+    // 提醒周期按频道落地：单聊稀、群聊密，各配一档。旧版 castboard 没有这个方法
+    // （属性就是 undefined），于是退回宿主默认值，不影响消息收发。
+    const reminder = this.options.reminder?.(message.chatType)
+    if (reminder !== undefined) {
+      const tracks = this.options.imp.tracks as typeof this.options.imp.tracks & {
+        setReminder?: (appId: string, trackId: string, value: { every?: number; text?: string }) => void
+      }
+      tracks.setReminder?.(impAppId, track.trackId, reminder)
+    }
     this.sessions.upsert({
       appId: this.options.appId,
       chatId: message.chatId,
