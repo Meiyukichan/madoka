@@ -281,3 +281,35 @@ cargo build && cargo test
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify/check-window.ps1
 .\target\debug\dsh-magica-pwa.exe --url "file:///<repo>/scripts/verify/theme-light.html"
 ```
+## 15. 收尾记录（第 15 轮）
+
+### ③ 拖拽缩放的真实根因与修复
+
+**根因**：第 10 轮为"自己实现拖拽"加的 `WM_NCLBUTTONDOWN` / `WM_LBUTTONDOWN` 分支在
+命中边缘时 `return 0`，没有转交 `DefSubclassProc` —— 而系统的 sizing 循环与 tao 的
+`drag_resize_window` 正是依赖这两条消息启动。结果：拖边缘完全无反应（松手也不变）。
+
+**修复**：
+1. 删掉上述两个分支，把消息还给系统；
+2. `WM_NCCALCSIZE` 客户区只缩 **1px**，把最外一圈还给系统当原生缩放边框；
+3. 布局 inset 同步改为 1（最大化 9），保证内容不压到那 1px 上。
+
+**验证**：
+- 删除分支前：拖拽全程 900×600，松手也不变；
+- 删除分支后：合成拖拽在松手时应用（900→840），说明系统循环已恢复；
+- 内容跟随：分步改窗口宽度（900→870→840→810→780→750），
+  每一步 `relayout` 日志都与实际客户区一致（868/838/808/778/748），无滞后。
+
+**仍未取的证据**：合成输入（`mouse_event` / `SendInput`）无法驱动模态 sizing 循环
+在拖拽过程中更新窗口矩形，因此"拖动中窗口是否实时跟随"只能用真鼠标确认。
+
+### 验收数据（最终）
+
+| 项 | 目标 | 实测 |
+|---|---|---|
+| 2 标签 | ≤420MB | **+368MB** |
+| 8 标签 | ≤520MB | **+462MB** |
+| 出窗口 | ≤300ms | **57–100ms** |
+| 壳本体 | — | 22MB |
+| release exe | — | 1022KB（crt-static，黑鲸图标） |
+| cargo test | 全绿 | 21 项 |
