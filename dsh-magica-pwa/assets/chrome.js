@@ -5,7 +5,7 @@
 const tabsEl = document.getElementById('tabs');
 const bar = document.getElementById('bar');
 const dragEl = document.getElementById('drag');
-const plusBtn = document.getElementById('plus');
+// 加号已移除：标签只由 app 打开的链接产生（点击 + 本来就打不开，用户要求去掉）。
 const moreButton = document.getElementById('more');
 const refreshBtn = document.getElementById('refresh');
 const githubBtn = document.getElementById('github');
@@ -86,7 +86,7 @@ for (const [id, command] of [['min', 'min'], ['max', 'max'], ['close', 'close']]
 	if (el) el.addEventListener('click', () => ipc(command));
 }
 
-if (plusBtn) plusBtn.addEventListener('click', () => ipc('new'));
+
 if (githubBtn) {
 	githubBtn.addEventListener('click', () => ipc('open:https://github.com/Meiyukichan/madoka/tree/main'));
 }
