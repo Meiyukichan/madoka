@@ -174,6 +174,14 @@ document.addEventListener('mousedown', (event) => {
 	closeMenu();
 });
 
+// 探针：确认鼠标事件是否真的进到页面（capture 阶段，不受任何 UI 逻辑影响）。
+for (const kind of ['mousedown', 'mouseup', 'click']) {
+	document.addEventListener(kind, (event) => {
+		const t = event.target;
+		ipc('log:ev ' + kind + ' ' + (t && (t.id || t.tagName)) + ' @' + event.clientX + ',' + event.clientY);
+	}, true);
+}
+
 // ── 主题 ───────────────────────────────────────────────────────────────────
 window.__setTheme = (mode, background) => {
 	const root = document.documentElement;

@@ -627,7 +627,6 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             }
         }
         "open" => open_url(argument.unwrap_or_default()),
-        other => log(&format!("未知命令：{other}")),
         "new" => {
             let url = state.borrow().dsh_url.clone();
             if let Err(error) = open_tab(state, &url) {
@@ -700,6 +699,9 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             }
         }
         _ => {}
+        // 兜底必须放在最后：Rust 里 catch-all 之后的臂不可达，
+        // 之前把它放在中间，导致 new/activate/closetab/reload/log/menu 全部失效（实测）。
+        other => log(&format!("未知命令：{other}")),
     }
 }
 
