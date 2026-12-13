@@ -139,15 +139,12 @@ export class ContextReinjector {
       handle.push(entries)
       this.options.log('info', 'imp-context-delivered', `${sessionId}: ${entries.map(entry => entry.name).join('、')}`)
     } else {
-      let reported = false
       handle.ensure(() => {
         const missing = entries.filter(entry => !deliveredKinds(agent).has(entry.name))
-        reported = true
         this.options.log('info', missing.length === 0 ? 'imp-context-present' : 'imp-context-delivered',
           `${sessionId}: ${(missing.length === 0 ? entries : missing).map(entry => entry.name).join('、')}`)
         return missing
       })
-      void reported
     }
     // 压缩把上下文消息 shadow 掉：在本会话的 agent 作用域上监听，重投一次。
     const offCompaction = agent.ctx.on('session/event', ((_session: unknown, event: unknown): void => {

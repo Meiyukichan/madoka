@@ -10,12 +10,12 @@ test('resolveSelfDevice：身份文件优先于网卡地址', () => {
   // 远端实例的身份文件由 Windows 侧经 SSH 注入 `{远端 IP, SSH 端口}`；
   // 实例自己的网卡 IP + 3080 在外部不可达，所以文件优先。
   assert.equal(
-    resolveSelfDevice({ teamworkDefaultDevice: () => ({ ip: '7.237.89.211', port: 32512 }), mineInstance: () => '10.0.0.5:3080' }),
+    resolveSelfDevice({ teamworkDefaultDevice: () => ({ host: '7.237.89.211', port: 32512 }), mineInstance: () => '10.0.0.5:3080' }),
     '7.237.89.211:32512',
   )
   // 文件里没有端口：补 3080。
   assert.equal(
-    resolveSelfDevice({ teamworkDefaultDevice: () => ({ ip: '192.168.3.7' }), mineInstance: () => '10.0.0.5:3080' }),
+    resolveSelfDevice({ teamworkDefaultDevice: () => ({ host: '192.168.3.7' }), mineInstance: () => '10.0.0.5:3080' }),
     '192.168.3.7:3080',
   )
 })
@@ -39,7 +39,7 @@ test('resolveSelfDevice：文件缺失/坏掉时退回网卡地址', () => {
 
 test('resolveSelfDevice：两条来源都没有时返回 undefined（交给调用方的配置值）', () => {
   assert.equal(resolveSelfDevice({}), undefined)
-  assert.equal(resolveSelfDevice({ teamworkDefaultDevice: () => ({ ip: '   ' }), mineInstance: () => '' }), undefined)
+  assert.equal(resolveSelfDevice({ teamworkDefaultDevice: () => ({ host: '   ' }), mineInstance: () => '' }), undefined)
 })
 
 test('缺 createCastboardClient → 全部缺失、不抛', async () => {

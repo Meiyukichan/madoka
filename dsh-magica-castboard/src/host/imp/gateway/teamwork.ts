@@ -82,7 +82,9 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
 
     /** 本机实例（`ip:port`）：shared library 按它决定派给哪台机器。 */
     ownerInstance() {
-      return clientOf().mineInstance
+      // 宿主解析出来的实例优先（身份文件 → 网卡地址，见 `resolveSelfDevice`）：
+      // SDK 客户端自己的 `mineInstance` 只是网卡 IP，远端实例在外部不可达。
+      return options.instanceOf?.() ?? clientOf().mineInstance
     },
 
     async retitle(issueId, title) {      // PUT 是全字段覆盖但「未传字段保留原值」，所以只给 title 就只改标题。

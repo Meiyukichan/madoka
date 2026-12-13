@@ -90,7 +90,7 @@ export type SdkLoader = () => Promise<{
   createCastboardClient?: (options?: Record<string, unknown>) => CastboardClientLike
   CastboardClient?: new (options?: Record<string, unknown>) => CastboardClientLike
   getLocalIp?: () => string
-  teamworkDefaultDevice?: () => { readonly ip?: string; readonly port?: number } | undefined
+  teamworkDefaultDevice?: () => { readonly host?: string; readonly port?: number } | undefined
   mineInstance?: () => string
 }>
 
@@ -106,16 +106,17 @@ const LOCAL_DSH_PORT = 3080
  * @returns 身份串；三条来源都拿不到时 undefined。
  */
 export function resolveSelfDevice(module: {
-  readonly teamworkDefaultDevice?: () => { readonly ip?: string; readonly port?: number } | undefined
+  /** SDK 的真实形状是 `{ host, os, port? }`（`teamworkDefaultDevice`）。 */
+  readonly teamworkDefaultDevice?: () => { readonly host?: string; readonly port?: number } | undefined
   readonly mineInstance?: () => string
 }): string | undefined {
   // ① 身份文件（webide 在远端实例上注入的正是这一份）。
   try {
     const device = module.teamworkDefaultDevice?.()
-    if (device?.ip !== undefined && device.ip.trim() !== '') {
-      const port = device.port === undefined || device.port <= 0 ? LOCAL_DSH_PORT : device.port
-      return `${device.ip.trim()}:${port}`
-    }
+    const host = device?.host?.trim() ?? ''
+    const rawPort = device?.port
+    const port = rawPort === undefined || rawPort <= 0 ? LOCAL_DSH_PORT : rawPort
+    if (host !== '') return `${host}:${port}`
   } catch {
     // 文件损坏 / 没权限：走下一条
   }
@@ -384,7 +385,7 @@ async function defaultLoader(): Promise<{
   createCastboardClient?: (options?: Record<string, unknown>) => CastboardClientLike
   CastboardClient?: new (options?: Record<string, unknown>) => CastboardClientLike
   getLocalIp?: () => string
-  teamworkDefaultDevice?: () => { readonly ip?: string; readonly port?: number } | undefined
+  teamworkDefaultDevice?: () => { readonly host?: string; readonly port?: number } | undefined
   mineInstance?: () => string
 }> {
   const specifier = '@meiyukichan/dsh-magica-teamwork'
@@ -393,7 +394,7 @@ async function defaultLoader(): Promise<{
       createCastboardClient?: (options?: Record<string, unknown>) => CastboardClientLike
       CastboardClient?: new (options?: Record<string, unknown>) => CastboardClientLike
       getLocalIp?: () => string
-      teamworkDefaultDevice?: () => { readonly ip?: string; readonly port?: number } | undefined
+      teamworkDefaultDevice?: () => { readonly host?: string; readonly port?: number } | undefined
       mineInstance?: () => string
     }
   } catch (error) {

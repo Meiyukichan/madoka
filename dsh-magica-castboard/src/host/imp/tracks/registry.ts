@@ -478,6 +478,8 @@ export class TrackRegistry {
     // 短锁 + 原子写：账本写频率低，同步更简单
     withDirLockSync(join(this.root, '.imp-tracks.lock'), () => {
       writeJsonAtomic(tracksFile(this.root), file)
+      // 记下自己写出去的 mtime：否则下一次 send 会把这次写入当成外部改动重载一遍。
+      this.loadedMtime = mtimeOf(tracksFile(this.root))
     })
   }
 

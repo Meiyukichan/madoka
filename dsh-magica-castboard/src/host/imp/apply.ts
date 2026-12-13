@@ -240,36 +240,60 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
   // ② 运行时腿（上面的 reinjector）：负责恢复 / 压缩后的重投。
   //
   // 重复由 `deliveredKinds` 兜住：同名的 `source.kind` 在历史里出现过就不再投。
-  const castboard = (ctx as { get?: (key: string) => unknown }).get?.(CASTBOARD_SERVICE) as
-    | {
-        contexts?: { register: (provider: (input: { issueId?: string }) => readonly unknown[]) => () => void }
-        sections?: { register: (provider: (input: { issueId?: string }) => readonly unknown[]) => () => void }
-      }
-    | undefined
-  if (castboard?.contexts !== undefined || castboard?.sections !== undefined) {
-    face.effect?.(() => {
-      const offContexts = castboard.contexts?.register(input => {
+  //
+  // **注意时序**：`castboard` 服务是在 `createRuntime()` 里 provide 的，而本函数在它之前跑，
+  // 所以这里不能只 `ctx.get` 一次——必须用 `ctx.inject([CASTBOARD_SERVICE], …)` 等它出现。
+  const providerOffs: Array<() => void> = []
+  const registerProviders = (): boolean => {
+    const castboard = (ctx as { get?: (key: string) => unknown }).get?.(CASTBOARD_SERVICE) as
+      | {
+          contexts?: { register: (provider: (input: { issueId?: string }) => readonly unknown[]) => () => void }
+          sections?: { register: (provider: (input: { issueId?: string }) => readonly unknown[]) => () => void }
+        }
+      | undefined
+    if (castboard?.contexts === undefined && castboard?.sections === undefined) return false
+    if (castboard.contexts !== undefined) {
+      providerOffs.push(castboard.contexts.register(input => {
         if (input?.issueId === undefined) return []
         return handle.taskContextsOf(input.issueId)
-      })
-      const offSections = castboard.sections?.register(input => {
+      }))
+    }
+    if (castboard.sections !== undefined) {
+      providerOffs.push(castboard.sections.register(input => {
         if (input?.issueId === undefined) return []
         return handle.taskContextsOf(input.issueId).map(item => ({
           name: item.name,
           text: item.text,
           ...(item.order === undefined ? {} : { order: item.order }),
         }))
-      })
-      log.logEvent('info', 'imp-context-providers-registered',
-        `contexts=${String(offContexts !== undefined)} sections=${String(offSections !== undefined)}`)
-      return () => {
-        offContexts?.()
-        offSections?.()
+      }))
+    }
+    log.logEvent('info', 'imp-context-providers-registered',
+      `contexts=${String(castboard.contexts !== undefined)} sections=${String(castboard.sections !== undefined)}`)
+    return true
+  }
+  // 卸载时注销（`face.effect` 在 apply 阶段就能建，不必等服务出现）。
+  face.effect?.(() => () => {
+    for (const off of providerOffs.splice(0)) {
+      try {
+        off()
+      } catch {
+        // 服务可能已经随卸载拆掉
       }
-    }, 'dsh-magica-imp: context-providers')
-  } else {
-    // 宿主没暴露这两个面（旧版 castboard）：保持旧的单腿行为，不阻断启动。
-    log.logEvent('info', 'imp-context-providers-missing', '宿主没有 contexts/sections 面，只走运行时投递')
+    }
+  }, 'dsh-magica-imp: context-provider-disposers')
+
+  if (!registerProviders()) {
+    if (typeof inject === 'function') {
+      // 服务还没 provide：等它出现再注册（这是唯一正确的时机）。
+      inject.call(ctx, [CASTBOARD_SERVICE], () => {
+        if (!registerProviders()) {
+          log.logEvent('info', 'imp-context-providers-missing', 'castboard 服务没有 contexts/sections 面，只走运行时投递')
+        }
+      })
+    } else {
+      log.logEvent('info', 'imp-context-providers-missing', '宿主不支持 ctx.inject，只走运行时投递')
+    }
   }
 
   // 可选服务缺失时降级（不阻断启动）：agents 用于上下文注入，缺了就只能手动 deliver。

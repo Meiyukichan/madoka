@@ -590,6 +590,8 @@ export class AppRegistry {
       apps: Object.fromEntries(apps),
     }
     writeJsonAtomic(appsFile(this.root), file)
+    // 同上：自己的写入不该触发下一次重载。
+    this.loadedMtime = mtimeOf(appsFile(this.root))
     // 所有写入路径都经过这里：建助手 / 改名 / 换模板 / 绑主人 / 删除。
     this.changed()
   }
