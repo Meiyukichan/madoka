@@ -133,6 +133,32 @@ pub fn install(window: &tao::window::Window) {
     let _ = window;
 }
 
+/// 把子窗口提到同层最前（z-order 顶部）。
+///
+/// 用途：标签 WebView 是在标题栏之后创建的，天然压在标题栏上方；标题栏为了画下拉菜单
+/// 临时增高后，菜单就被内容盖住 —— 增高时把它抬到最前，关闭时不必还原（同层顺序无副作用）。
+#[cfg(windows)]
+pub fn raise_child(hwnd: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        SetWindowPos(
+            hwnd as *mut core::ffi::c_void,
+            HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn raise_child(_hwnd: isize) {}
+
 /// 客户区真实尺寸（物理像素）。
 ///
 /// **不要用 `window.inner_size()`**：它在拖拽/最大化过程中会返回陈旧值（实测窗口已是

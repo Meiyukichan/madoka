@@ -162,6 +162,10 @@ function openMenu(kind) {
 	ipc('menu-h:' + height);
 }
 
+// 暴露给宿主：自测/宿主脚本按名字打开菜单（闭包里的函数全局看不到）。
+window.__openMenu = openMenu;
+window.__closeMenu = closeMenu;
+
 if (refreshBtn) refreshBtn.addEventListener('click', () => openMenu('refresh'));
 if (moreButton) moreButton.addEventListener('click', () => openMenu('more'));
 

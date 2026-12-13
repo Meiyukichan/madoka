@@ -126,6 +126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         window: Arc::clone(&window),
         dsh_url: dsh_url.clone(),
         chrome: None,
+        chrome_hwnd: 0,
         tabs: Vec::new(),
         active: 0,
         next_id: 1,
@@ -171,7 +172,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             handle_command(&ipc_state, request.body());
         })
         .build_as_child(window.as_ref())?;
-    state.borrow_mut().chrome = Some(chrome);
+    // 记下标题栏 WebView 的 HWND：菜单增高后要把它提到同层最前，否则被标签 WebView 盖住。
+    let chrome_hwnd = find_child_hwnd(window.as_ref(), 60);
+    {
+        let mut shell = state.borrow_mut();
+        shell.chrome = Some(chrome);
+        shell.chrome_hwnd = chrome_hwnd;
+    }
 
     // ── 4. 第一个标签 ──────────────────────────────────────────────────────
     // `--no-tabs` 显式开关（不再用环境变量：环境残留会让标签静默消失）。
@@ -241,6 +248,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             // 把上一次探针的结果在主线程序上应用（更新标签名 / 主题）。
+              // 自测：DSH_PWA_SELFTEST=menu 时，启动 6 秒后由壳自己打开下拉菜单，
+              // 用于在没有可靠鼠标注入的环境里验证菜单渲染与增高（判断不了点击命中）。
+              if std::env::var("DSH_PWA_SELFTEST").as_deref() == Ok("menu") {
+                  static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                  static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                  let start = START.get_or_init(std::time::Instant::now);
+                  if !ONCE.load(std::sync::atomic::Ordering::SeqCst) && start.elapsed().as_secs() >= 6 {
+                      ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
+                      if let Some(chrome) = theme_state.borrow().chrome.as_ref() {
+                          let _ = chrome.evaluate_script("window.__openMenu && window.__openMenu('refresh')");
+                          log("自测：已调用 openMenu('refresh')");
+                      }
+                  }
+              }
               // 后台标签空闲就挂起（方案 B：真正的内存回收，见 suspend.rs）。
               apply_suspend_policy(&theme_state);
             while let Ok(probe) = theme_rx.try_recv() {
@@ -276,6 +297,8 @@ struct Shell {
     window: Arc<Window>,
     dsh_url: String,
     chrome: Option<WebView>,
+    /// 标题栏 WebView 的 HWND（菜单增高后要提到同层最前）。
+    chrome_hwnd: isize,
     tabs: Vec<Tab>,
     active: u32,
     next_id: u32,
@@ -486,6 +509,52 @@ fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     }
 }
 
+/// 找「高度小于阈值」的子 WebView（标题栏那一条）。
+///
+/// 标签 WebView 是整块客户区高度，标题栏只有 32px（菜单展开时会到 ~145），
+/// 用高度区分即可，不必依赖创建顺序。
+#[cfg(windows)]
+fn find_child_hwnd(window: &tao::window::Window, max_height: i32) -> isize {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, GetClassNameW, GetWindowRect,
+    };
+
+    unsafe extern "system" fn callback(hwnd: *mut core::ffi::c_void, param: isize) -> i32 {
+        let out = param as *mut isize;
+        let mut class = [0u16; 64];
+        let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+        let name = String::from_utf16_lossy(&class[..len.max(0) as usize]);
+        if name == "WRY_WEBVIEW" {
+            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(hwnd, &mut rect) != 0 {
+                let height = rect.bottom - rect.top;
+                if height <= unsafe { *out } as i32 || unsafe { *out } == 0 {
+                    unsafe { *out = hwnd as isize };
+                }
+            }
+        }
+        1
+    }
+
+    let mut best: isize = 0;
+    let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
+    let _ = max_height;
+    unsafe {
+        let mut limit: isize = 80;
+        limit = 60;
+        EnumChildWindows(hwnd, Some(callback), &mut limit as *mut isize as isize);
+        best = limit;
+    }
+    best
+}
+
+#[cfg(not(windows))]
+fn find_child_hwnd(_window: &tao::window::Window, _max_height: i32) -> isize {
+    0
+}
+
 fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     // 最大化时窗口会比工作区大一圈（外扩的边框在屏幕外），客户区左上角因此是 (-8,-8)。
     // 不补偿的话标题栏顶部会被裁掉，看起来"偏上"。这里按 8px 内缩回来。
@@ -577,6 +646,8 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                     let shell = state.borrow();
                     let (width, _) = logical_size(shell.window.inner_size(), shell.window.scale_factor());
                     let inset = if shell.window.is_maximized() { 8.0 } else { 3.0 };
+                    // 增高后必须把标题栏提到同层最前：标签 WebView 在它之后创建，会盖住菜单。
+                    native_frame::raise_child(shell.chrome_hwnd);
                     if let Some(chrome) = shell.chrome.as_ref() {
                         let _ = chrome.set_bounds(Rect {
                             position: Position::Logical(LogicalPosition::new(inset, inset)),
