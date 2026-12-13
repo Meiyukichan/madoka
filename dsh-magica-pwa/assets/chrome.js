@@ -221,3 +221,56 @@ if (confirmEl) {
 // 首屏：定义完 `__sync` 之后立刻画一次，不等 Rust 回推。
 window.__sync(INITIAL.tabs, INITIAL.active);
 ipc('log:chrome ready');
+
+// ── 边缘缩放（页面侧判定）────────────────────────────────────────────────────
+// WM_NCHITTEST 在无边框窗口的边缘收不到（实测恒为 HTCLIENT），所以由页面自己
+// 算鼠标是否贴着窗口边缘，命中就通知宿主调 drag_resize_window 走原生缩放。
+(function () {
+	const EDGE = 6;
+	const root = document.documentElement;
+	let pressed = false;
+
+	function directionAt(x, y) {
+		const w = root.clientWidth;
+		const h = root.clientHeight;
+		const left = x <= EDGE;
+		const right = x >= w - EDGE;
+		const top = y <= EDGE;
+		const bottom = y >= h - EDGE;
+		if (top && left) return 'top-left';
+		if (top && right) return 'top-right';
+		if (bottom && left) return 'bottom-left';
+		if (bottom && right) return 'bottom-right';
+		if (left) return 'left';
+		if (right) return 'right';
+		if (top) return 'top';
+		if (bottom) return 'bottom';
+		return '';
+	}
+
+	root.addEventListener('mousedown', (event) => {
+		if (event.button !== 0) return;
+		const direction = directionAt(event.clientX, event.clientY);
+		if (!direction) return;
+		pressed = true;
+		event.preventDefault();
+		event.stopPropagation();
+		ipc('resize:' + direction);
+	}, true);
+
+	root.addEventListener('mousemove', (event) => {
+		if (pressed) return;
+		const direction = directionAt(event.clientX, event.clientY);
+		const cursors = {
+			left: 'ew-resize', right: 'ew-resize',
+			top: 'ns-resize', bottom: 'ns-resize',
+			'top-left': 'nwse-resize', 'bottom-right': 'nwse-resize',
+			'top-right': 'nesw-resize', 'bottom-left': 'nesw-resize',
+		};
+		root.style.cursor = cursors[direction] || '';
+	});
+
+	window.addEventListener('mouseup', () => { pressed = false; });
+	// 暴露给自测/宿主。
+	window.__edgeResizeReady = true;
+})();

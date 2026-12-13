@@ -635,6 +635,27 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
     let argument_id = argument.and_then(|value| value.parse::<u32>().ok());
 
     match name {
+        // 页面判定「按在窗口边缘」后发来方向：交给 tao 走系统 sizing 循环。
+        // 为什么不靠 WM_NCHITTEST：实测边缘处该消息收不到（返回恒为 HTCLIENT），
+        // 所以由页面自己算一次，再借 tao 的 drag_resize_window 启动原生缩放。
+        "resize" => {
+            use tao::window::ResizeDirection;
+            let direction = match argument.unwrap_or_default() {
+                "left" => Some(ResizeDirection::West),
+                "right" => Some(ResizeDirection::East),
+                "top" => Some(ResizeDirection::North),
+                "bottom" => Some(ResizeDirection::South),
+                "top-left" => Some(ResizeDirection::NorthWest),
+                "top-right" => Some(ResizeDirection::NorthEast),
+                "bottom-left" => Some(ResizeDirection::SouthWest),
+                "bottom-right" => Some(ResizeDirection::SouthEast),
+                _ => None,
+            };
+            if let Some(direction) = direction {
+                let window = Arc::clone(&state.borrow().window);
+                let _ = window.drag_resize_window(direction);
+            }
+        }
         "drag" => {
             let window = Arc::clone(&state.borrow().window);
             let _ = window.drag_window();

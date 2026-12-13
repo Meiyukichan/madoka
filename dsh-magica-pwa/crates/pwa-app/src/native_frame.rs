@@ -268,6 +268,13 @@ unsafe extern "system" fn subclass_proc(
     };
 
 
+    // 探针：确认子类过程真的在收消息（最多 8 条，避免刷屏）。
+    {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if N.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 8 {
+            crate::log(&format!("subclass: msg=0x{message:04X}"));
+        }
+    }
     match message {
         // wParam = TRUE：把客户区收缩掉一圈边框厚度再返回 0。
         //
@@ -294,11 +301,13 @@ unsafe extern "system" fn subclass_proc(
         }
         // 自己接管拖拽缩放：按下记录起点并捕获鼠标，移动时直接改窗口矩形。
         WM_NCLBUTTONDOWN if is_resize_code(wparam as i32) => {
+            crate::log(&format!("resize: down hit={wparam}"));
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetCapture;
             let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
             if GetWindowRect(hwnd, &mut rect) == 0 {
                 return 0;
             }
+                crate::log("resize: move");
             let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
             let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
             RESIZE_STATE.with(|slot| {
@@ -310,9 +319,52 @@ unsafe extern "system" fn subclass_proc(
             SetCapture(hwnd);
             0
         }
+        // 边缘那 3px 既不属于 WebView、父窗口又收不到 WM_NCHITTEST（实测恒为 HTCLIENT），
+        // 但 WM_LBUTTONDOWN 会送到父窗口：在这里启动自定义缩放。
+        WM_LBUTTONDOWN => {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetCapture;
+            let cx = (lparam & 0xffff) as i16 as i32;
+            let cy = ((lparam >> 16) & 0xffff) as i16 as i32;
+            let mut win = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(hwnd, &mut win) == 0 {
+                return DefSubclassProc(hwnd, message, wparam, lparam);
+            }
+            let width = win.right - win.left;
+            let height = win.bottom - win.top;
+            let edge = RESIZE_BORDER;
+            let left = cx < edge;
+            let right = width - cx < edge;
+            let top = cy < edge;
+            let bottom = height - cy < edge;
+            if !(left || right || top || bottom) {
+                return DefSubclassProc(hwnd, message, wparam, lparam);
+            }
+            let code = match (top, bottom, left, right) {
+                (true, _, true, _) => 13,  // HTTOPLEFT
+                (true, _, _, true) => 14,  // HTTOPRIGHT
+                (_, true, true, _) => 16,  // HTBOTTOMLEFT
+                (_, true, _, true) => 17,  // HTBOTTOMRIGHT
+                (true, _, _, _) => 12,     // HTTOP
+                (_, true, _, _) => 15,     // HTBOTTOM
+                (_, _, true, _) => 10,     // HTLEFT
+                _ => 11,                   // HTRIGHT
+            };
+            let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+            let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
+            RESIZE_STATE.with(|slot| {
+                let mut state = slot.borrow_mut();
+                state.code = code;
+                state.start_cursor = (point.x, point.y);
+                state.start_rect = Rect { left: win.left, top: win.top, right: win.right, bottom: win.bottom };
+            });
+            crate::log(&format!("resize: 边缘按下 code={code}"));
+            SetCapture(hwnd);
+            0
+        }
         WM_MOUSEMOVE => {
             let code = RESIZE_STATE.with(|slot| slot.borrow().code);
             if code != 0 {
+                crate::log("resize: move 触发");
                 let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
                 let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
                 let (mut rect, dx, dy) = RESIZE_STATE.with(|slot| {
@@ -420,6 +472,7 @@ unsafe extern "system" fn subclass_proc(
                     _ => HTCLIENT,
                 };
                 if corner != HTCLIENT {
+                    crate::log(&format!("resize: hittest corner={corner}"));
                     return corner as isize;
                 }
             }
