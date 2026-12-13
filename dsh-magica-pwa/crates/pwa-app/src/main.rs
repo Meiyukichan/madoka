@@ -658,7 +658,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     // 始终留 4px 给父窗口：WebView 铺满的话鼠标事件全被它吃掉，
     // 父窗口收不到 WM_NCHITTEST，系统就不会显示缩放光标、也拖不动边缘。
     // 最大化时窗口会外扩 8px，再多让 4px 保证标题栏不被裁。
-    let inset = if state.borrow().window.is_maximized() { 8.0 } else { 0.0 };
+    let inset = if state.borrow().window.is_maximized() { 9.0 } else { 1.0 };
     let shell = state.borrow();
     let scale = shell.window.scale_factor();
     // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
@@ -764,7 +764,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                 if let Ok(height) = value.parse::<f64>() {
                     let shell = state.borrow();
                     let (width, _) = logical_size(shell.window.inner_size(), shell.window.scale_factor());
-                    let inset = if shell.window.is_maximized() { 8.0 } else { 3.0 };
+                    let inset = if shell.window.is_maximized() { 9.0 } else { 1.0 };
                     // 增高后必须把标题栏提到同层最前：标签 WebView 在它之后创建，会盖住菜单。
                     native_frame::raise_child(shell.chrome_hwnd);
                     if let Some(chrome) = shell.chrome.as_ref() {

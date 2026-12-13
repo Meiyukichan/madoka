@@ -306,8 +306,21 @@ unsafe extern "system" fn subclass_proc(
         // （颜色由 DWMWA_BORDER_COLOR 控制、跟随主题），内容不再压到窗口最外沿 ——
         // 之前"透出桌面形成白边"就是因为内容铺到边、而最外 1~2px 没有东西覆盖。
         WM_NCCALCSIZE if wparam == 1 => {
-            // 不再内缩：客户区铺满整个窗口，标题栏紧贴窗口上沿（多缩 8px 会露出一条带，实测被当成第二个标题栏）。
-            let _ = lparam;
+            // 客户区只收缩 1px：这一圈交还给系统当**原生缩放边框**。
+            //
+            // 为什么必须留这 1px：客户区铺满时窗口最外几像素既不属于 WebView、
+            // 父窗口又收不到 WM_NCHITTEST（实测恒为 HTCLIENT），拖边缘完全没反应。
+            // 留 1px 后系统重新拥有边框，光标/拖拽/四角都回到原生行为；
+            // 1px 的边由 DWM 用主题色画，肉眼几乎不可见。
+            let params = lparam as *mut NCCALCSIZE_PARAMS;
+            if params.is_null() {
+                return 0;
+            }
+            let rect = unsafe { &mut (*params).rgrc[0] };
+            rect.left += 1;
+            rect.top += 1;
+            rect.right -= 1;
+            rect.bottom -= 1;
             0
         }
         // 最大化时 Windows 仍按「窗口含边框」摆位：客户区铺满会让窗口四边各溢出 8px，
@@ -324,61 +337,11 @@ unsafe extern "system" fn subclass_proc(
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
         // 自己接管拖拽缩放：按下记录起点并捕获鼠标，移动时直接改窗口矩形。
-        WM_NCLBUTTONDOWN if is_resize_code(wparam as i32) => {
-            crate::log(&format!("resize: down hit={wparam}"));
-            use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetCapture;
-            let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
-            if GetWindowRect(hwnd, &mut rect) == 0 {
-                return 0;
-            }
-                crate::log("resize: move");
-            let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
-            let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
-            RESIZE_STATE.with(|slot| {
-                let mut state = slot.borrow_mut();
-                state.code = wparam as i32;
-                state.start_cursor = (point.x, point.y);
-                state.start_rect = rect;
-            });
-            SetCapture(hwnd);
-            0
-        }
         // 边缘那 3px 既不属于 WebView、父窗口又收不到 WM_NCHITTEST（实测恒为 HTCLIENT），
         // 但 WM_LBUTTONDOWN 会送到父窗口：在这里启动自定义缩放。
         // 边缘那几像素既不属于 WebView、父窗口又收不到 WM_NCHITTEST，
         // 但 WM_LBUTTONDOWN 会到这里：直接请宿主调 tao 的 drag_resize_window，
         // 走系统 sizing 循环（不依赖鼠标捕获，避免 WebView2 抢 capture）。
-        WM_LBUTTONDOWN => {
-            let cx = (lparam & 0xffff) as i16 as i32;
-            let cy = ((lparam >> 16) & 0xffff) as i16 as i32;
-            let mut win = Rect { left: 0, top: 0, right: 0, bottom: 0 };
-            if GetWindowRect(hwnd, &mut win) == 0 {
-                return DefSubclassProc(hwnd, message, wparam, lparam);
-            }
-            let width = win.right - win.left;
-            let height = win.bottom - win.top;
-            let edge = RESIZE_BORDER;
-            let left = cx < edge;
-            let right = width - cx < edge;
-            let top = cy < edge;
-            let bottom = height - cy < edge;
-            if !(left || right || top || bottom) {
-                return DefSubclassProc(hwnd, message, wparam, lparam);
-            }
-            let code = match (top, bottom, left, right) {
-                (true, _, true, _) => 13,
-                (true, _, _, true) => 14,
-                (_, true, true, _) => 16,
-                (_, true, _, true) => 17,
-                (true, _, _, _) => 12,
-                (_, true, _, _) => 15,
-                (_, _, true, _) => 10,
-                _ => 11,
-            };
-            crate::log(&format!("resize: code={code} cx={cx} cy={cy} w={width} h={height}"));
-            run_resize_hook(code);
-            return 0;
-        }
 
         WM_MOUSEMOVE => {
             let code = RESIZE_STATE.with(|slot| slot.borrow().code);
