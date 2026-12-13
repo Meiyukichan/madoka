@@ -248,17 +248,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             // 把上一次探针的结果在主线程序上应用（更新标签名 / 主题）。
-              // 自测：DSH_PWA_SELFTEST=menu 时，启动 6 秒后由壳自己打开下拉菜单，
-              // 用于在没有可靠鼠标注入的环境里验证菜单渲染与增高（判断不了点击命中）。
-              if std::env::var("DSH_PWA_SELFTEST").as_deref() == Ok("menu") {
-                  static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                  static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-                  let start = START.get_or_init(std::time::Instant::now);
-                  if !ONCE.load(std::sync::atomic::Ordering::SeqCst) && start.elapsed().as_secs() >= 6 {
-                      ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
-                      if let Some(chrome) = theme_state.borrow().chrome.as_ref() {
-                          let _ = chrome.evaluate_script("window.__openMenu && window.__openMenu('refresh')");
-                          log("自测：已调用 openMenu('refresh')");
+              // 自测（DSH_PWA_SELFTEST=<menu|more>）：启动 6 秒自动打开下拉，13 秒自动关闭。
+              // 用于没有可靠鼠标注入时，验证「菜单渲染 / 增高 / 关闭缩回」三段。
+              if let Ok(kind) = std::env::var("DSH_PWA_SELFTEST") {
+                  if !kind.is_empty() {
+                      static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                      static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                      static CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                      let start = START.get_or_init(std::time::Instant::now);
+                      let elapsed = start.elapsed().as_secs();
+                      if !OPENED.load(std::sync::atomic::Ordering::SeqCst) && elapsed >= 6 {
+                          OPENED.store(true, std::sync::atomic::Ordering::SeqCst);
+                          if let Some(chrome) = theme_state.borrow().chrome.as_ref() {
+                              let script = format!("window.__openMenu && window.__openMenu('{}')", kind);
+                              let _ = chrome.evaluate_script(&script);
+                              log(&format!("自测：openMenu('{}')", kind));
+                          }
+                      }
+                      if !CLOSED.load(std::sync::atomic::Ordering::SeqCst) && elapsed >= 13 {
+                          CLOSED.store(true, std::sync::atomic::Ordering::SeqCst);
+                          if let Some(chrome) = theme_state.borrow().chrome.as_ref() {
+                              let _ = chrome.evaluate_script("window.__closeMenu && window.__closeMenu()");
+                              log("自测：closeMenu()");
+                          }
                       }
                   }
               }
