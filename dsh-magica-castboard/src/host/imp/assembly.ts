@@ -299,6 +299,23 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   service.tracks.setSessionOf(issueId => sessions.sessionOf(issueId))
   // 会话被归档 = 被关掉：DSH 的 workspaceRegistry.archivedSessionIds 是唯一事实源。
   service.tracks.setIsArchivedSession(sessionId => archivedSessionIdsOf(options.ctx).has(sessionId))
+  // 会话能不能真的打开：id 在、也没归档，但 awake / 续跑都失败时，只能换单重开。
+  // 两个服务都可能不在（旧宿主）：都缺时返回 true（＝不干扰旧的复用行为）。
+  service.tracks.setSessionOpenable(async sessionId => {
+    const agents = (options.ctx as { get?: (key: string) => unknown }).get?.('agents') as
+      | { get?: (id: string) => unknown }
+      | undefined
+    if (agents?.get !== undefined) return agents.get(sessionId) !== undefined
+    const query = (options.ctx as { get?: (key: string) => unknown }).get?.('sessionQuery') as
+      | { readSession?: (id: string) => unknown }
+      | undefined
+    if (query?.readSession === undefined) return true
+    try {
+      return query.readSession(sessionId) !== undefined
+    } catch {
+      return false
+    }
+  })
   // 群名/频道标签变了要重写 issue 标题，**也**要改会话标题（侧栏显示后者）。
   service.tracks.setRenameSession((issueId, title) => {
     const sessionId = sessions.sessionOf(issueId)
@@ -560,7 +577,14 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       if (label === undefined) return []
       const sections = sectionsFor(service, { appId: found.appId, trackId: found.track.trackId, label })
       log.logEvent('info', 'task-contexts-lookup', `${issueId}: ${sections.length} sections`)
-      return sections.map(item => ({ name: item.name, text: item.text, form: 'instructions' as const }))
+      // `order` 一起透出去：同一份内容还要当系统提示词 section 用（apply 里的 sections.register），
+      // section 需要数字 order 才能排位；undefined 时不写字段，保持旧行为。
+      return sections.map(item => ({
+        name: item.name,
+        text: item.text,
+        form: 'instructions' as const,
+        ...(item.order === undefined ? {} : { order: item.order }),
+      }))
     },
     syncWorkspaceTitles: () => syncWorkspaceTitles(options.ctx, service, log),
     routeOfSession: (sessionId) => {

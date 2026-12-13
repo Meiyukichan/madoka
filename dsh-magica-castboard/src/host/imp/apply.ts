@@ -30,6 +30,7 @@ import { ensureDir } from './storage/atomic.ts'
 import { cleanStaleLocks } from './storage/lock.ts'
 import { partnerRoot, scaffoldDir, templatesDir } from './storage/paths.ts'
 import { createExternalInteractionSource } from './interactions/external-source.ts'
+import { CASTBOARD_SERVICE } from '../exec/interaction-face.ts'
 import type { ExternalInteractionSource } from '../exec/interactions.ts'
 
 export type { ImpConfig }
@@ -182,7 +183,7 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
         if (sessionId === undefined) return
         // 记录触发频率与来源：这条日志能直接回答「会不会每轮都投」。
         log.logEvent('info', 'imp-context-recheck', `${sessionId}: ${payload.source ?? 'unknown'}`)
-        reinjector.recheck(sessionId)
+        reinjector.recheck(sessionId, payload.source)
         // 群名变更时会话常常还没起（标题只能先记 issue 侧），这里补一次会话标题。
         handle.syncSessionTitle(sessionId)
       } catch (error) {
@@ -216,9 +217,45 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
     })
   }
 
-  // 上下文不再向 castboard 注册任何 provider：助手会话可能不是它建的（DSH 自己恢复），
-  // 依赖「建会话时传进来」就一定会漏。改由 imp 自己在会话的 agent 作用域上投递（见上方
-  // `reinjector.attach`），首轮之外不依赖任何建会话方。
+  // 上下文有**两条腿**，缺一条都会漏：
+  //
+  // ① 创建腿（这里）：向 castboard 注册 provider，它建会话时同步取一次。按 `issueId` 取，
+  //    不依赖 `assigneeSessionId` 已在关系表里——而引擎的顺序正是「会话开跑 → 再写关系表」，
+  //    所以只靠运行时那条腿时，新建会话的第一轮一条上下文都没有。
+  // ② 运行时腿（上面的 reinjector）：负责恢复 / 压缩后的重投。
+  //
+  // 重复由 `deliveredKinds` 兜住：同名的 `source.kind` 在历史里出现过就不再投。
+  const castboard = (ctx as { get?: (key: string) => unknown }).get?.(CASTBOARD_SERVICE) as
+    | {
+        contexts?: { register: (provider: (input: { issueId?: string }) => readonly unknown[]) => () => void }
+        sections?: { register: (provider: (input: { issueId?: string }) => readonly unknown[]) => () => void }
+      }
+    | undefined
+  if (castboard?.contexts !== undefined || castboard?.sections !== undefined) {
+    face.effect?.(() => {
+      const offContexts = castboard.contexts?.register(input => {
+        if (input?.issueId === undefined) return []
+        return handle.taskContextsOf(input.issueId)
+      })
+      const offSections = castboard.sections?.register(input => {
+        if (input?.issueId === undefined) return []
+        return handle.taskContextsOf(input.issueId).map(item => ({
+          name: item.name,
+          text: item.text,
+          ...(item.order === undefined ? {} : { order: item.order }),
+        }))
+      })
+      log.logEvent('info', 'imp-context-providers-registered',
+        `contexts=${String(offContexts !== undefined)} sections=${String(offSections !== undefined)}`)
+      return () => {
+        offContexts?.()
+        offSections?.()
+      }
+    }, 'dsh-magica-imp: context-providers')
+  } else {
+    // 宿主没暴露这两个面（旧版 castboard）：保持旧的单腿行为，不阻断启动。
+    log.logEvent('info', 'imp-context-providers-missing', '宿主没有 contexts/sections 面，只走运行时投递')
+  }
 
   // 可选服务缺失时降级（不阻断启动）：agents 用于上下文注入，缺了就只能手动 deliver。
   // workspace 在 apply 阶段还没注册，imp 也不依赖它，所以不参与判定。

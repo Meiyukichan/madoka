@@ -606,8 +606,7 @@ export async function createSdkFaces(options: {
         const result = await call(client.castboardAddIssueComments, input.issueId, [{
           commentId: input.commentId,
           content: input.body,
-          // Local datetime (no zone), exactly the shape the shared library expects.
-          commentAt: isoLocal(input.createdAt),
+          commentAt: isoUtc(input.createdAt),
           // Unknown direction stays NULL in the cloud; forcing `assigner` would rewrite history.
           ...(input.role === null ? {} : { commentRole: input.role }),
           commentAuthorType: input.authorType,
@@ -1271,10 +1270,14 @@ function parseCloudTime(raw: unknown): number | undefined {
   return Number.isFinite(at) ? at : undefined
 }
 
-/** epoch ms -> ISO-8601 local datetime without zone (`2025-06-16T10:12:30`), the SDK's `commentAt` shape. */
-function isoLocal(epochMs: number): string {
-  const at = new Date(epochMs)
-  const pad = (value: number): string => String(value).padStart(2, '0')
-  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
-    + `T${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
+/**
+ * epoch ms -> 带时区的 UTC ISO-8601（`2025-06-16T02:12:30.000Z`），这是 `commentAt` 能接受的形状。
+ *
+ * **不要**改回「无时区的本地时间」：共享库服务端只认两种形状 —— `Instant.parse`（带 `Z`）
+ * 或 `OffsetDateTime.parse`（带 `+08:00`）。无时区串两种都解析失败，服务端会回
+ * `invalid_request: commentAt 必须是 ISO-8601 时间`，于是**每一条评论都发不进共享库**，
+ * 只落在本地台账（看起来一切都正常，只有对面收不到）。读回方向 `parseCloudTime` 已认 `Z`。
+ */
+function isoUtc(epochMs: number): string {
+  return new Date(epochMs).toISOString()
 }

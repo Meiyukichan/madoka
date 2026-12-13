@@ -51,10 +51,11 @@ const continueStep = async (): Promise<PreStepDecision> => ({ kind: 'continue', 
 test('会话出现时投一次：两条上下文各一条消息', async () => {
   const { reinjector, logs, preSteps } = make()
   assert.equal(reinjector.attach('s-1'), true)
-  assert.ok(logs.includes('info:imp-context-delivered'))
   assert.equal(preSteps.length, 1, '每个会话只装一个投递器')
 
   const decision = await preSteps[0]!({}, continueStep)
+  // 判重挪到第一个 step 之前，所以「投了什么」这条日志也在那时才写。
+  assert.ok(logs.includes('info:imp-context-delivered'))
   const messages = (decision.messages ?? []) as Array<{ source?: { kind: string; form: string } }>
   assert.equal(messages.length, 2)
   assert.deepEqual(messages.map(m => m.source?.kind), ['imp-lark-persona', 'imp-lark-protocol'])
@@ -112,9 +113,9 @@ test('不是我们的会话一律不投，也不挂监听', () => {
 test('历史里已经有这些上下文时不再重复投（重载/重启后的幂等）', async () => {
   const { reinjector, logs, preSteps } = make({ history: ['imp-lark-persona', 'imp-lark-protocol'] })
   assert.equal(reinjector.attach('s-1'), true, '仍然算挂上了（压缩监听需要装）')
+  const decision = await preSteps[0]!({}, continueStep)
   assert.ok(logs.includes('info:imp-context-present'))
   assert.ok(!logs.includes('info:imp-context-delivered'))
-  const decision = await preSteps[0]!({}, continueStep)
   assert.equal((decision.messages ?? []).length, 0, '一条都不该重复投')
 })
 
@@ -143,7 +144,7 @@ test('会话恢复时无条件重投（跟着系统提示词重建走）', async
   logs.length = 0
 
   // 恢复：历史如何都不影响——恢复后这一轮必须有完整上下文。
-  assert.equal(reinjector.recheck('s-1'), true)
+  assert.equal(reinjector.recheck('s-1', 'resume'), true)
   assert.ok(logs.includes('info:imp-context-restored'))
   const decision = await preSteps[0]!({}, continueStep)
   const kinds = ((decision.messages ?? []) as Array<{ source?: { kind: string } }>).map(m => m.source?.kind)
@@ -154,7 +155,7 @@ test('历史齐全的会话恢复时也重投（用户要的是「恢复后确�
   const { reinjector, preSteps } = make({ history: ['imp-lark-persona', 'imp-lark-protocol'] })
   reinjector.attach('s-1')
   assert.equal(preSteps.length, 1)
-  assert.equal(reinjector.recheck('s-1'), true)
+  assert.equal(reinjector.recheck('s-1', 'resume'), true)
 })
 
 test('卸载后监听全部撤销', () => {

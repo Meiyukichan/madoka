@@ -52,6 +52,17 @@ export interface AgentScope {
 export interface DeliveryHandle {
   /** 追加一批消息，等下一个 step 消费。 */
   push(entries: readonly DeliveryEntry[]): void
+  /**
+   * 在**第一个进入的 step** 之前算一次「要不要补投」。
+   *
+   * 为什么不在 `attach` 当场算：判据是「会话历史里有没有同名 `source.kind`」，而建会话时就
+   * 交进去的那批上下文，在 `attach` 那一刻往往还没进历史快照 —— 那时判必然得出「没有」，
+   * 于是同一个会话被投两遍（实测：首轮一次、第一个工具调用之后又一次）。挪到第一个 step 之前，
+   * 那批消息已经是这一步的输入，判据才准。决策只跑一次。
+   *
+   * @param decide - 返回本批要投的条目（空数组 = 不投）。
+   */
+  ensure(decide: () => readonly DeliveryEntry[]): void
   /** 当前是否还有没被消费的消息。 */
   pending(): boolean
   dispose(): void
@@ -88,12 +99,24 @@ export function installContextDelivery(
   initial: readonly PluginContextMessage[] = [],
 ): DeliveryHandle {
   let pending: PluginContextMessage[] = [...initial]
+  let decide: (() => readonly DeliveryEntry[]) | undefined
   const scope = agentCtx as {
     on?: (name: string, listener: PreStepListener, options?: { prepend?: boolean }) => (() => void) | undefined
   } | undefined
 
   const listener: PreStepListener = async (_payload, next) => {
     const decision: PreStepDecision = await next()
+    // 决策排在 `next()` 之后、消费 pending 之前：此时建会话交进来的那批已经在历史里了。
+    if (decide !== undefined) {
+      const pick = decide
+      decide = undefined
+      try {
+        const entries = pick()
+        if (entries.length > 0) pending.push(...buildContextMessages(entries))
+      } catch {
+        // 决策抛错只影响「补不补」，不能拖垮这一步。
+      }
+    }
     if (pending.length === 0) return decision
     // 这一步没真正进入（reject）：消息留给下一个 step，别丢。
     if (decision.kind === 'reject') return decision
@@ -108,9 +131,13 @@ export function installContextDelivery(
     push(entries) {
       if (entries.length > 0) pending.push(...buildContextMessages(entries))
     },
-    pending: () => pending.length > 0,
+    ensure(pick) {
+      decide = pick
+    },
+    pending: () => pending.length > 0 || decide !== undefined,
     dispose() {
       pending = []
+      decide = undefined
       try {
         off?.()
       } catch {

@@ -12,6 +12,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { statSync } from 'node:fs'
 
 import { backupCorrupt, readJson, writeJsonAtomic } from '../storage/atomic.ts'
 import { withDirLockSync } from '../storage/lock.ts'
@@ -52,12 +53,16 @@ export class TrackRegistry {
   private sessionOf: ((issueId: string) => string | undefined) | undefined
   private hasLink: ((issueId: string) => boolean) | undefined
   private isArchivedSession: ((sessionId: string) => boolean) | undefined
+  /** 会话能不能真的打开（注入的探针；缺省不探，保持旧行为）。 */
+  private sessionOpenable: ((sessionId: string) => Promise<boolean>) | undefined
   private renameSession: ((issueId: string, title: string) => void) | undefined
   private readonly now: () => number
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
   private gateway: IssueGateway | undefined
   private tracks = new Map<string, Map<string, ImpTrack>>()
   private loaded = false
+  /** 上次读盘时文件的 mtime（0 = 文件不存在）。 */
+  private loadedMtime = 0
 
   constructor(options: TrackRegistryOptions) {
     this.root = options.root
@@ -78,6 +83,11 @@ export class TrackRegistry {
   }
 
   /** 装配后注入「会话是否已归档」：归档=关掉，castboard 恢复不了，必须换单。 */
+  /** 注入「会话能不能打开」的探针：会话 id 在、没归档，但续跑失败的场景要靠它换单。 */
+  setSessionOpenable(probe: (sessionId: string) => Promise<boolean>): void {
+    this.sessionOpenable = probe
+  }
+
   setSessionOf(sessionOf: (issueId: string) => string | undefined): void {
     this.sessionOf = sessionOf
   }
@@ -101,6 +111,26 @@ export class TrackRegistry {
     if (this.loaded) return
     this.loaded = true
     this.tracks = this.load()
+    this.loadedMtime = mtimeOf(tracksFile(this.root))
+  }
+
+  /**
+   * 外部（IM 接入插件）可能在本宿主 `ready()` 之后才写 `imp-tracks.json`：插件 `apply`
+   * 的先后顺序不保证，读一次就锁死的实现会一直 `track-not-found`。这里按 mtime 补读一次。
+   *
+   * 文件被写成空 / 坏的时候**保留内存**：不能因为一次坏写把正在跑的助手频道抹掉。
+   */
+  refreshIfChanged(): void {
+    this.ready()
+    const mtime = mtimeOf(tracksFile(this.root))
+    if (mtime === this.loadedMtime) return
+    const next = this.load()
+    this.loadedMtime = mtime
+    if (next.size === 0 && this.tracks.size > 0) {
+      this.log('warn', 'tracks-reload-empty', '文件为空或不可读，保留内存中的频道表')
+      return
+    }
+    this.tracks = next
   }
 
   /** 新建一条频道；同一个 (app, 外部会话) 不要建两次——那是接入插件的责任。 */
@@ -184,18 +214,34 @@ export class TrackRegistry {
       }
       if (reusable) {
         // 重启不换 issue（设计文档 5.2 的铁律）：关系表里还认识这条 issue 就一律复用。
+        // 但「复用」的前提是会话真能打开——会话 id 在、也没归档，却 awake/续跑都失败时，
+        // 旧逻辑会一直复用它，消息永远投不进去。所以每种失效各有明确分支。
         const hasHistory = track.lastTurnAt !== undefined
-        const known = this.hasLink?.(track.issueId) ?? true
-        const graceOver = this.now() - (track.lastTurnAt ?? 0) > SESSION_GRACE_MS
-        if (hasHistory && !known && graceOver) {
-          // castboard 完全不认识它，且已过宽限期：会话真的接不上了。
-          this.log('warn', 'session-missing', `${appId}/${trackId} ${track.issueId}: 关系表里已不存在，换单`)
-          reusable = false
-        } else if (hasHistory) {
+        const sessionId = this.sessionOf?.(track.issueId)
+        if (sessionId === undefined) {
+          // 关系表里还没有会话：有历史时看关系表认不认识 + 是否过了宽限期。
+          const known = this.hasLink?.(track.issueId) ?? true
+          const graceOver = this.now() - (track.lastTurnAt ?? 0) > SESSION_GRACE_MS
+          if (hasHistory && !known && graceOver) {
+            // castboard 完全不认识它，且已过宽限期：会话真的接不上了。
+            this.log('warn', 'session-missing', `${appId}/${trackId} ${track.issueId}: 关系表里已不存在，换单`)
+            reusable = false
+          }
+        } else if (this.isArchivedSession?.(sessionId) === true) {
           // 会话被**归档**等于关掉：castboard 恢复不了它，只能换单重开。
-          const sessionId = this.sessionOf?.(track.issueId)
-          if (sessionId !== undefined && this.isArchivedSession?.(sessionId) === true) {
-            this.log('warn', 'session-archived', `${appId}/${trackId} ${track.issueId}: 会话 ${sessionId} 已归档，换单`)
+          this.log('warn', 'session-archived', `${appId}/${trackId} ${track.issueId}: 会话 ${sessionId} 已归档，换单`)
+          reusable = false
+        } else if (this.sessionOpenable !== undefined && hasHistory) {
+          // 会话 id 在、没归档，但可能根本打不开：探一次。探针抛错当作「能」——
+          // 不能因为一次抖动就把好好的会话换掉。
+          let openable = true
+          try {
+            openable = await this.sessionOpenable(sessionId)
+          } catch (error) {
+            this.log('warn', 'session-openable-probe-failed', `${sessionId}: ${errorText(error)}`)
+          }
+          if (!openable) {
+            this.log('warn', 'session-unopenable', `${appId}/${trackId} ${track.issueId}: 会话 ${sessionId} 打不开，换单`)
             reusable = false
           }
         }
@@ -476,4 +522,13 @@ function normalizeInstance(raw: string | undefined): string | undefined {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** 文件 mtime（毫秒）；不存在或不可读返回 0。 */
+function mtimeOf(file: string): number {
+  try {
+    return statSync(file).mtimeMs
+  } catch {
+    return 0
+  }
 }

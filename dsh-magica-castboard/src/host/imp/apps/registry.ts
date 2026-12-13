@@ -11,7 +11,7 @@
  *
  * @module dsh-magica-castboard/host/imp/apps/registry
  */
-import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
@@ -167,6 +167,8 @@ export class AppRegistry {
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
   private apps = new Map<string, ImpApp>()
   private loaded = false
+  /** 上次读盘时文件的 mtime（0 = 文件不存在）。 */
+  private loadedMtime = 0
   private readonly listeners = new Set<() => void>()
 
   /** 助手表变化（新建 / 改名 / 删模板 / 设定更新 / 主人账号绑定）时通知。 */
@@ -202,9 +204,45 @@ export class AppRegistry {
     if (this.loaded) return
     this.loaded = true
     this.apps = this.load()
+    this.loadedMtime = mtimeOf(appsFile(this.root))
+    this.afterLoad()
+  }
+
+  /**
+   * 外部（IM 接入插件）可能在本宿主 `ready()` 之后才写 `imp-apps.json`：插件 `apply` 的顺序
+   * 不保证，读一次就锁死的实现会一直 `app-not-found`。这里按 mtime 补读一次。
+   *
+   * 文件被写成空 / 坏的时候**保留内存**：不能因为一次坏写把正在跑的助手抹掉。
+   */
+  refreshIfChanged(): void {
+    this.ready()
+    const mtime = mtimeOf(appsFile(this.root))
+    if (mtime === this.loadedMtime) return
+    const next = this.load()
+    this.loadedMtime = mtime
+    if (next.size === 0 && this.apps.size > 0) {
+      this.log('warn', 'apps-reload-empty', '文件为空或不可读，保留内存中的助手表')
+      return
+    }
+    this.apps = next
+    this.afterLoad()
+    for (const listener of this.listeners) {
+      try {
+        listener()
+      } catch {
+        // 一个监听器出错不能影响其他监听器
+      }
+    }
+  }
+
+  /** 读盘之后的收尾：补齐骨架、迁移早期格式。 */
+  private afterLoad(): void {
     // 早期版本把技能库拼在 `person.md` 尾巴：启动时迁移一次，之后再匹配不到就是幂等的。
     for (const app of this.apps.values()) {
       try {
+        // 外部迁移（IM 接入插件）只写了 persona，骨架文件可能缺：只补缺、不覆盖。
+        // 只补缺、不覆盖：外部迁移可能已经写好内容。
+        copyScaffoldContent(scaffoldDir(this.root), appDir(this.root, app.appId))
         if (migrateLegacyProfile(appDir(this.root, app.appId))) {
           this.log('info', 'profile-migrated', `${app.appId}: 技能库从 person.md 搬到 skills.json`)
         }
@@ -261,35 +299,64 @@ export class AppRegistry {
       updatedAt: now,
     }
 
-    const staged = join(partnerRoot(this.root), '.staging', `${appId}-${randomUUID()}`)
-    // 临时目录用完即清：成功时 staged 已被改名移走，失败时先删 staged；两种情况都不留 `.staging`。
-    const clearStaging = (): void => {
-      rmSync(staged, { recursive: true, force: true })
-      rmSync(join(partnerRoot(this.root), '.staging'), { recursive: true, force: true })
-    }
-    let copied: readonly string[]
-    try {
-      ensureDir(staged)
-      copied = copyScaffoldContent(scaffoldDir(this.root), staged)
-    } catch (error) {
-      clearStaging()
-      return { ok: false, error: 'staging-failed', detail: errorText(error) }
+    const target = appDir(this.root, appId)
+    // 目标目录已存在有两种来源：① 外部迁移（IM 接入插件）已经落好库；② 重试同一个 appId。
+    // 两种情况都**不能覆盖**：只补缺（骨架 + 缺失的 person.md），也不把它记成「本次新建」，
+    // 否则后面写账本失败时会把别人的库删掉。
+    let createdDir = false
+    let copied: readonly string[] = []
+    if (existsSync(target)) {
+      try {
+        copied = copyScaffoldContent(scaffoldDir(this.root), target)
+        const person = join(target, 'persona', 'person.md')
+        if (!existsSync(person)) {
+          ensureDir(join(target, 'persona'))
+          // 空文件而不是塞一段默认人格：人格归用户，宿主不替他决定。
+          writeFileAtomic(person, '')
+        }
+      } catch (error) {
+        return { ok: false, error: 'staging-failed', detail: errorText(error) }
+      }
+    } else {
+      const staged = join(partnerRoot(this.root), '.staging', `${appId}-${randomUUID()}`)
+      // 临时目录用完即清：成功时 staged 已被改名移走，失败时先删 staged；两种情况都不留 `.staging`。
+      const clearStaging = (): void => {
+        rmSync(staged, { recursive: true, force: true })
+        rmSync(join(partnerRoot(this.root), '.staging'), { recursive: true, force: true })
+      }
+      try {
+        ensureDir(staged)
+        copied = copyScaffoldContent(scaffoldDir(this.root), staged)
+      } catch (error) {
+        clearStaging()
+        return { ok: false, error: 'staging-failed', detail: errorText(error) }
+      }
+
+      const persona = input.persona ?? template.persona
+      if (persona !== undefined && persona.trim() !== '') {
+        ensureDir(join(staged, 'persona'))
+        writeFileAtomic(join(staged, 'persona', 'person.md'), `${persona.trim()}\n`)
+      }
+
+      try {
+        renameSync(staged, target)
+        clearStaging()
+        createdDir = true
+      } catch (error) {
+        clearStaging()
+        return { ok: false, error: 'staging-failed', detail: errorText(error) }
+      }
     }
 
+    // 人格：目录已存在时不覆盖（用户的库归用户）；新建时按入参 / 模板写。
     const persona = input.persona ?? template.persona
     let personaWritten = false
-    if (persona !== undefined && persona.trim() !== '') {
-      ensureDir(join(staged, 'persona'))
-      writeFileAtomic(join(staged, 'persona', 'person.md'), `${persona.trim()}\n`)
+    if (!createdDir) {
+      personaWritten = false
+    } else if (persona !== undefined && persona.trim() !== '') {
+      ensureDir(join(target, 'persona'))
+      writeFileAtomic(join(target, 'persona', 'person.md'), `${persona.trim()}\n`)
       personaWritten = true
-    }
-
-    try {
-      renameSync(staged, appDir(this.root, appId))
-      clearStaging()
-    } catch (error) {
-      clearStaging()
-      return { ok: false, error: 'staging-failed', detail: errorText(error) }
     }
 
     try {
@@ -304,7 +371,7 @@ export class AppRegistry {
         this.loaded = true
       })
     } catch (error) {
-      rmSync(appDir(this.root, appId), { recursive: true, force: true })
+      if (createdDir) rmSync(appDir(this.root, appId), { recursive: true, force: true })
       if (error instanceof NameTakenError) {
         const winner = this.byName(name)
         if (winner !== undefined) return { ok: true, created: false, app: winner }
@@ -547,4 +614,13 @@ function idInOwner(owner: string): string | undefined {
 /** 目录是否存在（给排障/测试用）。 */
 export function appDirExists(root: string, appId: string): boolean {
   return existsSync(appDir(root, appId))
+}
+
+/** 文件 mtime（毫秒）；不存在或不可读返回 0。 */
+function mtimeOf(file: string): number {
+  try {
+    return statSync(file).mtimeMs
+  } catch {
+    return 0
+  }
 }

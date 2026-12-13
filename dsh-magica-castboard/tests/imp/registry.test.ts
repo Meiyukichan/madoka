@@ -1,7 +1,7 @@
 /**
  * 助手注册表的单测：创建事务、幂等、名字唯一、模板缺失、改名、删除保留库。
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -69,17 +69,23 @@ describe('create', () => {
     assert.equal(existsSync(join(partnerRoot(root), '.staging')), false)
   })
 
-  it('removes the staging directory when the library cannot be moved into place', async () => {
-    // 最终目录已被占用 → 改名这一步必然失败，验证失败出口也清掉 `.staging`。
+  it('adopts an existing library instead of overwriting it', async () => {
+    // 目录已被占用（外部迁移先落了库）：原地补缺、不覆盖，也不当成「本次新建」——
+    // 后面写账本失败时不能把别人的库删掉。
     const appId = 'app-occupied'
-    ensureDir(appDir(root, appId))
-    const before = readdirSync(partnerRoot(root)).sort()
+    const dir = appDir(root, appId)
+    ensureDir(dir)
+    ensureDir(join(dir, 'persona'))
+    writeFileSync(join(dir, 'persona', 'person.md'), '既有的人格\n', 'utf8')
     const result = await apps.create(makeApp({ appId }))
-    assert.equal(result.ok, false)
-    if (result.ok) return
-    assert.equal(result.error, 'staging-failed')
+    assert.equal(result.ok, true)
+    if (!result.ok) return
+    assert.equal(result.created, true)
+    // 既有内容一个字节都不能动。
+    assert.equal(readFileSync(join(dir, 'persona', 'person.md'), 'utf8'), '既有的人格\n')
+    // 骨架补齐：scaffold 里那些文件现在应该在。
+    assert.equal(existsSync(join(dir, 'skills.json')), true)
     assert.equal(existsSync(join(partnerRoot(root), '.staging')), false)
-    assert.deepEqual(readdirSync(partnerRoot(root)).sort(), before)
   })
 
   it('is idempotent by name (case-insensitive)', async () => {

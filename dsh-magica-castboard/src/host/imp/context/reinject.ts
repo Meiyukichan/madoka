@@ -62,9 +62,14 @@ function deliveredKinds(agent: AgentWithHistory | undefined): Set<string> {
   return kinds
 }
 
+/** 关系表还没写入时的重试节奏（毫秒）：总量约 1.3 秒，够跨过引擎那几十毫秒的时序差。 */
+export const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [0, 30, 100, 300, 800]
+
 export interface ReinjectOptions {
   /** 会话 → 我们的路由；undefined 表示不是我们的会话。 */
   readonly routeOf: (sessionId: string) => { readonly appId: string; readonly trackId: string } | undefined
+  /** 关系表还没写入时的重试节奏；缺省 `DEFAULT_RETRY_DELAYS_MS`。 */
+  readonly retryDelaysMs?: readonly number[]
   /** 按会话渲染上下文（每次重算，含 bot/owner/issueId/群名等动态值）。 */
   readonly render: (sessionId: string) => readonly DeliveryEntry[]
   /** 宿主 agent（`agents.get(sessionId)`）。 */
@@ -80,7 +85,11 @@ interface SessionDelivery {
 
 export class ContextReinjector {
   private readonly options: ReinjectOptions
-  private readonly sessions = new Map<string, SessionDelivery>()
+  private readonly sessions = new Map<string, SessionDelivery>
+  /** 关系表还没写入时的重试计数与定时器（按会话）。 */
+  private readonly retries = new Map<string, number>()
+  private readonly retryTimers = new Map<string, unknown>()
+  private readonly exhausted = new Set<string>()
 
   constructor(options: ReinjectOptions) {
     this.options = options
@@ -102,23 +111,43 @@ export class ContextReinjector {
    */
   attach(sessionId: string, options: { readonly force?: boolean } = {}): boolean {
     if (this.sessions.has(sessionId)) return false
-    if (this.options.routeOf(sessionId) === undefined) return false
+    if (this.options.routeOf(sessionId) === undefined) {
+      // 引擎的顺序是「会话开跑 → 再写 assigneeSessionId」，而会话刚建好就触发本函数，
+      // 两者差几十毫秒。只等下一个事件的话，一轮「你好」可能只有一步，等到下一事件时首轮
+      // 已经结束了。这里按节奏重试几次（总量约 1.3 秒，对普通会话只是几次空判断）。
+      this.retryLater(sessionId, options)
+      return false
+    }
     const agent = this.options.agentOf(sessionId)
-    if (agent?.ctx?.on === undefined) return false
+    if (agent?.ctx?.on === undefined) {
+      // 静默返回会让「为什么这次没投」无从判断：时序问题与配置问题的处理方向完全不同。
+      this.options.log('info', 'imp-context-skipped', `${sessionId}: agent 作用域还没就绪（没有 ctx.on）`)
+      return false
+    }
     const entries = this.options.render(sessionId)
-    if (entries.length === 0) return false
+    if (entries.length === 0) {
+      this.options.log('info', 'imp-context-skipped', `${sessionId}: 渲染不出任何上下文（助手/频道查不到）`)
+      return false
+    }
+    this.retries.delete(sessionId)
+    this.clearRetry(sessionId)
 
     const handle = installContextDelivery(agent.ctx, [])
-    // 历史里已经投过就不重复投：重载/重启后这份内容本来就在会话里。
-    // 会话恢复（force）例外：用户要的是「恢复后这一轮确实有」，见 `recheck`。
-    const already = options.force === true ? new Set<string>() : deliveredKinds(agent)
-    const missing = entries.filter(entry => !already.has(entry.name))
-    if (missing.length === 0) {
-      this.options.log('info', 'imp-context-present', `${sessionId}: ${entries.map(entry => entry.name).join('、')}`)
+    // 判重放在**第一个 step 之前**算：建会话交进来的那批此刻还没进历史快照，当场判会得出
+    // 「没有」，于是同一个会话被投两遍。会话恢复（force）例外，见 `recheck`。
+    if (options.force === true) {
+      handle.push(entries)
+      this.options.log('info', 'imp-context-delivered', `${sessionId}: ${entries.map(entry => entry.name).join('、')}`)
     } else {
-      handle.push(missing)
-      this.options.log('info', 'imp-context-delivered',
-        `${sessionId}: ${missing.map(entry => entry.name).join('、')}`)
+      let reported = false
+      handle.ensure(() => {
+        const missing = entries.filter(entry => !deliveredKinds(agent).has(entry.name))
+        reported = true
+        this.options.log('info', missing.length === 0 ? 'imp-context-present' : 'imp-context-delivered',
+          `${sessionId}: ${(missing.length === 0 ? entries : missing).map(entry => entry.name).join('、')}`)
+        return missing
+      })
+      void reported
     }
     // 压缩把上下文消息 shadow 掉：在本会话的 agent 作用域上监听，重投一次。
     const offCompaction = agent.ctx.on('session/event', ((_session: unknown, event: unknown): void => {
@@ -141,16 +170,58 @@ export class ContextReinjector {
    *
    * @returns 是否投出。
    */
-  recheck(sessionId: string): boolean {
-    if (this.options.routeOf(sessionId) === undefined) return false
+  recheck(sessionId: string, source?: string): boolean {
+    if (this.options.routeOf(sessionId) === undefined) {
+      this.retryLater(sessionId, { force: source === 'resume' })
+      return false
+    }
     const entries = this.options.render(sessionId)
     if (entries.length === 0) return false
     const delivery = this.sessions.get(sessionId)
-    if (delivery === undefined) return this.attach(sessionId, { force: true })
+    // 口径是「每次 agent/created 投一次，不是每轮」。新建会话的内容已由创建腿交进去了，
+    // 再推一遍就是同一轮两份（实测踩过）；只有 resume（重新打开会话 / 重启后点开）必须
+    // 无条件补一次 —— 用户要的是「恢复后这一轮确实有」。
+    const force = source === 'resume'
+    if (delivery === undefined) {
+      this.retries.delete(sessionId)
+      this.clearRetry(sessionId)
+      return this.attach(sessionId, { force })
+    }
+    if (!force) return true
     delivery.handle.push(entries)
     this.options.log('info', 'imp-context-restored',
       `${sessionId}: ${entries.map(entry => entry.name).join('、')}`)
     return true
+  }
+
+  /** 关系表还没写入时的重试节奏：总量约 1.3 秒，够跨过引擎那几十毫秒的时序差。 */
+  private retryLater(sessionId: string, options: { readonly force?: boolean }): void {
+    const delays = this.options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
+    const used = this.retries.get(sessionId) ?? 0
+    if (used >= delays.length) {
+      if (!this.exhausted.has(sessionId)) {
+        this.exhausted.add(sessionId)
+        this.options.log('warn', 'imp-context-route-missing',
+          `${sessionId}: 重试 ${String(delays.length)} 次仍查不到路由，放弃本会话`)
+      }
+      return
+    }
+    this.retries.set(sessionId, used + 1)
+    this.clearRetry(sessionId)
+    const timer = setTimeout(() => {
+      this.retryTimers.delete(sessionId)
+      this.attach(sessionId, options)
+    }, delays[used])
+    // 不拖住进程退出。
+    ;(timer as { unref?: () => void }).unref?.()
+    this.retryTimers.set(sessionId, timer)
+  }
+
+  private clearRetry(sessionId: string): void {
+    const timer = this.retryTimers.get(sessionId)
+    if (timer === undefined) return
+    clearTimeout(timer as never)
+    this.retryTimers.delete(sessionId)
   }
 
   /**

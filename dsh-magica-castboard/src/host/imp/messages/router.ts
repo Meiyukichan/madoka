@@ -25,7 +25,7 @@ import type {
 export const MAX_COMMENT_CHARS = 10_000
 
 export interface MessageRouterOptions {
-  readonly apps: Pick<AppRegistry, 'get'>
+  readonly apps: Pick<AppRegistry, 'get'> & { readonly refreshIfChanged?: () => void }
   readonly tracks: TrackRegistry
   readonly maxAttachments: number
   readonly now?: () => number
@@ -41,7 +41,7 @@ export interface ImpRoute {
 }
 
 export class MessageRouter {
-  private readonly apps: Pick<AppRegistry, 'get'>
+  private readonly apps: Pick<AppRegistry, 'get'> & { readonly refreshIfChanged?: () => void }
   private readonly tracks: TrackRegistry
   private readonly maxAttachments: number
   private readonly now: () => number
@@ -134,6 +134,10 @@ export class MessageRouter {
   /** 入向：一条平台消息 → 一条 issue 评论。 */
   async send(input: ImpInboundMessage): Promise<SendResult> {
     if (!validText(input.appId) || !validText(input.trackId)) return { ok: false, error: 'message-invalid' }
+    // 接入插件的 `apply` 可能在本宿主读盘之后才写助手表 / 频道表：按 mtime 补读一次，
+    // 否则会一直 app-not-found / track-not-found（插件加载顺序不保证）。
+    this.apps.refreshIfChanged?.()
+    this.tracks.refreshIfChanged()
     const app = this.apps.get(input.appId)
     if (app === undefined) return { ok: false, error: 'app-not-found' }
     const track = this.tracks.getTrack(input.appId, input.trackId)

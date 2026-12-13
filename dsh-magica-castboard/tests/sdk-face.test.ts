@@ -329,7 +329,9 @@ test('comments.publish：带 commentAt / 作者类型，role 为空时不写列�
   assert.equal(first.commentId, 'c-1')
   assert.equal(first.commentRole, 'assignee')
   assert.equal(first.commentAuthorType, 'system')
-  assert.match(String(first.commentAt), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/)
+  // 带时区的 UTC：服务端只认 `Z` 或 `+08:00`，无时区串会被判 invalid_request，
+  // 于是每条评论都发不进共享库（详见 isoUtc 的注释）。
+  assert.match(String(first.commentAt), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
   const second = (sent[1] as { comments: Record<string, unknown>[] }).comments[0]!
   // NULL direction must stay unset in the cloud (not rewritten to `assigner`).
   assert.equal('commentRole' in second, false)
