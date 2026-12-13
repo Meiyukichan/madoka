@@ -2025,6 +2025,13 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
   let workspaceRegistry: WorkspaceRegistryLike | undefined
   /** 助手宿主认领的待决项（`applyAssistant` 装配完才有）。 */
   let assistantInteractions: ExternalInteractionSource | undefined
+  /**
+   * 主 SDK 面（`createSdkFaces` 在 `ready()` 里才建好）。
+   *
+   * 提到 `apply` 作用域：助手网关要懒取它，用主客户端的鉴权与本机实例标识 ——
+   * 网关自建客户端没有 accountId，建单会被共享库拒绝（`owner-account-missing`）。
+   */
+  let sdkFacesRef: SdkFaces | undefined
   const routeDisposers: (() => void)[] = []
 
   // 助手宿主（原 dsh-magica-imp）与看板同一个插件：服务名仍是 `'imp'`，IM 接入插件靠它拿能力。
@@ -2037,6 +2044,10 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
         : createCastboardInteractionSource(() => runtime?.interactions),
       // 助手认领的提问也进 castboard 那份待决表：DSH 侧与 IM 侧共用一份数据。
       publishInteractions: source => { assistantInteractions = source },
+      // 网关复用主客户端的鉴权与身份：自建客户端没有 accountId，建单会被共享库拒绝
+      // （`owner-account-missing`）；实例标识也要与 castboard 同一份（身份文件优先）。
+      teamworkClient: () => sdkFacesRef?.client,
+      instance: () => sdkFacesRef?.mineInstance,
     })
     note('info', 'assistant-interactions-published', assistantInteractions === undefined ? 'none' : 'ready')
   } catch (error) {
@@ -2064,6 +2075,7 @@ export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
     let faces: SdkFaces | undefined
     try {
       faces = await createSdkFaces({ instance: process.env.DSH_TEAMWORK_INSTANCE ?? '127.0.0.1:3080' })
+      sdkFacesRef = faces
       if (faces.missing.length > 0) note('warn', 'sdk-faces-missing', faces.missing.join(', '))
     } catch (error) {
       note('warn', 'sdk-faces-failed', errorText(error))

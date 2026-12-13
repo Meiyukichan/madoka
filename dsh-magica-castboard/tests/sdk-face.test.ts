@@ -4,7 +4,43 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createSdkFaces, type CastboardClientLike } from '../src/host/pipeline/sdk-face.ts'
+import { createSdkFaces, resolveSelfDevice, type CastboardClientLike } from '../src/host/pipeline/sdk-face.ts'
+
+test('resolveSelfDevice：身份文件优先于网卡地址', () => {
+  // 远端实例的身份文件由 Windows 侧经 SSH 注入 `{远端 IP, SSH 端口}`；
+  // 实例自己的网卡 IP + 3080 在外部不可达，所以文件优先。
+  assert.equal(
+    resolveSelfDevice({ teamworkDefaultDevice: () => ({ ip: '7.237.89.211', port: 32512 }), mineInstance: () => '10.0.0.5:3080' }),
+    '7.237.89.211:32512',
+  )
+  // 文件里没有端口：补 3080。
+  assert.equal(
+    resolveSelfDevice({ teamworkDefaultDevice: () => ({ ip: '192.168.3.7' }), mineInstance: () => '10.0.0.5:3080' }),
+    '192.168.3.7:3080',
+  )
+})
+
+test('resolveSelfDevice：文件缺失/坏掉时退回网卡地址', () => {
+  assert.equal(
+    resolveSelfDevice({ teamworkDefaultDevice: () => undefined, mineInstance: () => '192.168.3.7:3080' }),
+    '192.168.3.7:3080',
+  )
+  assert.equal(
+    resolveSelfDevice({
+      teamworkDefaultDevice: () => { throw new Error('bad json') },
+      mineInstance: () => '192.168.3.7:3080',
+    }),
+    '192.168.3.7:3080',
+    '读文件抛错不能中断解析',
+  )
+  // 端口是 0（占位值）：补 3080。
+  assert.equal(resolveSelfDevice({ mineInstance: () => '192.168.3.7:0' }), '192.168.3.7:3080')
+})
+
+test('resolveSelfDevice：两条来源都没有时返回 undefined（交给调用方的配置值）', () => {
+  assert.equal(resolveSelfDevice({}), undefined)
+  assert.equal(resolveSelfDevice({ teamworkDefaultDevice: () => ({ ip: '   ' }), mineInstance: () => '' }), undefined)
+})
 
 test('缺 createCastboardClient → 全部缺失、不抛', async () => {
   const faces = await createSdkFaces({ instance: 'x', load: async () => ({}) })

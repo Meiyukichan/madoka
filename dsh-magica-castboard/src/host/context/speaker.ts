@@ -18,29 +18,51 @@
 const SPEAKER_PREFIX = /^\[([^\]\s]+)(?:\s+(?:\(([^\]]*?)\)|([^\]\s][^\]]*?)))?\s+(\d{1,2}:\d{2})\]\s*/
 
 /**
+ * 拆解前缀里的身份：`id` 是唯一的身份键（`union_id` / 账号），`name` 只用于展示。
+ *
+ * @param body - 评论正文。
+ * @returns `{ id, name? }`；两者都空时 undefined。
+ */
+export function speakerPartsOf(body: string): { id: string; name?: string } | undefined {
+  const match = SPEAKER_PREFIX.exec(body)
+  if (match === null) return undefined
+  const id = match[1]?.trim() ?? ''
+  const name = (match[2] ?? match[3] ?? '').trim()
+  if (id === '' && name === '') return undefined
+  return { id, ...(name === '' ? {} : { name }) }
+}
+
+/**
  * The speaker name from a comment body.
  *
  * @param body - Comment body, possibly starting with `[id (Name) HH:mm]`.
  * @returns The name from the prefix, else the id, else undefined when the body has no such prefix.
  */
 export function speakerOf(body: string): string | undefined {
-  const match = SPEAKER_PREFIX.exec(body)
-  if (match === null) return undefined
-  const id = match[1]?.trim() ?? ''
-  const name = (match[2] ?? match[3] ?? '').trim()
-  if (name !== '') return name
-  return id === '' ? undefined : id
+  const parts = speakerPartsOf(body)
+  if (parts === undefined) return undefined
+  if (parts.name !== undefined) return parts.name
+  return parts.id === '' ? undefined : parts.id
 }
 
 /**
- * `<comment author="…">` 的值：前缀里的发言人优先，其次云端账号。
+ * `<comment author="…">` 的值：`姓名 身份` / 身份 / 姓名，前缀缺失时退回云端账号。
+ *
+ * 为什么两个都给：同名的人无法区分，而身份键是唯一的；只给身份不好读，只给姓名模型
+ * 又没法核对身份 —— 两个都给，既能读又能对。
  *
  * @param body - 评论正文。
  * @param account - 云端记录的 `author`（登录账号）。
- * @returns 要渲染的作者名；两者都没有时 undefined。
+ * @returns 要渲染的作者；全都拿不到时 undefined。
  */
 export function authorOf(body: string, account: string | undefined): string | undefined {
-  const speaker = speakerOf(body)
-  if (speaker !== undefined) return speaker
-  return account === undefined || account === '' ? undefined : account
+  const parts = speakerPartsOf(body)
+  if (parts !== undefined) {
+    const { id, name } = parts
+    if (name !== undefined && name !== id) return id === '' ? name : `${name} ${id}`
+    if (name !== undefined) return name
+    if (id !== '') return id
+  }
+  const trimmed = account?.trim() ?? ''
+  return trimmed === '' ? undefined : trimmed
 }

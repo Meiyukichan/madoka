@@ -13,7 +13,17 @@ import { CastboardClient } from '@meiyukichan/dsh-magica-teamwork'
 import type { MessageGateway } from '../messages/types.ts'
 
 export interface TeamworkGatewayOptions {
+  /** 直接给一个客户端（测试用）。运行时优先用 `clientOf` 懒取。 */
   readonly client?: CastboardClient
+  /**
+   * 懒取主 SDK 客户端。
+   *
+   * 为什么懒取：宿主（castboard）的 SDK 客户端要等 `ready()` 之后才有，而网关在装配期就建好了。
+   * 另外自建客户端没有鉴权，`client.accountId` 为空 → 建单直接 `owner-account-missing`。
+   */
+  readonly clientOf?: () => CastboardClient | undefined
+  /** 本机实例标识（身份文件优先，见 `resolveSelfDevice`）。 */
+  readonly instanceOf?: () => string | undefined
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
 }
 
@@ -28,12 +38,13 @@ function jsonBody(value: unknown): string {
 }
 
 export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): MessageGateway {
-  const client = options.client ?? new CastboardClient()
+  // 每次调用时取一次：宿主客户端可能比网关晚就绪；都没有才自建（自建仅供离线/测试）。
+  const clientOf = (): CastboardClient => options.client ?? options.clientOf?.() ?? new CastboardClient()
   const log = options.log
 
   return {
     async submit(input) {
-      const result = await client.issueCreate({
+      const result = await clientOf().issueCreate({
         issueId: input.issueId,
         title: input.title,
         detail: input.detail,
@@ -58,7 +69,7 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
     },
 
     async status(issueId) {
-      const result = await client.issue.get(issueId)
+      const result = await clientOf().issue.get(issueId)
       if (result.ok) return { status: result.data.status }
       if (result.code === 'not_found') return null
       throw new Error(`${result.code}: ${result.reason}`)
@@ -66,17 +77,17 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
 
     /** 共享库当前登录账号就是 issue 的 assignee/assigner。 */
     ownerAccount() {
-      return client.accountId ?? undefined
+      return clientOf().accountId ?? undefined
     },
 
     /** 本机实例（`ip:port`）：shared library 按它决定派给哪台机器。 */
     ownerInstance() {
-      return client.mineInstance
+      return clientOf().mineInstance
     },
 
     async retitle(issueId, title) {      // PUT 是全字段覆盖但「未传字段保留原值」，所以只给 title 就只改标题。
       try {
-        const result = await client.issue.replace(issueId, { title })
+        const result = await clientOf().issue.replace(issueId, { title })
         if (result.ok) return { ok: true }
         if (result.code === 'not_found') return { ok: false, error: 'issue-gone' }
         log?.('warn', 'gateway-retitle-failed', `${issueId}: ${result.code}: ${result.reason}`)
@@ -90,7 +101,7 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
 
     /** 换单后把旧 issue 收口成终态：留着它调度器会当成待办再拉一次会话。 */
     async abandon(issueId) {
-      const result = await client.issue.replace(issueId, { status: 'abandoned' })
+      const result = await clientOf().issue.replace(issueId, { status: 'abandoned' })
       if (result.ok) return { ok: true }
       // 已经不存在（或已被别人收口）不算失败：目标是「它不再是待办」。
       if (result.code === 'not_found') return { ok: true }
@@ -105,10 +116,10 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
       // 服务端允许先给一个还不存在的 commentId 挂附件（实测 200），
       // 这样 castboard 的 inbox 一发现评论就能同步到附件；反过来就会漏（真机踩过）。
       for (const path of input.attachments ?? []) {
-        const bound = await attachFile(client, log, commentId, path)
+        const bound = await attachFile(clientOf(), log, commentId, path)
         if (!bound.ok) return { ok: false, error: bound.error }
       }
-      const result = await client.castboardAddIssueComments(input.issueId, [{
+      const result = await clientOf().castboardAddIssueComments(input.issueId, [{
         commentId,
         content: input.body,
         commentRole: 'assigner',
@@ -125,7 +136,7 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
 
     /** 单独挂附件（正文分段等场景仍走这条）；写评论时优先用 `addComment({ attachments })`。 */
     async uploadAttachment(input) {
-      return await attachFile(client, log, input.commentId, input.path)
+      return await attachFile(clientOf(), log, input.commentId, input.path)
     },
   }
 }

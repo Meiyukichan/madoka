@@ -90,8 +90,51 @@ export type SdkLoader = () => Promise<{
   createCastboardClient?: (options?: Record<string, unknown>) => CastboardClientLike
   CastboardClient?: new (options?: Record<string, unknown>) => CastboardClientLike
   getLocalIp?: () => string
+  teamworkDefaultDevice?: () => { readonly ip?: string; readonly port?: number } | undefined
   mineInstance?: () => string
 }>
+
+/** 本机 DSH 的固定端口：身份里没有端口时补它。 */
+const LOCAL_DSH_PORT = 3080
+
+/**
+ * 本机对外身份 ip:port：身份文件 → mineInstance() → undefined（交给调用方的配置值）。
+ *
+ * 只读、不抛错：SDK 旧、文件损坏、读不到都静默走下一条。端口缺失或为 0 时补 3080。
+ *
+ * @param module - 已加载的 teamwork SDK。
+ * @returns 身份串；三条来源都拿不到时 undefined。
+ */
+export function resolveSelfDevice(module: {
+  readonly teamworkDefaultDevice?: () => { readonly ip?: string; readonly port?: number } | undefined
+  readonly mineInstance?: () => string
+}): string | undefined {
+  // ① 身份文件（webide 在远端实例上注入的正是这一份）。
+  try {
+    const device = module.teamworkDefaultDevice?.()
+    if (device?.ip !== undefined && device.ip.trim() !== '') {
+      const port = device.port === undefined || device.port <= 0 ? LOCAL_DSH_PORT : device.port
+      return `${device.ip.trim()}:${port}`
+    }
+  } catch {
+    // 文件损坏 / 没权限：走下一条
+  }
+  // ② SDK 的网卡地址。
+  try {
+    const instance = module.mineInstance?.()
+    if (typeof instance === 'string' && instance.trim() !== '') {
+      const match = /^(.+):(\d{1,5})$/.exec(instance.trim())
+      if (match !== null) {
+        const port = Number(match[2])
+        return `${match[1]}:${port <= 0 ? LOCAL_DSH_PORT : port}`
+      }
+      return `${instance.trim()}:${LOCAL_DSH_PORT}`
+    }
+  } catch {
+    // 旧 SDK：走下一条
+  }
+  return undefined
+}
 
 export interface RemoteFinalizeFace {
   finalize: (input: { issueId: string } & FinalizeRemoteInput) => Promise<void>
@@ -341,6 +384,7 @@ async function defaultLoader(): Promise<{
   createCastboardClient?: (options?: Record<string, unknown>) => CastboardClientLike
   CastboardClient?: new (options?: Record<string, unknown>) => CastboardClientLike
   getLocalIp?: () => string
+  teamworkDefaultDevice?: () => { readonly ip?: string; readonly port?: number } | undefined
   mineInstance?: () => string
 }> {
   const specifier = '@meiyukichan/dsh-magica-teamwork'
@@ -349,6 +393,7 @@ async function defaultLoader(): Promise<{
       createCastboardClient?: (options?: Record<string, unknown>) => CastboardClientLike
       CastboardClient?: new (options?: Record<string, unknown>) => CastboardClientLike
       getLocalIp?: () => string
+      teamworkDefaultDevice?: () => { readonly ip?: string; readonly port?: number } | undefined
       mineInstance?: () => string
     }
   } catch (error) {
@@ -367,24 +412,20 @@ export async function createSdkFaces(options: {
 }): Promise<SdkFaces> {
   const module = await (options.load ?? defaultLoader)()
   const missing: string[] = []
-  // `mineInstance()` is the SDK's authoritative `${ip}:${port}`. Without this,
-  // the client falls back to a bare host and workspace rows lose their port.
-  let resolvedInstance = options.instance
-  if (typeof module.mineInstance === 'function') {
-    try {
-      resolvedInstance = module.mineInstance()
-    } catch { /* keep the configured fallback */ }
-  }
-  // The SDK may be older or the env may omit the port; every castboard identity
-  // is `ip:port`, and the local host always listens on 3080.
-  if (!/:\d+$/.test(resolvedInstance) || /:0$/.test(resolvedInstance)) {
-    resolvedInstance = `${resolvedInstance.replace(/:0$/, '')}:3080`
-  }
+  // 本机实例标识的取值顺序：**身份文件优先**，其次 SDK 的 `mineInstance()`，最后配置值。
+  //
+  // 为什么身份文件优先：远端实例（webide）的身份文件由 Windows 侧经 SSH 注入
+  // `{ 远端 IP, SSH 端口 }`（如 `7.237.89.211:32512`），而实例自己的网卡 IP + 3080 在
+  // 外部根本不可达 —— 拿它当标识，工作区索引 join 不上设备台账、派活也寻不到这台机器。
+  const resolvedInstance = resolveSelfDevice(module) ?? options.instance
+  const withPort = /:\d+$/.test(resolvedInstance) && !/:0$/.test(resolvedInstance)
+    ? resolvedInstance
+    : `${resolvedInstance.replace(/:0$/, '')}:3080`
   let client: CastboardClientLike | undefined
   if (typeof module.createCastboardClient === 'function') {
     client = module.createCastboardClient({
       logger: teamworkLogger,
-      instance: resolvedInstance,
+      instance: withPort,
       os: options.os,
       baseUrl: options.baseUrl ?? 'http://127.0.0.1:3939',
       ...options.clientOptions,
@@ -393,7 +434,7 @@ export async function createSdkFaces(options: {
     // Published form: `new CastboardClient({ baseUrl, instance, os })`
     client = new module.CastboardClient({
       logger: teamworkLogger,
-      instance: resolvedInstance,
+      instance: withPort,
       os: options.os,
       baseUrl: options.baseUrl ?? 'http://127.0.0.1:3939',
       ...options.clientOptions,
@@ -441,7 +482,7 @@ export async function createSdkFaces(options: {
   // A constructible client is not necessarily usable. Probe /auth/me once: a `login_required`
   // result is a state, not a missing capability — the panel still needs the auth face so it can
   // show the login dialog. Only a broken/missing probe degrades the face list.
-  const faces: SdkFaces = { client, missing, mineInstance: resolvedInstance }
+  const faces: SdkFaces = { client, missing, mineInstance: withPort }
   let authUnavailable = false
   /** Live `auth.me()` role for the current process (never read from credentials). */
   let roleCache: string | undefined

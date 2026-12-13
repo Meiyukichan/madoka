@@ -1,4 +1,4 @@
-﻿/**
+/**
  * The single renderer for `castboard-issue-comments`.
  *
  * The structure follows the raw host `lattice-issue-comments` shape, with only
@@ -46,15 +46,42 @@ export function commentAttachmentLines(
   ]
 }
 
+/** 本批之外附带的历史窗口信息（见 `deliver.ts` 的 `HISTORY_LIMIT`）。 */
+export interface CommentsXmlWindow {
+  /** 窗口之前那条评论的时刻（毫秒）；窗口覆盖全部历史时不写。 */
+  readonly since?: number
+  /** 因窗口/上限被截断的条数。 */
+  readonly omitted?: number
+  /** 本批新投递的条数。 */
+  readonly newCount?: number
+  /** 附带的历史窗口条数。 */
+  readonly historyCount?: number
+}
+
 export function commentsXml(
   anchorId: string,
   comments: readonly ThreadComment[],
   side: CommentReplySide = 'assignee',
   attachmentsOf?: CommentAttachmentsOf,
+  window?: CommentsXmlWindow,
 ): string {
   const anchor = escapeXmlAttr(anchorId)
+  // 三个计数分工（只写 count 时，读日志的人和模型都会把 `count="7"` 读成「7 条新消息」）：
+  //   count   = 本元素里的评论总数（含附带的历史窗口）
+  //   new     = 本次投递的新评论
+  //   history = 附带的上下文窗口
+  // since/omitted 与 lattice 的 <comments_since_last_execution> 同义，缺了会让模型把
+  // 「窗口外的历史」读成「不存在」。
+  const attrs = [
+    `count="${comments.length}"`,
+    ...(window?.newCount === undefined ? [] : [`new="${window.newCount}"`]),
+    ...(window?.historyCount === undefined ? [] : [`history="${window.historyCount}"`]),
+    `issue_id="${anchor}"`,
+    ...(window?.since === undefined || window.since <= 0 ? [] : [`since="${new Date(window.since).toISOString()}"`]),
+    ...(window?.omitted === undefined || window.omitted <= 0 ? [] : [`omitted="${window.omitted}"`]),
+  ].join(' ')
   const lines: string[] = [
-    `<issue_comments count="${comments.length}" issue_id="${anchor}">`,
+    `<issue_comments ${attrs}>`,
     `  <reply role="${side}">Reply with castboard_comment (capability="add"); this issue_id is the comment target.</reply>`,
   ]
   for (const comment of comments) {

@@ -22,8 +22,9 @@ test('speakerOf: returns undefined for anything that is not the format (system c
   assert.equal(speakerOf('普通正文'), undefined)
 })
 
-test('authorOf: the prefix wins, then the cloud account', () => {
-  assert.equal(authorOf('[on_77de (Yuki) 02:10] 吃饭没', 'yukino'), 'Yuki')
+test('authorOf: 姓名与身份一起渲染，前缀缺失时退回云端账号', () => {
+  // 同名的人无法区分，身份键才唯一；只给身份又不好读，所以两个都给。
+  assert.equal(authorOf('[on_77de (Yuki) 02:10] 吃饭没', 'yukino'), 'Yuki on_77de')
   assert.equal(authorOf('[系统] 执行失败', 'yukino'), 'yukino')
   assert.equal(authorOf('普通正文', undefined), undefined)
 })

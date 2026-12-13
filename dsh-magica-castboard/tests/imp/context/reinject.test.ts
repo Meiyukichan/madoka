@@ -167,3 +167,32 @@ test('卸载后监听全部撤销', () => {
   assert.equal(preSteps.length, 0)
   assert.equal(sessionEvents.length, 0)
 })
+
+test('关系表还没写入时按节奏重试，路由出现后补投', async () => {
+  // 引擎的顺序是「会话开跑 → 再写 assigneeSessionId」，本函数在会话刚建好时就被调用，
+  // 两者差几十毫秒：一次判空就放弃会让首轮一条上下文都投不进去。
+  const logs: string[] = []
+  const preSteps: Array<(payload: unknown, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>> = []
+  let routed = false
+  const ctx = {
+    on: (name: string, listener: (payload: unknown, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>) => {
+      if (name === 'agent/pre-step') preSteps.push(listener)
+      return () => undefined
+    },
+  }
+  const reinjector = new ContextReinjector({
+    // 第一次判空 → 重试；重试时路由已经出现。
+    routeOf: () => (routed ? { appId: 'app-1', trackId: 't-1' } : undefined),
+    render: () => entries,
+    agentOf: () => ({ ctx, session: { snapshotEvents: () => [] } }),
+    log: (level, event) => { logs.push(`${level}:${event}`) },
+    retryDelaysMs: [0],
+  })
+  assert.equal(reinjector.attach('s-1'), false)
+  routed = true
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(preSteps.length, 1, '重试时应该真的挂上投递器')
+  const decision = await preSteps[0]!({}, continueStep)
+  assert.equal((decision.messages ?? []).length, entries.length)
+  reinjector.dispose()
+})

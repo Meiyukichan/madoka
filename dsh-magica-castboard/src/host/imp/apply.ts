@@ -46,6 +46,15 @@ export interface AssistantDeps {
    * 谁先答谁生效。
    */
   readonly publishInteractions?: (source: ExternalInteractionSource) => void
+  /**
+   * 主 SDK 客户端（懒取）。
+   *
+   * 为什么必须复用：网关自建客户端没有鉴权，`client.accountId` 为空 → 建单直接
+   * `owner-account-missing`。宿主在 `ready()` 之后才有它，所以是函数。
+   */
+  readonly teamworkClient?: () => unknown
+  /** 本机实例标识（身份文件优先，见 `resolveSelfDevice`）。 */
+  readonly instance?: () => string | undefined
 }
 
 /**
@@ -120,7 +129,13 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
 
   // 默认共享库网关：imp 自带 teamwork 实现，接入插件无需知道共享库。
   try {
-    handle.service.useGateway(createTeamworkGateway({ log: (level, event, detail) => { log.logEvent(level, event, detail) } }))
+    handle.service.useGateway(createTeamworkGateway({
+    log: (level, event, detail) => { log.logEvent(level, event, detail) },
+    ...(deps.teamworkClient === undefined
+      ? {}
+      : { clientOf: () => deps.teamworkClient?.() as never }),
+    ...(deps.instance === undefined ? {} : { instanceOf: () => deps.instance?.() }),
+  }))
     log.logEvent('info', 'gateway-installed', 'teamwork')
   } catch (error) {
     log.logEvent('warn', 'gateway-install-failed', error instanceof Error ? error.message : String(error))
