@@ -133,8 +133,63 @@ pub fn install(window: &tao::window::Window) {
     let _ = window;
 }
 
+/// 客户区真实尺寸（物理像素）。
+///
+/// **不要用 `window.inner_size()`**：它在拖拽/最大化过程中会返回陈旧值（实测窗口已是
+/// 1296×829，它仍报 1280×820），按它布局会在右边留一条空白。
+#[cfg(windows)]
+pub fn client_size(window: &tao::window::Window) -> (u32, u32) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
+    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let ok = unsafe { GetClientRect(hwnd, &mut rect) };
+    if ok == 0 {
+        let size = window.inner_size();
+        return (size.width, size.height);
+    }
+    ((rect.right - rect.left).max(0) as u32, (rect.bottom - rect.top).max(0) as u32)
+}
+
+#[cfg(not(windows))]
+pub fn client_size(window: &tao::window::Window) -> (u32, u32) {
+    let size = window.inner_size();
+    (size.width, size.height)
+}
+
 #[cfg(windows)]
 const SUBCLASS_ID: usize = 0x5A17;
+
+/// 窗口尺寸变化时的重排回调（由 main 注册，内部就是调 relayout）。
+///
+/// 为什么需要它：拖边缘缩放时 Windows 会进入**模态 sizing 循环**，把事件循环挡住，
+/// tao 的 `Resized` 事件要等松手才送达 —— 那之前 WebView 一直停在旧尺寸，
+/// 看上去就是「窗口不动、松手才跳」。`WM_SIZE` 在模态循环里照样送达，
+/// 在这里直接重排就能实时跟随。
+#[cfg(windows)]
+thread_local! {
+    static RELAYOUT_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 注册重排回调。调用方保证：回调里只做尺寸计算与 `set_bounds`，不重入。
+#[cfg(windows)]
+pub fn set_relayout_hook(hook: std::rc::Rc<dyn Fn()>) {
+    RELAYOUT_HOOK.with(|slot| {
+        *slot.borrow_mut() = Some(hook);
+    });
+}
+
+#[cfg(windows)]
+fn run_relayout_hook() {
+    // 先取出再调用：回调内部可能再次触发 WM_SIZE，避免借用冲突。
+    let hook = RELAYOUT_HOOK.with(|slot| slot.borrow().clone());
+    if let Some(hook) = hook {
+        hook();
+    }
+}
 
 #[cfg(windows)]
 type SubclassProc =
@@ -152,7 +207,7 @@ unsafe extern "system" fn subclass_proc(
     use windows_sys::Win32::UI::Shell::DefSubclassProc;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON,
-        HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO, NCCALCSIZE_PARAMS, WM_GETMINMAXINFO,
+        HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO, NCCALCSIZE_PARAMS, WM_GETMINMAXINFO, WM_SIZE,
         WM_NCCALCSIZE, WM_NCHITTEST,
     };
 
@@ -180,6 +235,13 @@ unsafe extern "system" fn subclass_proc(
                 (*info).ptMaxPosition.y += border;
             }
             DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+        // 缩放/最大化时实时重排 WebView：模态 sizing 循环里事件循环被挡住，
+        // 只有这里能把新尺寸立刻交给 WebView，否则表现为「拖动时不动、松手才变」。
+        WM_SIZE => {
+            let result = DefSubclassProc(hwnd, message, wparam, lparam);
+            run_relayout_hook();
+            result
         }
         WM_NCHITTEST => {
             let result = DefSubclassProc(hwnd, message, wparam, lparam);

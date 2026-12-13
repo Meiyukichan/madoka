@@ -180,6 +180,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         relayout(&state, window.inner_size());
     }
 
+    // 把 relayout 注册进窗口子类过程：拖动缩放时（模态循环内）也能实时重排 WebView。
+    {
+        let hook_state = Rc::clone(&state);
+        native_frame::set_relayout_hook(Rc::new(move || {
+            // 先取尺寸，借用立刻结束；relayout 内部会再 borrow。
+            let size = { hook_state.borrow().window.inner_size() };
+            relayout(&hook_state, size);
+        }));
+    }
+
     log("窗口已打开");
     // 一次性探针：页面加载完再问它 DOM 的真实状态（IPC 可能完全没通，这里走 evaluate 绕开）。
     let probe_state = Rc::clone(&state);
@@ -280,7 +290,12 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         let mut shell = state.borrow_mut();
         let size = shell.window.inner_size();
         let scale = shell.window.scale_factor();
-        let (width, height) = logical_size(size, scale);
+        // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
+    let (width, height) = {
+        let (w, h) = native_frame::client_size(&shell.window);
+        let _ = size;
+        logical_size(tao::dpi::PhysicalSize::new(w, h), scale)
+    };
         let id = shell.next_id;
         shell.next_id += 1;
         let bounds = Rect {
@@ -474,10 +489,16 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     let inset = if state.borrow().window.is_maximized() { 8.0 } else { 3.0 };
     let shell = state.borrow();
     let scale = shell.window.scale_factor();
-    let (width, height) = logical_size(size, scale);
+    // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
+    let (width, height) = {
+        let (w, h) = native_frame::client_size(&shell.window);
+        let _ = size;
+        logical_size(tao::dpi::PhysicalSize::new(w, h), scale)
+    };
     // 最大化时窗口比工作区大一圈（外扩边框在屏幕外），客户区原点变成 (-8,-8)。
     // 不补偿的话标题栏顶部被裁掉，看起来"偏上"。这里按 8px 内缩回来。
     let body = (height - BAR_HEIGHT - inset).max(0.0);
+    log(&format!("relayout: 窗口 {width}x{height} inset={inset} body={body}"));
     let inner_width = (width - inset * 2.0).max(0.0);
     if let Some(chrome) = shell.chrome.as_ref() {
         let _ = chrome.set_bounds(Rect {
