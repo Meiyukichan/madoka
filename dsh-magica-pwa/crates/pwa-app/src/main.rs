@@ -265,6 +265,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                               log(&format!("自测：openMenu('{}')", kind));
                           }
                       }
+                      // 第三阶段：9 秒时点第一项（刷新当前页面），验证菜单项真的会执行。
+                      static ACTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                      if !ACTION.load(std::sync::atomic::Ordering::SeqCst) && elapsed >= 9 {
+                          ACTION.store(true, std::sync::atomic::Ordering::SeqCst);
+                          if let Some(chrome) = theme_state.borrow().chrome.as_ref() {
+                              let _ = chrome.evaluate_script("document.querySelector('#menu .mi')?.click()");
+                              log("自测：已点击菜单第一项");
+                          }
+                      }
                       if !CLOSED.load(std::sync::atomic::Ordering::SeqCst) && elapsed >= 13 {
                           CLOSED.store(true, std::sync::atomic::Ordering::SeqCst);
                           if let Some(chrome) = theme_state.borrow().chrome.as_ref() {
