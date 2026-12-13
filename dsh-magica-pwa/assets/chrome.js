@@ -1,126 +1,211 @@
+// 标题栏页面的全部脚本。契约：Rust 是状态的唯一持有人，这里只负责画 + 把点击变成 IPC。
+//
+// IPC 命令名必须与 `crates/pwa-app/src/main.rs` 的 handle_command 完全一致。
 
-	const tabsEl = document.getElementById('tabs');
-	const bar = document.getElementById('bar');
-	const dragEl = document.getElementById('drag');
-	const moreButton = document.getElementById('more');
-	let TABS = [];
-	let activeId = 0;
-	// 首个标签由 Rust 注入到 HTML 里：IPC 的 `__sync` 要等页面脚本就绪才生效，靠它做首屏
-	// 会出现「标题栏先空白一下」的窗口期。
-	// 占位符由 Rust 在注入时替换；万一没替换（比如直接打开这个文件调试），
-// 也不能让整段脚本在这里抛错把后面全部带走。
+const tabsEl = document.getElementById('tabs');
+const bar = document.getElementById('bar');
+const dragEl = document.getElementById('drag');
+const plusBtn = document.getElementById('plus');
+const moreButton = document.getElementById('more');
+const refreshBtn = document.getElementById('refresh');
+const githubBtn = document.getElementById('github');
+const menuEl = document.getElementById('menu');
+const confirmEl = document.getElementById('confirm');
+
+let TABS = [];
+let activeId = 0;
+
+// 首个标签由 Rust 注入到 HTML 里：等 IPC 的 `__sync` 会有一帧空白。
+// 占位符没被替换时（直接打开文件调试）也不能让整段脚本抛错。
 const INITIAL = (() => {
-	try { return { tabs: __TABS__, active: __ACTIVE__ }; }
-	catch (e) { return { tabs: [], active: 0 }; }
+	try {
+		return { tabs: __TABS__, active: __ACTIVE__ };
+	} catch (e) {
+		return { tabs: [], active: 0 };
+	}
 })();
 
-	function ipc(command) {
-		try { window.ipc.postMessage(command); } catch { /* 浏览器里预览时没有壳 */ }
+function ipc(command) {
+	try {
+		window.ipc.postMessage(command);
+	} catch (e) {
+		/* 浏览器里预览时没有壳 */
 	}
+}
 
-	// WebView2 里出错时看不到控制台，把错误送回 Rust 落进 shell.log。
-	window.onerror = (message, source, line) => { ipc('log:' + message + ' @' + line); };
+// WebView2 里看不到控制台，把错误送回 Rust 落进 shell.log。
+window.onerror = (message, source, line) => {
+	ipc('log:' + message + ' @' + line);
+};
 
-	/**
-	 * Rust 每次标签变化都会调一次：它才是状态的唯一持有人，这里只负责画。
-	 * @param {{id:number,label:string}[]} list
-	 * @param {number} active
-	 */
-	window.__sync = (list, active) => {
-		TABS = list;
-		activeId = active;
-		tabsEl.textContent = '';
-		for (const tab of list) {
-			const button = document.createElement('button');
-			button.className = 'tab';
-			button.setAttribute('role', 'tab');
-			button.setAttribute('aria-selected', String(tab.id === active));
-			button.innerHTML = '<span class="label"></span>'
-				+ '<span class="close" title="关闭标签页"><svg viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg></span>';
-			button.querySelector('.label').textContent = tab.label;
-			button.addEventListener('click', (event) => {
-				if (event.target.closest('.close')) return;
-				ipc('activate:' + tab.id);
-			});
-			button.querySelector('.close').addEventListener('click', (event) => {
-				event.stopPropagation();
-				ipc('closetab:' + tab.id);
-			});
-			tabsEl.appendChild(button);
-		}
-	};
-
-	// 只在这几个空白元素上触发拖窗，否则点标签/按钮会被当成拖动。
-	function draggable(target) {
-		return target === dragEl || target === bar || target === tabsEl;
+/**
+ * Rust 每次标签变化都会调一次。
+ * @param {{id:number,label:string}[]} list
+ * @param {number} active
+ */
+window.__sync = (list, active) => {
+	TABS = list || [];
+	activeId = active;
+	tabsEl.textContent = '';
+	for (const tab of TABS) {
+		const button = document.createElement('button');
+		button.className = 'tab';
+		button.setAttribute('role', 'tab');
+		button.setAttribute('aria-selected', String(tab.id === active));
+		button.innerHTML =
+			'<span class="label"></span>' +
+			'<span class="close" title="关闭标签页"><svg viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg></span>';
+		// label 兜底：Rust 那边偶尔会给空串（页面标题还没到），不能让它渲染成空白标签。
+		button.querySelector('.label').textContent = tab.label || 'DSH';
+		button.addEventListener('click', (event) => {
+			if (event.target.closest('.close')) return;
+			ipc('activate:' + tab.id);
+		});
+		button.querySelector('.close').addEventListener('click', (event) => {
+			event.stopPropagation();
+			ipc('closetab:' + tab.id);
+		});
+		tabsEl.appendChild(button);
 	}
-	bar.addEventListener('mousedown', (event) => {
-		if (event.button !== 0 || !draggable(event.target)) return;
-		ipc('drag');
-	});
+};
+
+// 只在这几个空白元素上触发拖窗，否则点标签/按钮会被当成拖动。
+function draggable(target) {
+	return target === dragEl || target === bar || target === tabsEl;
+}
+bar.addEventListener('mousedown', (event) => {
+	if (event.button !== 0 || !draggable(event.target)) return;
+	ipc('drag');
+});
 dragEl.addEventListener('dblclick', () => ipc('max'));
 
-// 三个窗口按钮：当前由 HTML 绘制（DWM 原生按钮待 WM_NCCALCSIZE 落地后接管）。
+// 三个窗口按钮：点击实际由 native_frame 的 WM_NCHITTEST（HTMIN/HTMAX/HTCLOSE）接管，
+// 这里保留绑定只是兜底（比如热区判定被改动时仍能点）。
 for (const [id, command] of [['min', 'min'], ['max', 'max'], ['close', 'close']]) {
 	const el = document.getElementById(id);
 	if (el) el.addEventListener('click', () => ipc(command));
 }
 
-	document.getElementById('plus').addEventListener('click', () => ipc('new'));
+if (plusBtn) plusBtn.addEventListener('click', () => ipc('new'));
+if (githubBtn) {
+	githubBtn.addEventListener('click', () => ipc('open:https://github.com/Meiyukichan/madoka/tree/main'));
+}
 
-
-
-	moreButton.addEventListener('click', () => {
-		moreButton.setAttribute('aria-expanded', 'true');
-		ipc('menu');
-		// 原生菜单是模态的，返回后收起状态。
-		setTimeout(() => moreButton.setAttribute('aria-expanded', 'false'), 120);
-	});
-	document.addEventListener('keydown', (event) => {
-		if (!event.ctrlKey || event.altKey || event.metaKey) return;
-		const index = Number(event.key) - 1;
-		if (Number.isInteger(index) && TABS[index] !== undefined) {
-			event.preventDefault();
-			ipc('activate:' + TABS[index].id);
-		}
-	});
-
-	// 主题跟随 DSH：Rust 把从页面读到的明暗推过来，这里只切变量，不重排 DOM。
-	window.__setTheme = (mode, background) => {
-		const root = document.documentElement;
-		root.dataset.theme = mode === 'light' ? 'light' : 'dark';
-		// 页面报告了确切底色就用它，标题栏与内容无缝衔接。
-		if (background) root.style.setProperty('--bar', background);
-		else root.style.removeProperty('--bar');
-	};
-
-	// 两个标题栏按钮：GitHub 直接开网页；刷新弹出原生下拉（刷新 / 重启）。
-	const githubBtn = document.getElementById('github');
-	if (githubBtn) githubBtn.addEventListener('click', () => ipc('open:https://github.com/Meiyukichan/madoka/tree/main'));
-	const refreshBtn = document.getElementById('refresh');
-	if (refreshBtn) refreshBtn.addEventListener('click', () => ipc('menu-refresh'));
-
-	// 重启确认条：Rust 侧弹菜单选中「重启」后调用它，确认才真的重启。
-	const confirmEl = document.getElementById('confirm');
-	window.__confirmRestart = (message) => {
-		if (!confirmEl) return;
-		const text = confirmEl.querySelector('.text');
-		if (text && message) text.textContent = message;
-		confirmEl.hidden = false;
-	};
-	window.__hideConfirm = () => { if (confirmEl) confirmEl.hidden = true; };
-	if (confirmEl) {
-		confirmEl.querySelector('.ok')?.addEventListener('click', () => {
-			confirmEl.hidden = true;
-			ipc('restart-confirm');
-		});
-		confirmEl.querySelector('.cancel')?.addEventListener('click', () => {
-			confirmEl.hidden = true;
-			ipc('restart-cancel');
-		});
+document.addEventListener('keydown', (event) => {
+	if (!event.ctrlKey || event.altKey || event.metaKey) return;
+	const index = Number(event.key) - 1;
+	if (Number.isInteger(index) && TABS[index] !== undefined) {
+		event.preventDefault();
+		ipc('activate:' + TABS[index].id);
 	}
+});
 
-	// 首屏：定义完 `__sync` 之后立刻画一次，不等 Rust 回推。
-	window.__sync(INITIAL.tabs, INITIAL.active);
-	ipc('log:chrome ready');
+// ── 下拉菜单（DSH 风格，HTML 自绘）──────────────────────────────────────────
+//
+// 标题栏 WebView 只有 32px 高，菜单位于其下会被裁掉：打开时用 `menu-h` 通知 Rust
+// 把 WebView 临时增高到菜单底部，关闭时缩回 32px。
+const MENU_ITEMS = {
+	refresh: [
+		{ label: '刷新当前页面', cmd: 'reload' },
+		{ label: '全部重新加载', cmd: 'reload-all' },
+		{ sep: true },
+		{ label: '重启 dsh web', cmd: 'restart-confirm' },
+	],
+	more: [
+		{ label: '刷新当前页面', cmd: 'reload' },
+		{ label: '全部重新加载', cmd: 'reload-all' },
+		{ label: '重启 dsh web', cmd: 'restart-confirm' },
+		{ sep: true },
+		{ label: '在浏览器中预览', cmd: 'open-browser' },
+		{ label: 'GitHub 仓库', cmd: 'open:https://github.com/Meiyukichan/madoka/tree/main' },
+		{ label: '开发者工具', cmd: 'devtools' },
+	],
+};
+let menuOpen = false;
 
+function closeMenu() {
+	if (!menuOpen) return;
+	menuOpen = false;
+	menuEl.classList.remove('open');
+	menuEl.textContent = '';
+	if (moreButton) moreButton.setAttribute('aria-expanded', 'false');
+	ipc('menu-h:32');
+}
+
+function openMenu(kind) {
+	ipc('log:menu-open ' + kind + ' el=' + (!!menuEl));
+	const items = MENU_ITEMS[kind];
+	if (!menuEl || !items) return;
+	if (menuOpen) {
+		closeMenu();
+		return;
+	}
+	menuEl.textContent = '';
+	for (const item of items) {
+		const row = document.createElement('div');
+		row.className = item.sep ? 'mi sep' : 'mi';
+		if (!item.sep) {
+			row.textContent = item.label;
+			row.addEventListener('click', () => {
+				closeMenu();
+				ipc(item.cmd);
+			});
+		}
+		menuEl.appendChild(row);
+	}
+	menuEl.classList.add('open');
+	menuOpen = true;
+	if (moreButton) moreButton.setAttribute('aria-expanded', String(kind === 'more'));
+	// 先加 .open 再量高度，否则量到 0；再通知 Rust 增高（+8 给阴影留余量）。
+	const height = Math.ceil(34 + menuEl.getBoundingClientRect().height + 8);
+	ipc('log:menu-h ' + height);
+	ipc('menu-h:' + height);
+}
+
+if (refreshBtn) refreshBtn.addEventListener('click', () => openMenu('refresh'));
+if (moreButton) moreButton.addEventListener('click', () => openMenu('more'));
+
+// 点菜单以外的地方关闭。注意：**不要**在 window 上挂 blur 关闭 ——
+// 打开菜单会增高 WebView，增高本身会触发 blur，菜单会被自己立刻关掉（实测）。
+document.addEventListener('mousedown', (event) => {
+	if (!menuOpen) return;
+	if (menuEl.contains(event.target)) return;
+	if (event.target.closest && event.target.closest('#more, #refresh')) return;
+	closeMenu();
+});
+
+// ── 主题 ───────────────────────────────────────────────────────────────────
+window.__setTheme = (mode, background) => {
+	const root = document.documentElement;
+	root.dataset.theme = mode === 'light' ? 'light' : 'dark';
+	// 页面报告了确切底色就用它，标题栏与内容无缝衔接。
+	if (background) root.style.setProperty('--bar', background);
+	else root.style.removeProperty('--bar');
+};
+
+// ── 重启确认条 ─────────────────────────────────────────────────────────────
+window.__confirmRestart = (message) => {
+	if (!confirmEl) return;
+	const text = confirmEl.querySelector('.text');
+	if (text && message) text.textContent = message;
+	confirmEl.hidden = false;
+};
+window.__hideConfirm = () => {
+	if (confirmEl) confirmEl.hidden = true;
+};
+if (confirmEl) {
+	const ok = confirmEl.querySelector('.ok');
+	const cancel = confirmEl.querySelector('.cancel');
+	if (ok) ok.addEventListener('click', () => {
+		confirmEl.hidden = true;
+		ipc('restart-confirm');
+	});
+	if (cancel) cancel.addEventListener('click', () => {
+		confirmEl.hidden = true;
+		ipc('restart-cancel');
+	});
+}
+
+// 首屏：定义完 `__sync` 之后立刻画一次，不等 Rust 回推。
+window.__sync(INITIAL.tabs, INITIAL.active);
+ipc('log:chrome ready');
