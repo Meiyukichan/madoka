@@ -714,24 +714,13 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
         // 页面判定「按在窗口边缘」后发来方向：交给 tao 走系统 sizing 循环。
         // 为什么不靠 WM_NCHITTEST：实测边缘处该消息收不到（返回恒为 HTCLIENT），
         // 所以由页面自己算一次，再借 tao 的 drag_resize_window 启动原生缩放。
+        // 页面判定贴在窗口边缘按下后发来方向，这里自己驱动缩放：
+        // 系统模态循环在拖拽中不更新窗口矩形（实测松手才变），只能自己轮询光标。
         "resize" => {
-            use tao::window::ResizeDirection;
-            let direction = match argument.unwrap_or_default() {
-                "left" => Some(ResizeDirection::West),
-                "right" => Some(ResizeDirection::East),
-                "top" => Some(ResizeDirection::North),
-                "bottom" => Some(ResizeDirection::South),
-                "top-left" => Some(ResizeDirection::NorthWest),
-                "top-right" => Some(ResizeDirection::NorthEast),
-                "bottom-left" => Some(ResizeDirection::SouthWest),
-                "bottom-right" => Some(ResizeDirection::SouthEast),
-                _ => None,
-            };
-            crate::log(&format!("resize 命令: {:?}", direction));
-            if let Some(direction) = direction {
-                let window = Arc::clone(&state.borrow().window);
-                let _ = window.drag_resize_window(direction);
-            }
+            let direction = argument.unwrap_or_default().to_string();
+            crate::log(&format!("resize 命令: {direction}"));
+            let window = Arc::clone(&state.borrow().window);
+            native_frame::begin_manual_resize(&window, &direction);
         }
         "drag" => {
             let window = Arc::clone(&state.borrow().window);

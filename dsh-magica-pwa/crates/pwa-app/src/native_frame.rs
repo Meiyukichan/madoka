@@ -230,6 +230,102 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// 自己驱动一次拖拽缩放（不依赖系统模态循环）。
+///
+/// 为什么不用系统循环：实测它在拖拽过程中不更新窗口矩形（松手才应用），
+/// 且合成/程序化鼠标输入无法驱动它。这里直接轮询光标位置，边拖边 `SetWindowPos`。
+///
+/// `direction` 取值：left / right / top / bottom / top-left / top-right /
+/// bottom-left / bottom-right。
+pub fn begin_manual_resize(window: &tao::window::Window, direction: &str) {
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::WindowExtWindows;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        };
+
+        let left = direction.contains("left");
+        let right = direction.contains("right");
+        let top = direction.contains("top");
+        let bottom = direction.contains("bottom");
+        if !(left || right || top || bottom) {
+            return;
+        }
+
+        let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
+        let mut start = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut cursor = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+        unsafe {
+            if GetWindowRect(hwnd, &mut start) == 0 || GetCursorPos(&mut cursor) == 0 {
+                return;
+            }
+        }
+        let (sx, sy) = (cursor.x, cursor.y);
+
+        // 轮询到左键松开为止；每次按光标位移算出新矩形并立即应用。
+        loop {
+            let down = unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } as u16 & 0x8000 != 0;
+            if !down {
+                break;
+            }
+            let mut now = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut now) } == 0 {
+                break;
+            }
+            let dx = now.x - sx;
+            let dy = now.y - sy;
+            let mut rect = Rect {
+                left: start.left,
+                top: start.top,
+                right: start.right,
+                bottom: start.bottom,
+            };
+            if left {
+                rect.left += dx;
+            }
+            if right {
+                rect.right += dx;
+            }
+            if top {
+                rect.top += dy;
+            }
+            if bottom {
+                rect.bottom += dy;
+            }
+            if rect.right - rect.left < 480 {
+                if left {
+                    rect.left = rect.right - 480;
+                } else {
+                    rect.right = rect.left + 480;
+                }
+            }
+            if rect.bottom - rect.top < 320 {
+                if top {
+                    rect.top = rect.bottom - 320;
+                } else {
+                    rect.bottom = rect.top + 320;
+                }
+            }
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (window, direction);
+}
+
 /// 边缘按下时的缩放回调（由 main 注册，内部调 tao 的 `drag_resize_window`）。
 ///
 /// 参数是 HT* 方向码（10=左 11=右 12=上 13=左上 14=右上 15=下 16=左下 17=右下）。
