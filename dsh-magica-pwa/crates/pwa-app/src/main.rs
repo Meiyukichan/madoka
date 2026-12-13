@@ -1,4 +1,4 @@
-           #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 //! DSH 桌面壳（Rust）。
 //!
@@ -999,8 +999,15 @@ fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
             "window.__setTheme && window.__setTheme('{mode}', '{safe}')"
         ));
     }
-    // 窗口边框（阴影/圆角）也跟着系统深浅走。
     native_frame::set_dark(&shell.window, mode == "dark");
+    // 兜底：不依赖标题栏页面自己的脚本，直接改根元素上的 data-theme。
+    // 页面脚本损坏时 __setTheme 不会执行，只靠它切换会让标题栏一直停在深色。
+    if let Some(chrome) = shell.chrome.as_ref() {
+        let script = format!(
+            "document.documentElement.dataset.theme = \"{mode}\"; document.documentElement.style.colorScheme = \"{mode}\";"
+        );
+        let _ = chrome.evaluate_script(&script);
+    }
     // 边框跟着标题栏底色走（默认值兜底，避免取不到颜色时闪白边）。
     let border = if color.is_empty() { if mode == "dark" { "#16181d" } else { "#ffffff" } } else { color };
     native_frame::set_border_color(&shell.window, border);
