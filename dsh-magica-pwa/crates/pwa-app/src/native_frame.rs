@@ -230,6 +230,30 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// 边缘按下时的缩放回调（由 main 注册，内部调 tao 的 `drag_resize_window`）。
+///
+/// 参数是 HT* 方向码（10=左 11=右 12=上 13=左上 14=右上 15=下 16=左下 17=右下）。
+#[cfg(windows)]
+thread_local! {
+    static RESIZE_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(i32)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(windows)]
+pub fn set_resize_hook(hook: std::rc::Rc<dyn Fn(i32)>) {
+    RESIZE_HOOK.with(|slot| {
+        *slot.borrow_mut() = Some(hook);
+    });
+}
+
+#[cfg(windows)]
+fn run_resize_hook(code: i32) {
+    let hook = RESIZE_HOOK.with(|slot| slot.borrow().clone());
+    if let Some(hook) = hook {
+        hook(code);
+    }
+}
+
 /// 注册重排回调。调用方保证：回调里只做尺寸计算与 `set_bounds`，不重入。
 #[cfg(windows)]
 pub fn set_relayout_hook(hook: std::rc::Rc<dyn Fn()>) {
@@ -321,8 +345,10 @@ unsafe extern "system" fn subclass_proc(
         }
         // 边缘那 3px 既不属于 WebView、父窗口又收不到 WM_NCHITTEST（实测恒为 HTCLIENT），
         // 但 WM_LBUTTONDOWN 会送到父窗口：在这里启动自定义缩放。
+        // 边缘那几像素既不属于 WebView、父窗口又收不到 WM_NCHITTEST，
+        // 但 WM_LBUTTONDOWN 会到这里：直接请宿主调 tao 的 drag_resize_window，
+        // 走系统 sizing 循环（不依赖鼠标捕获，避免 WebView2 抢 capture）。
         WM_LBUTTONDOWN => {
-            use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetCapture;
             let cx = (lparam & 0xffff) as i16 as i32;
             let cy = ((lparam >> 16) & 0xffff) as i16 as i32;
             let mut win = Rect { left: 0, top: 0, right: 0, bottom: 0 };
@@ -340,27 +366,20 @@ unsafe extern "system" fn subclass_proc(
                 return DefSubclassProc(hwnd, message, wparam, lparam);
             }
             let code = match (top, bottom, left, right) {
-                (true, _, true, _) => 13,  // HTTOPLEFT
-                (true, _, _, true) => 14,  // HTTOPRIGHT
-                (_, true, true, _) => 16,  // HTBOTTOMLEFT
-                (_, true, _, true) => 17,  // HTBOTTOMRIGHT
-                (true, _, _, _) => 12,     // HTTOP
-                (_, true, _, _) => 15,     // HTBOTTOM
-                (_, _, true, _) => 10,     // HTLEFT
-                _ => 11,                   // HTRIGHT
+                (true, _, true, _) => 13,
+                (true, _, _, true) => 14,
+                (_, true, true, _) => 16,
+                (_, true, _, true) => 17,
+                (true, _, _, _) => 12,
+                (_, true, _, _) => 15,
+                (_, _, true, _) => 10,
+                _ => 11,
             };
-            let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
-            let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
-            RESIZE_STATE.with(|slot| {
-                let mut state = slot.borrow_mut();
-                state.code = code;
-                state.start_cursor = (point.x, point.y);
-                state.start_rect = Rect { left: win.left, top: win.top, right: win.right, bottom: win.bottom };
-            });
-            crate::log(&format!("resize: 边缘按下 code={code}"));
-            SetCapture(hwnd);
-            0
+            crate::log(&format!("resize: code={code} cx={cx} cy={cy} w={width} h={height}"));
+            run_resize_hook(code);
+            return 0;
         }
+
         WM_MOUSEMOVE => {
             let code = RESIZE_STATE.with(|slot| slot.borrow().code);
             if code != 0 {

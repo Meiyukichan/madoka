@@ -73,6 +73,49 @@ const CHROME_HTML: &str = include_str!("../../../assets/chrome.html");
 const CHROME_JS: &str = include_str!("../../../assets/chrome.js");
 const WHALE_SVG: &str = include_str!("../../../icons/whale.svg");
 
+/// 注入到每个标签页的边缘缩放探针。
+///
+/// 为什么要发到页面里：无边框窗口最外几像素既不属于 WebView、父窗口又收不到
+/// `WM_NCHITTEST`（实测恒为 HTCLIENT），只有页面能可靠拿到真实鼠标事件。
+/// 页面判断「贴着视口边缘按下」后发 `resize:<方向>`，由 Rust 调 tao 走系统缩放。
+const EDGE_JS: &str = r#"(function () {
+  if (window.__dshEdgeResize) return;
+  window.__dshEdgeResize = true;
+  var EDGE = 6;
+  var CURSORS = {
+    left: 'ew-resize', right: 'ew-resize',
+    top: 'ns-resize', bottom: 'ns-resize',
+    'top-left': 'nwse-resize', 'bottom-right': 'nwse-resize',
+    'top-right': 'nesw-resize', 'bottom-left': 'nesw-resize'
+  };
+  function dirAt(x, y) {
+    var w = window.innerWidth, h = window.innerHeight;
+    var l = x <= EDGE, r = x >= w - EDGE, t = y <= EDGE, b = y >= h - EDGE;
+    if (t && l) return 'top-left';
+    if (t && r) return 'top-right';
+    if (b && l) return 'bottom-left';
+    if (b && r) return 'bottom-right';
+    if (l) return 'left';
+    if (r) return 'right';
+    if (t) return 'top';
+    if (b) return 'bottom';
+    return '';
+  }
+  function send(text) { try { window.ipc.postMessage(text); } catch (e) {} }
+  document.addEventListener('mousedown', function (e) {
+    if (e.button !== 0) return;
+    var d = dirAt(e.clientX, e.clientY);
+    if (!d) return;
+    e.preventDefault();
+    e.stopPropagation();
+    send('resize:' + d);
+  }, true);
+  document.addEventListener('mousemove', function (e) {
+    var d = dirAt(e.clientX, e.clientY);
+    document.documentElement.style.cursor = CURSORS[d] || '';
+  }, true);
+})();"#;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
     // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
@@ -175,7 +218,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 记下标题栏 WebView 的 HWND：菜单增高后要把它提到同层最前，否则被标签 WebView 盖住。
     let chrome_hwnd = find_child_hwnd(window.as_ref(), 60);
     {
-        let mut shell = state.borrow_mut();
+        // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+
+    let mut shell = state.borrow_mut();
         shell.chrome = Some(chrome);
         shell.chrome_hwnd = chrome_hwnd;
     }
@@ -191,6 +236,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // 按最新窗口尺寸重排一次：open_tab 里的初始边界铺满整个客户区，
         // 那 1px 的边缘热区就归 WebView 了，系统显示不出缩放光标、也拖不动边缘。
         relayout(&state, window.inner_size());
+    }
+
+    // 边缘按下 → 交给 tao 走系统缩放。方向码是 HT* 常量，这里映射成 ResizeDirection。
+    {
+        let resize_window = Arc::clone(&window);
+        native_frame::set_resize_hook(Rc::new(move |code: i32| {
+            use tao::window::ResizeDirection;
+            let direction = match code {
+                10 => ResizeDirection::West,
+                11 => ResizeDirection::East,
+                12 => ResizeDirection::North,
+                13 => ResizeDirection::NorthWest,
+                14 => ResizeDirection::NorthEast,
+                15 => ResizeDirection::South,
+                16 => ResizeDirection::SouthWest,
+                17 => ResizeDirection::SouthEast,
+                _ => return,
+            };
+            let _ = resize_window.drag_resize_window(direction);
+        }));
     }
 
     // 把 relayout 注册进窗口子类过程：拖动缩放时（模态循环内）也能实时重排 WebView。
@@ -337,7 +402,9 @@ impl Shell {
 
 fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::error::Error>> {
     let (window, id, bounds) = {
-        let mut shell = state.borrow_mut();
+        // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+
+    let mut shell = state.borrow_mut();
         let size = shell.window.inner_size();
         let scale = shell.window.scale_factor();
         // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
@@ -413,14 +480,19 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
   }}, 2000);
 }})();"#
         ))
+        // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
+        .with_initialization_script(EDGE_JS)
         .build_as_child(window.as_ref())?;
 
     if is_placeholder {
         show_placeholder(&view);
     }
 
+    // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+
     let mut shell = state.borrow_mut();
     let label = if shell.tabs.is_empty() { "DSH".to_string() } else { format!("标签 {}", id) };
+    // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
     shell.tabs.push(Tab {
         id,
         label,
@@ -468,6 +540,8 @@ fn apply_memory_policy(tab: &Tab, visible: bool) {
 }
 
 fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
+    // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+
     let mut shell = state.borrow_mut();
     if shell.index_of(id).is_none() {
         return;
@@ -513,6 +587,8 @@ fn unload_excess_tabs(shell: &mut Shell) {
 }
 
 fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
+    // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+
     let mut shell = state.borrow_mut();
     let Some(index) = shell.index_of(id) else { return };
     let removed = shell.tabs.remove(index);
@@ -582,7 +658,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     // 始终留 4px 给父窗口：WebView 铺满的话鼠标事件全被它吃掉，
     // 父窗口收不到 WM_NCHITTEST，系统就不会显示缩放光标、也拖不动边缘。
     // 最大化时窗口会外扩 8px，再多让 4px 保证标题栏不被裁。
-    let inset = if state.borrow().window.is_maximized() { 8.0 } else { 3.0 };
+    let inset = if state.borrow().window.is_maximized() { 8.0 } else { 0.0 };
     let shell = state.borrow();
     let scale = shell.window.scale_factor();
     // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
@@ -651,6 +727,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                 "bottom-right" => Some(ResizeDirection::SouthEast),
                 _ => None,
             };
+            crate::log(&format!("resize 命令: {:?}", direction));
             if let Some(direction) = direction {
                 let window = Arc::clone(&state.borrow().window);
                 let _ = window.drag_resize_window(direction);
@@ -731,7 +808,9 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                             trimmed.chars().take(60).collect::<String>()
                         };
                         {
-                            let mut shell = state.borrow_mut();
+                            // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+
+    let mut shell = state.borrow_mut();
                             shell.tabs[index].label = next;
                         }
                         sync_chrome(state);
@@ -1091,7 +1170,9 @@ fn handle_theme_probe(state: &Rc<RefCell<Shell>>, result: &str) {
     if !title.is_empty() {
         let mut changed = false;
         {
-            let mut shell = state.borrow_mut();
+            // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+
+    let mut shell = state.borrow_mut();
             let active = shell.active;
             if let Some(tab) = shell.tabs.iter_mut().find(|tab| tab.id == active) {
                 if tab.label != title {
@@ -1125,7 +1206,9 @@ fn extract_field(json: &str, key: &str) -> String {
 fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
     // 轮询每 1.2 秒一次：没变就直接返回（否则日志和 IPC 都会被刷屏）。
     {
-        let mut shell = state.borrow_mut();
+        // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+
+    let mut shell = state.borrow_mut();
         let key = format!("{mode}|{color}");
         if shell.applied_theme.as_deref() == Some(key.as_str()) {
             return;
@@ -1267,6 +1350,8 @@ fn resume_tab(tab: &Tab) {
 
 fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
     log(&format!("dsh web 就绪：{url}"));
+    // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+
     let mut shell = state.borrow_mut();
     shell.dsh_url = url.to_string();
     for tab in &shell.tabs {
