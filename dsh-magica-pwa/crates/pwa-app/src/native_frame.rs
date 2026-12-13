@@ -185,6 +185,36 @@ pub fn client_size(window: &tao::window::Window) -> (u32, u32) {
     (size.width, size.height)
 }
 
+/// 自己实现的拖拽缩放状态。
+///
+/// 为什么不用系统的模态 sizing 循环：拖边缘时窗口尺寸在**松手前完全不变**
+/// （实测 900x600 → 拖动中仍 900x600 → 松手才变 750x600），
+/// 用户能明显感到"拖不动"。这里接管按下/移动/松开，直接 SetWindowPos。
+#[cfg(windows)]
+struct ResizeState {
+    /// 正在拖的方向（HTLEFT 等），0 表示空闲。
+    code: i32,
+    start_cursor: (i32, i32),
+    start_rect: Rect,
+}
+
+#[cfg(windows)]
+thread_local! {
+    static RESIZE_STATE: std::cell::RefCell<ResizeState> = const {
+        std::cell::RefCell::new(ResizeState {
+            code: 0,
+            start_cursor: (0, 0),
+            start_rect: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+        })
+    };
+}
+
+#[cfg(windows)]
+fn is_resize_code(code: i32) -> bool {
+    // 10..17 就是 HTLEFT/HTRIGHT/HTTOP/HTBOTTOM 与四个角（这里用数字避免常量未导入的问题）。
+    (10..=17).contains(&code)
+}
+
 #[cfg(windows)]
 const SUBCLASS_ID: usize = 0x5A17;
 
@@ -259,6 +289,84 @@ unsafe extern "system" fn subclass_proc(
                 (*info).ptMaxSize.y -= border * 2;
                 (*info).ptMaxPosition.x += border;
                 (*info).ptMaxPosition.y += border;
+            }
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+        // 自己接管拖拽缩放：按下记录起点并捕获鼠标，移动时直接改窗口矩形。
+        WM_NCLBUTTONDOWN if is_resize_code(wparam as i32) => {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetCapture;
+            let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return 0;
+            }
+            let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+            let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
+            RESIZE_STATE.with(|slot| {
+                let mut state = slot.borrow_mut();
+                state.code = wparam as i32;
+                state.start_cursor = (point.x, point.y);
+                state.start_rect = rect;
+            });
+            SetCapture(hwnd);
+            0
+        }
+        WM_MOUSEMOVE => {
+            let code = RESIZE_STATE.with(|slot| slot.borrow().code);
+            if code != 0 {
+                let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+                let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
+                let (mut rect, dx, dy) = RESIZE_STATE.with(|slot| {
+                    let state = slot.borrow();
+                    (
+                        Rect {
+                            left: state.start_rect.left,
+                            top: state.start_rect.top,
+                            right: state.start_rect.right,
+                            bottom: state.start_rect.bottom,
+                        },
+                        point.x - state.start_cursor.0,
+                        point.y - state.start_cursor.1,
+                    )
+                });
+                let c = code as u32;
+                let left = matches!(c, HTLEFT | HTTOPLEFT | HTBOTTOMLEFT);
+                let right = matches!(c, HTRIGHT | HTTOPRIGHT | HTBOTTOMRIGHT);
+                let top = matches!(c, HTTOP | HTTOPLEFT | HTTOPRIGHT);
+                let bottom = matches!(c, HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT);
+                if left { rect.left += dx; }
+                if right { rect.right += dx; }
+                if top { rect.top += dy; }
+                if bottom { rect.bottom += dy; }
+                // 最小尺寸兜底，避免拖成 0 宽后再也拉不回来。
+                if rect.right - rect.left < 480 {
+                    if left { rect.left = rect.right - 480 } else { rect.right = rect.left + 480 }
+                }
+                if rect.bottom - rect.top < 320 {
+                    if top { rect.top = rect.bottom - 320 } else { rect.bottom = rect.top + 320 }
+                }
+                use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        rect.left,
+                        rect.top,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                return 0;
+            }
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+        WM_LBUTTONUP => {
+            let code = RESIZE_STATE.with(|slot| slot.borrow().code);
+            if code != 0 {
+                RESIZE_STATE.with(|slot| slot.borrow_mut().code = 0);
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+                let _ = ReleaseCapture();
+                return 0;
             }
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
