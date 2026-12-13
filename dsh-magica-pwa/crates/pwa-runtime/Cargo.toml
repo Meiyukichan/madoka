@@ -1,0 +1,8 @@
+[package]
+name = "pwa-runtime"
+description = "dsh web 进程：启动、取 token、重启、优雅停止"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

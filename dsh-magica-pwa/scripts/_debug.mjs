@@ -1,0 +1,21 @@
+import { createRequire } from "node:module";
+import { writeFileSync, readFileSync } from "node:fs";
+const require = createRequire("D:/project-tools/nodejs/node24/node_global/node_modules/");
+const { chromium } = require("playwright");
+const svg = readFileSync("dsh-pwa/icons/whale.svg", "utf8");
+const m = /<path[^>]*\sd="([^"]+)"/.exec(svg);
+const d = m[1];
+const html = `<style>html,body{margin:0;padding:0}</style><svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" fill="#4d6bfe"/><g transform="translate(71 71) scale(7.2)"><path d="${d}" fill="#fff"/></g></svg>`;
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+const page = await browser.newPage({ viewport: { width: 512, height: 512 } });
+await page.setContent(html, { waitUntil: "load" });
+const info = await page.evaluate(() => {
+  const el = document.querySelector("svg");
+  const r = el.getBoundingClientRect();
+  return { len: document.body.innerHTML.length, w: r.width, h: r.height, paths: document.querySelectorAll("path").length };
+});
+console.log(JSON.stringify(info));
+const buf = await page.screenshot({ clip: { x: 0, y: 0, width: 512, height: 512 } });
+writeFileSync(".tmp/debug-icon.png", buf);
+console.log("png bytes", buf.length);
+await browser.close();

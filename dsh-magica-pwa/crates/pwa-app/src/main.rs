@@ -1,0 +1,1411 @@
+           #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+//! DSH 桌面壳（Rust）。
+//!
+//! 结构就是浏览器自己的结构，只是把「内容」换成 dsh web：
+//!
+//! ```text
+//! 窗口（无边框）
+//! ├─ chrome   WebView：38px 高的标题栏（鲸鱼 / 标签 / ⋯ / 窗口按钮），内联 HTML
+//! └─ tab×N    WebView：每个标签一个独立 WebView，直接加载 http://127.0.0.1:3081
+//! ```
+//!
+//! 为什么每个标签一个 WebView，而不是一个页面套 iframe：iframe 是**嵌套浏览上下文**，
+//! 焦点、剪贴板、快捷键、`SameSite` cookie 都要为「父页面不是它自己」付出代价（老壳就是
+//! 为了 cookie 才在 3084 起一个同 site 的父页）。每标签一个 WebView 之后，每个页面都是
+//! 顶层文档，cookie 天然成立，也不需要那个静态服务。
+//!
+//! 壳只做两件额外的事：启动 `dsh web`（拿 `?token=` 换一次会话 cookie），以及画那条标题栏。
+
+use std::cell::RefCell;
+use std::io::BufRead;
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tao::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoop};
+mod native_frame;
+mod suspend;
+
+use tao::window::{Window, WindowBuilder};
+use wry::dpi::{Position, Size};
+use wry::{Rect, WebView, WebViewBuilder};
+
+/// `dsh web` 的端口。与开发用的 3080 分开，避免互相当成「已经在跑」。
+const DSH_PORT: u16 = 3081;
+/// 宿主（用户自己那份 DSH）常用的端口：3081 起不来时回退到这里。
+const HOST_PORT: u16 = 3080;
+/// 壳自己的页面端口：只发标题栏那张 HTML 和图标，不转发任何数据。
+///
+/// 为什么不用 `with_html`：WebView2 把 `NavigateToString` 的文档当无来源文档，页面里的内联
+/// 脚本在这个环境下不执行（同一份 HTML 在 Chromium 里正常）。走一次 loopback HTTP 就正常。
+const SHELL_PORT: u16 = 3084;
+/// 标题栏高度（逻辑像素）。
+const BAR_HEIGHT: f64 = 32.0;
+/// 等 `dsh web` 打印 token 的上限。
+const TOKEN_WAIT: Duration = Duration::from_secs(8);
+
+/// 把 SVG 变成可放进 CSS 的 data URI（百分号编码，不引入 base64 依赖）。
+fn svg_data_uri(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len() + 64);
+    out.push_str("data:image/svg+xml;utf8,");
+    for ch in svg.chars() {
+        match ch {
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
+            '#' => out.push_str("%23"),
+            '"' => out.push_str("%22"),
+            '%' => out.push_str("%25"),
+            '\n' | '\r' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+const CHROME_HTML: &str = include_str!("../../../assets/chrome.html");
+const CHROME_JS: &str = include_str!("../../../assets/chrome.js");
+const WHALE_SVG: &str = include_str!("../../../icons/whale.svg");
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
+    // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
+    let dir = writable_dir();
+    std::fs::create_dir_all(&dir).ok();
+    log(&format!("运行期目录：{}", dir.display()));
+
+    let no_tabs = std::env::args().any(|arg| arg == "--no-tabs");
+    // 诊断用：--tabs N 一次开 N 个标签，用来实测多标签内存。
+    // 诊断用：--url <地址> 直接指定标签打开的地址（验证主题/标题链路时不必依赖 dsh web）。
+    let url_override: Option<String> = std::env::args()
+        .position(|arg| arg == "--url")
+        .and_then(|index| std::env::args().nth(index + 1));
+
+    let tabs_arg: usize = std::env::args()
+        .position(|arg| arg == "--tabs")
+        .and_then(|index| std::env::args().nth(index + 1))
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1);
+
+    // ── 1. 规划 dsh web 的地址：**这里绝不等** ─────────────────────────────
+    //
+    // 启动速度的关键：窗口必须立刻开出来，`dsh web` 的准备放后台线程。
+    // 之前把「等端口 + 抓 token」放在建窗口之前，冷启动要等十几秒才见到窗口。
+    //
+    //   ① `--url` 指定了地址 → 立即可用
+    //   ② 否则先给占位页，后台线程按「3081 复用 → 自己起 → 回退 3080」解析，
+    //      完成后通过 channel 把地址送回主线程，由主线程导航标签。
+    let (dsh_url, url_rx) = match url_override.clone() {
+        Some(explicit) => (explicit, None),
+        None => (String::new(), Some(start_dsh_loader(dir.clone()))),
+    };
+    // ── 2. 开窗口 ──────────────────────────────────────────────────────────
+    let event_loop = EventLoop::new();
+    let window = Arc::new(
+        WindowBuilder::new()
+            .with_title("DSH")
+            .with_decorations(false)
+            .with_inner_size(LogicalSize::new(1280.0, 820.0))
+            .with_min_inner_size(LogicalSize::new(720.0, 480.0))
+            .build(&event_loop)?,
+    );
+
+    // 原生窗口按钮 + 边缘缩放 + Snap Layouts：交给 DWM，不自己画。
+
+    // 边缘缩放：无边框窗口默认没有可拖拽的边框，手动补 WS_THICKFRAME 让系统提供。
+    native_frame::enable_resize_border(&window);
+    native_frame::install(&window);
+
+    let state = Rc::new(RefCell::new(Shell {
+        window: Arc::clone(&window),
+        dsh_url: dsh_url.clone(),
+        chrome: None,
+        tabs: Vec::new(),
+        active: 0,
+        next_id: 1,
+        applied_theme: None,
+    }));
+
+    // ── 3. 标题栏 WebView ───────────────────────────────────────────────────
+    let size = window.inner_size();
+    let scale = window.scale_factor();
+    let (width, _height) = logical_size(size, scale);
+
+    // 首个标签的 id 固定为 1，直接写进 HTML：标题栏不必等 IPC 才有内容。
+    let initial = CHROME_HTML
+        .replace("__LOGO__", "").replace("__LOGO_URI__", &svg_data_uri(WHALE_SVG))
+        .replace("__TABS__", "[{\"id\":1,\"label\":\"DSH\"}]")
+        .replace("__ACTIVE__", "1");
+    let ipc_state = Rc::clone(&state);
+    // 标题栏页面走 loopback HTTP；页面里的 JS 改由**初始化脚本**注入。
+    //
+    // 为什么要绕这一下：在这套 WebView2 + wry 组合里，页面自己的 `<script>`（内联与外链都试过）
+    // 能被取到、语法也合法，却不执行；而宿主通过 `add_script_to_execute_on_document_created`
+    // 注入的脚本执行正常（`window.ipc` 就是这么来的）。所以标题栏脚本走同一条路。
+    let page_url = serve_shell_pages(initial)?;
+    // JS 改成注入后，占位符要在 JS 上再替换一次（HTML 里那份替换与它无关）。
+    let boot_js = CHROME_JS
+        .replace("__TABS__", "[{\"id\":1,\"label\":\"DSH\"}]")
+        .replace("__ACTIVE__", "1");
+    let boot = format!("document.addEventListener('DOMContentLoaded',()=>{{{boot_js}}});");
+    let chrome = WebViewBuilder::new()
+        .with_url(&page_url)
+        .with_initialization_script(&boot)
+        .with_bounds(Rect {
+            position: Position::Logical(LogicalPosition::new(0.0, 0.0)),
+            size: Size::Logical(LogicalSize::new(width, BAR_HEIGHT)),
+        })
+        .with_ipc_handler(move |request: wry::http::Request<String>| {
+            handle_command(&ipc_state, request.body());
+        })
+        .build_as_child(window.as_ref())?;
+    state.borrow_mut().chrome = Some(chrome);
+
+    // ── 4. 第一个标签 ──────────────────────────────────────────────────────
+    // `--no-tabs` 显式开关（不再用环境变量：环境残留会让标签静默消失）。
+    if !no_tabs {
+        for _ in 0..tabs_arg.max(1) {
+            open_tab(&state, &dsh_url)?;
+        }
+        // 建完立刻推一次：标题栏的初始内容是 HTML 里的占位，必须以真实列表为准。
+        sync_chrome(&state);
+        // 按最新窗口尺寸重排一次：open_tab 里的初始边界铺满整个客户区，
+        // 那 1px 的边缘热区就归 WebView 了，系统显示不出缩放光标、也拖不动边缘。
+        relayout(&state, window.inner_size());
+    }
+
+    log("窗口已打开");
+    // 一次性探针：页面加载完再问它 DOM 的真实状态（IPC 可能完全没通，这里走 evaluate 绕开）。
+    let probe_state = Rc::clone(&state);
+    let probed = std::cell::Cell::new(false);
+    let deadline = std::time::Instant::now() + Duration::from_millis(2500);
+    // 主题轮询：不依赖页面主动 post（实测页面侧观察器不稳定），每 1.2 秒直接问一次 DOM。
+    let theme_state = Rc::clone(&state);
+    let next_theme_poll = std::cell::Cell::new(std::time::Instant::now() + Duration::from_millis(1200));
+    // 探针结果经 channel 回到主线程（回调要求 Send，不能直接捕获 Rc）。
+    let (theme_tx, theme_rx) = std::sync::mpsc::channel::<String>();
+
+    event_loop.run(move |event, _, control_flow| {
+        if !probed.get() {
+            *control_flow = ControlFlow::WaitUntil(deadline);
+            if std::time::Instant::now() >= deadline {
+                probed.set(true);
+                let shell = probe_state.borrow();
+                if let Some(chrome) = shell.chrome.as_ref() {
+                    let script = "JSON.stringify({ipc:typeof window.ipc,sync:typeof window.__sync,ran:window.__ran||0,done:window.__done||0,\
+                        probe:!!document.getElementById('probe'),tabs:document.querySelectorAll('.tab').length,\
+                        bodyLen:document.body?document.body.innerHTML.length:-1,\
+                        scripts:document.scripts.length,\
+                        firstLen:document.scripts[0]?document.scripts[0].text.length:-1,\
+                        firstType:document.scripts[0]?document.scripts[0].type:'',\
+                        ns:document.scripts[0]?document.scripts[0].namespaceURI:'',\
+                        parent:document.scripts[0]&&document.scripts[0].parentElement?document.scripts[0].parentElement.tagName:'',\
+                        ready:document.readyState})";
+                    let _ = chrome.evaluate_script_with_callback(script, |result| {
+                        log(&format!("dom probe: {result}"));
+                    });
+                }
+            }
+        } else {
+            // 主题轮询：到点就问一次可见标签的 DOM（不依赖页面 post）。
+            if std::time::Instant::now() >= next_theme_poll.get() {
+                next_theme_poll.set(std::time::Instant::now() + Duration::from_millis(1200));
+                poll_theme(&theme_state, &theme_tx);
+            }
+            // dsh web 的地址解析完成后，主线程负责导航（窗口早已可见，不再等它）。
+            if let Some(rx) = url_rx.as_ref() {
+                while let Ok(url) = rx.try_recv() {
+                    navigate_all_tabs(&theme_state, &url);
+                }
+            }
+            // 把上一次探针的结果在主线程序上应用（更新标签名 / 主题）。
+              // 后台标签空闲就挂起（方案 B：真正的内存回收，见 suspend.rs）。
+              apply_suspend_policy(&theme_state);
+            while let Ok(probe) = theme_rx.try_recv() {
+                handle_theme_probe(&theme_state, &probe);
+            }
+            *control_flow = ControlFlow::WaitUntil(next_theme_poll.get());
+        }
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
+                relayout(&state, size);
+            }
+            _ => {}
+        }
+    });
+}
+
+// ── 壳状态 ─────────────────────────────────────────────────────────────────
+
+struct Tab {
+    id: u32,
+    label: String,
+    view: WebView,
+    /// 最近一次被激活的时刻（毫秒），给 LRU 卸载与挂起策略共用。
+    last_active: u64,
+    /// 是否已提交过挂起请求（后台标签省内存，方案 B）。
+    suspended: std::sync::atomic::AtomicBool,
+}
+
+struct Shell {
+    window: Arc<Window>,
+    dsh_url: String,
+    chrome: Option<WebView>,
+    tabs: Vec<Tab>,
+    active: u32,
+    next_id: u32,
+    /// 上一次应用过的主题（mode|color），用来跳过重复应用。
+    applied_theme: Option<String>,
+}
+
+impl Shell {
+    fn index_of(&self, id: u32) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id == id)
+    }
+}
+
+// ── 标签管理 ───────────────────────────────────────────────────────────────
+
+fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let (window, id, bounds) = {
+        let mut shell = state.borrow_mut();
+        let size = shell.window.inner_size();
+        let scale = shell.window.scale_factor();
+        let (width, height) = logical_size(size, scale);
+        let id = shell.next_id;
+        shell.next_id += 1;
+        let bounds = Rect {
+            position: Position::Logical(LogicalPosition::new(0.0, BAR_HEIGHT)),
+            size: Size::Logical(LogicalSize::new(width, (height - BAR_HEIGHT).max(0.0))),
+        };
+        (Arc::clone(&shell.window), id, bounds)
+    };
+
+    // 每个标签都要有自己的 IPC handler：只有标题栏那个装了的话，
+    // 标签页 post 的 title/theme 消息会没有去处（实测主题一直不同步）。
+    let ipc_state = Rc::clone(state);
+    let is_placeholder = url.is_empty();
+    let view = WebViewBuilder::new()
+        // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
+        .with_url(if is_placeholder { "about:blank" } else { url })
+        .with_ipc_handler(move |request: wry::http::Request<String>| {
+            handle_command(&ipc_state, request.body());
+        })
+        .with_bounds(bounds)
+        // 标题跟页面走，不写死：普通浏览器标签也是这么来的。
+        // 页面自己的 `<script>` 在 WebView2 里不一定执行，所以用宿主注入的初始化脚本：
+        // 盯 `<title>` 回推标签名，盯主题属性回推明暗。
+        .with_initialization_script(&format!(
+            r#"(function () {{
+  const post = (text) => {{ try {{ window.ipc.postMessage(text); }} catch (e) {{}} }};
+  // 自检：脚本一跑就先报个到，用来判断注入是否生效（不依赖 DOM）。
+  post('hello:'.concat('{id}'));
+  const sendTitle = () => {{ post('title:{id}:' + (document.title || '')); }};
+
+  // DSH 把主题写在三处：body[data-ds-dark-theme] 是明暗本身，
+  // html[data-ds-theme-source] 是 light/dark/system，meta[theme-color] 是实际底色。
+  const readTheme = () => {{
+    const dark = document.body ? document.body.hasAttribute('data-ds-dark-theme') : false;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    const color = meta ? (meta.getAttribute('content') || '') : '';
+    post('theme:' + (dark ? 'dark' : 'light') + ':' + color);
+  }};
+  const watchTheme = () => {{
+    readTheme();
+    if (document.body) {{
+      new MutationObserver(readTheme).observe(document.body, {{ attributes: true, attributeFilter: ['data-ds-dark-theme'] }});
+    }}
+    new MutationObserver(readTheme).observe(document.documentElement, {{ attributes: true, attributeFilter: ['data-ds-theme-source'] }});
+    new MutationObserver(readTheme).observe(document.head, {{ childList: true, subtree: true }});
+    try {{
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readTheme);
+    }} catch (e) {{}}
+  }};
+
+  const start = () => {{
+    sendTitle();
+    const node = document.querySelector('head > title');
+    if (node) new MutationObserver(sendTitle).observe(node, {{ childList: true, characterData: true, subtree: true }});
+    else setTimeout(sendTitle, 300);
+    watchTheme();
+  }};
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+  // 初始化脚本执行时 window.ipc 可能还没挂上，前 10 秒补几次（幂等，服务端只取最后值）。
+  let tries = 0;
+  const retry = setInterval(() => {{
+    if (++tries > 5) {{ clearInterval(retry); return; }}
+    sendTitle(); readTheme();
+  }}, 2000);
+}})();"#
+        ))
+        .build_as_child(window.as_ref())?;
+
+    if is_placeholder {
+        show_placeholder(&view);
+    }
+
+    let mut shell = state.borrow_mut();
+    let label = if shell.tabs.is_empty() { "DSH".to_string() } else { format!("标签 {}", id) };
+    shell.tabs.push(Tab {
+        id,
+        label,
+        view,
+        last_active: now_ms(),
+        suspended: std::sync::atomic::AtomicBool::new(false),
+    });
+    shell.active = id;
+    for tab in &shell.tabs {
+        let _ = tab.view.set_visible(tab.id == id);
+        // 切回前台：之前若被挂起，立刻唤醒（否则切回来是一片空白）。
+        if tab.id == id {
+            resume_tab(tab);
+        }
+        apply_memory_policy(tab, tab.id == id);
+    }
+    // 新标签也可能把总数顶过上限：这时同样要卸掉最久没看的那个。
+    unload_excess_tabs(&mut shell);
+    Ok(())
+}
+
+/// 毫秒时间戳（LRU 用）。
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// 按可见性给 WebView 降档/升档。
+///
+/// 内存的大头是渲染进程（实测单个 dsh web 页面 private ≈ 172 MB），不是壳本身。
+/// 所以后台标签必须降档：WebView2 的 `MemoryUsageLevel::Low` 会主动回收一部分缓存。
+fn apply_memory_policy(tab: &Tab, visible: bool) {
+    #[cfg(windows)]
+    {
+        use wry::{MemoryUsageLevel, WebViewExtWindows};
+        let level = if visible { MemoryUsageLevel::Normal } else { MemoryUsageLevel::Low };
+        if let Err(error) = tab.view.set_memory_usage_level(level) {
+            log(&format!("设置内存档位失败（tab {}）：{error}", tab.id));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (tab, visible);
+}
+
+fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
+    let mut shell = state.borrow_mut();
+    if shell.index_of(id).is_none() {
+        return;
+    }
+    shell.active = id;
+    let now = now_ms();
+    for tab in &mut shell.tabs {
+        if tab.id == id {
+            tab.last_active = now;
+        }
+    }
+    for tab in &shell.tabs {
+        let _ = tab.view.set_visible(tab.id == id);
+        apply_memory_policy(tab, tab.id == id);
+        if tab.id == id {
+            let _ = tab.view.focus();
+        }
+    }
+    // 超出驻留上限时卸掉最久没看的那一个（不含当前标签）。
+    unload_excess_tabs(&mut shell);
+}
+
+/// 驻留上限：超过就把最久未激活的标签销毁（回来时按 URL 重建）。
+const MAX_LIVE_TABS: usize = 3;
+
+fn unload_excess_tabs(shell: &mut Shell) {
+    while shell.tabs.len() > MAX_LIVE_TABS {
+        let active = shell.active;
+        let victim = shell
+            .tabs
+            .iter()
+            .filter(|tab| tab.id != active)
+            .min_by_key(|tab| tab.last_active)
+            .map(|tab| tab.id);
+        let Some(victim) = victim else { break };
+        if let Some(index) = shell.index_of(victim) {
+            let removed = shell.tabs.remove(index);
+            log(&format!("卸载最久未用的标签（tab {}）以控制内存", removed.id));
+            // 显式销毁：drop 掉 WebView 就回收渲染进程。
+            drop(removed);
+        }
+    }
+}
+
+fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
+    let mut shell = state.borrow_mut();
+    let Some(index) = shell.index_of(id) else { return };
+    let removed = shell.tabs.remove(index);
+    let _ = removed.view.set_visible(false);
+    if shell.tabs.is_empty() {
+        shell.active = 0;
+        return;
+    }
+    if shell.active == id {
+        let next = shell.tabs[index.saturating_sub(1)].id;
+        shell.active = next;
+        for tab in &shell.tabs {
+            let _ = tab.view.set_visible(tab.id == next);
+        }
+    }
+}
+
+fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
+    // 最大化时窗口会比工作区大一圈（外扩的边框在屏幕外），客户区左上角因此是 (-8,-8)。
+    // 不补偿的话标题栏顶部会被裁掉，看起来"偏上"。这里按 8px 内缩回来。
+    // 始终留 4px 给父窗口：WebView 铺满的话鼠标事件全被它吃掉，
+    // 父窗口收不到 WM_NCHITTEST，系统就不会显示缩放光标、也拖不动边缘。
+    // 最大化时窗口会外扩 8px，再多让 4px 保证标题栏不被裁。
+    let inset = if state.borrow().window.is_maximized() { 8.0 } else { 3.0 };
+    let shell = state.borrow();
+    let scale = shell.window.scale_factor();
+    let (width, height) = logical_size(size, scale);
+    // 最大化时窗口比工作区大一圈（外扩边框在屏幕外），客户区原点变成 (-8,-8)。
+    // 不补偿的话标题栏顶部被裁掉，看起来"偏上"。这里按 8px 内缩回来。
+    let body = (height - BAR_HEIGHT - inset).max(0.0);
+    let inner_width = (width - inset * 2.0).max(0.0);
+    if let Some(chrome) = shell.chrome.as_ref() {
+        let _ = chrome.set_bounds(Rect {
+            position: Position::Logical(LogicalPosition::new(inset, inset)),
+            size: Size::Logical(LogicalSize::new(inner_width, BAR_HEIGHT)),
+        });
+    }
+    for tab in &shell.tabs {
+        let _ = tab.view.set_bounds(Rect {
+            position: Position::Logical(LogicalPosition::new(inset, inset + BAR_HEIGHT)),
+            size: Size::Logical(LogicalSize::new(inner_width, body)),
+        });
+    }
+}
+
+/// 把标签表推给标题栏页面（它只负责画，状态一直在 Rust 这边）。
+fn sync_chrome(state: &Rc<RefCell<Shell>>) {
+    let shell = state.borrow();
+    let Some(chrome) = shell.chrome.as_ref() else { return };
+    let list = shell
+        .tabs
+        .iter()
+        .map(|tab| format!("{{\"id\":{},\"label\":{}}}", tab.id, json_string(&tab.label)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let script = format!("window.__sync([{list}], {});", shell.active);
+    let _ = chrome.evaluate_script(&script);
+}
+
+// ── 标题栏命令 ─────────────────────────────────────────────────────────────
+
+fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
+    let command = raw.trim();
+    let (name, argument) = match command.split_once(':') {
+        Some((head, tail)) => (head, Some(tail)),
+        None => (command, None),
+    };
+    let argument_id = argument.and_then(|value| value.parse::<u32>().ok());
+
+    match name {
+        "drag" => {
+            let window = Arc::clone(&state.borrow().window);
+            let _ = window.drag_window();
+        }
+        "min" => state.borrow().window.set_minimized(true),
+        "max" => {
+            let window = Arc::clone(&state.borrow().window);
+            window.set_maximized(!window.is_maximized());
+            // 无边框窗口在 Windows 上不一定补发 Resized：不自己重算一次，
+            // 就会出现「窗口变大了、WebView 还是旧尺寸」的黑边。
+            let size = window.inner_size();
+            relayout(&state, size);
+        }
+        "close" => std::process::exit(0),
+        // 注意：这里 `name` 已经被 `:` 切过第一段，所以带参命令要在**参数**上判断前缀，
+        // 不能判断 name（写成 `name.starts_with("theme:")` 永远不成立，实测踩过）。
+        "hello" => log(&format!("标签 IPC 自检通过：{argument:?}")),
+        "theme" => {
+            // theme:<dark|light>:<#rrggbb?>
+            let rest = argument.unwrap_or("");
+            let (mode, color) = rest.split_once(':').unwrap_or((rest, ""));
+            apply_theme(state, mode, color);
+        }
+        // 刷新下拉：原生菜单里放三项，避免 32px 标题栏塞不下 HTML 下拉。
+        // 标题栏 WebView 的高度随下拉菜单伸缩：开着时增高到菜单底部，关掉时回到 32px。
+        // 不这么做的话，32px 的可视区会把菜单裁掉（WebView 不能画到边界外）。
+        "menu-h" => {
+            if let Some(value) = argument {
+                if let Ok(height) = value.parse::<f64>() {
+                    let shell = state.borrow();
+                    let (width, _) = logical_size(shell.window.inner_size(), shell.window.scale_factor());
+                    let inset = if shell.window.is_maximized() { 8.0 } else { 3.0 };
+                    if let Some(chrome) = shell.chrome.as_ref() {
+                        let _ = chrome.set_bounds(Rect {
+                            position: Position::Logical(LogicalPosition::new(inset, inset)),
+                            size: Size::Logical(LogicalSize::new(
+                                (width - inset * 2.0).max(0.0),
+                                height.max(BAR_HEIGHT),
+                            )),
+                        });
+                    }
+                }
+            }
+        }
+        "menu-refresh" => {
+            let window = Arc::clone(&state.borrow().window);
+            match popup_refresh_menu(&window) {
+                1 => handle_command(state, "reload"),
+                2 => handle_command(state, "reload-all"),
+                3 => ask_restart_confirmation(state),
+                _ => {}
+            }
+        }
+        "restart-confirm" => restart_dsh_web(state),
+        "restart-cancel" => log("重启已取消"),
+        "title" => {
+
+            // title:<tabId>:<页面标题>：把标签名换成页面真实标题。
+            let rest = argument.unwrap_or("");
+            if let Some((id_text, title)) = rest.split_once(':') {
+                if let Ok(tab_id) = id_text.parse::<u32>() {
+                    let trimmed = title.trim();
+                    // 注意：不能写成 `if let Some(index) = state.borrow().index_of(..)`——
+                    // 那个临时借用会活到整个 if 体，里面再 borrow_mut() 直接 panic
+                    // （RefCell already borrowed，实测）。
+                    let index = { state.borrow().index_of(tab_id) };
+                    if let Some(index) = index {
+                        let next = if trimmed.is_empty() {
+                            "新标签".to_string()
+                        } else {
+                            trimmed.chars().take(60).collect::<String>()
+                        };
+                        {
+                            let mut shell = state.borrow_mut();
+                            shell.tabs[index].label = next;
+                        }
+                        sync_chrome(state);
+                    }
+                }
+            }
+        }
+        "open" => open_url(argument.unwrap_or_default()),
+        other => log(&format!("未知命令：{other}")),
+        "new" => {
+            let url = state.borrow().dsh_url.clone();
+            if let Err(error) = open_tab(state, &url) {
+                log(&format!("新标签失败：{error}"));
+            }
+            sync_chrome(state);
+        }
+        "activate" => {
+            if let Some(id) = argument_id {
+                activate_tab(state, id);
+                sync_chrome(state);
+            }
+        }
+        "closetab" => {
+            if let Some(id) = argument_id {
+                close_tab(state, id);
+                sync_chrome(state);
+                if state.borrow().tabs.is_empty() {
+                    std::process::exit(0);
+                }
+            }
+        }
+        "reload" => {
+            let shell = state.borrow();
+            if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) {
+                let _ = tab.view.reload();
+            }
+        }
+        "reload-all" => {
+            for tab in &state.borrow().tabs {
+                let _ = tab.view.reload();
+            }
+        }
+        "devtools" => {
+            // wry 的 `open_devtools` 只在 debug 构建里提供，release 下直接没有这个方法。
+            #[cfg(debug_assertions)]
+            {
+                let shell = state.borrow();
+                if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) {
+                    tab.view.open_devtools();
+                }
+            }
+            #[cfg(not(debug_assertions))]
+            log("release 构建不提供开发者工具");
+        }
+        // 页面自己报上来的诊断（WebView2 里没有控制台）。
+        "log" => {
+            log(&format!("chrome: {}", argument.unwrap_or("")));
+            // 页面脚本就绪后会报一句 ready：此刻 `window.__sync` 才存在，第一次同步要在
+            // 这之后补一次，否则标签表在页面加载完成前发出就被丢掉了。
+            if argument.unwrap_or("").starts_with("chrome ready") {
+                sync_chrome(state);
+            }
+        }
+        "menu" => {
+            let window = Arc::clone(&state.borrow().window);
+            match popup_menu(&window) {
+                1 => handle_command(state, "reload"),
+                2 => handle_command(state, "reload-all"),
+                // 重启交给运行时：先按端口/命令行精确识别，再尽量优雅地停，最后重新拉起。
+                // 先弹内联确认条，不直接动手：重启会结束其它 dsh web 实例。
+                3 => ask_restart_confirmation(state),
+                4 => {
+                    let url = state.borrow().dsh_url.clone();
+                    open_url(&url);
+                }
+                5 => open_url(GITHUB_URL),
+                6 => handle_command(state, "devtools"),
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 「⋯」的原生弹出菜单。
+///
+/// 标题栏 WebView 只有 38px 高，HTML 下拉菜单会被这块区域裁掉；原生菜单画在窗口之外，
+/// 用系统默认程序打开 URL（浏览器）。
+fn open_url(url: &str) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide = |text: &str| -> Vec<u16> {
+            let mut buffer: Vec<u16> = text.encode_utf16().collect();
+            buffer.push(0);
+            buffer
+        };
+        let operation = wide("open");
+        let target = wide(url);
+        unsafe {
+            // 返回值 > 32 才算成功；失败只记日志，不影响壳本身。
+            let result = ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            );
+            if result as isize <= 32 {
+                log(&format!("打开 URL 失败（{result:?}）：{url}"));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = url;
+}
+
+/// 天然不受限，而且以后加条目只是多一行 `AppendMenuW`。
+///
+/// @returns 选中的命令 id；点空白关闭时返回 0。
+#[cfg(windows)]
+fn popup_menu(window: &Window) -> u32 {
+    popup_menu_with(window, &[
+        (1u32, "刷新当前页面\tF5"),
+        (2, "全部重新加载"),
+        (3, "重启 dsh web"),
+        (4, "在浏览器中预览"),
+        (5, "GitHub 仓库"),
+        (6, "开发者工具"),
+    ])
+}
+
+#[cfg(windows)]
+fn popup_menu_with(window: &Window, items: &[(u32, &str)]) -> u32 {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW, SetForegroundWindow,
+        TrackPopupMenuEx, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
+        WM_NULL,
+    };
+
+    fn wide(text: &str) -> Vec<u16> {
+        OsStr::new(text).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    let hwnd = window.hwnd() as _;
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return 0;
+        }
+        // 分隔线由调用方决定的条目顺序来定：在第 4 条与第 6 条之前各插一条。
+        for (index, (id, label)) in items.iter().enumerate() {
+            if items.len() > 4 && (index == 3 || index == 5) {
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            }
+            let text = wide(label);
+            let _ = AppendMenuW(menu, MF_STRING, *id as usize, text.as_ptr());
+        }
+        let mut point = POINT { x: 0, y: 0 };
+        let _ = GetCursorPos(&mut point);
+        // 弹菜单前先把窗口拉到前台，否则点外面不会消失。
+        let _ = SetForegroundWindow(hwnd);
+        let command = TrackPopupMenuEx(
+            menu,
+            TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+            point.x,
+            point.y,
+            hwnd,
+            std::ptr::null(),
+        );
+        let _ = PostMessageW(hwnd, WM_NULL, 0, 0);
+        let _ = DestroyMenu(menu);
+        command as u32
+    }
+}
+
+#[cfg(not(windows))]
+fn popup_menu(_window: &Window) -> u32 {
+    0
+}
+
+// ── 标题栏页面的 loopback 服务 ─────────────────────────────────────────────
+
+/// 只发两样东西：标题栏 HTML 和鲸鱼图标。端口被占时自动换一个空闲端口。
+fn serve_shell_pages(page: String) -> Result<String, Box<dyn std::error::Error>> {
+    let mut port = SHELL_PORT;
+    let server = loop {
+        match tiny_http::Server::http(SocketAddr::from((Ipv4Addr::LOCALHOST, port))) {
+            Ok(server) => break server,
+            Err(error) => {
+                if port >= SHELL_PORT + 20 {
+                    return Err(format!("壳页面端口全都起不来（最后 {port}: {error}）").into());
+                }
+                port += 1;
+            }
+        }
+    };
+
+    let whale = WHALE_SVG.to_string();
+    let script = CHROME_JS.to_string();
+    thread::spawn(move || {
+        for request in server.incoming_requests() {            let path = request.url().split('?').next().unwrap_or("/").to_string();
+            let (body, kind, status) = match path.as_str() {
+                "/chrome" | "/" => (page.clone(), "text/html; charset=utf-8", 200),
+                "/chrome.js" => (script.clone(), "application/javascript; charset=utf-8", 200),
+                "/whale.svg" => (whale.clone(), "image/svg+xml", 200),
+                _ => ("not found".to_string(), "text/plain; charset=utf-8", 404),
+            };
+            let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], kind.as_bytes())
+                .expect("静态头合法");
+            let response = tiny_http::Response::from_string(body)
+                .with_status_code(status)
+                .with_header(header);
+            let _ = request.respond(response);
+        }
+    });
+
+    log(&format!("标题栏页面：http://127.0.0.1:{port}/chrome"));
+    Ok(format!("http://127.0.0.1:{port}/chrome"))
+}
+
+// ── dsh web ────────────────────────────────────────────────────────────────
+
+fn logical_size(size: PhysicalSize<u32>, scale: f64) -> (f64, f64) {
+    let safe_scale = if scale > 0.0 { scale } else { 1.0 };
+    (size.width as f64 / safe_scale, size.height as f64 / safe_scale)
+}
+
+/// 仓库地址（⋯ 菜单里的「GitHub 仓库」）。
+const GITHUB_URL: &str = "https://github.com/Meiyukichan/madoka";
+
+/// 壳自己的状态目录：优先 `~/.dsh/storages/pwa`，不可写时退回 `%LOCALAPPDATA%\dsh-pwa`。
+///
+/// 两个都要试的原因：某些环境（受限令牌、沙箱、策略）会拒绝对 `~/.dsh` 的写入，
+/// 而进程记录只是运行时辅助数据，不该因为写不了它就让 dsh web 起不来。
+fn state_dir() -> Option<PathBuf> {
+    // 显式覆盖优先：受限环境（沙箱 / 只读用户目录）里也要能落盘，方便验证与排障。
+    if let Some(explicit) = std::env::var_os("DSH_PWA_STATE_DIR") {
+        let dir = PathBuf::from(explicit);
+        if std::fs::create_dir_all(&dir).is_ok() {
+            return Some(dir);
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        candidates.push(PathBuf::from(home).join(".dsh").join("storages").join("pwa"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local).join("dsh-pwa"));
+    }
+
+    for dir in candidates {
+        if std::fs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        // 真正探一次写：目录能建不等于能写（受控文件夹 / 只读挂载都会拦）。
+        let probe = dir.join(".write-probe");
+        match std::fs::write(&probe, b"ok") {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&probe);
+                return Some(dir);
+            }
+            Err(error) => log(&format!("状态目录不可写 {}：{error}", dir.display())),
+        }
+    }
+    log("没有可写的状态目录，进程记录功能停用");
+    None
+}
+
+/// 记录「我们拉起的那个 dsh web」：pid、端口、带 token 的地址。
+///
+/// **存 url 是关键**：DSH 的 token 每进程随机生成，`token.json` 只对同一个进程有效。
+/// 下次启动若这个实例还活着、token 仍有效，就直接打开它，不必再 spawn 一次。
+fn record_runtime(pid: u32, url: &str) {
+    let Some(dir) = state_dir() else { return };
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis())
+        .unwrap_or(0);
+    let record = format!(
+        "{{\"pid\":{pid},\"port\":{DSH_PORT},\"url\":\"{url}\",\"startedAt\":{started},\"cmd\":\"dsh web --port {DSH_PORT} --no-open\"}}\n"
+    );
+    if let Err(error) = std::fs::write(dir.join("runtime.json"), record) {
+        log(&format!("写进程记录失败：{error}"));
+    } else {
+        log(&format!("dsh web 已登记：pid={pid} port={DSH_PORT} url={url}"));
+    }
+}
+
+/// 读回上次登记的 url（没有就 None）。
+fn read_recorded_url() -> Option<String> {
+    let dir = state_dir()?;
+    let text = std::fs::read_to_string(dir.join("runtime.json")).ok()?;
+    let start = text.find("\"url\":\"")? + 7;
+    let rest = &text[start..];
+    let end = rest.find('"')?;
+    let url = &rest[..end];
+    if url.is_empty() { None } else { Some(url.to_string()) }
+}
+
+/// 用一次最小 HTTP 请求确认「这个带 token 的地址真的能进」。
+///
+/// 只看端口不够：端口在也可能是别的实例，或 token 已随进程重启失效。
+fn url_authenticated(url: &str) -> bool {
+    use std::io::{Read, Write};
+    let Some(rest) = url.strip_prefix("http://") else { return false };
+    let (authority, path) = match rest.find('/') {
+        Some(at) => (&rest[..at], &rest[at..]),
+        None => (rest, "/"),
+    };
+    let Ok(addr) = authority.parse::<SocketAddr>() else { return false };
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(600)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
+    let _ = write!(stream, "GET {path} HTTP/1.0\r\nHost: {authority}\r\n\r\n");
+    let mut body = String::new();
+    let _ = stream.take(64 * 1024).read_to_string(&mut body);
+    // 能进时返回应用 HTML；进不去时 DSH 会回一句 authentication required。
+    !body.is_empty() && !body.to_ascii_lowercase().contains("authentication required")
+}
+
+/// 主动问一次可见标签的 DOM，读出明暗与底色。
+///
+/// 为什么不靠页面 post：页面侧的观察器在真实 DSH 页面上是否触发不可控，
+/// 而 `evaluate_script` 是同步问一次、结果确定。
+fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<String>) {
+    // 回调必须 Send（wry 在 webview 线程上执行），所以不能把 Rc 带进去：
+    // 用 channel 把结果送回来，由主线程处理。
+    let tx = tx.clone();
+    let shell = state.borrow();
+    let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) else { return };
+    let _ = tab.view.evaluate_script_with_callback(THEME_PROBE, move |result| {
+        let _ = tx.send(result);
+    });
+}
+
+/// 一次性读出「明暗 + 底色 + 标题」；用 JSON 回传，避免多次往返。
+const THEME_PROBE: &str = "JSON.stringify({dark: !!(document.body && document.body.hasAttribute('data-ds-dark-theme')), color: (document.querySelector('meta[name=\"theme-color\"]') || {getAttribute: function(){return '';}}).getAttribute('content') || '', title: document.title || ''})";
+
+/// 处理探针结果：更新标签名与主题（只在真的变了时才动）。
+fn handle_theme_probe(state: &Rc<RefCell<Shell>>, result: &str) {
+    let text = result.trim_matches('"').replace("\\\"", "\"");
+    let dark = text.contains("\"dark\":true");
+    let title = extract_field(&text, "title");
+    let color = extract_field(&text, "color");
+
+    if !title.is_empty() {
+        let mut changed = false;
+        {
+            let mut shell = state.borrow_mut();
+            let active = shell.active;
+            if let Some(tab) = shell.tabs.iter_mut().find(|tab| tab.id == active) {
+                if tab.label != title {
+                    tab.label = title;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            sync_chrome(state);
+        }
+    }
+    apply_theme(state, if dark { "dark" } else { "light" }, &color);
+}
+/// 从 `{"k":"v"}` 里粗取一个字符串字段（只为避免引 JSON 依赖）。
+fn extract_field(json: &str, key: &str) -> String {
+    let needle = format!("\"{key}\":\"");
+    match json.find(&needle) {
+        Some(at) => {
+            let rest = &json[at + needle.len()..];
+            match rest.find('"') {
+                Some(end) => rest[..end].to_string(),
+                None => String::new(),
+            }
+        }
+        None => String::new(),
+    }
+}
+
+/// 把 DSH 的明暗同步到标题栏与窗口边框。
+fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
+    // 轮询每 1.2 秒一次：没变就直接返回（否则日志和 IPC 都会被刷屏）。
+    {
+        let mut shell = state.borrow_mut();
+        let key = format!("{mode}|{color}");
+        if shell.applied_theme.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        shell.applied_theme = Some(key);
+    }
+    log(&format!("主题同步：{mode} {color}"));
+    let shell = state.borrow();
+    if let Some(chrome) = shell.chrome.as_ref() {
+        // 颜色必须转义成 JS 字符串字面量；拿不到就只切模式（CSS 变量兜底）。
+        let safe: String = color.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '#' || *c == '(' || *c == ')' || *c == ',' || *c == ' ' || *c == '.' || *c == '%').collect();
+        let _ = chrome.evaluate_script(&format!(
+            "window.__setTheme && window.__setTheme('{mode}', '{safe}')"
+        ));
+    }
+    // 窗口边框（阴影/圆角）也跟着系统深浅走。
+    native_frame::set_dark(&shell.window, mode == "dark");
+    // 边框跟着标题栏底色走（默认值兜底，避免取不到颜色时闪白边）。
+    let border = if color.is_empty() { if mode == "dark" { "#16181d" } else { "#ffffff" } } else { color };
+    native_frame::set_border_color(&shell.window, border);
+    // 客户区外围那圈由背景刷填充，颜色必须跟着主题，否则浅色下会露黑边。
+    native_frame::set_background(&shell.window, border);
+}
+
+/// 刷新下拉：原生弹出菜单（刷新当前页 / 全部重载 / 重启 dsh web）。
+#[cfg(windows)]
+fn popup_refresh_menu(window: &Window) -> u32 {
+    popup_menu_with(window, &[(1u32, "刷新当前页面"), (2, "全部重新加载"), (3, "重启 dsh web")])
+}
+
+#[cfg(not(windows))]
+fn popup_refresh_menu(_window: &Window) -> u32 {
+    0
+}
+
+/// 在标题栏里弹出内联确认条（DSH 风格，不用系统弹窗）。
+fn ask_restart_confirmation(state: &Rc<RefCell<Shell>>) {
+    let shell = state.borrow();
+    if let Some(chrome) = shell.chrome.as_ref() {
+        // 只在页面就绪时调用；失败就退化成直接确认，不让功能卡死。
+        let _ = chrome.evaluate_script(
+            "window.__confirmRestart && window.__confirmRestart('重启会结束其它 dsh web 实例（3080 宿主保留）')",
+        );
+        log("已弹出重启确认条");
+    }
+}
+
+/// 重启 dsh web：先停（尽量优雅），再重新拉起壳。
+///
+/// **默认跳过宿主**：3080 那个实例就是用户正在用的 DSH（也是本会话的宿主），
+/// 停掉它会把当前界面一起关掉。要连它一起停必须显式设
+/// `DSH_PWA_RESTART_INCLUDE_HOST=1`。
+fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
+    let _ = state;
+    let include_host = std::env::var("DSH_PWA_RESTART_INCLUDE_HOST").as_deref() == Ok("1");
+    log(&format!("重启 dsh web：开始（包含宿主={include_host}）"));
+    let script = format!(
+        "$targets = @(); \
+        $rec = Join-Path $env:USERPROFILE '.dsh\\storages\\pwa\\runtime.json'; \
+        if (Test-Path $rec) {{ $targets += ((Get-Content $rec -Raw | ConvertFrom-Json).pid) }}; \
+        $targets = $targets | Where-Object {{ $_ -gt 0 }} | Select-Object -Unique; \
+        if ($targets.Count -eq 0) {{ \
+          $targets = Get-CimInstance Win32_Process | Where-Object {{ \
+            $_.Name -eq 'node.exe' -and $_.CommandLine -match 'dsh' -and $_.CommandLine -match 'web' \
+          }} | Select-Object -ExpandProperty ProcessId \
+        }}; \
+        $hostPid = (Get-NetTCPConnection -LocalPort {host} -State Listen -ErrorAction SilentlyContinue \
+          | Select-Object -First 1).OwningProcess; \
+        $skipped = 0; \
+        if (-not {include}) {{ \
+          $skipped = ($targets | Where-Object {{ $_ -eq $hostPid }}).Count; \
+          $targets = $targets | Where-Object {{ $_ -ne $hostPid }} \
+        }}; \
+        foreach ($id in $targets) {{ Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }}; \
+        \"killed=$($targets.Count) skipped=$skipped\"",
+        host = HOST_PORT,
+        include = if include_host { "$true" } else { "$false" },
+    );
+    match Command::new("powershell").args(["-NoProfile", "-Command", &script]).output() {
+        Ok(output) => log(&format!(
+            "停止结果：{}（宿主端口 {HOST_PORT} 已跳过）",
+            String::from_utf8_lossy(&output.stdout).trim()
+        )),
+        Err(error) => log(&format!("停止进程失败：{error}")),
+    }
+    // 等端口释放（最多 4 秒），再重启自己。
+    for _ in 0..40 {
+        if !port_open(DSH_PORT) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    match std::env::current_exe() {
+        Ok(exe) => match Command::new(exe).spawn() {
+            Ok(child) => {
+                log(&format!("已重新拉起壳（pid={}）", child.id()));
+                std::process::exit(0);
+            }
+            Err(error) => log(&format!("重新拉起失败：{error}")),
+        },
+        Err(error) => log(&format!("取不到自身路径：{error}")),
+    }
+}
+
+/// 地址就绪后导航所有占位标签，并记下地址供「新建标签」复用。
+/// 后台标签省内存（方案 B）：非活动标签空闲 30s 后挂起，切回时立刻唤醒。
+///
+/// 为什么不用销毁重建：重建会丢滚动位置与输入框内容，还要等整页重载；
+/// `TrySuspend` 是 WebView2 官方给的路子，挂起后渲染进程内存大幅回收。
+fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
+    const IDLE_BEFORE_SUSPEND_MS: u64 = 8_000;
+
+    let shell = state.borrow();
+    let now = now_ms();
+    let active = shell.active;
+    for (_index, tab) in shell.tabs.iter().enumerate() {
+        // `active` 是标签 id，不是下标——这里按 id 比较。
+        if tab.id == active {
+            // 前台标签必须保持运行，挂起的立刻唤醒（否则切回来是一片空白）。
+            continue;
+        }
+        if now.saturating_sub(tab.last_active) >= IDLE_BEFORE_SUSPEND_MS {
+            let _ = suspend::suspend(&tab.view, &tab.suspended);
+        }
+    }
+}
+
+/// 切到某个标签时唤醒它。
+fn resume_tab(tab: &Tab) {
+    let _ = suspend::resume(&tab.view, &tab.suspended);
+}
+
+fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
+    log(&format!("dsh web 就绪：{url}"));
+    let mut shell = state.borrow_mut();
+    shell.dsh_url = url.to_string();
+    for tab in &shell.tabs {
+        let _ = tab.view.load_url(url);
+    }
+}
+
+/// 载入等待页：窗口已经出来了，但 dsh web 还在准备。
+fn show_placeholder(view: &WebView) {
+    let _ = view.evaluate_script(concat!(
+        "document.body.innerHTML = '<div style=\"margin:0;height:100vh;display:grid;place-items:center;",
+        "background:#16181d;color:#9aa0a6;font:13px system-ui\">正在启动 dsh web…</div>';",
+        "document.body.style.margin='0';"
+    ));
+}
+
+/// 后台解析 `dsh web` 的地址，解析完把 URL 通过 channel 送回主线程。
+///
+/// 这一步故意放到线程里：窗口必须立刻可见，不能等端口。
+fn start_dsh_loader(dir: std::path::PathBuf) -> std::sync::mpsc::Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    thread::spawn(move || {
+        let url = resolve_dsh_url(&dir);
+        let _ = tx.send(url);
+    });
+    rx
+}
+
+/// 解析顺序：3081 复用 → 自己起 → 回退 3080。
+fn resolve_dsh_url(dir: &PathBuf) -> String {
+    // 快速路径：上次登记过、实例还活着、token 仍有效 → 直接用它，不再 spawn。
+    if let Some(recorded) = read_recorded_url() {
+        if url_authenticated(&recorded) {
+            log(&format!("复用上次登记的地址：{recorded}"));
+            return recorded;
+        }
+        log("上次登记的地址已失效，重新解析");
+    }
+
+    let mut active_port = DSH_PORT;
+    let token = if port_open(DSH_PORT) {
+        log("复用已在运行的 dsh web（3081）");
+        read_cached_token(&dir.join("token.json"))
+    } else {
+        log("启动 dsh web");
+        let spawned = spawn_dsh_web(dir).ok().flatten();
+        if port_open(DSH_PORT) {
+            spawned
+        } else if port_open(HOST_PORT) {
+            log(&format!("{DSH_PORT} 未能就绪，回退到 {HOST_PORT}（详见 dsh-web.log）"));
+            active_port = HOST_PORT;
+            // 缓存 token 是给 3081 的，换端口必须丢弃，否则只会打开鉴权失败页。
+            None
+        } else {
+            spawned
+        }
+    };
+    let token = token
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if let Some(value) = token.as_deref() {
+        save_cached_token(&dir.join("token.json"), value);
+    }
+    // 带 token 的地址能一次性完成登录（DSH 会顺手发一个 30 天的会话 cookie，
+    // 之后即使没有 token 也能直接进）；没有 token 时退回裸地址，靠已有 cookie。
+    let url = match token.as_deref() {
+        Some(value) => format!("http://127.0.0.1:{active_port}/?token={value}"),
+        None => {
+            log("没有拿到 token：走裸地址，依赖已保存的会话 cookie");
+            format!("http://127.0.0.1:{active_port}/")
+        }
+    };
+    // 把我们拉起的 pid 与地址一起登记：下次启动可直接复用，也方便「优雅重启」精确停。
+    let pid = LAST_SPAWN_PID.load(std::sync::atomic::Ordering::SeqCst);
+    if pid != 0 {
+        record_runtime(pid, &url);
+    }
+    url
+}
+
+fn port_open(port: u16) -> bool {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok()
+}
+
+/// 挑一个真的可写的运行期目录：优先 `%LOCALAPPDATA%\dsh-pwa`，否则 exe 目录。
+///
+/// 判据是**写一次探针文件**，不是「目录存在」——受限令牌下目录存在但写不进（实测 EACCES）。
+fn writable_dir() -> PathBuf {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local).join("dsh-pwa"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.to_path_buf());
+        }
+    }
+    for dir in &candidates {
+        if std::fs::create_dir_all(dir).is_err() {
+            continue;
+        }
+        let probe = dir.join(".write-probe");
+        let ok = std::fs::write(&probe, b"ok").is_ok();
+        let _ = std::fs::remove_file(&probe);
+        if ok {
+            return dir.clone();
+        }
+    }
+    PathBuf::from(".")
+}
+
+///
+/// 为什么不能只写 `cmd /C dsh`：脱离当前 shell 之后，`cmd` 只认 `.cmd/.bat/.exe`，
+/// 而 npm 同时在同目录放了无扩展名的 `dsh`、`dsh.cmd`、`dsh.ps1`；解析顺序不可控，
+/// 实测直接 `cmd /C dsh` 会静默退出（子进程立刻消失、没有输出）。
+fn resolve_dsh() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        for name in ["dsh.cmd", "dsh.bat", "dsh.exe"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// 最近一次 spawn 成功的 pid（0 表示没 spawn）。
+///
+/// 用原子量而不是改返回值：调用链上只有记录进程信息这一处需要它。
+static LAST_SPAWN_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    // 日志固定写到 exe 旁边：这是唯一保证可写的位置（用户目录可能被策略/沙箱拦住）。
+    let web_log = dir.join("dsh-web.log");
+    let dsh = resolve_dsh();
+    let mut command = match &dsh {
+        Some(path) => {
+            log(&format!("使用 {}", path.display()));
+            let mut command = Command::new("cmd");
+            command.args([
+                "/C",
+                path.to_string_lossy().as_ref(),
+                "web",
+                "--port",
+                &DSH_PORT.to_string(),
+                "--no-open",
+            ]);
+            command
+        }
+        None => {
+            log("PATH 里没找到 dsh.cmd，退回 `cmd /C dsh`");
+            let mut command = Command::new("cmd");
+            command.args(["/C", "dsh", "web", "--port", &DSH_PORT.to_string(), "--no-open"]);
+            command
+        }
+    };
+    command.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    // CREATE_NO_WINDOW：不加这一位，Windows 会闪一个黑色 cmd 窗口出来。
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn()?;
+
+    // stderr 必须有人持续抽干：只 pipe 不读，管道缓冲一满，子进程就卡在写 stderr 上，
+    // 表现为「进程起来了、端口始终不监听、日志也没有」（实测踩过）。
+    if let Some(stderr) = child.stderr.take() {
+        let err_log = web_log.clone();
+        thread::spawn(move || {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(err_log).ok();
+            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Some(f) = file.as_mut() {
+                    let _ = writeln!(f, "[stderr] {line}");
+                }
+            }
+        });
+    }
+    // 记下 pid：地址解析完成后由 resolve_dsh_url 与 url 一起写进 runtime.json。
+    LAST_SPAWN_PID.store(child.id(), std::sync::atomic::Ordering::SeqCst);
+    log(&format!("已 spawn dsh web pid={}", child.id()));
+    // url 由调用方在导航时补记（那时才有 token）。
+
+    let stdout = child.stdout.take().ok_or("拿不到 dsh web 的 stdout")?;
+    let found: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let sink = Arc::clone(&found);
+    let web_log = dir.join("dsh-web.log");
+
+    thread::spawn(move || {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(web_log).ok();
+        for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(rest) = line.split("token=").nth(1) {
+                let value: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                    .collect();
+                if value.len() >= 16 {
+                    let mut slot = sink.lock().unwrap();
+                    if slot.is_none() {
+                        *slot = Some(value);
+                    }
+                }
+            }
+            if let Some(f) = file.as_mut() {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    });
+
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+
+    let deadline = Instant::now() + TOKEN_WAIT;
+    while Instant::now() < deadline {
+        if let Some(value) = found.lock().unwrap().clone() {
+            return Ok(Some(value));
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    Ok(None)
+}
+
+// ── token 缓存 ─────────────────────────────────────────────────────────────
+
+fn cache_dir() -> PathBuf {
+    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(base).join("dsh-pwa")
+}
+
+fn read_cached_token(path: &PathBuf) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let rest = text.split("\"token\"").nth(1)?;
+    let rest = rest.split(':').nth(1)?;
+    let value: String = rest
+        .trim_start()
+        .trim_start_matches('"')
+        .chars()
+        .take_while(|c| *c != '"')
+        .collect();
+    if value.len() >= 16 { Some(value) } else { None }
+}
+
+fn save_cached_token(path: &PathBuf, token: &str) {
+    let _ = std::fs::write(path, format!("{{\"token\":\"{token}\"}}\n"));
+}
+
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+// ── 日志 ───────────────────────────────────────────────────────────────────
+
+fn log(message: &str) {
+    use std::io::Write;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let line = format!("{stamp} {message}\n");
+    // 用可执行文件所在目录：不依赖任何环境变量，一定可写，排查时也不会找错地方。
+    let mut targets = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            targets.push(dir.join("shell.log"));
+        }
+    }
+    targets.push(cache_dir().join(format!("shell-{}.log", std::process::id())));
+    for path in targets {
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = file.write_all(line.as_bytes());
+            let _ = file.flush();
+        }
+    }
+}

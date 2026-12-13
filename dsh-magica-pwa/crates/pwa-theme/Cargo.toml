@@ -1,0 +1,8 @@
+[package]
+name = "pwa-theme"
+description = "DSH 调色板：标题栏与 DSH 页面必须取同一组值"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

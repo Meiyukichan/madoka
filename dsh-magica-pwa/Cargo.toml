@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/pwa-app",
+  "crates/pwa-titlebar",
+  "crates/pwa-runtime",
+  "crates/pwa-theme",
+  "crates/pwa-webviews",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+pwa-runtime = { path = "crates/pwa-runtime" }
+pwa-theme = { path = "crates/pwa-theme" }
+pwa-titlebar = { path = "crates/pwa-titlebar" }
+pwa-webviews = { path = "crates/pwa-webviews" }
+
+tao = "0.38.0"
+wry = "0.58.2"
+# 过渡期保留：HTML 标题栏需要一个只发三张静态资源的 loopback 服务。
+tiny_http = "0.12.0"
+windows-sys = { version = "0.101.0", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# 单文件 exe：静态 CRT（不依赖 VC 运行库 DLL）+ LTO + strip。
+# 产物只有一个 exe；WebView2 Runtime 是系统组件（Win10 1803+ / Win11 自带），不打包 Chromium。
+[profile.release]
+lto = "fat"
+panic = "abort"
+strip = true
+codegen-units = 1
+opt-level = "s"

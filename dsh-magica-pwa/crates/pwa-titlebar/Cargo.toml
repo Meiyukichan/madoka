@@ -1,0 +1,9 @@
+[package]
+name = "pwa-titlebar"
+description = "原生标题栏：尺寸、布局与命中测试（不依赖 WebView）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pwa-theme.workspace = true

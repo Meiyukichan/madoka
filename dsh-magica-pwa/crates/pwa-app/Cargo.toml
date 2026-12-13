@@ -1,0 +1,30 @@
+[package]
+name = "pwa-app"
+description = "dsh-magica-pwa 的可执行入口：窗口、事件循环、各 crate 的装配"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "dsh-magica-pwa"
+path = "src/main.rs"
+
+[dependencies]
+pwa-runtime.workspace = true
+pwa-theme.workspace = true
+pwa-titlebar.workspace = true
+pwa-webviews.workspace = true
+
+tao.workspace = true
+tiny_http.workspace = true
+windows-sys.workspace = true
+wry.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# 与 wry 0.58 保持一致（它内部用的就是 0.39），否则 ICoreWebView2 不是同一套类型。
+webview2-com = "0.39"
+# cast()（QueryInterface）来自 windows-core::Interface，版本要与 webview2-com/wry 一致。
+windows-core = "0.62"
+
+[build-dependencies]
+winresource = "0.1"

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1b1d21">
+<title>DSH</title>
+<style>
+	:root {
+		color-scheme: dark;
+		--bg: #0f1115;
+		--bar: #16181d;
+		--bar-edge: #23262c;
+		--fg: #e8eaed;
+		--dim: #9aa0a6;
+		--chip: #2f3339;
+		--hover: rgba(255, 255, 255, .07);
+		--danger: #c42b1c;
+	}
+	* { box-sizing: border-box; }
+	html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 12.5px/1.4 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; overflow: hidden; }
+	body { display: flex; flex-direction: column; }
+
+	/* 唯一的标题栏：鲸鱼 / 标签 / 拖动区 / 菜单 / 窗口按钮，全在一行里。 */
+	#bar { display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 0 0 10px; background: var(--bar); border-bottom: 1px solid var(--bar-edge); flex: 0 0 auto; user-select: none; }
+
+	#logo { display: grid; place-items: center; width: 20px; height: 20px; flex: 0 0 auto; margin-right: 6px; opacity: .92; }
+	#logo svg { width: 18px; height: 18px; }
+
+	#tabs { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+	.tab { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--dim); font: inherit; cursor: default; max-width: 200px; flex: 0 0 auto; }
+	.tab:hover { background: var(--hover); color: var(--fg); }
+	.tab[aria-selected="true"] { background: var(--chip); color: var(--fg); }
+	.tab .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.tab .close { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; opacity: 0; color: var(--dim); flex: 0 0 auto; }
+	.tab:hover .close, .tab[aria-selected="true"] .close { opacity: .65; }
+	.tab .close:hover { background: rgba(255, 255, 255, .18); opacity: 1; color: var(--fg); }
+	.tab .close svg { width: 7px; height: 7px; stroke: currentColor; stroke-width: 1.5; fill: none; }
+
+	#plus { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; border: 0; background: transparent; color: var(--dim); cursor: default; flex: 0 0 auto; }
+	#plus:hover { background: var(--hover); color: var(--fg); }
+	#plus svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.5; fill: none; }
+
+	/* 拖动区：标题栏里除控件以外的地方都能拖窗口，双击最大化。 */
+	#drag { flex: 1 1 auto; height: 100%; min-width: 12px; }
+
+	#menuButton { display: grid; place-items: center; width: 30px; height: 26px; border-radius: 6px; border: 0; background: transparent; color: var(--dim); cursor: default; flex: 0 0 auto; }
+	#menuButton:hover, #menuButton[aria-expanded="true"] { background: var(--hover); color: var(--fg); }
+	#menuButton svg { width: 14px; height: 14px; fill: currentColor; }
+
+	#menu { position: fixed; top: 34px; right: 148px; min-width: 168px; padding: 5px; border-radius: 8px; background: #23262c; border: 1px solid #303439; box-shadow: 0 12px 28px rgba(0, 0, 0, .45); display: none; z-index: 30; }
+	#menu[data-open="true"] { display: block; }
+	#menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border: 0; border-radius: 5px; background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: default; }
+	#menu button:hover { background: var(--hover); }
+	#menu .sep { height: 1px; margin: 4px 6px; background: #303439; }
+	#menu .hint { padding: 6px 9px 2px; font-size: 11px; color: var(--dim); }
+
+	/* 窗口按钮：Windows 那三个的尺寸与悬停反馈。 */
+	#win { display: flex; align-items: stretch; height: 100%; flex: 0 0 auto; margin-left: 4px; }
+	#win button { display: grid; place-items: center; width: 46px; height: 100%; border: 0; background: transparent; color: var(--fg); cursor: default; }
+	#win button:hover { background: var(--hover); }
+	#win button svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1; fill: none; }
+	#win #close:hover { background: var(--danger); color: #fff; }
+
+	#panes { position: relative; flex: 1 1 auto; min-height: 0; }
+	#panes iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); }
+	#panes iframe[hidden] { display: none; }
+	#empty { padding: 24px; color: var(--dim); }
+</style>
+</head><body>
+<header id="bar">
+	<span id="logo" title="DSH">__LOGO__</span>
+	<div id="tabs" role="tablist"></div>
+	<button id="plus" title="新建标签"><svg viewBox="0 0 10 10"><path d="M5 2v6M2 5h6"/></svg></button>
+	<div id="drag" title="拖动窗口；双击最大化"></div>
+	<button id="menuButton" aria-expanded="false" title="更多"><svg viewBox="0 0 16 16"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button>
+	<div id="win">
+		<button id="min" title="最小化"><svg viewBox="0 0 10 10"><path d="M2 5h6"/></svg></button>
+		<button id="max" title="最大化"><svg viewBox="0 0 10 10"><rect x="2.2" y="2.2" width="5.6" height="5.6" rx=".6"/></svg></button>
+		<button id="close" title="关闭"><svg viewBox="0 0 10 10"><path d="M2.2 2.2l5.6 5.6M7.8 2.2l-5.6 5.6"/></svg></button>
+	</div>
+</header>
+<div id="menu" role="menu">
+	<button data-action="reload" role="menuitem">刷新当前页面</button>
+	<button data-action="reload-all" role="menuitem">全部重新加载</button>
+	<div class="sep"></div>
+	<button data-action="devtools" role="menuitem">开发者工具</button>
+	<div class="hint">按 Ctrl+1…9 切换标签</div>
+</div>
+<main id="panes"><p id="empty">正在加载…</p></main>
+<script>
+	const TABS = __TABS__;
+	const bar = document.getElementById('bar');
+	const tabsEl = document.getElementById('tabs');
+	const panes = document.getElementById('panes');
+	const empty = document.getElementById('empty');
+	const plusButton = document.getElementById('plus');
+	const dragEl = document.getElementById('drag');
+	const menuButton = document.getElementById('menuButton');
+	const menu = document.getElementById('menu');
+	const frames = new Map();
+	const buttons = new Map();
+	let active = TABS[0] && TABS[0].label;
+
+	/** 与 Rust 侧的约定：字符串命令，没有参数。 */
+	function ipc(command) {
+		try { window.ipc.postMessage(command); } catch { /* 浏览器里预览时没有壳 */ }
+	}
+
+	function mount(tab) {
+		if (frames.has(tab.label)) return frames.get(tab.label);
+		const frame = document.createElement('iframe');
+		frame.title = tab.label;
+		frame.src = tab.url;
+		frame.allow = 'clipboard-read; clipboard-write; microphone; camera; fullscreen';
+		frame.hidden = true;
+		panes.appendChild(frame);
+		frames.set(tab.label, frame);
+		return frame;
+	}
+
+	function activate(label) {
+		active = label;
+		for (const [name, button] of buttons) button.setAttribute('aria-selected', String(name === label));
+		for (const [name, frame] of frames) frame.hidden = name !== label;
+		const tab = TABS.find((item) => item.label === label);
+		if (tab === undefined) return;
+		mount(tab).hidden = false;
+		empty.hidden = true;
+		document.title = label === 'DSH' ? 'DSH' : 'DSH - ' + label;
+	}
+
+	function closeTab(label) {
+		const button = buttons.get(label);
+		const frame = frames.get(label);
+		if (button) { button.remove(); buttons.delete(label); }
+		if (frame) { frame.remove(); frames.delete(label); }
+		const index = TABS.findIndex((tab) => tab.label === label);
+		if (index >= 0) TABS.splice(index, 1);
+		if (buttons.size === 0) { empty.hidden = false; document.title = 'DSH'; return; }
+		if (active === label) activate(buttons.keys().next().value);
+	}
+
+	function makeTab(tab) {
+		const button = document.createElement('button');
+		button.className = 'tab';
+		button.dataset.label = tab.label;
+		button.setAttribute('role', 'tab');
+		button.innerHTML = '<span class="label"></span>'
+			+ '<span class="close" title="关闭标签页"><svg viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg></span>';
+		button.querySelector('.label').textContent = tab.label;
+		button.addEventListener('click', (event) => {
+			if (event.target.closest('.close')) return;
+			activate(tab.label);
+		});
+		button.querySelector('.close').addEventListener('click', (event) => {
+			event.stopPropagation();
+			closeTab(tab.label);
+		});
+		tabsEl.appendChild(button);
+		buttons.set(tab.label, button);
+	}
+
+	function addTab(url) {
+		let parsed;
+		try { parsed = new URL(url, location.href); } catch { return; }
+		if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+		const base = parsed.port || 'new';
+		let label = base;
+		let suffix = 2;
+		while (buttons.has(label)) { label = base + ' (' + suffix + ')'; suffix += 1; }
+		const tab = { label, url: parsed.href };
+		TABS.push(tab);
+		makeTab(tab);
+		activate(label);
+	}
+
+	// ── 标题栏交互 ─────────────────────────────────────────────────────────
+	// 只在「不是控件」的地方响应拖动，否则点标签/按钮会被当成拖窗。
+	function onDragRegion(target) {
+		return target === dragEl || target === bar || target === tabsEl;
+	}
+	bar.addEventListener('mousedown', (event) => {
+		if (event.button !== 0 || !onDragRegion(event.target)) return;
+		ipc('drag');
+	});
+	dragEl.addEventListener('dblclick', () => ipc('maximize'));
+
+	plusButton.addEventListener('click', () => addTab(TABS.length > 0 ? TABS[0].url : 'about:blank'));
+	document.getElementById('min').addEventListener('click', () => ipc('minimize'));
+	document.getElementById('max').addEventListener('click', () => ipc('maximize'));
+	document.getElementById('close').addEventListener('click', () => ipc('close'));
+
+	menuButton.addEventListener('click', (event) => {
+		event.stopPropagation();
+		const open = menu.getAttribute('data-open') === 'true';
+		menu.setAttribute('data-open', String(!open));
+		menuButton.setAttribute('aria-expanded', String(!open));
+	});
+	document.addEventListener('click', () => {
+		menu.setAttribute('data-open', 'false');
+		menuButton.setAttribute('aria-expanded', 'false');
+	});
+	document.addEventListener('keydown', (event) => {
+		if (event.key === 'Escape') menu.setAttribute('data-open', 'false');
+	});
+
+	menu.addEventListener('click', (event) => {
+		const action = event.target.closest('button')?.dataset.action;
+		if (!action) return;
+		menu.setAttribute('data-open', 'false');
+		if (action === 'reload') {
+			const frame = frames.get(active);
+			if (frame) frame.src = frame.src;
+		} else if (action === 'reload-all') {
+			for (const frame of frames.values()) frame.src = frame.src;
+		} else if (action === 'devtools') {
+			ipc('devtools');
+		}
+	});
+
+	for (const tab of TABS) makeTab(tab);
+	addEventListener('keydown', (event) => {
+		if (!event.ctrlKey || event.altKey || event.metaKey) return;
+		const index = Number(event.key) - 1;
+		const tab = TABS[index];
+		if (Number.isInteger(index) && tab !== undefined) { event.preventDefault(); activate(tab.label); }
+	});
+	if (active) activate(active);
+</script>
+</body></html>
