@@ -143,12 +143,15 @@ pub fn install(window: &tao::window::Window) {
 /// 用途：标签 WebView 是在标题栏之后创建的，天然压在标题栏上方；标题栏为了画下拉菜单
 /// 临时增高后，菜单就被内容盖住 —— 增高时把它抬到最前，关闭时不必还原（同层顺序无副作用）。
 #[cfg(windows)]
-pub fn raise_child(hwnd: isize) {
+/// 把子窗口提到同层最前。返回是否成功（失败会打印日志，不再静默）。
+#[cfg(windows)]
+pub fn raise_child(hwnd: isize) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
     if hwnd == 0 {
-        return;
+        crate::log("raise_child: 窗口句柄为 0，跳过");
+        return false;
     }
-    unsafe {
+    let ok = unsafe {
         SetWindowPos(
             hwnd as *mut core::ffi::c_void,
             HWND_TOP,
@@ -157,8 +160,17 @@ pub fn raise_child(hwnd: isize) {
             0,
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
+        )
+    } != 0;
+    if !ok {
+        crate::log("raise_child: SetWindowPos 失败");
     }
+    ok
+}
+
+#[cfg(not(windows))]
+pub fn raise_child(_hwnd: isize) -> bool {
+    false
 }
 
 #[cfg(not(windows))]

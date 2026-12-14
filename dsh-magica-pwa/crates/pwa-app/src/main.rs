@@ -47,8 +47,8 @@ const DSH_PORT: u16 = 3080;
 const SHELL_PORT: u16 = 3084;
 /// 标题栏高度（逻辑像素）。
 const BAR_HEIGHT: f64 = 32.0;
-/// 等 `dsh web` 打印 token 的上限。
-const TOKEN_WAIT: Duration = Duration::from_secs(8);
+/// 等 `dsh web` 打印「带 token 的地址」的上限。窗口早就画出来了，等多久都不影响体验。
+const TOKEN_WAIT: Duration = Duration::from_secs(120);
 
 /// 把 SVG 变成可放进 CSS 的 data URI（百分号编码，不引入 base64 依赖）。
 fn svg_data_uri(svg: &str) -> String {
@@ -363,7 +363,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
           .build_as_child(window.as_ref())?;
     // 记下标题栏 WebView 的 HWND：菜单增高后要把它提到同层最前，否则被标签 WebView 盖住。
-    let chrome_hwnd = find_child_hwnd(window.as_ref(), 60);
+    let chrome_hwnd = find_chrome_hwnd(window.as_ref());
     {
         // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
 
@@ -942,15 +942,23 @@ fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
 /// 标签 WebView 是整块客户区高度，标题栏只有 32px（菜单展开时会到 ~145），
 /// 用高度区分即可，不必依赖创建顺序。
 #[cfg(windows)]
-fn find_child_hwnd(window: &tao::window::Window, max_height: i32) -> isize {
+/// 找标题栏的 WebView：所有 WRY_WEBVIEW 子窗口里**最矮**的那个。
+///
+/// 不依赖 DPI 或魔法阈值：32 逻辑像素在 200% 缩放下是 64 物理像素，旧实现用
+/// 「高度 ≤ 60」过滤，在 200% 缩放下一个都匹配不到，于是返回 60 这个哨兵值，
+/// raise_child 静默失败 → 增高出来的菜单/tooltip 被标签 WebView 盖住。
+fn find_chrome_hwnd(window: &tao::window::Window) -> isize {
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumChildWindows, GetClassNameW, GetWindowRect,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, GetWindowRect};
+
+    struct Ctx {
+        best_hwnd: isize,
+        best_height: i32,
+    }
 
     unsafe extern "system" fn callback(hwnd: *mut core::ffi::c_void, param: isize) -> i32 {
-        let out = param as *mut isize;
+        let ctx = &mut *(param as *mut Ctx);
         let mut class = [0u16; 64];
         let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
         let name = String::from_utf16_lossy(&class[..len.max(0) as usize]);
@@ -958,24 +966,26 @@ fn find_child_hwnd(window: &tao::window::Window, max_height: i32) -> isize {
             let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             if GetWindowRect(hwnd, &mut rect) != 0 {
                 let height = rect.bottom - rect.top;
-                if height <= unsafe { *out } as i32 || unsafe { *out } == 0 {
-                    unsafe { *out = hwnd as isize };
+                if ctx.best_hwnd == 0 || height < ctx.best_height {
+                    ctx.best_hwnd = hwnd as isize;
+                    ctx.best_height = height;
                 }
             }
         }
         1
     }
 
-    let mut best: isize = 0;
+    let mut ctx = Ctx { best_hwnd: 0, best_height: i32::MAX };
     let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
-    let _ = max_height;
     unsafe {
-        let mut limit: isize = 80;
-        limit = 60;
-        EnumChildWindows(hwnd, Some(callback), &mut limit as *mut isize as isize);
-        best = limit;
+        EnumChildWindows(hwnd, Some(callback), &mut ctx as *mut Ctx as isize);
     }
-    best
+    ctx.best_hwnd
+}
+
+#[cfg(not(windows))]
+fn find_chrome_hwnd(_window: &tao::window::Window) -> isize {
+    0
 }
 
 #[cfg(not(windows))]
@@ -1522,17 +1532,18 @@ fn state_dir() -> Option<PathBuf> {
 /// 下次启动若这个实例还活着、token 仍有效，就直接打开它，不必再 spawn 一次。
 fn record_runtime(pid: u32, url: &str) {
     let Some(dir) = state_dir() else { return };
+    let port = port_from_url(url);
     let started = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_millis())
         .unwrap_or(0);
     let record = format!(
-        "{{\"pid\":{pid},\"port\":{DSH_PORT},\"url\":\"{url}\",\"startedAt\":{started},\"cmd\":\"dsh web --port {DSH_PORT} --no-open\"}}\n"
+        "{{\"pid\":{pid},\"port\":{port},\"url\":\"{url}\",\"startedAt\":{started},\"cmd\":\"dsh web --port {port} --no-open\"}}\n"
     );
     if let Err(error) = std::fs::write(dir.join("runtime.json"), record) {
         log(&format!("写进程记录失败：{error}"));
     } else {
-        log(&format!("dsh web 已登记：pid={pid} port={DSH_PORT} url={url}"));
+        log(&format!("dsh web 已登记：pid={pid} port={port} url={url}"));
     }
 }
 
@@ -1839,6 +1850,28 @@ fn start_dsh_loader(dir: std::path::PathBuf) -> std::sync::mpsc::Receiver<String
 /// 解析顺序：3080 复用（读缓存 token）→ 没有就自己拉起 dsh web。
 
 /// 从地址里取 ?token= 的值。
+/// 从 `dsh web` 的输出行里取出整条 http(s) 地址（要求带 token）。
+fn parse_launch_url(line: &str) -> Option<String> {
+    let start = line.find("http://").or_else(|| line.find("https://"))?;
+    let rest = &line[start..];
+    let end = rest
+        .find(|c: char| c.is_whitespace() || c == '"' || c == ']' || c == '>' || c == ')')
+        .unwrap_or(rest.len());
+    let url = &rest[..end];
+    if url.contains("token=") { Some(url.to_string()) } else { None }
+}
+
+/// 从地址里取端口（http://host:PORT/...），拿不到就回退到 DSH_PORT。
+fn port_from_url(url: &str) -> u16 {
+    let rest = url.split("://").nth(1).unwrap_or("");
+    let authority = rest.split('/').next().unwrap_or("");
+    authority
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse::<u16>().ok())
+        .unwrap_or(DSH_PORT)
+}
+
+
 fn token_from_url(url: &str) -> Option<String> {
     let rest = url.split("token=").nth(1)?;
     let value = rest.split(['&', '#']).next().unwrap_or("").trim();
@@ -1846,7 +1879,7 @@ fn token_from_url(url: &str) -> Option<String> {
 }
 
 fn resolve_dsh_url(dir: &PathBuf) -> String {
-    // 快速路径：上次登记过、实例还活着、token 仍有效 → 直接用它，不再 spawn。
+    // ① 上次登记的地址（含 token）仍可用 → 直接复用，不 spawn。
     if let Some(recorded) = read_recorded_url() {
         if url_authenticated(&recorded) {
             log(&format!("复用上次登记的地址：{recorded}"));
@@ -1855,51 +1888,41 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
         log("上次登记的地址已失效，重新解析");
     }
 
-    let mut active_port = DSH_PORT;
-    let token = if port_open(DSH_PORT) {
-        match read_cached_token(&dir.join("token.json")) {
-            Some(cached) => {
+    // ② 3080 上已有实例：有缓存 token 就用它拼地址；没 token 就重启拿一个新的。
+    if port_open(DSH_PORT) {
+        if let Some(cached) = read_cached_token(&dir.join("token.json")) {
+            let token = cached.trim().to_string();
+            if !token.is_empty() {
                 log("复用已在运行的 dsh web（3080），使用已缓存 token");
-                Some(cached)
-            }
-            None => {
-                // 3080 在跑但数据目录里没有 token：结束它再重新拉起，拿一个新 token。
-                log("3080 在运行但没有 token → 重启 dsh web 以获取新 token");
-                kill_dsh_web();
-                std::thread::sleep(std::time::Duration::from_millis(600));
-                spawn_dsh_web(dir).ok().flatten()
+                return format!("http://127.0.0.1:{DSH_PORT}/?token={token}");
             }
         }
+        log("3080 在运行但没有 token → 重启 dsh web 以获取新 token");
+        kill_dsh_web();
+        std::thread::sleep(std::time::Duration::from_millis(600));
     } else {
         log("启动 dsh web");
-        let spawned = spawn_dsh_web(dir).ok().flatten();
-        if port_open(DSH_PORT) {
-            spawned
-        } else {
-            spawned
-        }
-    };
-    let token = token
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    if let Some(value) = token.as_deref() {
-        save_cached_token(&dir.join("token.json"), value);
     }
-    // 带 token 的地址能一次性完成登录（DSH 会顺手发一个 30 天的会话 cookie，
-    // 之后即使没有 token 也能直接进）；没有 token 时退回裸地址，靠已有 cookie。
-    let url = match token.as_deref() {
-        Some(value) => format!("http://127.0.0.1:{active_port}/?token={value}"),
+
+    // ③ 拉起并等它打印「带 token 的地址」：整条地址直接用（端口以打印的为准）。
+    match spawn_dsh_web(dir).ok().flatten() {
+        Some(url) => {
+            log(&format!("拿到 dsh web 地址：{url}"));
+            if let Some(token) = token_from_url(&url) {
+                save_cached_token(&dir.join("token.json"), &token);
+            }
+            let pid = LAST_SPAWN_PID.load(std::sync::atomic::Ordering::SeqCst);
+            if pid != 0 {
+                record_runtime(pid, &url);
+            }
+            url
+        }
         None => {
-            log("没有拿到 token：走裸地址，依赖已保存的会话 cookie");
-            format!("http://127.0.0.1:{active_port}/")
+            // 超时/失败：端口可能已经起来了，退回裸地址（靠已有 cookie）
+            log("没有等到 dsh web 打印地址：走裸地址，依赖已保存的会话 cookie");
+            format!("http://127.0.0.1:{DSH_PORT}/")
         }
-    };
-    // 把我们拉起的 pid 与地址一起登记：下次启动可直接复用，也方便「优雅重启」精确停。
-    let pid = LAST_SPAWN_PID.load(std::sync::atomic::Ordering::SeqCst);
-    if pid != 0 {
-        record_runtime(pid, &url);
     }
-    url
 }
 
 /// 结束正在监听 3080 的 dsh web（重启用）。
@@ -2031,18 +2054,7 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(web_log).ok();
         for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(rest) = line.split("token=").nth(1) {
-                let value: String = rest
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                    .collect();
-                if value.len() >= 16 {
-                    let mut slot = sink.lock().unwrap();
-                    if slot.is_none() {
-                        *slot = Some(value);
-                    }
-                }
-            }
+            // 取整条带 token 的地址：端口和 token 一起用，不再自己拼（dsh 实际打印的端口才是真的）。             if let Some(url) = parse_launch_url(&line) {                 let mut slot = sink.lock().unwrap();                 if slot.is_none() {                     *slot = Some(url);                 }             }
             if let Some(f) = file.as_mut() {
                 let _ = writeln!(f, "{line}");
             }
