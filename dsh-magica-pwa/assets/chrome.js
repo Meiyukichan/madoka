@@ -143,13 +143,17 @@ function openMenu(kind) {
 	menuEl.textContent = '';
 	for (const item of items) {
 		const row = document.createElement('div');
-		row.className = item.sep ? 'mi sep' : (item.disabled ? 'mi disabled' : 'mi');
-		if (!item.sep && !item.disabled) {
+		// 禁用项外观与普通项完全一致，只是不绑点击（用户要求：保持不变，只是点不动）。
+		row.className = item.sep ? 'mi sep' : 'mi';
+		if (!item.sep) {
 			row.textContent = item.label;
-			row.addEventListener('click', () => {
-				closeMenu();
-				ipc(item.cmd);
-			});
+			// disabled 的项外观与普通项完全一致，只是不绑 click —— 点了没有任何反应。
+			if (!item.disabled) {
+				row.addEventListener('click', () => {
+					closeMenu();
+					ipc(item.cmd);
+				});
+			}
 		}
 		menuEl.appendChild(row);
 	}

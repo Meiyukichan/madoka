@@ -110,8 +110,6 @@
 		background: var(--menu-fill); color: var(--fg); border: .5px solid var(--menu-border);
 		box-shadow: 0 4px 14px rgba(0,0,0,.24); white-space: nowrap; display: none; pointer-events: none; }
 	#tip.show { display: block; }
-	/* 菜单项禁用态：保留可见但不响应点击。 */
-	.mi.disabled { opacity: .42; pointer-events: none; }
 	.mi.sep { height: .5px; padding: 0; margin: 4px 6px; background: var(--menu-border); pointer-events: none; }
 </style>
 </head><body>
@@ -129,9 +127,9 @@
 		<button class="cancel">取消</button>
 	</div>
 	<div id="win">
-		<button id="min"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5H10"/></svg></button>
-		<button id="max"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" rx="1.2"/></svg></button>
-		<button id="close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.7 0.7l8.6 8.6M9.3 0.7l-8.6 8.6"/></svg></button>
+		<button id="min" data-tip="最小化"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5H10"/></svg></button>
+		<button id="max" data-tip="最大化"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" rx="1.2"/></svg></button>
+		<button id="close" data-tip="关闭"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.7 0.7l8.6 8.6M9.3 0.7l-8.6 8.6"/></svg></button>
 	</div>
 </div>
 
