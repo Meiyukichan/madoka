@@ -274,6 +274,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }));
     }
 
+    // 启动即让窗口拿到焦点，避免第一次点击只用于激活。
+    window.set_focus();
+
     log("窗口已打开");
     // 一次性探针：页面加载完再问它 DOM 的真实状态（IPC 可能完全没通，这里走 evaluate 绕开）。
     let probe_state = Rc::clone(&state);
@@ -331,7 +334,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                       if !OPENED.load(std::sync::atomic::Ordering::SeqCst) && elapsed >= 6 {
                           OPENED.store(true, std::sync::atomic::Ordering::SeqCst);
                           if let Some(chrome) = theme_state.borrow().chrome.as_ref() {
-                              let script = format!("window.__openMenu && window.__openMenu('{}')", kind);
+                              // kind=tab：模拟「点 GitHub」，走完整的 open: 命令链路。
+                              let script = if kind == "tab" {
+                                  String::from("window.ipc.postMessage('open:https://github.com/Meiyukichan/madoka/tree/main')")
+                              } else {
+                                  format!("window.__openMenu && window.__openMenu({})", kind)
+                              };
                               let _ = chrome.evaluate_script(&script);
                               log(&format!("自测：openMenu('{}')", kind));
                           }
@@ -838,10 +846,16 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             let target = argument.unwrap_or_default().to_string();
             if !target.is_empty() {
                 crate::log(&format!("新标签（App 内链接）：{target}"));
-                if let Err(error) = open_tab(state, &target) {
-                    crate::log(&format!("新标签失败：{error}"));
+                // **不能在 IPC 回调里直接 open_tab**：那会在 WebView2 的回调里重入再建
+                // 一个 WebView，把消息循环卡死 —— 现象就是「点了 GitHub 之后标题栏全不响应」。
+                // 统一丢给事件循环处理。
+                let queued = match state.borrow().new_tab_tx.as_ref() {
+                    Some(tx) => tx.send(target).is_ok(),
+                    None => false,
+                };
+                if !queued {
+                    crate::log("新标签通道不可用");
                 }
-                sync_chrome(state);
             }
         }
         "open-browser" => {

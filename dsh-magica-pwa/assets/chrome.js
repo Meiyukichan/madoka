@@ -133,6 +133,8 @@ function closeMenu() {
 }
 
 function openMenu(kind) {
+	// 打开菜单前先收掉 tooltip，否则两者会在同一块区域叠加（用户反馈过）。
+	if (window.__suppressTip) window.__suppressTip();
 	ipc('log:menu-open ' + kind + ' el=' + (!!menuEl));
 	const items = MENU_ITEMS[kind];
 	if (!menuEl || !items) return;
@@ -286,8 +288,11 @@ ipc('log:chrome ready');
 	if (!tip) return;
 	let hideTimer = 0;
 	let grown = false;
+	// 按下按钮后（菜单/操作已触发）不再弹提示，直到鼠标离开再重置。
+	let suppressed = false;
 
 	function showTip(anchor) {
+		if (suppressed) return;
 		const text = anchor.getAttribute('data-tip');
 		if (!text) return;
 		clearTimeout(hideTimer);
@@ -295,21 +300,25 @@ ipc('log:chrome ready');
 		tip.classList.add('show');
 		const box = anchor.getBoundingClientRect();
 		const width = tip.getBoundingClientRect().width;
-		// 右对齐到按钮右边缘，避免超出窗口。
-		const left = Math.max(6, Math.min(box.right - width, window.innerWidth - width - 6));
+		// 放在锚点**左侧**，避免盖住被悬停的按钮（盖住会让 hover 抖动）；
+		// 左边放不下就放到右侧。
+		let left = box.left - width - 6;
+		if (left < 6) left = Math.min(box.right + 6, window.innerWidth - width - 6);
 		tip.style.left = left + 'px';
-		if (!grown) {
-			grown = true;
-			ipc('menu-h:64');
-		}
+		// **不再增高 WebView**：resize 会打断紧接着的点击（实测过：悬停后再点没反应）。
+		// 提示条直接画在标题栏内，靠左对齐锚点，不遮挡按钮本身。
 	}
+
+	// 供菜单/命令调用：立即收起提示，并在本次悬停内不再弹出。
+	function suppressTip() {
+		suppressed = true;
+		clearTimeout(hideTimer);
+		hideTip();
+	}
+	window.__suppressTip = suppressTip;
 
 	function hideTip() {
 		tip.classList.remove('show');
-		if (grown) {
-			grown = false;
-			ipc('menu-h:32');
-		}
 	}
 
 	for (const el of document.querySelectorAll('[data-tip]')) {
@@ -317,6 +326,7 @@ ipc('log:chrome ready');
 			hideTimer = setTimeout(() => showTip(el), 300);
 		});
 		el.addEventListener('mouseleave', () => {
+			suppressed = false;
 			clearTimeout(hideTimer);
 			hideTip();
 		});

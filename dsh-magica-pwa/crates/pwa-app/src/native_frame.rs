@@ -503,6 +503,12 @@ unsafe extern "system" fn subclass_proc(
             run_relayout_hook();
             result
         }
+        // 无边框窗口在「非激活」状态下，第一次点击会被系统用来激活窗口而丢掉，
+        // 表现就是「点了没反应，再点才行」。返回 MA_ACTIVATE 让首击直接生效。
+        WM_MOUSEACTIVATE => {
+            use windows_sys::Win32::UI::WindowsAndMessaging::MA_ACTIVATE;
+            MA_ACTIVATE as isize
+        }
         WM_NCHITTEST => {
             let result = DefSubclassProc(hwnd, message, wparam, lparam);
             let x = (lparam & 0xffff) as i16 as i32;
