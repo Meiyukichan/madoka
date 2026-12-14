@@ -2163,7 +2163,7 @@ fn register_jump_list() {
         let _ = link.SetPath(PCWSTR::from_raw(exe_w.as_ptr()));
         let _ = link.SetArguments(PCWSTR::from_raw(arg_w.as_ptr()));
         if let Ok(store) = link.cast::<IPropertyStore>() {
-            let pv = PROPVARIANT::from("New window");
+            let pv = PROPVARIANT::from("新建窗口");
             if store.SetValue(&PKEY_Title, &pv).is_ok() {
                 let _ = store.Commit();
             }
