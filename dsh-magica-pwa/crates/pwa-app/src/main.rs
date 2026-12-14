@@ -2127,15 +2127,71 @@ fn json_string(value: &str) -> String {
 /// 注册任务栏 Jump List 的「New window」任务（系统 PWA 的那一条）。
 #[cfg(windows)]
 #[cfg(windows)]
+#[cfg(windows)]
 fn register_jump_list() {
-    // 只设置显式 AppUserModelID：让任务栏正确分组/固定。
-    // Jump List 的「New window」任务需要 ICustomDestinationList + PKEY_Title，
-    // 在 windows-rs 0.62 下还需要 PROPVARIANT 互操作，留到下一轮补。
-    use windows::core::HSTRING;
-    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{Interface, PCWSTR};
+    use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+    use windows::Win32::UI::Shell::{
+        ICustomDestinationList, IShellLinkW, SetCurrentProcessExplicitAppUserModelID,
+        DestinationList, EnumerableObjectCollection, ShellLink,
+    };
+
     unsafe {
-        let app_id = HSTRING::from("Meiyukichan.DSHMagicaPWA");
-        let _ = SetCurrentProcessExplicitAppUserModelID(&app_id);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let app_id: Vec<u16> = "Meiyukichan.DSHMagicaPWA"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let _ = SetCurrentProcessExplicitAppUserModelID(PCWSTR::from_raw(app_id.as_ptr()));
+
+        let Ok(exe) = std::env::current_exe() else { return };
+        let exe_w: Vec<u16> = exe.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let arg_w: Vec<u16> = "--new-window".encode_utf16().chain(std::iter::once(0)).collect();
+
+        let Ok(link) =
+            CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+        else {
+            return;
+        };
+        let _ = link.SetPath(PCWSTR::from_raw(exe_w.as_ptr()));
+        let _ = link.SetArguments(PCWSTR::from_raw(arg_w.as_ptr()));
+        if let Ok(store) = link.cast::<IPropertyStore>() {
+            let pv = PROPVARIANT::from("New window");
+            if store.SetValue(&PKEY_Title, &pv).is_ok() {
+                let _ = store.Commit();
+            }
+        }
+
+        let Ok(coll) = CoCreateInstance::<_, IObjectCollection>(
+            &EnumerableObjectCollection,
+            None,
+            CLSCTX_INPROC_SERVER,
+        ) else {
+            return;
+        };
+        let _ = coll.AddObject(&link);
+        let Ok(arr) = coll.cast::<IObjectArray>() else { return };
+
+        let Ok(dest) = CoCreateInstance::<_, ICustomDestinationList>(
+            &DestinationList,
+            None,
+            CLSCTX_INPROC_SERVER,
+        ) else {
+            return;
+        };
+        let _ = dest.SetAppID(PCWSTR::from_raw(app_id.as_ptr()));
+        let mut slots: u32 = 0;
+        if let Ok(_removed) = dest.BeginList::<IObjectArray>(&mut slots) {
+            let _ = dest.AddUserTasks(&arr);
+            let _ = dest.CommitList();
+        }
     }
 }
 
