@@ -402,24 +402,15 @@ unsafe extern "system" fn subclass_proc(
         // （颜色由 DWMWA_BORDER_COLOR 控制、跟随主题），内容不再压到窗口最外沿 ——
         // 之前"透出桌面形成白边"就是因为内容铺到边、而最外 1~2px 没有东西覆盖。
         WM_NCCALCSIZE if wparam == 1 => {
-            // 客户区只收缩 1px：这一圈交还给系统当**原生缩放边框**。
+            // 客户区铺满整个窗口：不再留那 1px 给系统当缩放边框。
             //
-            // 为什么必须留这 1px：客户区铺满时窗口最外几像素既不属于 WebView、
-            // 父窗口又收不到 WM_NCHITTEST（实测恒为 HTCLIENT），拖边缘完全没反应。
-            // 留 1px 后系统重新拥有边框，光标/拖拽/四角都回到原生行为；
-            // 1px 的边由 DWM 用主题色画，肉眼几乎不可见。
-            let params = lparam as *mut NCCALCSIZE_PARAMS;
-            if params.is_null() {
-                return 0;
-            }
-            let rect = unsafe { &mut (*params).rgrc[0] };
-            rect.left += 1;
-            rect.top += 1;
-            rect.right -= 1;
-            rect.bottom -= 1;
+            // 之前留 1px 是为了让系统自己处理拖拽缩放，但会在浅色主题下露出
+            // 一条很窄的白边（关闭按钮 hover 的红底一衬托就很明显）。
+            // 现在缩放改由页面判定 + 自己轮询光标驱动（begin_manual_resize），
+            // 不再依赖系统边框，所以这里直接返回 0。
+            let _ = lparam;
             0
         }
-        // 最大化时 Windows 仍按「窗口含边框」摆位：客户区铺满会让窗口四边各溢出 8px，
         // 标题栏因此被顶出屏幕（看起来"偏上"）。把最大化尺寸/位置按边框厚度补回来。
         WM_GETMINMAXINFO => {
             let info = lparam as *mut MINMAXINFO;

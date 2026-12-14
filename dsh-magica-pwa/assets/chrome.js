@@ -116,9 +116,9 @@ const MENU_ITEMS = {
 		{ label: '全部重新加载', cmd: 'reload-all' },
 		{ label: '重启 dsh web', cmd: 'restart-confirm' },
 		{ sep: true },
-		{ label: '在浏览器中预览', cmd: 'open-browser' },
+		{ label: '在浏览器中预览', disabled: true },
 		{ label: 'GitHub 仓库', cmd: 'open:https://github.com/Meiyukichan/madoka/tree/main' },
-		{ label: '开发者工具', cmd: 'devtools' },
+		{ label: '开发者工具', disabled: true },
 	],
 };
 let menuOpen = false;
@@ -143,8 +143,8 @@ function openMenu(kind) {
 	menuEl.textContent = '';
 	for (const item of items) {
 		const row = document.createElement('div');
-		row.className = item.sep ? 'mi sep' : 'mi';
-		if (!item.sep) {
+		row.className = item.sep ? 'mi sep' : (item.disabled ? 'mi disabled' : 'mi');
+		if (!item.sep && !item.disabled) {
 			row.textContent = item.label;
 			row.addEventListener('click', () => {
 				closeMenu();
@@ -273,4 +273,48 @@ ipc('log:chrome ready');
 	window.addEventListener('mouseup', () => { pressed = false; });
 	// 暴露给自测/宿主。
 	window.__edgeResizeReady = true;
+})();
+// ── 自绘 tooltip（替代系统 title）─────────────────────────────────────────────
+// 系统 title 的字体/圆角/阴影跟 DSH 完全不搭；这里用同一个 data-tip 属性自绘。
+// 标题栏 WebView 只有 32px 高，提示条画在下方会被裁掉 —— 悬停时临时增高到 64px。
+(function () {
+	const tip = document.getElementById('tip');
+	if (!tip) return;
+	let hideTimer = 0;
+	let grown = false;
+
+	function showTip(anchor) {
+		const text = anchor.getAttribute('data-tip');
+		if (!text) return;
+		clearTimeout(hideTimer);
+		tip.textContent = text;
+		tip.classList.add('show');
+		const box = anchor.getBoundingClientRect();
+		const width = tip.getBoundingClientRect().width;
+		// 右对齐到按钮右边缘，避免超出窗口。
+		const left = Math.max(6, Math.min(box.right - width, window.innerWidth - width - 6));
+		tip.style.left = left + 'px';
+		if (!grown) {
+			grown = true;
+			ipc('menu-h:64');
+		}
+	}
+
+	function hideTip() {
+		tip.classList.remove('show');
+		if (grown) {
+			grown = false;
+			ipc('menu-h:32');
+		}
+	}
+
+	for (const el of document.querySelectorAll('[data-tip]')) {
+		el.addEventListener('mouseenter', () => {
+			hideTimer = setTimeout(() => showTip(el), 300);
+		});
+		el.addEventListener('mouseleave', () => {
+			clearTimeout(hideTimer);
+			hideTip();
+		});
+	}
 })();

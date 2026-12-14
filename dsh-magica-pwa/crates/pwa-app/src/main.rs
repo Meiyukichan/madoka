@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+
 //! DSH 桌面壳（Rust）。
 //!
 //! 结构就是浏览器自己的结构，只是把「内容」换成 dsh web：
@@ -170,11 +171,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dsh_url: dsh_url.clone(),
         chrome: None,
         chrome_hwnd: 0,
+        new_tab_tx: None,
         tabs: Vec::new(),
         active: 0,
         next_id: 1,
         applied_theme: None,
     }));
+
+    // 新标签请求通道：标签页里的 target=_blank / window.open 会从这里回来。
+    let (new_tab_tx, new_tab_rx) = std::sync::mpsc::channel::<String>();
+    state.borrow_mut().new_tab_tx = Some(new_tab_tx);
 
     // ── 3. 标题栏 WebView ───────────────────────────────────────────────────
     let size = window.inner_size();
@@ -214,7 +220,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_ipc_handler(move |request: wry::http::Request<String>| {
             handle_command(&ipc_state, request.body());
         })
-        .build_as_child(window.as_ref())?;
+          .build_as_child(window.as_ref())?;
     // 记下标题栏 WebView 的 HWND：菜单增高后要把它提到同层最前，否则被标签 WebView 盖住。
     let chrome_hwnd = find_child_hwnd(window.as_ref(), 60);
     {
@@ -348,6 +354,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                       }
                   }
               }
+              // 标签页里点了 target=_blank / window.open：在这里变成壳里的新标签页。
+              while let Ok(target) = new_tab_rx.try_recv() {
+                  crate::log(&format!("新标签请求：{target}"));
+                  if let Err(error) = open_tab(&theme_state, &target) {
+                      crate::log(&format!("新标签失败：{error}"));
+                  }
+                  sync_chrome(&theme_state);
+              }
               // 后台标签空闲就挂起（方案 B：真正的内存回收，见 suspend.rs）。
               apply_suspend_policy(&theme_state);
             while let Ok(probe) = theme_rx.try_recv() {
@@ -385,6 +399,8 @@ struct Shell {
     chrome: Option<WebView>,
     /// 标题栏 WebView 的 HWND（菜单增高后要提到同层最前）。
     chrome_hwnd: isize,
+    /// 标签页里点开新窗口时，把 URL 送回主线程建标签（新窗口请求是异步回调）。
+    new_tab_tx: Option<std::sync::mpsc::Sender<String>>,
     tabs: Vec<Tab>,
     active: u32,
     next_id: u32,
@@ -425,12 +441,20 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 每个标签都要有自己的 IPC handler：只有标题栏那个装了的话，
     // 标签页 post 的 title/theme 消息会没有去处（实测主题一直不同步）。
     let ipc_state = Rc::clone(state);
+    // 新窗口请求（target=_blank / window.open）：拒绝弹原生窗口，转成壳里的新标签页。
+    let new_tab_tx = state.borrow().new_tab_tx.clone();
     let is_placeholder = url.is_empty();
     let view = WebViewBuilder::new()
         // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
         .with_url(if is_placeholder { "about:blank" } else { url })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
             handle_command(&ipc_state, request.body());
+        })
+        .with_new_window_req_handler(move |target, _features| {
+            if let Some(tx) = new_tab_tx.as_ref() {
+                let _ = tx.send(target);
+            }
+            wry::NewWindowResponse::Deny
         })
         .with_bounds(bounds)
         // 标题跟页面走，不写死：普通浏览器标签也是这么来的。
@@ -658,7 +682,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     // 始终留 4px 给父窗口：WebView 铺满的话鼠标事件全被它吃掉，
     // 父窗口收不到 WM_NCHITTEST，系统就不会显示缩放光标、也拖不动边缘。
     // 最大化时窗口会外扩 8px，再多让 4px 保证标题栏不被裁。
-    let inset = if state.borrow().window.is_maximized() { 9.0 } else { 1.0 };
+    let inset = if state.borrow().window.is_maximized() { 8.0 } else { 0.0 };
     let shell = state.borrow();
     let scale = shell.window.scale_factor();
     // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
@@ -753,7 +777,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                 if let Ok(height) = value.parse::<f64>() {
                     let shell = state.borrow();
                     let (width, _) = logical_size(shell.window.inner_size(), shell.window.scale_factor());
-                    let inset = if shell.window.is_maximized() { 9.0 } else { 1.0 };
+                    let inset = if shell.window.is_maximized() { 8.0 } else { 0.0 };
                     // 增高后必须把标题栏提到同层最前：标签 WebView 在它之后创建，会盖住菜单。
                     native_frame::raise_child(shell.chrome_hwnd);
                     if let Some(chrome) = shell.chrome.as_ref() {
@@ -807,7 +831,29 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                 }
             }
         }
-        "open" => open_url(argument.unwrap_or_default()),
+        // App 内的链接一律在壳里开新标签页（像正常浏览器那样）；只有「在浏览器中预览」才外开。
+        "open" => {
+            let target = argument.unwrap_or_default().to_string();
+            if !target.is_empty() {
+                crate::log(&format!("新标签（App 内链接）：{target}"));
+                if let Err(error) = open_tab(state, &target) {
+                    crate::log(&format!("新标签失败：{error}"));
+                }
+                sync_chrome(state);
+            }
+        }
+        "open-browser" => {
+            let target = {
+                let shell = state.borrow();
+                if shell.dsh_url.is_empty() {
+                    String::from("http://127.0.0.1:3081/")
+                } else {
+                    shell.dsh_url.clone()
+                }
+            };
+            open_url(&target);
+        }
+        "open-external" => open_url(argument.unwrap_or_default()),
         "new" => {
             let url = state.borrow().dsh_url.clone();
             if let Err(error) = open_tab(state, &url) {
@@ -890,31 +936,68 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
 ///
 /// 标题栏 WebView 只有 38px 高，HTML 下拉菜单会被这块区域裁掉；原生菜单画在窗口之外，
 /// 用系统默认程序打开 URL（浏览器）。
+///
+/// 走 `explorer.exe` 而不是 `ShellExecuteW`：壳有可能以**管理员身份**运行（从提权终端启动时），
+/// 而 Edge/Chrome 的既有实例是普通权限；提权进程把 URL 交给非提权浏览器会被 Windows 拒绝，
+/// 弹出「Edge 未响应，因为现有实例正在以提升的权限运行」。交给 explorer 代理就回到用户会话。
+/// 找一个已安装的 Chromium 系浏览器：优先 Chrome，其次 Edge。
+///
+/// 只看常见安装路径，读注册表会更"全"但依赖更多 API；这两个位置覆盖了绝大多数安装。
+fn browser_exe() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for key in ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"] {
+        if let Some(base) = std::env::var_os(key) {
+            roots.push(PathBuf::from(base));
+        }
+    }
+
+    for root in &roots {
+        let chrome = root.join("Google").join("Chrome").join("Application").join("chrome.exe");
+        if chrome.is_file() {
+            return Some(chrome);
+        }
+    }
+    for root in &roots {
+        let edge = root.join("Microsoft").join("Edge").join("Application").join("msedge.exe");
+        if edge.is_file() {
+            return Some(edge);
+        }
+    }
+    None
+}
+
 fn open_url(url: &str) {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::UI::Shell::ShellExecuteW;
-        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
 
-        let wide = |text: &str| -> Vec<u16> {
-            let mut buffer: Vec<u16> = text.encode_utf16().collect();
-            buffer.push(0);
-            buffer
-        };
-        let operation = wide("open");
-        let target = wide(url);
-        unsafe {
-            // 返回值 > 32 才算成功；失败只记日志，不影响壳本身。
-            let result = ShellExecuteW(
-                std::ptr::null_mut(),
-                operation.as_ptr(),
-                target.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                SW_SHOWNORMAL,
-            );
-            if result as isize <= 32 {
-                log(&format!("打开 URL 失败（{result:?}）：{url}"));
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        match browser_exe() {
+            Some(browser) => {
+                // 直接起浏览器进程：Chrome 优先，没装才退 Edge。
+                let name = browser.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let launched = Command::new(&browser)
+                    .arg(url)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+                match launched {
+                    Ok(_) => log(&format!("已用 {name} 打开：{url}")),
+                    Err(error) => log(&format!("启动 {name} 失败：{error}（{url}）")),
+                }
+            }
+            None => {
+                // 一个都没装：交给 explorer 按默认关联打开。
+                let launched = Command::new("explorer.exe")
+                    .arg(url)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+                match launched {
+                    Ok(_) => log(&format!("未找到 Chrome/Edge，交给默认程序打开：{url}")),
+                    Err(error) => log(&format!("打开浏览器失败：{error}（{url}）")),
+                }
             }
         }
     }
