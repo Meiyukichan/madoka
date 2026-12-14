@@ -580,7 +580,9 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         match shell.applied_theme.as_deref() {
             Some(theme) if theme.starts_with("dark") => (22, 24, 29, 255),
             Some(_) => (255, 255, 255, 255),
-            None => (22, 24, 29, 255),
+            // 主题还不知道时**按浅色**兜底：DSH 默认是浅色，如果这里用深色，
+            // 新标签会先黑一下再变白。
+            None => (255, 255, 255, 255),
         }
     };
     let view = WebViewBuilder::new()
@@ -609,10 +611,20 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
 
   // DSH 把主题写在三处：body[data-ds-dark-theme] 是明暗本身，
   // html[data-ds-theme-source] 是 light/dark/system，meta[theme-color] 是实际底色。
+  //
+  // **只在 DSH 页面里上报**：外部站点（GitHub 等）也有 meta[theme-color]，
+  // 让它们参与会瞬间把标题栏刷成别的颜色（黑/白闪）。判断方法：本页面同源才算 DSH。
   const readTheme = () => {{
     const dark = document.body ? document.body.hasAttribute('data-ds-dark-theme') : false;
     const meta = document.querySelector('meta[name="theme-color"]');
     const color = meta ? (meta.getAttribute('content') || '') : '';
+    // 只有具备 DSH 主题标记的页面才上报（外部站点没有 data-ds-dark-theme，
+    // 但可能有 meta[theme-color]，所以要求两者至少有一个 DSH 特征）。
+    const isDsh = document.body && (
+      document.body.hasAttribute('data-ds-dark-theme') ||
+      document.documentElement.hasAttribute('data-ds-theme-source')
+    );
+    if (!isDsh) return;
     post('theme:' + (dark ? 'dark' : 'light') + ':' + color);
   }};
   const watchTheme = () => {{
