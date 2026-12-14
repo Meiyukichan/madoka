@@ -491,6 +491,10 @@ struct Tab {
     last_active: u64,
     /// 是否已提交过挂起请求（后台标签省内存，方案 B）。
     suspended: std::sync::atomic::AtomicBool,
+    /// 这个标签是不是「启动时那个 DSH 主标签」——关掉它等于退出整个 app。
+    home: bool,
+    /// 是否还是占位标签（还没被导航到 dsh web）。启动就绪时只导航这些。
+    placeholder: bool,
 }
 
 struct Shell {
@@ -623,6 +627,8 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         view,
         last_active: now_ms(),
         suspended: std::sync::atomic::AtomicBool::new(false),
+        home: is_placeholder,
+        placeholder: is_placeholder,
     });
     shell.active = id;
     for tab in &shell.tabs {
@@ -711,10 +717,14 @@ fn unload_excess_tabs(shell: &mut Shell) {
 }
 
 fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
-    // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
-
     let mut shell = state.borrow_mut();
     let Some(index) = shell.index_of(id) else { return };
+    // 关掉「DSH 主标签」= 关掉整个 app：这个标签是壳的本体，没有它留着空壳没意义。
+    if shell.tabs[index].home {
+        crate::log("关闭 DSH 主标签 → 退出 app");
+        drop(shell);
+        std::process::exit(0);
+    }
     let removed = shell.tabs.remove(index);
     let _ = removed.view.set_visible(false);
     if shell.tabs.is_empty() {
@@ -1539,7 +1549,15 @@ fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
 
     let mut shell = state.borrow_mut();
     shell.dsh_url = url.to_string();
-    for tab in &shell.tabs {
+    // **只导航占位标签**：启动就绪前用户可能已经打开了别的站点（例如 GitHub），
+    // 之前无差别 load_url 会把那些标签也带回 dsh web（实测过）。
+    for tab in &mut shell.tabs {
+        if !tab.placeholder {
+            log(&format!("navigate_all_tabs: 跳过标签 {}（已有自己的地址）", tab.id));
+            continue;
+        }
+        tab.placeholder = false;
+        log(&format!("navigate_all_tabs: 导航标签 {} 到 dsh web", tab.id));
         let _ = tab.view.load_url(url);
     }
 }
