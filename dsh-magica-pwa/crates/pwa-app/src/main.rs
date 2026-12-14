@@ -518,6 +518,8 @@ struct Tab {
     url: String,
     /// 内容是否已被卸载（标签还在，WebView 被导航到 about:blank 省内存）。
     discarded: bool,
+    /// 上一次设过的内存档位（true=Low）。避免每次切标签都重设触发重绘。
+    low_memory: std::cell::Cell<bool>,
 }
 
 struct Shell {
@@ -653,7 +655,22 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
 
     let mut shell = state.borrow_mut();
-    let label = if shell.tabs.is_empty() { "DSH".to_string() } else { format!("标签 {}", id) };
+    // 初始标签名用**站点名**（等网页上报标题后会被替换）：
+    // 这样即使标签内容还没加载/被卸载，标题栏也能看出它是哪个站点。
+    let label = if shell.tabs.is_empty() {
+        "DSH".to_string()
+    } else {
+        let host = url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split(['/', '?']).next())
+            .unwrap_or("");
+        if host.is_empty() {
+            format!("标签 {}", id)
+        } else {
+            host.to_string()
+        }
+    };
     // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
     // 第一个创建的标签就是「home」：不管它是占位还是直接给了地址（--url 启动）。
     let is_first_tab = shell.tabs.is_empty();
@@ -680,6 +697,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         placeholder: is_placeholder,
         url: url.to_string(),
         discarded: false,
+        low_memory: std::cell::Cell::new(false),
     });
     shell.active = id;
     for tab in &shell.tabs {
@@ -711,6 +729,12 @@ fn apply_memory_policy(tab: &Tab, visible: bool) {
     #[cfg(windows)]
     {
         use wry::{MemoryUsageLevel, WebViewExtWindows};
+        // 只在档位真的变了才设：每次切标签对所有标签都调一遍会触发重绘（视觉上就是闪）。
+        let want_low = !visible;
+        if tab.low_memory.get() == want_low {
+            return;
+        }
+        tab.low_memory.set(want_low);
         let level = if visible { MemoryUsageLevel::Normal } else { MemoryUsageLevel::Low };
         if let Err(error) = tab.view.set_memory_usage_level(level) {
             log(&format!("设置内存档位失败（tab {}）：{error}", tab.id));
@@ -744,12 +768,21 @@ fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
             }
         }
     }
+    // 先显示目标标签、再隐藏其它标签。
+    // 反过来的话中间会露出一帧窗口背景（浅色主题下就是白闪，深色就是黑闪）。
     for tab in &shell.tabs {
-        let _ = tab.view.set_visible(tab.id == id);
-        apply_memory_policy(tab, tab.id == id);
         if tab.id == id {
-            let _ = tab.view.focus();
+            let _ = tab.view.set_visible(true);
         }
+    }
+    for tab in &shell.tabs {
+        if tab.id != id {
+            let _ = tab.view.set_visible(false);
+        }
+        apply_memory_policy(tab, tab.id == id);
+    }
+    if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == id) {
+        let _ = tab.view.focus();
     }
     // 超出驻留上限时卸掉最久没看的那一个（不含当前标签）。
     unload_excess_tabs(&mut shell);
@@ -779,8 +812,10 @@ fn unload_excess_tabs(shell: &mut Shell) {
         let Some(victim) = victim else { break };
         if let Some(index) = shell.index_of(victim) {
             let tab = &mut shell.tabs[index];
-            let _ = tab.view.load_url("about:blank");
+            // 先打标记再导航：about:blank 会立刻上报一个空标题，顺序反了就会被
+            // 当成真实标题写进标签名（把「新标签」冲上去）。
             tab.discarded = true;
+            let _ = tab.view.load_url("about:blank");
             log(&format!("卸载标签 {} 的内容以控制内存（页签保留）", tab.id));
         }
     }
@@ -998,18 +1033,25 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                     // （RefCell already borrowed，实测）。
                     let index = { state.borrow().index_of(tab_id) };
                     if let Some(index) = index {
-                        let next = if trimmed.is_empty() {
-                            "新标签".to_string()
-                        } else {
-                            trimmed.chars().take(60).collect::<String>()
-                        };
-                        {
-                            // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
-
-    let mut shell = state.borrow_mut();
-                            shell.tabs[index].label = next;
+                        // 空标题**不覆盖**：被卸载的标签加载 about:blank，标题是空串，
+                        // 以前会兜底成「新标签」，把真实标题冲掉（用户看到一堆"新标签"）。
+                        let next = trimmed.chars().take(60).collect::<String>();
+                        if !next.is_empty() {
+                            let changed = {
+                                let mut shell = state.borrow_mut();
+                                let tab = &mut shell.tabs[index];
+                                if tab.label != next {
+                                    tab.label = next;
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            // 只有真的变了才重绘标题栏，避免无谓刷新（闪）。
+                            if changed {
+                                sync_chrome(state);
+                            }
                         }
-                        sync_chrome(state);
                     }
                 }
             }
