@@ -76,12 +76,9 @@
 	.tab[aria-selected="true"] { background: var(--tab-active-bg); color: var(--fg);
 		box-shadow: inset 0 0 0 .5px var(--tab-active-ring), var(--tab-active-shadow); }
 	/* Home 页签的鲸鱼图标（其它页签这个 span 是空的，只占位保持对齐一致）。 */
-	.tab .icon { width: 16px; height: 16px; display: grid; place-items: center; flex: 0 0 auto; }
-	/* Home 的鲸鱼用 mask + currentColor：颜色跟随页签文字色，深浅主题自动适配；
-	   用 <img> 会把颜色写死（深色主题下几乎看不见）。 */
-	.tab .icon.home { background-color: currentColor;
-		-webkit-mask: url(/whale.svg) no-repeat center / contain;
-		mask: url(/whale.svg) no-repeat center / contain; }
+	/* Home 页签用一枚 pin 钉子标记（其它页签不带图标）。颜色跟随页签文字色。 */
+	.tab .icon { width: 13px; height: 13px; display: grid; place-items: center; flex: 0 0 auto; }
+	.tab .icon svg { width: 11px; height: 11px; fill: currentColor; display: block; }
 	.tab .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.tab .close { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; opacity: .6; }
 	.tab:hover .close, .tab[aria-selected="true"] .close { opacity: .65; }
@@ -141,6 +138,7 @@
 </style>
 </head><body>
 <div id="bar">
+	<span id="logo"></span>
 	<div id="tabs" role="tablist"></div>
 	<button id="plus" data-tip="新建标签（输入地址）"><svg viewBox="0 0 10 10"><path d="M5 2v6M2 5h6"/></svg></button>
 	<input id="address" hidden placeholder="输入地址后回车，例如 example.com" spellcheck="false">

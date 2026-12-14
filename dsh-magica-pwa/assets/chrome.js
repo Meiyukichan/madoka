@@ -64,7 +64,7 @@ window.__sync = (list, active) => {
 		button.setAttribute('aria-selected', String(tab.id === active));
 		// 只有 Home 页签带鲸鱼图标（标题栏原来那个独立 logo 已并入它）。
 		button.innerHTML =
-			(tab.home ? '<span class="icon home"></span>' : '<span class="icon"></span>') +
+			(tab.home ? '<span class="icon"><svg viewBox="0 0 16 16"><path d="M10.6 1.6a1 1 0 0 1 1.4 0l2.4 2.4a1 1 0 0 1 0 1.4l-1.7 1.7.5 3.3a1 1 0 0 1-.3.9l-.9.9a1 1 0 0 1-1.4 0L8 9.5l-4.2 4.2a.7.7 0 1 1-1-1L7 8.5 4.3 5.8a1 1 0 0 1 0-1.4l.9-.9a1 1 0 0 1 .9-.3l3.3.5 1.2-1.2z"/></svg></span>' : '') +
 			'<span class="label"></span>' +
 			'<span class="close" title="关闭标签页"><svg viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg></span>';
 		// label 兜底：Rust 那边偶尔会给空串（页面标题还没到），不能让它渲染成空白标签。
