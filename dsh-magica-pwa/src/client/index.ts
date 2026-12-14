@@ -48,7 +48,8 @@ export function apply(ctx: Context): void {
       hooks: { settings: controller.store },
       load: () => controller.load(),
       update: (patch: Partial<PwaSettings>) => controller.update(patch),
-      flush: () => controller.flushNow(),
+        save: () => controller.save(),
+        discard: () => controller.discard(),
     }),
   }, PwaDesktopSection))
 }

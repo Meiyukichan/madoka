@@ -13,11 +13,10 @@ export interface TextFieldRowProps {
   value: string
   placeholder?: string
   onChange: (value: string) => void
-  onFlush: () => void
 }
 
 /** 普通文本行（launchCommand）：空值显示 placeholder，保存空字符串。 */
-export function TextFieldRow({ title, value, placeholder, onChange, onFlush }: TextFieldRowProps) {
+export function TextFieldRow({ title, value, placeholder, onChange }: TextFieldRowProps) {
   return (
     <div className={cls.row}>
       <div className={cls.rowText}>
@@ -30,7 +29,6 @@ export function TextFieldRow({ title, value, placeholder, onChange, onFlush }: T
           value={value}
           placeholder={placeholder}
           onChange={(event) => { onChange(event.target.value) }}
-          onBlur={onFlush}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault()
@@ -49,11 +47,10 @@ export interface LogoFieldRowProps {
   /** 未配置时显示的默认值（`default`）。 */
   defaultLabel: string
   onChange: (value: string) => void
-  onFlush: () => void
 }
 
 /** Logo 路径行：空配置显示 default，聚焦编辑时不强制回填。 */
-export function LogoFieldRow({ title, value, defaultLabel, onChange, onFlush }: LogoFieldRowProps) {
+export function LogoFieldRow({ title, value, defaultLabel, onChange }: LogoFieldRowProps) {
   const [text, setText] = useState(value === '' ? defaultLabel : value)
   const focused = useRef(false)
 
@@ -96,7 +93,6 @@ export function LogoFieldRow({ title, value, defaultLabel, onChange, onFlush }: 
               setText(trimmed)
               onChange(trimmed)
             }
-            onFlush()
           }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {

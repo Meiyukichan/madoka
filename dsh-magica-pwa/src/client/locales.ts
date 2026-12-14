@@ -16,6 +16,10 @@ export const NS = 'dsh-magica-pwa'
 
 export type PwaLocaleKey =
   | 'nav'
+  | 'desc'
+  | 'save'
+  | 'desc'
+  | 'save'
   | 'barHeight.title'
   | 'port.title'
   | 'logoLight.title'
@@ -34,6 +38,8 @@ export type PwaLocaleKey =
 
 export const zh: Record<PwaLocaleKey, string> = {
   nav: 'Pwa 桌面',
+  desc: '桌面壳的标题栏与启动配置（修改后重启桌面壳生效）。',
+  save: '保存',
   'barHeight.title': '标题栏高度',
   'port.title': '端口',
   'logoLight.title': 'Logo（浅色）',
@@ -53,6 +59,8 @@ export const zh: Record<PwaLocaleKey, string> = {
 
 export const en: Record<PwaLocaleKey, string> = {
   nav: 'PWA Desktop',
+  desc: 'Title bar and launch settings for the desktop shell (restart the shell to apply).',
+  save: 'Save',
   'barHeight.title': 'Title bar height',
   'port.title': 'Port',
   'logoLight.title': 'Logo (light)',

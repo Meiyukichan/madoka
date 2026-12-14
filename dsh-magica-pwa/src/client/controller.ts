@@ -1,8 +1,9 @@
 /**
- * 设置页控制器：GET 初始设置 + 防抖 POST 保存 + 单飞队列。
+ * 设置页控制器：GET 初始设置 + 暂存编辑 + 显式保存（与官方 SettingsForm 语义一致）。
  *
+ * 只有 `save()` 会写盘；离开页面时组件调用 `discard()` 丢弃未保存的修改。
  * 状态放在 `createSnapshotStore` 里，组件通过 slot 的 `hooks` 拿 `useSettings`；
- * 定时器在 `ctx.effect` 的 dispose 路径里统一清理，组件本身不碰 ctx、不订阅 locale。
+ * 组件本身不碰 ctx、不订阅 locale。
  * @module dsh-magica-pwa/client/controller
  */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -12,13 +13,15 @@ import { normalizeStoredSettings, PWA_DEFAULT_SETTINGS, PWA_ROUTE, type PwaSetti
 export type PwaSaveStatus = 'loading' | 'idle' | 'saving' | 'saved' | 'load-error' | 'save-error'
 
 export interface PwaDesktopState {
+  /** 当前编辑中的草稿。 */
   settings: PwaSettings
+  /** 最近一次加载/保存成功的值（discard 与 dirty 判定用）。 */
+  saved: PwaSettings
   loaded: boolean
+  dirty: boolean
   status: PwaSaveStatus
   error: string
 }
-
-const SAVE_DEBOUNCE_MS = 500
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -55,14 +58,14 @@ function sameSettings(left: PwaSettings, right: PwaSettings): boolean {
 export class PwaDesktopController {
   readonly store = createSnapshotStore<PwaDesktopState>({
     settings: { ...PWA_DEFAULT_SETTINGS },
+    saved: { ...PWA_DEFAULT_SETTINGS },
     loaded: false,
+    dirty: false,
     status: 'loading',
     error: '',
   })
 
   private readonly route: string
-  private pending: PwaSettings | null = null
-  private timer: ReturnType<typeof setTimeout> | null = null
   private loading = false
   private saving = false
   private disposed = false
@@ -95,8 +98,10 @@ export class PwaDesktopController {
         const settings = normalizeStoredSettings(payload)
         if (this.disposed) return
         this.store.update((draft) => {
-          draft.settings = settings
+          draft.settings = { ...settings }
+          draft.saved = { ...settings }
           draft.loaded = true
+          draft.dirty = false
           draft.status = 'idle'
           draft.error = ''
         })
@@ -114,91 +119,89 @@ export class PwaDesktopController {
       })
   }
 
-  /** 本地立即回显 + 防抖保存。loaded 之前忽略（页面此时也没有可编辑控件）。 */
+  /** 暂存编辑：只改本地草稿，不保存。loaded 之前忽略。 */
   update(patch: Partial<PwaSettings>): void {
     if (this.disposed || !this.store.getSnapshot().loaded) return
-    const current = this.store.getSnapshot().settings
-    const next = { ...current, ...patch }
-    if (sameSettings(current, next)) return
     this.store.update((draft) => {
+      const next = { ...draft.settings, ...patch }
+      if (sameSettings(draft.settings, next)) return
       draft.settings = next
-      draft.status = 'saving'
-      draft.error = ''
+      draft.dirty = !sameSettings(next, draft.saved)
+      if (draft.status !== 'saving') {
+        draft.status = 'idle'
+        draft.error = ''
+      }
     })
-    this.pending = next
-    this.schedule()
   }
 
-  /** 立即落盘（blur / Enter 用）。 */
-  flushNow(): void {
-    if (this.timer !== null) {
-      clearTimeout(this.timer)
-      this.timer = null
-    }
+  /** 丢弃未保存的修改（离开设置页时调用）。 */
+  discard(): void {
+    if (this.disposed) return
+    this.store.update((draft) => {
+      if (!draft.dirty) return
+      draft.settings = { ...draft.saved }
+      draft.dirty = false
+      if (draft.status !== 'saving') {
+        draft.status = 'idle'
+        draft.error = ''
+      }
+    })
+  }
+
+  /** 保存：只由页面底部的保存按钮显式触发。 */
+  save(): void {
+    if (this.disposed || this.saving) return
+    const snapshot = this.store.getSnapshot()
+    if (!snapshot.loaded || !snapshot.dirty) return
     void this.saveLoop()
   }
 
-  /** 取消定时器、中止在飞请求（由 ctx.effect 调用）。 */
+  /** 中止在飞请求（由 ctx.effect 调用）。 */
   dispose(): void {
     this.disposed = true
-    if (this.timer !== null) {
-      clearTimeout(this.timer)
-      this.timer = null
-    }
-    this.pending = null
     this.abort?.abort()
     this.abort = null
   }
 
-  private schedule(): void {
-    if (this.timer !== null) clearTimeout(this.timer)
-    this.timer = setTimeout(() => {
-      this.timer = null
-      void this.saveLoop()
-    }, SAVE_DEBOUNCE_MS)
-  }
-
   private async saveLoop(): Promise<void> {
-    if (this.disposed || this.saving) return
     this.saving = true
+    const payload = { ...this.store.getSnapshot().settings }
+    this.store.update((draft) => {
+      draft.status = 'saving'
+      draft.error = ''
+    })
+    const controller = new AbortController()
+    this.abort = controller
     try {
-      while (this.pending !== null && !this.disposed) {
-        const payload = this.pending
-        this.pending = null
-        const controller = new AbortController()
-        this.abort = controller
-        try {
-          const response = await fetch(this.route, {
-            method: 'POST',
-            headers: { accept: 'application/json', 'content-type': 'application/json' },
-            credentials: 'same-origin',
-            cache: 'no-store',
-            body: JSON.stringify(payload),
-            signal: controller.signal,
-          })
-          const body = await readPayload(response)
-          if (!response.ok) throw new Error(responseError(body, response.status))
-          const saved = normalizeStoredSettings(body)
-          if (this.disposed) return
-          const noNewerEdit = this.pending === null
-          this.store.update((draft) => {
-            if (noNewerEdit) draft.settings = saved
-            draft.status = noNewerEdit ? 'saved' : 'saving'
-            draft.error = ''
-          })
-        } catch (error) {
-          if (this.disposed || controller.signal.aborted) return
-          this.pending = null
-          this.store.update((draft) => {
-            draft.status = 'save-error'
-            draft.error = errorText(error)
-          })
-          break
-        } finally {
-          if (this.abort === controller) this.abort = null
-        }
-      }
+      const response = await fetch(this.route, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      })
+      const body = await readPayload(response)
+      if (!response.ok) throw new Error(responseError(body, response.status))
+      const saved = normalizeStoredSettings(body)
+      if (this.disposed) return
+      this.store.update((draft) => {
+        draft.saved = { ...saved }
+        // 保存期间用户若又改了，保留草稿并保持 dirty。
+        const unchanged = sameSettings(draft.settings, payload)
+        if (unchanged) draft.settings = { ...saved }
+        draft.dirty = !sameSettings(draft.settings, saved)
+        draft.status = unchanged ? 'saved' : 'idle'
+        draft.error = ''
+      })
+    } catch (error) {
+      if (this.disposed || controller.signal.aborted) return
+      this.store.update((draft) => {
+        draft.status = 'save-error'
+        draft.error = errorText(error)
+      })
     } finally {
+      if (this.abort === controller) this.abort = null
       this.saving = false
     }
   }

@@ -1,8 +1,10 @@
 /**
  * 「设置 → Pwa 桌面」整页设置。
  *
+ * 布局对齐邻居插件的设置页：顶部是章节标题 + 说明，中间是设置行，底部是保存按钮
+ * （与官方 `SettingsForm` 的 footer 一致：只有点保存才写盘，离开页面丢弃草稿）。
  * 组件不接触 ctx：`t` 来自 slot 的 `locale: NS`；状态和写入来自 slot `inject` 的
- * `hooks.settings`（useSettings）与 `load / update / flush`。
+ * `hooks.settings`（useSettings）与 `load / update / save / discard`。
  * @module dsh-magica-pwa/client/PwaDesktopSection
  */
 import { useEffect, useRef } from 'react'
@@ -24,15 +26,19 @@ export interface PwaDesktopSectionProps extends PropsLocale<'dsh-magica-pwa'> {
   useSettings: <T>(selector: (state: PwaDesktopState) => T) => T
   load: () => void
   update: (patch: Partial<PwaSettings>) => void
-  flush: () => void
+  save: () => void
+  discard: () => void
 }
 
-export function PwaDesktopSection({ t, useSettings, load, update, flush }: PwaDesktopSectionProps) {
+export function PwaDesktopSection({ t, useSettings, load, update, save, discard }: PwaDesktopSectionProps) {
   const loaded = useSettings(state => state.loaded)
   const status = useSettings(state => state.status)
   const error = useSettings(state => state.error)
   const settings = useSettings(state => state.settings)
+  const dirty = useSettings(state => state.dirty)
   const requested = useRef(false)
+  const discardRef = useRef(discard)
+  discardRef.current = discard
 
   useEffect(() => {
     if (requested.current) return
@@ -40,10 +46,21 @@ export function PwaDesktopSection({ t, useSettings, load, update, flush }: PwaDe
     load()
   }, [load])
 
+  // 官方 SettingsForm 语义：离开页面丢弃所有未保存的修改。
+  useEffect(() => () => { discardRef.current() }, [])
+
+  const header = (
+    <div className={cls.header}>
+      <h2 className={cls.heading}>{t('nav')}</h2>
+      <p className={cls.desc}>{t('desc')}</p>
+    </div>
+  )
+
   if (!loaded) {
     const failed = status === 'load-error'
     return (
       <div className={cls.section}>
+        {header}
         <div className={cls.status} role="status" aria-live="polite" data-error={failed ? 'true' : undefined}>
           {failed ? `${t('status.loadFailed')}${error === '' ? '' : `: ${error}`}` : t('status.loading')}
         </div>
@@ -51,7 +68,8 @@ export function PwaDesktopSection({ t, useSettings, load, update, flush }: PwaDe
     )
   }
 
-  const statusText = status === 'saving'
+  const saving = status === 'saving'
+  const statusText = saving
     ? t('status.saving')
     : status === 'saved'
       ? t('status.saved')
@@ -65,6 +83,7 @@ export function PwaDesktopSection({ t, useSettings, load, update, flush }: PwaDe
 
   return (
     <div className={cls.section}>
+      {header}
       <div className={cls.rows}>
         <NumberField
           title={t('barHeight.title')}
@@ -74,7 +93,6 @@ export function PwaDesktopSection({ t, useSettings, load, update, flush }: PwaDe
           unit={t('unit.px')}
           t={t}
           onCommit={(value) => { update({ barHeight: value }) }}
-          onFlush={flush}
         />
         <NumberField
           title={t('port.title')}
@@ -83,40 +101,46 @@ export function PwaDesktopSection({ t, useSettings, load, update, flush }: PwaDe
           max={PWA_MAX_PORT}
           t={t}
           onCommit={(value) => { update({ port: value }) }}
-          onFlush={flush}
         />
         <LogoFieldRow
           title={t('logoLight.title')}
           value={settings.logoLight}
           defaultLabel={t('logo.default')}
           onChange={(value) => { setLogo('logoLight', value) }}
-          onFlush={flush}
         />
         <LogoFieldRow
           title={t('logoDark.title')}
           value={settings.logoDark}
           defaultLabel={t('logo.default')}
           onChange={(value) => { setLogo('logoDark', value) }}
-          onFlush={flush}
         />
         <TextFieldRow
           title={t('launchCommand.title')}
           value={settings.launchCommand}
           placeholder={t('launchCommand.placeholder')}
           onChange={(value) => { update({ launchCommand: value }) }}
-          onFlush={flush}
         />
       </div>
-      {statusText !== '' && (
-        <div
-          className={cls.status}
-          role="status"
-          aria-live="polite"
-          data-error={status === 'save-error' ? 'true' : undefined}
+      <div className={cls.footer}>
+        {statusText !== '' && (
+          <p
+            className={cls.footerText}
+            role="status"
+            aria-live="polite"
+            data-error={status === 'save-error' ? 'true' : undefined}
+          >
+            {statusText}
+          </p>
+        )}
+        <button
+          type="button"
+          className={cls.save}
+          disabled={!dirty || saving}
+          onClick={() => { save() }}
         >
-          {statusText}
-        </div>
-      )}
+          {saving ? t('status.saving') : t('save')}
+        </button>
+      </div>
     </div>
   )
 }

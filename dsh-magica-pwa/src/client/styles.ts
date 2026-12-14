@@ -24,6 +24,12 @@ export const cls = {
   unit: 'pwa-unit',
   textInput: 'pwa-text-input',
   status: 'pwa-status',
+  header: 'pwa-header',
+  heading: 'pwa-heading',
+  desc: 'pwa-desc',
+  footer: 'pwa-footer',
+  footerText: 'pwa-footer-text',
+  save: 'pwa-save',
 } as const
 
 const CSS = `
@@ -157,6 +163,63 @@ const CSS = `
 .${cls.status}[data-error='true'] {
   color: var(--dsw-alias-state-error-primary);
 }
+  .${cls.header} {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 8px;
+  }
+  .${cls.heading} {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 26px;
+    color: var(--dsw-alias-label-primary);
+  }
+  .${cls.desc} {
+    margin: 0;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--dsw-alias-label-tertiary);
+  }
+  .${cls.footer} {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 16px;
+  }
+  .${cls.footerText} {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--dsw-alias-label-tertiary);
+  }
+  .${cls.footerText}[data-error='true'] {
+    color: var(--dsw-alias-label-error);
+  }
+  .${cls.save} {
+    appearance: none;
+    border: 1px solid transparent;
+    border-radius: var(--dsw-radius-md);
+    padding: 5px 14px;
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    cursor: pointer;
+    background: var(--dsw-alias-label-primary);
+    color: var(--dsw-alias-bg-layer-3);
+  }
+  .${cls.save}:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .${cls.save}:focus-visible {
+    outline: var(--dsw-focus-ring-width, 2px) solid
+      var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+    outline-offset: 2px;
+  }
 `
 
 /** 注入一次样式表（幂等；返回卸载 disposer）。 */

@@ -28,10 +28,9 @@ export interface NumberFieldProps {
   unit?: string
   t: Translate
   onCommit: (value: number) => void
-  onFlush: () => void
 }
 
-export function NumberField({ title, value, min, max, unit, t, onCommit, onFlush }: NumberFieldProps) {
+export function NumberField({ title, value, min, max, unit, t, onCommit }: NumberFieldProps) {
   const [draft, setDraft] = useState(String(value))
   const inputRef = useRef<HTMLInputElement>(null)
   const latest = useRef({ value, min, max, onCommit })
@@ -95,7 +94,7 @@ export function NumberField({ title, value, min, max, unit, t, onCommit, onFlush
             aria-label={title}
             value={draft}
             onChange={(event) => { setDraft(event.target.value) }}
-            onBlur={() => { commit(draft); onFlush() }}
+            onBlur={() => { commit(draft) }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault()
