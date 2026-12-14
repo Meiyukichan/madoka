@@ -105,11 +105,18 @@ impl RestartPlan {
             .filter(|c| c.is_dsh_web())
             .filter(|c| all || c.is_ours(port))
             .map(|c| {
-                let mode = if Some(c.pid) == our_pid { StopMode::CloseStdin } else { StopMode::Terminate };
+                let mode = if Some(c.pid) == our_pid {
+                    StopMode::CloseStdin
+                } else {
+                    StopMode::Terminate
+                };
                 (c.pid, mode)
             })
             .collect();
-        Self { stop, start_port: port }
+        Self {
+            stop,
+            start_port: port,
+        }
     }
 }
 
@@ -130,7 +137,12 @@ mod tests {
     }
 
     fn cand(pid: u32, exe: &str, cmd: &str, port: Option<u16>) -> Candidate {
-        Candidate { pid, exe: exe.into(), cmdline: cmd.into(), port }
+        Candidate {
+            pid,
+            exe: exe.into(),
+            cmdline: cmd.into(),
+            port,
+        }
     }
 
     #[test]

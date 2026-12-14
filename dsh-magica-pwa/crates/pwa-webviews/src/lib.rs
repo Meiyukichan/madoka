@@ -80,12 +80,18 @@ mod tests {
     #[test]
     fn 可见永远是最优先档() {
         assert_eq!(SuspendPolicy::decide(true, 0, 99, 4), SuspendPolicy::Active);
-        assert_eq!(SuspendPolicy::decide(true, u64::MAX, 99, 4), SuspendPolicy::Active);
+        assert_eq!(
+            SuspendPolicy::decide(true, u64::MAX, 99, 4),
+            SuspendPolicy::Active
+        );
     }
 
     #[test]
     fn 刚切走不挂起_保证切回来瞬时() {
-        assert_eq!(SuspendPolicy::decide(false, 1_000, 2, 4), SuspendPolicy::Hidden);
+        assert_eq!(
+            SuspendPolicy::decide(false, 1_000, 2, 4),
+            SuspendPolicy::Hidden
+        );
         assert!(!SuspendPolicy::Hidden.wants_suspend());
         assert!(SuspendPolicy::Hidden.wants_low_memory());
     }
@@ -109,9 +115,15 @@ mod tests {
     #[test]
     fn 超出驻留上限时最久未用的卸载() {
         // 5 个驻留、上限 4：空闲的那个必须卸载，否则策略等于没生效。
-        assert_eq!(SuspendPolicy::decide(false, 5_000, 5, 4), SuspendPolicy::Unloaded);
+        assert_eq!(
+            SuspendPolicy::decide(false, 5_000, 5, 4),
+            SuspendPolicy::Unloaded
+        );
         // 没超上限时它只是 Hidden。
-        assert_eq!(SuspendPolicy::decide(false, 5_000, 4, 4), SuspendPolicy::Hidden);
+        assert_eq!(
+            SuspendPolicy::decide(false, 5_000, 4, 4),
+            SuspendPolicy::Hidden
+        );
     }
 
     #[test]

@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-
 //! DSH 桌面壳（Rust）。
 //!
 //! 结构就是浏览器自己的结构，只是把「内容」换成 dsh web：
@@ -217,7 +216,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         focus_existing_window();
         return Ok(());
     }
-    if let Some(u) = std::env::args().skip(1).collect::<Vec<_>>().windows(2).find(|w| w[0] == "--url").map(|w| w[1].clone()) {
+    if let Some(u) = std::env::args()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .windows(2)
+        .find(|w| w[0] == "--url")
+        .map(|w| w[1].clone())
+    {
         if let Some(t) = token_from_url(&u) {
             save_cached_token(&cache_dir().join("token.json"), &t);
             crate::log("已缓存 --url 里的 token");
@@ -284,7 +289,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     //      完成后通过 channel 把地址送回主线程，由主线程导航标签。
     // 快速路径：上次登记的地址若验签通过，就在建窗口前同步取到它。
     // 这样复用已有 dsh web 时不会先闪一下「正在启动 dsh web…」。
-    let url_override = url_override.or_else(|| { read_recorded_url().filter(|u| url_authenticated(u)) });
+    let url_override =
+        url_override.or_else(|| read_recorded_url().filter(|u| url_authenticated(u)));
 
     let (dsh_url, url_rx) = match url_override.clone() {
         Some(explicit) => (explicit, None),
@@ -330,7 +336,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 首个标签的 id 固定为 1，直接写进 HTML：标题栏不必等 IPC 才有内容。
     let initial = CHROME_HTML
-        .replace("__LOGO__", "").replace("__LOGO_URI__", &svg_data_uri(WHALE_SVG))
+        .replace("__LOGO__", "")
+        .replace("__LOGO_URI__", &svg_data_uri(WHALE_SVG))
         .replace("__TABS__", "[{\"id\":1,\"label\":\"DSH\"}]")
         .replace("__ACTIVE__", "1");
     let ipc_state = Rc::clone(&state);
@@ -361,14 +368,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_ipc_handler(move |request: wry::http::Request<String>| {
             handle_command(&ipc_state, request.body());
         })
-          .build_as_child(window.as_ref())?;
+        .build_as_child(window.as_ref())?;
     // 记下标题栏 WebView 的 HWND：菜单增高后要把它提到同层最前，否则被标签 WebView 盖住。
     let chrome_hwnd = find_chrome_hwnd(window.as_ref());
     {
         // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
 
-    let mut shell = state.borrow_mut();
-    let mut has_home = shell.tabs.iter().any(|t| t.home);
+        let mut shell = state.borrow_mut();
+        let mut has_home = shell.tabs.iter().any(|t| t.home);
         shell.chrome = Some(chrome);
         shell.chrome_hwnd = chrome_hwnd;
     }
@@ -426,7 +433,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let deadline = std::time::Instant::now() + Duration::from_millis(2500);
     // 主题轮询：不依赖页面主动 post（实测页面侧观察器不稳定），每 1.2 秒直接问一次 DOM。
     let theme_state = Rc::clone(&state);
-    let next_theme_poll = std::cell::Cell::new(std::time::Instant::now() + Duration::from_millis(1200));
+    let next_theme_poll =
+        std::cell::Cell::new(std::time::Instant::now() + Duration::from_millis(1200));
     // 探针结果经 channel 回到主线程（回调要求 Send，不能直接捕获 Rc）。
     let (theme_tx, theme_rx) = std::sync::mpsc::channel::<(u32, String)>();
 
@@ -605,7 +613,6 @@ impl Shell {
 
 // ── 标签管理 ───────────────────────────────────────────────────────────────
 
-
 impl Tab {
     /// 显示/隐藏。被丢弃（view=None）时什么都不做。
     fn set_visible(&self, visible: bool) {
@@ -650,15 +657,15 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     let (window, id, bounds) = {
         // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
 
-    let mut shell = state.borrow_mut();
+        let mut shell = state.borrow_mut();
         let size = shell.window.inner_size();
         let scale = shell.window.scale_factor();
         // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
-    let (width, height) = {
-        let (w, h) = native_frame::client_size(&shell.window);
-        let _ = size;
-        logical_size(tao::dpi::PhysicalSize::new(w, h), scale)
-    };
+        let (width, height) = {
+            let (w, h) = native_frame::client_size(&shell.window);
+            let _ = size;
+            logical_size(tao::dpi::PhysicalSize::new(w, h), scale)
+        };
         let id = shell.next_id;
         shell.next_id += 1;
         let bounds = Rect {
@@ -681,7 +688,11 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     let mut shell = state.borrow_mut();
     // 初始按地址猜一下（3080 的启动标签会立刻为 true），页面加载后以内容上报为准。
     let initial_is_dsh = {
-        let base = dsh_url_base(if shell.dsh_url.is_empty() { url } else { &shell.dsh_url });
+        let base = dsh_url_base(if shell.dsh_url.is_empty() {
+            url
+        } else {
+            &shell.dsh_url
+        });
         same_origin(url, &base)
     };
     // 初始标签名用**站点名**（等网页上报标题后会被替换）：
@@ -708,7 +719,11 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 判据 = 它是第一个标签 且 地址与本次启动的 dsh 地址同源。
     // 手动开的 3082 虽然也是 dsh web，但不是 home，关掉它不会退出 app。
     let is_dsh = {
-        let base = dsh_url_base(if shell.dsh_url.is_empty() { url } else { &shell.dsh_url });
+        let base = dsh_url_base(if shell.dsh_url.is_empty() {
+            url
+        } else {
+            &shell.dsh_url
+        });
         !base.is_empty() && url.starts_with(&base) && base == dsh_url_base(url)
     };
     shell.tabs.push(Tab {
@@ -766,8 +781,16 @@ fn apply_memory_policy(tab: &Tab, visible: bool) {
             return;
         }
         tab.low_memory.set(want_low);
-        let level = if visible { MemoryUsageLevel::Normal } else { MemoryUsageLevel::Low };
-        let set = tab.view.as_ref().map(|view| view.set_memory_usage_level(level)).unwrap_or(Ok(()));
+        let level = if visible {
+            MemoryUsageLevel::Normal
+        } else {
+            MemoryUsageLevel::Low
+        };
+        let set = tab
+            .view
+            .as_ref()
+            .map(|view| view.set_memory_usage_level(level))
+            .unwrap_or(Ok(()));
         if let Err(error) = set {
             log(&format!("设置内存档位失败（tab {}）：{error}", tab.id));
         }
@@ -810,7 +833,7 @@ fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
         apply_memory_policy(tab, tab.id == id);
     }
     if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == id) {
-    tab.focus_view();
+        tab.focus_view();
     }
     unload_excess_tabs(&mut shell);
 }
@@ -836,10 +859,17 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
         let (width, height) = native_frame::client_size(&shell.window);
         let scale = shell.window.scale_factor();
         let (w, h) = logical_size(tao::dpi::PhysicalSize::new(width, height), scale);
-        let inset = if shell.window.is_maximized() { 8.0 } else { 0.0 };
+        let inset = if shell.window.is_maximized() {
+            8.0
+        } else {
+            0.0
+        };
         let bounds = Rect {
             position: Position::Logical(LogicalPosition::new(inset, inset + BAR_HEIGHT)),
-            size: Size::Logical(LogicalSize::new(w - inset * 2.0 + 2.0, (h - BAR_HEIGHT - inset).max(0.0) + 2.0)),
+            size: Size::Logical(LogicalSize::new(
+                w - inset * 2.0 + 2.0,
+                (h - BAR_HEIGHT - inset).max(0.0) + 2.0,
+            )),
         };
         (tab.url.clone(), bounds)
     };
@@ -897,8 +927,7 @@ fn unload_excess_tabs(shell: &mut Shell) {
                     && t.has_title
                     && t.id != active
                     && !t.home
-                    && ((want_dsh && t.is_dsh)
-                        || (!want_dsh && !t.is_dsh))
+                    && ((want_dsh && t.is_dsh) || (!want_dsh && !t.is_dsh))
             })
             .min_by_key(|t| t.last_active)
             .map(|t| t.id);
@@ -915,7 +944,9 @@ fn unload_excess_tabs(shell: &mut Shell) {
 
 fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     let mut shell = state.borrow_mut();
-    let Some(index) = shell.index_of(id) else { return };
+    let Some(index) = shell.index_of(id) else {
+        return;
+    };
     // 关掉「DSH 主标签」= 关掉整个 app：这个标签是壳的本体，没有它留着空壳没意义。
     if shell.tabs[index].home {
         crate::log("关闭 DSH 主标签 → 退出 app");
@@ -950,7 +981,9 @@ fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
 fn find_chrome_hwnd(window: &tao::window::Window) -> isize {
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, GetWindowRect};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, GetClassNameW, GetWindowRect,
+    };
 
     struct Ctx {
         best_hwnd: isize,
@@ -963,7 +996,12 @@ fn find_chrome_hwnd(window: &tao::window::Window) -> isize {
         let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
         let name = String::from_utf16_lossy(&class[..len.max(0) as usize]);
         if name == "WRY_WEBVIEW" {
-            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
             if GetWindowRect(hwnd, &mut rect) != 0 {
                 let height = rect.bottom - rect.top;
                 if ctx.best_hwnd == 0 || height < ctx.best_height {
@@ -975,7 +1013,10 @@ fn find_chrome_hwnd(window: &tao::window::Window) -> isize {
         1
     }
 
-    let mut ctx = Ctx { best_hwnd: 0, best_height: i32::MAX };
+    let mut ctx = Ctx {
+        best_hwnd: 0,
+        best_height: i32::MAX,
+    };
     let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
     unsafe {
         EnumChildWindows(hwnd, Some(callback), &mut ctx as *mut Ctx as isize);
@@ -999,7 +1040,11 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     // 始终留 4px 给父窗口：WebView 铺满的话鼠标事件全被它吃掉，
     // 父窗口收不到 WM_NCHITTEST，系统就不会显示缩放光标、也拖不动边缘。
     // 最大化时窗口会外扩 8px，再多让 4px 保证标题栏不被裁。
-    let inset = if state.borrow().window.is_maximized() { 8.0 } else { 0.0 };
+    let inset = if state.borrow().window.is_maximized() {
+        8.0
+    } else {
+        0.0
+    };
     // 最大化/还原切换时同步给页面：最大化后四边不该出现拉伸光标。
     {
         static LAST_MAXIMIZED: std::sync::atomic::AtomicBool =
@@ -1027,7 +1072,9 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     // 最大化时窗口比工作区大一圈（外扩边框在屏幕外），客户区原点变成 (-8,-8)。
     // 不补偿的话标题栏顶部被裁掉，看起来"偏上"。这里按 8px 内缩回来。
     let body = (height - BAR_HEIGHT - inset).max(0.0);
-    log(&format!("relayout: 窗口 {width}x{height} inset={inset} body={body}"));
+    log(&format!(
+        "relayout: 窗口 {width}x{height} inset={inset} body={body}"
+    ));
     // 多给 2px：WebView 子窗口与客户区之间可能差 1px（取整/DPI），
     // 那 1px 会露出窗口背景刷（浅色主题下就是一条白边）。超出的部分被窗口裁掉。
     let inner_width = (width - inset * 2.0 + 2.0).max(0.0);
@@ -1040,7 +1087,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     for tab in &shell.tabs {
         tab.set_bounds(Rect {
             position: Position::Logical(LogicalPosition::new(inset, inset + BAR_HEIGHT)),
-                size: Size::Logical(LogicalSize::new(inner_width, body + 2.0)),
+            size: Size::Logical(LogicalSize::new(inner_width, body + 2.0)),
         });
     }
 }
@@ -1048,11 +1095,20 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
 /// 把标签表推给标题栏页面（它只负责画，状态一直在 Rust 这边）。
 fn sync_chrome(state: &Rc<RefCell<Shell>>) {
     let shell = state.borrow();
-    let Some(chrome) = shell.chrome.as_ref() else { return };
+    let Some(chrome) = shell.chrome.as_ref() else {
+        return;
+    };
     let list = shell
         .tabs
         .iter()
-        .map(|tab| format!("{{\"id\":{},\"label\":{},\"home\":{}}}", tab.id, json_string(&tab.label), tab.home))
+        .map(|tab| {
+            format!(
+                "{{\"id\":{},\"label\":{},\"home\":{}}}",
+                tab.id,
+                json_string(&tab.label),
+                tab.home
+            )
+        })
         .collect::<Vec<_>>()
         .join(",");
     log(&format!("sync 标签表: {list} active={}", shell.active));
@@ -1120,7 +1176,10 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                         }
                     };
                     if changed {
-                        crate::log(&format!("内容上报 tab {tab_id}: dsh={is_dsh}（{}）", if changed { "变化" } else { "未变" }));
+                        crate::log(&format!(
+                            "内容上报 tab {tab_id}: dsh={is_dsh}（{}）",
+                            if changed { "变化" } else { "未变" }
+                        ));
                     }
                 }
             }
@@ -1138,8 +1197,13 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             if let Some(value) = argument {
                 if let Ok(height) = value.parse::<f64>() {
                     let shell = state.borrow();
-                    let (width, _) = logical_size(shell.window.inner_size(), shell.window.scale_factor());
-                    let inset = if shell.window.is_maximized() { 8.0 } else { 0.0 };
+                    let (width, _) =
+                        logical_size(shell.window.inner_size(), shell.window.scale_factor());
+                    let inset = if shell.window.is_maximized() {
+                        8.0
+                    } else {
+                        0.0
+                    };
                     // 增高后必须把标题栏提到同层最前：标签 WebView 在它之后创建，会盖住菜单。
                     native_frame::raise_child(shell.chrome_hwnd);
                     if let Some(chrome) = shell.chrome.as_ref() {
@@ -1166,7 +1230,6 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
         "restart-confirm" => restart_dsh_web(state),
         "restart-cancel" => log("重启已取消"),
         "title" => {
-
             // title:<tabId>:<页面标题>：把标签名换成页面真实标题。
             let rest = argument.unwrap_or("");
             if let Some((id_text, title)) = rest.split_once(':') {
@@ -1182,9 +1245,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                         {
                             let maximized = state.borrow().window.is_maximized();
                             if let Some(tab) = state.borrow().tabs.iter().find(|t| t.id == tab_id) {
-                                tab.eval(&format!(
-                                    "window.__noResize = {maximized}"
-                                ));
+                                tab.eval(&format!("window.__noResize = {maximized}"));
                             }
                         }
                         // 空标题**不覆盖**：被卸载的标签加载 about:blank，标题是空串，
@@ -1284,7 +1345,9 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             {
                 let shell = state.borrow();
                 if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) {
-                    if let Some(view) = tab.view.as_ref() { view.open_devtools(); }
+                    if let Some(view) = tab.view.as_ref() {
+                        view.open_devtools();
+                    }
                 }
             }
             #[cfg(not(debug_assertions))]
@@ -1345,13 +1408,21 @@ fn browser_exe() -> Option<std::path::PathBuf> {
     }
 
     for root in &roots {
-        let chrome = root.join("Google").join("Chrome").join("Application").join("chrome.exe");
+        let chrome = root
+            .join("Google")
+            .join("Chrome")
+            .join("Application")
+            .join("chrome.exe");
         if chrome.is_file() {
             return Some(chrome);
         }
     }
     for root in &roots {
-        let edge = root.join("Microsoft").join("Edge").join("Application").join("msedge.exe");
+        let edge = root
+            .join("Microsoft")
+            .join("Edge")
+            .join("Application")
+            .join("msedge.exe");
         if edge.is_file() {
             return Some(edge);
         }
@@ -1369,7 +1440,10 @@ fn open_url(url: &str) {
         match browser_exe() {
             Some(browser) => {
                 // 直接起浏览器进程：Chrome 优先，没装才退 Edge。
-                let name = browser.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let name = browser
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
                 let launched = Command::new(&browser)
                     .arg(url)
                     .creation_flags(CREATE_NO_WINDOW)
@@ -1401,14 +1475,17 @@ fn open_url(url: &str) {
 /// @returns 选中的命令 id；点空白关闭时返回 0。
 #[cfg(windows)]
 fn popup_menu(window: &Window) -> u32 {
-    popup_menu_with(window, &[
-        (1u32, "刷新当前页面\tF5"),
-        (2, "全部重新加载"),
-        (3, "重启 dsh web"),
-        (4, "在浏览器中预览"),
-        (5, "GitHub 仓库"),
-        (6, "开发者工具"),
-    ])
+    popup_menu_with(
+        window,
+        &[
+            (1u32, "刷新当前页面\tF5"),
+            (2, "全部重新加载"),
+            (3, "重启 dsh web"),
+            (4, "在浏览器中预览"),
+            (5, "GitHub 仓库"),
+            (6, "开发者工具"),
+        ],
+    )
 }
 
 #[cfg(windows)]
@@ -1418,13 +1495,16 @@ fn popup_menu_with(window: &Window, items: &[(u32, &str)]) -> u32 {
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW, SetForegroundWindow,
-        TrackPopupMenuEx, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
-        WM_NULL,
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_SEPARATOR, MF_STRING,
+        PostMessageW, SetForegroundWindow, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
+        TrackPopupMenuEx, WM_NULL,
     };
 
     fn wide(text: &str) -> Vec<u16> {
-        OsStr::new(text).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(text)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     let hwnd = window.hwnd() as _;
@@ -1484,7 +1564,8 @@ fn serve_shell_pages(page: String) -> Result<String, Box<dyn std::error::Error>>
     let whale = WHALE_SVG.to_string();
     let script = CHROME_JS.to_string();
     thread::spawn(move || {
-        for request in server.incoming_requests() {            let path = request.url().split('?').next().unwrap_or("/").to_string();
+        for request in server.incoming_requests() {
+            let path = request.url().split('?').next().unwrap_or("/").to_string();
             let (body, kind, status) = match path.as_str() {
                 "/chrome" | "/" => (page.clone(), "text/html; charset=utf-8", 200),
                 "/chrome.js" => (script.clone(), "application/javascript; charset=utf-8", 200),
@@ -1508,7 +1589,10 @@ fn serve_shell_pages(page: String) -> Result<String, Box<dyn std::error::Error>>
 
 fn logical_size(size: PhysicalSize<u32>, scale: f64) -> (f64, f64) {
     let safe_scale = if scale > 0.0 { scale } else { 1.0 };
-    (size.width as f64 / safe_scale, size.height as f64 / safe_scale)
+    (
+        size.width as f64 / safe_scale,
+        size.height as f64 / safe_scale,
+    )
 }
 
 /// 仓库地址（⋯ 菜单里的「GitHub 仓库」）。
@@ -1521,7 +1605,9 @@ const GITHUB_URL: &str = "https://github.com/Meiyukichan/madoka";
 fn state_dir() -> Option<PathBuf> {
     if let Some(x) = std::env::var_os("DSH_PWA_STATE_DIR") {
         let d = PathBuf::from(x);
-        if std::fs::create_dir_all(&d).is_ok() { return Some(d); }
+        if std::fs::create_dir_all(&d).is_ok() {
+            return Some(d);
+        }
     }
     Some(user_data_dir())
 }
@@ -1555,7 +1641,11 @@ fn read_recorded_url() -> Option<String> {
     let rest = &text[start..];
     let end = rest.find('"')?;
     let url = &rest[..end];
-    if url.is_empty() { None } else { Some(url.to_string()) }
+    if url.is_empty() {
+        None
+    } else {
+        Some(url.to_string())
+    }
 }
 
 /// 用一次最小 HTTP 请求确认「这个带 token 的地址真的能进」。
@@ -1563,12 +1653,16 @@ fn read_recorded_url() -> Option<String> {
 /// 只看端口不够：端口在也可能是别的实例，或 token 已随进程重启失效。
 fn url_authenticated(url: &str) -> bool {
     use std::io::{Read, Write};
-    let Some(rest) = url.strip_prefix("http://") else { return false };
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
     let (authority, path) = match rest.find('/') {
         Some(at) => (&rest[..at], &rest[at..]),
         None => (rest, "/"),
     };
-    let Ok(addr) = authority.parse::<SocketAddr>() else { return false };
+    let Ok(addr) = authority.parse::<SocketAddr>() else {
+        return false;
+    };
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(600)) else {
         return false;
     };
@@ -1577,7 +1671,10 @@ fn url_authenticated(url: &str) -> bool {
     let mut body = String::new();
     let _ = stream.take(64 * 1024).read_to_string(&mut body);
     // 能进时返回应用 HTML；进不去时 DSH 会回一句 authentication required。
-    !body.is_empty() && !body.to_ascii_lowercase().contains("authentication required")
+    !body.is_empty()
+        && !body
+            .to_ascii_lowercase()
+            .contains("authentication required")
 }
 
 /// 主动问一次可见标签的 DOM，读出明暗与底色。
@@ -1614,21 +1711,25 @@ fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<(u32, Str
     // 用 channel 把结果送回来，由主线程处理。
     let tx = tx.clone();
     let shell = state.borrow();
-        // 主题探测对象：当前标签是 DSH 页面就跟随它，否则回退到 home 标签。
-        // 外部站点（如 GitHub）没有 DSH 的主题标记，跟着它会把标题栏带成深色。
-        let dsh_base = dsh_url_base(&shell.dsh_url);
-        let is_dsh_tab = |tab: &Tab| tab.is_dsh;
-        let probe_id = match shell.tabs.iter().find(|tab| tab.id == shell.active) {
-            Some(tab) if is_dsh_tab(tab) => tab.id,
-            _ => shell
-                .tabs
-                .iter()
-                .find(|tab| tab.home)
-                .map(|tab| tab.id)
-                .unwrap_or(shell.active),
-        };
-        let Some(tab) = shell.tabs.iter().find(|tab| tab.id == probe_id) else { return };
-    let Some(view) = tab.view.as_ref() else { return };
+    // 主题探测对象：当前标签是 DSH 页面就跟随它，否则回退到 home 标签。
+    // 外部站点（如 GitHub）没有 DSH 的主题标记，跟着它会把标题栏带成深色。
+    let dsh_base = dsh_url_base(&shell.dsh_url);
+    let is_dsh_tab = |tab: &Tab| tab.is_dsh;
+    let probe_id = match shell.tabs.iter().find(|tab| tab.id == shell.active) {
+        Some(tab) if is_dsh_tab(tab) => tab.id,
+        _ => shell
+            .tabs
+            .iter()
+            .find(|tab| tab.home)
+            .map(|tab| tab.id)
+            .unwrap_or(shell.active),
+    };
+    let Some(tab) = shell.tabs.iter().find(|tab| tab.id == probe_id) else {
+        return;
+    };
+    let Some(view) = tab.view.as_ref() else {
+        return;
+    };
     let _ = view.evaluate_script_with_callback(THEME_PROBE, move |result| {
         // 带上探测对象：结果里的 title 只能写回这个标签，不能写回"当前激活标签"。
         let _ = tx.send((probe_id, result));
@@ -1668,7 +1769,7 @@ fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
     {
         // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
 
-    let mut shell = state.borrow_mut();
+        let mut shell = state.borrow_mut();
         let key = format!("{mode}|{color}");
         if shell.applied_theme.as_deref() == Some(key.as_str()) {
             return;
@@ -1679,7 +1780,19 @@ fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
     let shell = state.borrow();
     if let Some(chrome) = shell.chrome.as_ref() {
         // 颜色必须转义成 JS 字符串字面量；拿不到就只切模式（CSS 变量兜底）。
-        let safe: String = color.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '#' || *c == '(' || *c == ')' || *c == ',' || *c == ' ' || *c == '.' || *c == '%').collect();
+        let safe: String = color
+            .chars()
+            .filter(|c| {
+                c.is_ascii_alphanumeric()
+                    || *c == '#'
+                    || *c == '('
+                    || *c == ')'
+                    || *c == ','
+                    || *c == ' '
+                    || *c == '.'
+                    || *c == '%'
+            })
+            .collect();
         let _ = chrome.evaluate_script(&format!(
             "window.__setTheme && window.__setTheme('{mode}', '{safe}')"
         ));
@@ -1694,7 +1807,11 @@ fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
         let _ = chrome.evaluate_script(&script);
     }
     // 边框跟着标题栏底色走（默认值兜底，避免取不到颜色时闪白边）。
-    let border = if color.is_empty() { if mode == "dark" { "#16181d" } else { "#ffffff" } } else { color };
+    let border = if color.is_empty() {
+        if mode == "dark" { "#16181d" } else { "#ffffff" }
+    } else {
+        color
+    };
     native_frame::set_border_color(&shell.window, border);
     // 客户区外围那圈由背景刷填充，颜色必须跟着主题，否则浅色下会露黑边。
     native_frame::set_background(&shell.window, border);
@@ -1703,7 +1820,14 @@ fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
 /// 刷新下拉：原生弹出菜单（刷新当前页 / 全部重载 / 重启 dsh web）。
 #[cfg(windows)]
 fn popup_refresh_menu(window: &Window) -> u32 {
-    popup_menu_with(window, &[(1u32, "刷新当前页面"), (2, "全部重新加载"), (3, "重启 dsh web")])
+    popup_menu_with(
+        window,
+        &[
+            (1u32, "刷新当前页面"),
+            (2, "全部重新加载"),
+            (3, "重启 dsh web"),
+        ],
+    )
 }
 
 #[cfg(not(windows))]
@@ -1743,7 +1867,10 @@ fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
         "foreach ($id in $targets) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }; ",
         "\"killed=$($targets.Count)\""
     );
-    match Command::new("powershell").args(["-NoProfile", "-Command", script]).output() {
+    match Command::new("powershell")
+        .args(["-NoProfile", "-Command", script])
+        .output()
+    {
         Ok(output) => log(&format!(
             "停止结果：{}",
             String::from_utf8_lossy(&output.stdout).trim()
@@ -1793,14 +1920,18 @@ fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
             continue;
         }
         if now.saturating_sub(tab.last_active) >= IDLE_BEFORE_SUSPEND_MS {
-            if let Some(view) = tab.view.as_ref() { let _ = suspend::suspend(view, &tab.suspended); }
+            if let Some(view) = tab.view.as_ref() {
+                let _ = suspend::suspend(view, &tab.suspended);
+            }
         }
     }
 }
 
 /// 切到某个标签时唤醒它。
 fn resume_tab(tab: &Tab) {
-    if let Some(view) = tab.view.as_ref() { let _ = suspend::resume(view, &tab.suspended); }
+    if let Some(view) = tab.view.as_ref() {
+        let _ = suspend::resume(view, &tab.suspended);
+    }
 }
 
 fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
@@ -1815,7 +1946,10 @@ fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
             continue;
         }
         tab.placeholder = false;
-        log(&format!("navigate_all_tabs: 导航标签 {} 到 dsh web", tab.id));
+        log(&format!(
+            "navigate_all_tabs: 导航标签 {} 到 dsh web",
+            tab.id
+        ));
         tab.load(url);
         // 无 --url 启动时首个标签是空的，它就是 DSH 主标签：补 home 标记。
         if !has_home {
@@ -1858,7 +1992,11 @@ fn parse_launch_url(line: &str) -> Option<String> {
         .find(|c: char| c.is_whitespace() || c == '"' || c == ']' || c == '>' || c == ')')
         .unwrap_or(rest.len());
     let url = &rest[..end];
-    if url.contains("token=") { Some(url.to_string()) } else { None }
+    if url.contains("token=") {
+        Some(url.to_string())
+    } else {
+        None
+    }
 }
 
 /// 从地址里取端口（http://host:PORT/...），拿不到就回退到 DSH_PORT。
@@ -1871,11 +2009,14 @@ fn port_from_url(url: &str) -> u16 {
         .unwrap_or(DSH_PORT)
 }
 
-
 fn token_from_url(url: &str) -> Option<String> {
     let rest = url.split("token=").nth(1)?;
     let value = rest.split(['&', '#']).next().unwrap_or("").trim();
-    if value.is_empty() { None } else { Some(value.to_string()) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
 }
 
 fn resolve_dsh_url(dir: &PathBuf) -> String {
@@ -2013,11 +2154,21 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
         None => {
             log("PATH 里没找到 dsh.cmd，退回 `cmd /C dsh`");
             let mut command = Command::new("cmd");
-            command.args(["/C", "dsh", "web", "--port", &DSH_PORT.to_string(), "--no-open"]);
+            command.args([
+                "/C",
+                "dsh",
+                "web",
+                "--port",
+                &DSH_PORT.to_string(),
+                "--no-open",
+            ]);
             command
         }
     };
-    command.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null());
     // CREATE_NO_WINDOW：不加这一位，Windows 会闪一个黑色 cmd 窗口出来。
     #[cfg(windows)]
     {
@@ -2032,8 +2183,15 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
         let err_log = web_log.clone();
         thread::spawn(move || {
             use std::io::Write;
-            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(err_log).ok();
-            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(err_log)
+                .ok();
+            for line in std::io::BufReader::new(stderr)
+                .lines()
+                .map_while(Result::ok)
+            {
                 if let Some(f) = file.as_mut() {
                     let _ = writeln!(f, "[stderr] {line}");
                 }
@@ -2052,8 +2210,15 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
 
     thread::spawn(move || {
         use std::io::Write;
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(web_log).ok();
-        for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(web_log)
+            .ok();
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+        {
             // 取整条带 token 的地址：端口和 token 一起用，不再自己拼。
             if let Some(url) = parse_launch_url(&line) {
                 let mut slot = sink.lock().unwrap();
@@ -2067,31 +2232,33 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
         }
     });
 
+    let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let exited_flag = Arc::clone(&exited);
+    // 进程退出 = 失败，立即结束等待；拿到地址 = 成功，也立即返回。
+    thread::spawn(move || {
+        let _ = child.wait();
+        exited_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
 
-        let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let exited_flag = Arc::clone(&exited);
-        // 进程退出 = 失败，立即结束等待；拿到地址 = 成功，也立即返回。
-        thread::spawn(move || {
-            let _ = child.wait();
-            exited_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        });
-
-        let deadline = Instant::now() + TOKEN_WAIT;
-        loop {
-            if let Some(value) = found.lock().unwrap().clone() {
-                return Ok(Some(value));
-            }
-            if exited.load(std::sync::atomic::Ordering::SeqCst) {
-                crate::log("dsh web 提前退出，没有等到地址");
-                return Ok(None);
-            }
-            if Instant::now() >= deadline {
-                break;
-            }
-            thread::sleep(Duration::from_millis(150));
+    let deadline = Instant::now() + TOKEN_WAIT;
+    loop {
+        if let Some(value) = found.lock().unwrap().clone() {
+            return Ok(Some(value));
         }
-        crate::log(&format!("等待 dsh web 打印地址超时（{}s）", TOKEN_WAIT.as_secs()));
-        Ok(None)
+        if exited.load(std::sync::atomic::Ordering::SeqCst) {
+            crate::log("dsh web 提前退出，没有等到地址");
+            return Ok(None);
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    crate::log(&format!(
+        "等待 dsh web 打印地址超时（{}s）",
+        TOKEN_WAIT.as_secs()
+    ));
+    Ok(None)
 }
 
 // ── token 缓存 ─────────────────────────────────────────────────────────────
@@ -2136,25 +2303,24 @@ fn json_string(value: &str) -> String {
 
 // ── 日志 ───────────────────────────────────────────────────────────────────
 
-
 /// 注册任务栏 Jump List 的「New window」任务（系统 PWA 的那一条）。
 #[cfg(windows)]
 #[cfg(windows)]
 #[cfg(windows)]
 fn register_jump_list() {
     use std::os::windows::ffi::OsStrExt;
-    use windows::core::{Interface, PCWSTR};
     use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
-    };
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    };
     use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::UI::Shell::{
-        ICustomDestinationList, IShellLinkW, SetCurrentProcessExplicitAppUserModelID,
-        DestinationList, EnumerableObjectCollection, ShellLink,
+        DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW,
+        SetCurrentProcessExplicitAppUserModelID, ShellLink,
     };
+    use windows::core::{Interface, PCWSTR};
 
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -2164,12 +2330,20 @@ fn register_jump_list() {
             .collect();
         let _ = SetCurrentProcessExplicitAppUserModelID(PCWSTR::from_raw(app_id.as_ptr()));
 
-        let Ok(exe) = std::env::current_exe() else { return };
-        let exe_w: Vec<u16> = exe.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-        let arg_w: Vec<u16> = "--new-window".encode_utf16().chain(std::iter::once(0)).collect();
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let exe_w: Vec<u16> = exe
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let arg_w: Vec<u16> = "--new-window"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
 
-        let Ok(link) =
-            CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+        let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
         else {
             return;
         };
@@ -2190,7 +2364,9 @@ fn register_jump_list() {
             return;
         };
         let _ = coll.AddObject(&link);
-        let Ok(arr) = coll.cast::<IObjectArray>() else { return };
+        let Ok(arr) = coll.cast::<IObjectArray>() else {
+            return;
+        };
 
         let Ok(dest) = CoCreateInstance::<_, ICustomDestinationList>(
             &DestinationList,
@@ -2239,7 +2415,9 @@ fn already_running() -> bool {
 /// 把已存在实例的窗口提到前台。
 #[cfg(windows)]
 fn focus_existing_window() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
     let title: Vec<u16> = "DSH\0".encode_utf16().collect();
     unsafe {
         let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
@@ -2265,7 +2443,11 @@ fn log(message: &str) {
     targets.push(user_data_dir().join("shell.log"));
     targets.push(cache_dir().join(format!("shell-{}.log", std::process::id())));
     for path in targets {
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
             let _ = file.write_all(line.as_bytes());
             let _ = file.flush();
         }
@@ -2288,7 +2470,7 @@ fn build_tab_view(
     let is_placeholder = url.is_empty();
     // 新标签首帧是透明的：在页面画出来之前会透出**下面那个标签**（看起来像"先显示了 dsh web"）。
     // 给一个不透明的主题底色，过渡期就是纯色而不是别人的页面。
-    let backdrop: wry::RGBA = { 
+    let backdrop: wry::RGBA = {
         let shell = state.borrow();
         match shell.applied_theme.as_deref() {
             Some(theme) if theme.starts_with("dark") => (22, 24, 29, 255),

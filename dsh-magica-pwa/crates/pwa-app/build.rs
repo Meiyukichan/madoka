@@ -8,7 +8,9 @@ fn main() {
 
     #[cfg(windows)]
     {
-        if std::env::var_os("CARGO_CFG_TARGET_OS").as_deref() == Some(std::ffi::OsStr::new("windows")) {
+        if std::env::var_os("CARGO_CFG_TARGET_OS").as_deref()
+            == Some(std::ffi::OsStr::new("windows"))
+        {
             add_resource_compiler_to_path();
 
             let mut resource = winresource::WindowsResource::new();
@@ -35,7 +37,9 @@ fn main() {
 #[cfg(windows)]
 fn add_resource_compiler_to_path() {
     let kits = std::path::Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
-    let Ok(entries) = std::fs::read_dir(kits) else { return };
+    let Ok(entries) = std::fs::read_dir(kits) else {
+        return;
+    };
     let mut candidates: Vec<std::path::PathBuf> = entries
         .flatten()
         .map(|entry| entry.path().join("x64"))

@@ -70,9 +70,8 @@ pub fn enable_resize_border(window: &tao::window::Window) {
         // **不加 WS_THICKFRAME**：它会让 DWM 给窗口画一圈 1px 边框（浅色主题下是白线）。
         // 拖拽缩放已经改由页面判定 + 自己轮询光标（begin_manual_resize），不需要这个样式。
         // tao 建窗时带了 WS_THICKFRAME，必须**显式清掉**：它会带来 DWM 的 1px 边框。
-        let wanted = (style & !(WS_THICKFRAME as i32))
-            | (WS_MINIMIZEBOX as i32)
-            | (WS_MAXIMIZEBOX as i32);
+        let wanted =
+            (style & !(WS_THICKFRAME as i32)) | (WS_MINIMIZEBOX as i32) | (WS_MAXIMIZEBOX as i32);
         SetWindowLongW(hwnd, GWL_STYLE, wanted);
         // FRAMECHANGED：让系统立刻按新样式重算边框，否则要等下一次移动/缩放才生效。
         SetWindowPos(
@@ -108,7 +107,9 @@ pub fn enable_resize_border(window: &tao::window::Window) {
                 core::mem::size_of::<u32>() as u32,
             );
         }
-        crate::log(&format!("native_frame: 边缘缩放已开启（style 0x{style:X} -> 0x{wanted:X}）"));
+        crate::log(&format!(
+            "native_frame: 边缘缩放已开启（style 0x{style:X} -> 0x{wanted:X}）"
+        ));
     }
     #[cfg(not(windows))]
     let _ = window;
@@ -120,7 +121,6 @@ pub fn install(window: &tao::window::Window) {
     unsafe {
         use tao::platform::windows::WindowExtWindows;
         use windows_sys::Win32::UI::Shell::SetWindowSubclass;
-
 
         let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
         if hwnd.is_null() {
@@ -146,7 +146,9 @@ pub fn install(window: &tao::window::Window) {
 /// 把子窗口提到同层最前。返回是否成功（失败会打印日志，不再静默）。
 #[cfg(windows)]
 pub fn raise_child(hwnd: isize) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+    };
     if hwnd == 0 {
         crate::log("raise_child: 窗口句柄为 0，跳过");
         return false;
@@ -187,13 +189,21 @@ pub fn client_size(window: &tao::window::Window) -> (u32, u32) {
     use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
     let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
-    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
     let ok = unsafe { GetClientRect(hwnd, &mut rect) };
     if ok == 0 {
         let size = window.inner_size();
         return (size.width, size.height);
     }
-    ((rect.right - rect.left).max(0) as u32, (rect.bottom - rect.top).max(0) as u32)
+    (
+        (rect.right - rect.left).max(0) as u32,
+        (rect.bottom - rect.top).max(0) as u32,
+    )
 }
 
 #[cfg(not(windows))]
@@ -272,7 +282,12 @@ pub fn begin_manual_resize(window: &tao::window::Window, direction: &str) {
         }
 
         let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
-        let mut start = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut start = Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
         let mut cursor = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
         unsafe {
             if GetWindowRect(hwnd, &mut start) == 0 || GetCursorPos(&mut cursor) == 0 {
@@ -400,10 +415,9 @@ unsafe extern "system" fn subclass_proc(
     use windows_sys::Win32::UI::Shell::DefSubclassProc;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON,
-        HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO, NCCALCSIZE_PARAMS, WM_GETMINMAXINFO, WM_SIZE,
-        WM_NCCALCSIZE, WM_NCHITTEST,
+        HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO, NCCALCSIZE_PARAMS, WM_GETMINMAXINFO,
+        WM_NCCALCSIZE, WM_NCHITTEST, WM_SIZE,
     };
-
 
     // 探针：确认子类过程真的在收消息（最多 8 条，避免刷屏）。
     {
@@ -446,7 +460,6 @@ unsafe extern "system" fn subclass_proc(
         // 边缘那几像素既不属于 WebView、父窗口又收不到 WM_NCHITTEST，
         // 但 WM_LBUTTONDOWN 会到这里：直接请宿主调 tao 的 drag_resize_window，
         // 走系统 sizing 循环（不依赖鼠标捕获，避免 WebView2 抢 capture）。
-
         WM_MOUSEMOVE => {
             let code = RESIZE_STATE.with(|slot| slot.borrow().code);
             if code != 0 {
@@ -471,18 +484,36 @@ unsafe extern "system" fn subclass_proc(
                 let right = matches!(c, HTRIGHT | HTTOPRIGHT | HTBOTTOMRIGHT);
                 let top = matches!(c, HTTOP | HTTOPLEFT | HTTOPRIGHT);
                 let bottom = matches!(c, HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT);
-                if left { rect.left += dx; }
-                if right { rect.right += dx; }
-                if top { rect.top += dy; }
-                if bottom { rect.bottom += dy; }
+                if left {
+                    rect.left += dx;
+                }
+                if right {
+                    rect.right += dx;
+                }
+                if top {
+                    rect.top += dy;
+                }
+                if bottom {
+                    rect.bottom += dy;
+                }
                 // 最小尺寸兜底，避免拖成 0 宽后再也拉不回来。
                 if rect.right - rect.left < 480 {
-                    if left { rect.left = rect.right - 480 } else { rect.right = rect.left + 480 }
+                    if left {
+                        rect.left = rect.right - 480
+                    } else {
+                        rect.right = rect.left + 480
+                    }
                 }
                 if rect.bottom - rect.top < 320 {
-                    if top { rect.top = rect.bottom - 320 } else { rect.bottom = rect.top + 320 }
+                    if top {
+                        rect.top = rect.bottom - 320
+                    } else {
+                        rect.bottom = rect.top + 320
+                    }
                 }
-                use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+                };
                 unsafe {
                     SetWindowPos(
                         hwnd,
@@ -525,7 +556,12 @@ unsafe extern "system" fn subclass_proc(
             let result = DefSubclassProc(hwnd, message, wparam, lparam);
             let x = (lparam & 0xffff) as i16 as i32;
             let y = ((lparam >> 16) & 0xffff) as i16 as i32;
-            let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+            let mut rect = Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
             if GetWindowRect(hwnd, &mut rect) == 0 {
                 return result;
             }
@@ -649,7 +685,9 @@ pub fn set_background(window: &tao::window::Window, rgb: &str) {
         use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
         use windows_sys::Win32::UI::WindowsAndMessaging::{GCLP_HBRBACKGROUND, SetClassLongPtrW};
 
-        let Some((r, g, b)) = parse_rgb(rgb) else { return };
+        let Some((r, g, b)) = parse_rgb(rgb) else {
+            return;
+        };
         // COLORREF 是 0x00BBGGRR。
         let color: u32 = (u32::from(b) << 16) | (u32::from(g) << 8) | u32::from(r);
         let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
@@ -673,7 +711,9 @@ pub fn set_border_color(window: &tao::window::Window, rgb: &str) {
         use tao::platform::windows::WindowExtWindows;
         use windows_sys::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute};
 
-        let Some((r, g, b)) = parse_rgb(rgb) else { return };
+        let Some((r, g, b)) = parse_rgb(rgb) else {
+            return;
+        };
         // COLORREF 是 0x00BBGGRR。
         let color: u32 = (u32::from(b) << 16) | (u32::from(g) << 8) | u32::from(r);
         let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
@@ -705,7 +745,11 @@ fn parse_rgb(text: &str) -> Option<(u8, u8, u8)> {
     }
     let inner = t.strip_prefix("rgb(")?.strip_suffix(')')?;
     let mut parts = inner.split(',').map(|p| p.trim().parse::<u8>());
-    Some((parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?))
+    Some((
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    ))
 }
 
 /// 运行时切换深色边框（DSH 主题变化时调用）。
@@ -713,7 +757,9 @@ pub fn set_dark(window: &tao::window::Window, dark: bool) {
     #[cfg(windows)]
     {
         use tao::platform::windows::WindowExtWindows;
-        use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+        use windows_sys::Win32::Graphics::Dwm::{
+            DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+        };
 
         let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
         let flag: i32 = i32::from(dark);

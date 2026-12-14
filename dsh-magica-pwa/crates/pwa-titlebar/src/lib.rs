@@ -121,7 +121,12 @@ pub struct Layout {
 pub fn layout(width: f64, controls_width: f64, tabs: &[TabView]) -> Layout {
     let bar = Rect::new(0.0, 0.0, width, HEIGHT);
     let controls = Rect::new(width - controls_width, 0.0, controls_width, HEIGHT);
-    let logo = Rect::new(LOGO_MARGIN, (HEIGHT - LOGO_SIZE) / 2.0, LOGO_SIZE, LOGO_SIZE);
+    let logo = Rect::new(
+        LOGO_MARGIN,
+        (HEIGHT - LOGO_SIZE) / 2.0,
+        LOGO_SIZE,
+        LOGO_SIZE,
+    );
 
     let mut x = logo.x + LOGO_SIZE + LOGO_MARGIN;
     let right_limit = controls.x - MORE_WIDTH;
@@ -150,9 +155,23 @@ pub fn layout(width: f64, controls_width: f64, tabs: &[TabView]) -> Layout {
 
     let plus = Rect::new(x, (HEIGHT - TAB_HEIGHT) / 2.0, PLUS_WIDTH, TAB_HEIGHT);
     let more = Rect::new(controls.x - MORE_WIDTH, 0.0, MORE_WIDTH, HEIGHT);
-    let drag = Rect::new(plus.x + plus.w, 0.0, (more.x - (plus.x + plus.w)).max(0.0), HEIGHT);
+    let drag = Rect::new(
+        plus.x + plus.w,
+        0.0,
+        (more.x - (plus.x + plus.w)).max(0.0),
+        HEIGHT,
+    );
 
-    Layout { bar, logo, tabs: placed, closes, plus, more, controls, drag }
+    Layout {
+        bar,
+        logo,
+        tabs: placed,
+        closes,
+        plus,
+        more,
+        controls,
+        drag,
+    }
 }
 
 impl Layout {
@@ -218,7 +237,11 @@ mod tests {
 
     fn tabs(n: usize) -> Vec<TabView> {
         (0..n)
-            .map(|i| TabView { id: i as u64 + 1, title: format!("tab-{i}"), active: i == 0 })
+            .map(|i| TabView {
+                id: i as u64 + 1,
+                title: format!("tab-{i}"),
+                active: i == 0,
+            })
             .collect()
     }
 
@@ -236,7 +259,10 @@ mod tests {
         let (_, tab) = l.tabs[0];
         assert!(tab.x >= l.logo.x + l.logo.w, "标签在 logo 右边");
         assert!(tab.x + tab.w <= l.plus.x + 0.001, "标签在 + 左边");
-        assert!(l.more.x + l.more.w <= l.controls.x + 0.001, "⋯ 在窗口按钮左边");
+        assert!(
+            l.more.x + l.more.w <= l.controls.x + 0.001,
+            "⋯ 在窗口按钮左边"
+        );
         // 关闭按钮落在标签内
         let (_, close) = l.closes[0];
         assert!(close.x >= tab.x && close.x + close.w <= tab.x + tab.w);
