@@ -658,6 +658,9 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 第一个创建的标签就是「home」：不管它是占位还是直接给了地址（--url 启动）。
     let is_first_tab = shell.tabs.is_empty();
     // 这个标签是不是 DSH 页面：--url 显式给了地址就用它，否则是空（占位，等 dsh web 就绪）。
+    // home 的**严格定义**：app 启动时加载的那个 dsh web（默认 3081）。
+    // 判据 = 它是第一个标签 且 地址与本次启动的 dsh 地址同源。
+    // 手动开的 3082 虽然也是 dsh web，但不是 home，关掉它不会退出 app。
     let is_dsh = {
         let base = dsh_url_base(if shell.dsh_url.is_empty() { url } else { &shell.dsh_url });
         !base.is_empty() && url.starts_with(&base) && base == dsh_url_base(url)
@@ -670,7 +673,10 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         suspended: std::sync::atomic::AtomicBool::new(false),
         // home = **DSH 同源**的那个标签（不是"第一个标签"：用外部地址启动时会把
         // GitHub/example.com 误当成 home，关掉它就退出了整个 app）。
-        home: is_first_tab && is_dsh, 
+        home: is_first_tab && is_dsh,
+        // 便于核对。
+        // home 标记：仅当「第一个标签 + 与启动时的 dsh 地址同源」。
+        // 便于核对：只有这一处会把 home 置真（另一处是 navigate_all_tabs 的占位标签）。
         placeholder: is_placeholder,
         url: url.to_string(),
         discarded: false,
