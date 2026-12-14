@@ -517,7 +517,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                               } else if kind == "tab" {
                                   String::from("window.ipc.postMessage('open:https://github.com/Meiyukichan/madoka/tree/main')")
                               } else {
-                                  format!("window.__openMenu && window.__openMenu({})", kind)
+                                  format!("window.__openMenu && window.__openMenu('{}')", kind)
                               };
                               let _ = chrome.evaluate_script(&script);
                               log(&format!("自测：openMenu('{}')", kind));
