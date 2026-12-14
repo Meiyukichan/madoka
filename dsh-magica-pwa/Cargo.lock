@@ -1585,6 +1585,7 @@ dependencies = [
  "tao",
  "tiny_http",
  "webview2-com",
+ "windows",
  "windows-core",
  "windows-sys 0.101.0",
  "winresource",

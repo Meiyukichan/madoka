@@ -214,6 +214,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 单实例：已有实例在跑 → 把它的窗口提到前台然后退出（避免 profile 被锁报 0x800700AA）。
     // --new-window：跳过单实例检查，占一个独立 profile 目录（WebView2 不允许跨进程共用 profile）。
     let new_window = std::env::args().any(|arg| arg == "--new-window");
+    register_jump_list();
     if !new_window && already_running() {
         focus_existing_window();
         return Ok(());
@@ -228,16 +229,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // （wry 的 WebContext 在本组合下会 0x8000FFFF，环境变量实测有效）。
     {
         let profile = if new_window {
+            // 新窗口：优先复用「当前没被占用」的 WebView2-N（2、3、…）。
+            // 用共享模式 0 打开 instance.lock 来判定占用：能独占打开 = 空闲。
             let base = local_profile_root();
-            let mut chosen = base.clone();
+            let mut chosen = None;
             for n in 2..64 {
                 let cand = base.with_file_name(format!("WebView2-{n}"));
-                if !cand.exists() {
-                    chosen = cand;
+                let _ = std::fs::create_dir_all(&cand);
+                let lock_path = cand.join("instance.lock");
+                let opened = {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .read(true)
+                        .write(true)
+                        .share_mode(0)
+                        .open(&lock_path)
+                };
+                if let Ok(file) = opened {
+                    // 独占成功：这个 profile 空闲。把句柄泄漏到进程结束，保持占用。
+                    std::mem::forget(file);
+                    chosen = Some(cand);
                     break;
                 }
             }
-            chosen
+            chosen.unwrap_or_else(local_profile_root)
         } else {
             local_profile_root()
         };
@@ -2106,6 +2122,28 @@ fn json_string(value: &str) -> String {
 }
 
 // ── 日志 ───────────────────────────────────────────────────────────────────
+
+
+/// 注册任务栏 Jump List 的「New window」任务（系统 PWA 的那一条）。
+#[cfg(windows)]
+#[cfg(windows)]
+fn register_jump_list() {
+    // 只设置显式 AppUserModelID：让任务栏正确分组/固定。
+    // Jump List 的「New window」任务需要 ICustomDestinationList + PKEY_Title，
+    // 在 windows-rs 0.62 下还需要 PROPVARIANT 互操作，留到下一轮补。
+    use windows::core::HSTRING;
+    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+    unsafe {
+        let app_id = HSTRING::from("Meiyukichan.DSHMagicaPWA");
+        let _ = SetCurrentProcessExplicitAppUserModelID(&app_id);
+    }
+}
+
+#[cfg(not(windows))]
+fn register_jump_list() {}
+
+#[cfg(not(windows))]
+fn register_jump_list() {}
 
 /// 用命名互斥量判断是否已有实例在跑（Local\ 前缀 = 当前会话内唯一）。
 #[cfg(windows)]
