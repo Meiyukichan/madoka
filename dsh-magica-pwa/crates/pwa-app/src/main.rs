@@ -671,6 +671,8 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 占位标签（地址还没解析出来）先显示一句提示，避免一片空白。
     let is_placeholder = url.is_empty();
     let view = build_tab_view(state, id, url, bounds)?;
+    // 新 WebView 建出来就在 z 序最上，把标题栏放回去。
+    native_frame::raise_child(state.borrow().chrome_hwnd);
 
     if is_placeholder {
         show_placeholder(&view);
@@ -873,6 +875,7 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
                 tab.view = Some(view);
                 tab.discarded = false;
             }
+            native_frame::raise_child(state.borrow().chrome_hwnd);
         }
         Err(error) => log(&format!("重建标签 {id} 失败：{error}")),
     }
@@ -1074,6 +1077,9 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
             size: Size::Logical(LogicalSize::new(inner_width, body + 2.0)),
         });
     }
+    // 标签 WebView 比标题栏晚创建，z 序天然更高；高 DPI 下子窗口边界取整差 1px 就可能
+    // 压住标题栏的下边线。每次布局都把标题栏提回最前，页面永远盖不住它。
+    native_frame::raise_child(shell.chrome_hwnd);
 }
 
 /// 把标签表推给标题栏页面（它只负责画，状态一直在 Rust 这边）。
