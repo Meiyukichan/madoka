@@ -10,28 +10,17 @@ const BAR_PX = Number(__BAR_HEIGHT__) > 0 ? Number(__BAR_HEIGHT__) : 32;
 document.documentElement.style.setProperty('--bar-h', BAR_PX + 'px');
 const BAR_REST_HEIGHT = BAR_PX + CHROME_SLACK;
 
-// 高度自适应：menu-h 的数值是 Rust 侧的逻辑像素，而页面是按 CSS 像素量的；
-// 高 DPI 下两者换算比例可能不是 1:1（实测约 1.14）。先按比例请求，下一帧再用
-// window.innerHeight 复核，不够就按实测比例再补（最多 5 次，会收敛）。
-let heightRatio = 1;
+// 高度自适应：页面按 CSS 像素算需求，乘以 devicePixelRatio 换成**物理像素**再发给 Rust；
+// Rust 按物理像素设 WebView 大小。不能把 CSS px 当窗口逻辑像素用：两者在高 DPI 下比例不一致。
 let heightNeed = 0;
-
-function applyHeight(need, attempt) {
-	const req = Math.max(BAR_REST_HEIGHT, Math.ceil(need * heightRatio) + 2);
-	ipc('menu-h:' + req);
-	requestAnimationFrame(() => {
-		if (need !== heightNeed) return; // 期间需求变了，让新的那次负责
-		const got = window.innerHeight || 0;
-		if (got > 0 && got + 0.5 < need && attempt < 5) {
-			heightRatio = Math.min(2, Math.max(heightRatio, req / got));
-			applyHeight(need, attempt + 1);
-		}
-	});
-}
 
 function ensureHeight(cssNeed) {
 	heightNeed = Math.max(1, Math.ceil(cssNeed));
-	applyHeight(heightNeed, 0);
+	ipc('menu-h:' + Math.ceil(heightNeed * (window.devicePixelRatio || 1)));
+}
+function reportBar() {
+	if (!bar) return;
+	ipc('bar-h:' + Math.ceil(bar.getBoundingClientRect().bottom * (window.devicePixelRatio || 1)));
 }
 
 const tabsEl = document.getElementById('tabs');
@@ -173,7 +162,7 @@ function closeMenu() {
 	menuEl.classList.remove('open');
 	menuEl.textContent = '';
 	if (moreButton) moreButton.setAttribute('aria-expanded', 'false');
-	if (bar) ensureHeight(bar.getBoundingClientRect().bottom + 2);
+	if (bar) { ensureHeight(bar.getBoundingClientRect().bottom); reportBar(); window.addEventListener('resize', reportBar); }
 }
 
 function openMenu(kind) {
@@ -377,7 +366,7 @@ ipc('log:chrome ready');
 		tip.classList.remove('show');
 		if (grown) {
 			grown = false;
-			if (bar) ensureHeight(bar.getBoundingClientRect().bottom + 2);
+			if (bar) { ensureHeight(bar.getBoundingClientRect().bottom); reportBar(); window.addEventListener('resize', reportBar); }
 		}
 	}
 
@@ -424,7 +413,6 @@ ipc('log:chrome ready');
 	function show() {
 		if (window.__suppressTip) window.__suppressTip();
 		input.hidden = false;
-		if (drag) drag.style.display = 'none';
 		input.value = '';
 		input.focus();
 	}
@@ -432,7 +420,6 @@ ipc('log:chrome ready');
 	function hide() {
 		input.hidden = true;
 		input.value = '';
-		if (drag) drag.style.display = '';
 	}
 
 	function submit() {
@@ -464,5 +451,5 @@ ipc('log:chrome ready');
 	};
 })();
 
-// 启动时校准一次静止高度：#bar 的底边（含 1px 分隔线）必须完整可见。
-if (bar) ensureHeight(bar.getBoundingClientRect().bottom + 2);
+// 启动时把 #bar 的物理底边报给 Rust（标签 WebView 从这里开始），并按需校准标题栏高度。
+if (bar) { ensureHeight(bar.getBoundingClientRect().bottom); reportBar(); window.addEventListener('resize', reportBar); }

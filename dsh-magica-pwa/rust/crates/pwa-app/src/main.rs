@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tao::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
+use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop};
 mod native_frame;
@@ -590,6 +590,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         active: 0,
         next_id: 1,
         applied_theme: None,
+        bar_phys: 0.0,
+        chrome_phys: 0.0,
     }));
 
     // 新标签请求通道：标签页里的 target=_blank / window.open 会从这里回来。
@@ -879,6 +881,11 @@ struct Shell {
     next_id: u32,
     /// 上一次应用过的主题（mode|color），用来跳过重复应用。
     applied_theme: Option<String>,
+    /// 标题栏底边的**物理像素**（页面用 devicePixelRatio 量出来上报）；0 = 未知。
+    /// 标签 WebView 的顶边就是它：既不退回到逻辑像素，也不和标题栏重叠。
+    bar_phys: f64,
+    /// 标题栏 WebView 当前的物理高度（菜单/提示打开时更高）；0 = 用 bar_phys。
+    chrome_phys: f64,
 }
 
 impl Shell {
@@ -933,16 +940,18 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     let (id, bounds) = {
         let mut shell = state.borrow_mut();
         let scale = shell.window.scale_factor();
-        // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
-        let (width, height) = {
-            let (w, h) = native_frame::client_size(&shell.window);
-            logical_size(tao::dpi::PhysicalSize::new(w, h), scale)
+        // 尺寸一律取客户区实际值（物理像素）；标签顶边 = 标题栏物理底边。
+        let (cw, ch) = native_frame::client_size(&shell.window);
+        let bar_phys = if shell.bar_phys > 0.0 {
+            shell.bar_phys
+        } else {
+            bar_height() * scale
         };
         let id = shell.next_id;
         shell.next_id += 1;
         let bounds = Rect {
-            position: Position::Logical(LogicalPosition::new(0.0, bar_height())),
-            size: Size::Logical(LogicalSize::new(width, (height - bar_height()).max(0.0))),
+            position: Position::Physical(PhysicalPosition::new(0, bar_phys as i32)),
+            size: Size::Physical(PhysicalSize::new(cw, (ch as f64 - bar_phys).max(0.0) as u32)),
         };
         (id, bounds)
     };
@@ -1133,17 +1142,25 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
         };
         let (width, height) = native_frame::client_size(&shell.window);
         let scale = shell.window.scale_factor();
-        let (w, h) = logical_size(tao::dpi::PhysicalSize::new(width, height), scale);
         let inset = if shell.window.is_maximized() {
             8.0
         } else {
             0.0
         };
+        let inset_px = inset * scale;
+        let bar_phys = if shell.bar_phys > 0.0 {
+            shell.bar_phys
+        } else {
+            bar_height() * scale
+        };
         let bounds = Rect {
-            position: Position::Logical(LogicalPosition::new(inset, inset + bar_height())),
-            size: Size::Logical(LogicalSize::new(
-                w - inset * 2.0 + 2.0,
-                (h - bar_height() - inset).max(0.0) + 2.0,
+            position: Position::Physical(PhysicalPosition::new(
+                inset_px as i32,
+                (inset_px + bar_phys) as i32,
+            )),
+            size: Size::Physical(PhysicalSize::new(
+                (width as f64 - inset_px * 2.0 + 2.0).max(0.0) as u32,
+                ((height as f64 - bar_phys - inset_px).max(0.0) + 2.0) as u32,
             )),
         };
         (tab.url.clone(), bounds)
@@ -1314,10 +1331,6 @@ fn find_child_hwnd(_window: &tao::window::Window, _max_height: i32) -> isize {
 
 fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     // 最大化时窗口会比工作区大一圈（外扩的边框在屏幕外），客户区左上角因此是 (-8,-8)。
-    // 不补偿的话标题栏顶部会被裁掉，看起来"偏上"。这里按 8px 内缩回来。
-    // 始终留 4px 给父窗口：WebView 铺满的话鼠标事件全被它吃掉，
-    // 父窗口收不到 WM_NCHITTEST，系统就不会显示缩放光标、也拖不动边缘。
-    // 最大化时窗口会外扩 8px，再多让 4px 保证标题栏不被裁。
     let inset = if state.borrow().window.is_maximized() {
         8.0
     } else {
@@ -1342,37 +1355,53 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     let shell = state.borrow();
     let scale = shell.window.scale_factor();
     // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
-    let (width, height) = {
+    let (cw, ch) = {
         let (w, h) = native_frame::client_size(&shell.window);
         let _ = size;
-        logical_size(tao::dpi::PhysicalSize::new(w, h), scale)
+        (w, h)
     };
-    // 最大化时窗口比工作区大一圈（外扩边框在屏幕外），客户区原点变成 (-8,-8)。
-    // 不补偿的话标题栏顶部被裁掉，看起来"偏上"。这里按 8px 内缩回来。
-    let body = (height - bar_height() - inset).max(0.0);
+    // 布局全部用**物理像素**：标题栏的物理底边由页面按 devicePixelRatio 量好上报（bar_phys），
+    // 标签 WebView 的顶边 == 这个物理值。这样纵使 CSS px、窗口逻辑 px、物理 px 三者比例
+    // 不一致，标题栏也不会被裁，更不会多出一段透明区域盖住页面、抢走点击。
+    let inset_px = inset * scale;
+    let bar_phys = if shell.bar_phys > 0.0 {
+        shell.bar_phys
+    } else {
+        bar_height() * scale
+    };
+    let chrome_phys = if shell.chrome_phys > 0.0 {
+        shell.chrome_phys.max(bar_phys)
+    } else {
+        bar_phys
+    };
+    let body_phys = (ch as f64 - bar_phys - inset_px).max(0.0);
     log(&format!(
-        "relayout: 窗口 {width}x{height} inset={inset} body={body}"
+        "relayout: 客户区 {cw}x{ch} dpi={scale} bar_phys={bar_phys} chrome_phys={chrome_phys} body={body_phys}"
     ));
-    // 多给 2px：WebView 子窗口与客户区之间可能差 1px（取整/DPI），
-    // 那 1px 会露出窗口背景刷（浅色主题下就是一条白边）。超出的部分被窗口裁掉。
-    let inner_width = (width - inset * 2.0 + 2.0).max(0.0);
+    // 多给 2px：WebView 子窗口与客户区之间可能差 1px（取整），超出的部分被窗口裁掉。
+    let inner_width = (cw as f64 - inset_px * 2.0 + 2.0).max(0.0);
     if let Some(chrome) = shell.chrome.as_ref() {
         let _ = chrome.set_bounds(Rect {
-            position: Position::Logical(LogicalPosition::new(inset, inset)),
-            size: Size::Logical(LogicalSize::new(inner_width, bar_height() + CHROME_SLACK)),
+            position: Position::Physical(PhysicalPosition::new(inset_px as i32, inset_px as i32)),
+            size: Size::Physical(PhysicalSize::new(inner_width as u32, chrome_phys as u32)),
         });
     }
     for tab in &shell.tabs {
         tab.set_bounds(Rect {
-            position: Position::Logical(LogicalPosition::new(inset, inset + bar_height())),
-            size: Size::Logical(LogicalSize::new(inner_width, body + 2.0)),
+            position: Position::Physical(PhysicalPosition::new(
+                inset_px as i32,
+                (inset_px + bar_phys) as i32,
+            )),
+            size: Size::Physical(PhysicalSize::new(
+                inner_width as u32,
+                (body_phys + 2.0) as u32,
+            )),
         });
     }
-    // 标签 WebView 比标题栏晚创建，z 序天然更高；高 DPI 下子窗口边界取整差 1px 就可能
-    // 压住标题栏的下边线。每次布局都把标题栏提回最前，页面永远盖不住它。
+    // 标签 WebView 比标题栏晚创建，z 序天然更高；取整差 1px 就可能压住标题栏的下边线。
+    // 每次布局都把标题栏提回最前，页面永远盖不住它。
     native_frame::raise_child(shell.chrome_hwnd);
 }
-
 /// 把标签表推给标题栏页面（它只负责画，状态一直在 Rust 这边）。
 fn sync_chrome(state: &Rc<RefCell<Shell>>) {
     let shell = state.borrow();
@@ -1474,32 +1503,65 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
         // 刷新下拉：原生菜单里放三项，避免 32px 标题栏塞不下 HTML 下拉。
         // 标题栏 WebView 的高度随下拉菜单伸缩：开着时增高到菜单底部，关掉时回到 32px。
         // 不这么做的话，32px 的可视区会把菜单裁掉（WebView 不能画到边界外）。
+        "bar-h" => {
+            // 页面按 devicePixelRatio 量出的标题栏底边**物理像素**；标签 WebView 从它开始。
+            if let Some(value) = argument {
+                if let Ok(phys) = value.parse::<f64>() {
+                    if phys > 0.0 {
+                        let changed = {
+                            let mut shell = state.borrow_mut();
+                            let changed = (shell.bar_phys - phys).abs() > 0.01;
+                            if changed {
+                                shell.bar_phys = phys;
+                            }
+                            changed
+                        };
+                        if changed {
+                            let size = state.borrow().window.inner_size();
+                            relayout(state, size);
+                        }
+                    }
+                }
+            }
+        }
         "menu-h" => {
             if let Some(value) = argument {
                 if let Ok(height) = value.parse::<f64>() {
-                    let shell = state.borrow();
-                    let (width, _) =
-                        logical_size(shell.window.inner_size(), shell.window.scale_factor());
+                    let mut shell = state.borrow_mut();
+                    let scale = shell.window.scale_factor();
+                    let (cw, _) = native_frame::client_size(&shell.window);
                     let inset = if shell.window.is_maximized() {
                         8.0
                     } else {
                         0.0
                     };
+                    let inset_px = inset * scale;
+                    let bar_phys = if shell.bar_phys > 0.0 {
+                        shell.bar_phys
+                    } else {
+                        bar_height() * scale
+                    };
+                    // height 是页面发来的**物理像素**（CSS px × devicePixelRatio）。
+                    let phys = height.max(bar_phys);
+                    shell.chrome_phys = phys;
+                    let chrome_hwnd = shell.chrome_hwnd;
                     // 增高后必须把标题栏提到同层最前：标签 WebView 在它之后创建，会盖住菜单。
-                    native_frame::raise_child(shell.chrome_hwnd);
+                    native_frame::raise_child(chrome_hwnd);
                     if let Some(chrome) = shell.chrome.as_ref() {
                         let _ = chrome.set_bounds(Rect {
-                            position: Position::Logical(LogicalPosition::new(inset, inset)),
-                            size: Size::Logical(LogicalSize::new(
-                                (width - inset * 2.0).max(0.0),
-                                height.max(bar_height() + CHROME_SLACK),
+                            position: Position::Physical(PhysicalPosition::new(
+                                inset_px as i32,
+                                inset_px as i32,
+                            )),
+                            size: Size::Physical(PhysicalSize::new(
+                                (cw as f64 - inset_px * 2.0 + 2.0).max(0.0) as u32,
+                                phys as u32,
                             )),
                         });
                     }
                 }
             }
-        }
-        "menu-refresh" => {
+        }        "menu-refresh" => {
             let window = Arc::clone(&state.borrow().window);
             match popup_refresh_menu(&window) {
                 1 => handle_command(state, "reload"),
