@@ -1810,33 +1810,6 @@ fn start_dsh_loader(dir: std::path::PathBuf) -> std::sync::mpsc::Receiver<String
 }
 
 /// 解析顺序：3081 复用 → 自己起 → 回退 3080。
-/// 把旧版本留下的 token / runtime 记录搬到新数据目录（只在目标不存在时复制）。
-fn migrate_legacy() {
-    let new_dir = user_data_dir();
-    let mut olds: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
-    // 旧 token 缓存：%LOCALAPPDATA%\dsh-pwa\token.json
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        olds.push((
-            std::path::PathBuf::from(local).join("dsh-pwa").join("token.json"),
-            cache_dir().join("token.json"),
-        ));
-    }
-    // 旧 runtime 记录：~/.dsh/storages/pwa/runtime.json
-    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-        olds.push((
-            std::path::PathBuf::from(home).join(".dsh").join("storages").join("pwa").join("runtime.json"),
-            new_dir.join("runtime.json"),
-        ));
-    }
-    for (old, new) in olds {
-        if !new.exists() && old.exists() {
-            if let Ok(bytes) = std::fs::read(&old) {
-                let _ = std::fs::write(&new, bytes);
-                crate::log(&format!("迁移旧数据：{} -> {}", old.display(), new.display()));
-            }
-        }
-    }
-}
 
 /// 从地址里取 ?token= 的值。
 fn token_from_url(url: &str) -> Option<String> {
@@ -1942,7 +1915,6 @@ fn user_data_dir() -> std::path::PathBuf {
     d
 }
 
-/// WebView2 profile 根目录：%LOCALAPPDATA%\\dsh-magica-pwa\\WebView2（标准用户级位置）。
 /// WebView2 profile 根目录：`%LOCALAPPDATA%\dsh-magica-pwa\WebView2`。
 fn local_profile_root() -> std::path::PathBuf {
     user_data_dir().join("WebView2")
