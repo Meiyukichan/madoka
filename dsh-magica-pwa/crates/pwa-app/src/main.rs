@@ -495,6 +495,8 @@ struct Tab {
     home: bool,
     /// 是否还是占位标签（还没被导航到 dsh web）。启动就绪时只导航这些。
     placeholder: bool,
+    /// 这个标签打开的地址（用来判断它是不是 DSH 页面）。
+    url: String,
 }
 
 struct Shell {
@@ -548,7 +550,18 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 新窗口请求（target=_blank / window.open）：拒绝弹原生窗口，转成壳里的新标签页。
     let new_tab_tx = state.borrow().new_tab_tx.clone();
     let is_placeholder = url.is_empty();
+    // 新标签首帧是透明的：在页面画出来之前会透出**下面那个标签**（看起来像"先显示了 dsh web"）。
+    // 给一个不透明的主题底色，过渡期就是纯色而不是别人的页面。
+    let backdrop: wry::RGBA = { 
+        let shell = state.borrow();
+        match shell.applied_theme.as_deref() {
+            Some(theme) if theme.starts_with("dark") => (22, 24, 29, 255),
+            Some(_) => (255, 255, 255, 255),
+            None => (22, 24, 29, 255),
+        }
+    };
     let view = WebViewBuilder::new()
+        .with_background_color(backdrop)
         // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
         .with_url(if is_placeholder { "about:blank" } else { url })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
@@ -621,14 +634,17 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     let mut shell = state.borrow_mut();
     let label = if shell.tabs.is_empty() { "DSH".to_string() } else { format!("标签 {}", id) };
     // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+    // 第一个创建的标签就是「home」：不管它是占位还是直接给了地址（--url 启动）。
+    let is_first_tab = shell.tabs.is_empty();
     shell.tabs.push(Tab {
         id,
         label,
         view,
         last_active: now_ms(),
         suspended: std::sync::atomic::AtomicBool::new(false),
-        home: is_placeholder,
+        home: is_first_tab,
         placeholder: is_placeholder,
+        url: url.to_string(),
     });
     shell.active = id;
     for tab in &shell.tabs {
@@ -1341,12 +1357,37 @@ fn url_authenticated(url: &str) -> bool {
 ///
 /// 为什么不靠页面 post：页面侧的观察器在真实 DSH 页面上是否触发不可控，
 /// 而 `evaluate_script` 是同步问一次、结果确定。
+/// 取 DSH 地址的「协议://主机:端口」部分，用来判断某个标签是不是 DSH 页面。
+fn dsh_url_base(url: &str) -> String {
+    match url.find("://") {
+        Some(scheme_end) => {
+            let rest = &url[scheme_end + 3..];
+            let host_end = rest.find('/').unwrap_or(rest.len());
+            format!("{}{}", &url[..scheme_end + 3], &rest[..host_end])
+        }
+        None => String::new(),
+    }
+}
+
 fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<String>) {
     // 回调必须 Send（wry 在 webview 线程上执行），所以不能把 Rc 带进去：
     // 用 channel 把结果送回来，由主线程处理。
     let tx = tx.clone();
     let shell = state.borrow();
-    let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) else { return };
+        // 主题探测对象：当前标签是 DSH 页面就跟随它，否则回退到 home 标签。
+        // 外部站点（如 GitHub）没有 DSH 的主题标记，跟着它会把标题栏带成深色。
+        let dsh_base = dsh_url_base(&shell.dsh_url);
+        let is_dsh_tab = |tab: &Tab| !dsh_base.is_empty() && tab.url.starts_with(&dsh_base);
+        let probe_id = match shell.tabs.iter().find(|tab| tab.id == shell.active) {
+            Some(tab) if is_dsh_tab(tab) => tab.id,
+            _ => shell
+                .tabs
+                .iter()
+                .find(|tab| tab.home)
+                .map(|tab| tab.id)
+                .unwrap_or(shell.active),
+        };
+        let Some(tab) = shell.tabs.iter().find(|tab| tab.id == probe_id) else { return };
     let _ = tab.view.evaluate_script_with_callback(THEME_PROBE, move |result| {
         let _ = tx.send(result);
     });
