@@ -34,6 +34,15 @@ function ipc(command) {
 }
 
 // WebView2 里看不到控制台，把错误送回 Rust 落进 shell.log。
+// F12 里出现的错误也送回 shell.log：console.error/warn 本来只留在控制台里。
+for (const level of ['error', 'warn']) {
+	const original = console[level].bind(console);
+	console[level] = (...args) => {
+		try { ipc('log:[console.' + level + '] ' + args.map(String).join(' ')); } catch (e) {}
+		original(...args);
+	};
+}
+
 window.onerror = (message, source, line) => {
 	ipc('log:' + message + ' @' + line);
 };
@@ -323,6 +332,8 @@ ipc('log:chrome ready');
 
 	for (const el of document.querySelectorAll('[data-tip]')) {
 		el.addEventListener('mouseenter', () => {
+			// 进入另一个按钮就恢复提示（否则点过一次后，整次悬停都不再显示）。
+			suppressed = false;
 			hideTimer = setTimeout(() => showTip(el), 300);
 		});
 		el.addEventListener('mouseleave', () => {

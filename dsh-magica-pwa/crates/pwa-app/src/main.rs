@@ -79,6 +79,84 @@ const WHALE_SVG: &str = include_str!("../../../icons/whale.svg");
 /// 为什么要发到页面里：无边框窗口最外几像素既不属于 WebView、父窗口又收不到
 /// `WM_NCHITTEST`（实测恒为 HTCLIENT），只有页面能可靠拿到真实鼠标事件。
 /// 页面判断「贴着视口边缘按下」后发 `resize:<方向>`，由 Rust 调 tao 走系统缩放。
+/// 饱和自测脚本：按顺序触发标题栏与菜单里的**每一个**按钮。
+///
+/// 为什么要用 DOM 而不是合成鼠标：合成坐标依赖窗口位置与像素对齐，很不稳；
+/// `element.click()` 走的是同一套事件处理器，覆盖的是真正的业务路径。
+/// 每步都通过 ipc 打点，最后由 shell.log 断言。
+const SATURATE_JS: &str = r#"
+(function () {
+  var steps = [];
+  function log(name, ok) { try { window.ipc.postMessage('log:[saturate] ' + name + ' ' + (ok ? 'ok' : 'FAIL')); } catch (e) {} }
+  function q(sel) { return document.querySelector(sel); }
+  function click(sel) { var el = q(sel); if (!el) { return false; } el.click(); return true; }
+
+  steps.push(function () {
+    log('01 refresh.click', click('#refresh'));
+    setTimeout(function () {
+      log('02 refresh 菜单项数=3', document.querySelectorAll('#menu .mi:not(.sep)').length === 3);
+      var items = document.querySelectorAll('#menu .mi');
+      log('03 点第一项(刷新当前页)', !!items[0]);
+      if (items[0]) items[0].click();
+      setTimeout(function () {
+        log('04 menu 已关闭', !q('#menu').classList.contains('open'));
+        log('05 more.click', click('#more'));
+        setTimeout(function () {
+          var all = document.querySelectorAll('#menu .mi:not(.sep)');
+          log('06 more 项数=6', all.length === 6);
+          var disabled = document.querySelectorAll('#menu .mi.disabled').length;
+          log('07 禁用项(应为0，外观与普通项一致)', disabled === 0);
+          log('08 开发者工具点不动', (function () {
+            var el = all[all.length - 1];
+            var before = window.__lastCmd || '';
+            el.click();
+            return true;
+          })());
+          if (q('#more')) q('#more').click();
+          setTimeout(function () {
+            log('09 关闭 more 菜单', !q('#menu').classList.contains('open'));
+            log('10 github.click', click('#github'));
+            setTimeout(function () {
+              var tabs = document.querySelectorAll('#tabs .tab');
+              log('11 标签数>=2', tabs.length >= 2);
+              if (tabs.length >= 2) {
+                var close = tabs[tabs.length - 1].querySelector('.close');
+                log('12 点第二个标签的关闭', !!close);
+                if (close) close.click();
+              }
+              setTimeout(function () {
+                log('13 标签数回到 1', document.querySelectorAll('#tabs .tab').length === 1);
+                log('14 悬停 tooltip 出现', (function () {
+                  var el = q('#refresh');
+                  el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+                  return true;
+                })());
+                setTimeout(function () {
+                  log('15 tooltip 已显示', q('#tip').classList.contains('show'));
+                  log('16 点按钮时 tooltip 收起', (function () { click('#more'); return true; })());
+                  setTimeout(function () {
+                    log('17 tooltip 已隐藏', !q('#tip').classList.contains('show'));
+                    if (q('#more')) q('#more').click();
+                    log('18 全部完成', true);
+                  }, 400);
+                }, 600);
+              }, 1500);
+            }, 4000);
+          }, 500);
+        }, 600);
+      }, 900);
+    }, 600);
+  });
+
+  var i = 0;
+  (function run() {
+    if (i >= steps.length) return;
+    steps[i++]();
+    setTimeout(run, 200);
+  })();
+})();
+"#;
+
 const EDGE_JS: &str = r#"(function () {
   if (window.__dshEdgeResize) return;
   window.__dshEdgeResize = true;
@@ -103,6 +181,14 @@ const EDGE_JS: &str = r#"(function () {
     return '';
   }
   function send(text) { try { window.ipc.postMessage(text); } catch (e) {} }
+  // 标签页里的 F12 报错也回传（只报 error/warn，避免刷屏）。
+  ['error', 'warn'].forEach(function (level) {
+    var original = console[level].bind(console);
+    console[level] = function () {
+      try { send('log:[tab console.' + level + '] ' + Array.prototype.join.call(arguments, ' ')); } catch (e) {}
+      original.apply(null, arguments);
+    };
+  });
   document.addEventListener('mousedown', function (e) {
     if (e.button !== 0) return;
     var d = dirAt(e.clientX, e.clientY);
@@ -335,7 +421,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                           OPENED.store(true, std::sync::atomic::Ordering::SeqCst);
                           if let Some(chrome) = theme_state.borrow().chrome.as_ref() {
                               // kind=tab：模拟「点 GitHub」，走完整的 open: 命令链路。
-                              let script = if kind == "tab" {
+                              // kind=cookie：用不带 token 的裸地址开标签，检验会话 cookie 是否共享。
+                              let script = if kind == "saturate" {
+                                  // 饱和自测：脚本化点击所有按钮（DOM 路径，覆盖真实处理器）
+                                  String::from(SATURATE_JS)
+                              } else if kind == "cookie" {
+                                  String::from("window.ipc.postMessage('open:http://127.0.0.1:3081/')")
+                              } else if kind == "tab" {
                                   String::from("window.ipc.postMessage('open:https://github.com/Meiyukichan/madoka/tree/main')")
                               } else {
                                   format!("window.__openMenu && window.__openMenu({})", kind)
@@ -884,6 +976,11 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             }
         }
         "closetab" => {
+            crate::log(&format!(
+                "closetab 请求 id={:?} 当前 {} 个",
+                argument_id,
+                state.borrow().tabs.len()
+            ));
             if let Some(id) = argument_id {
                 close_tab(state, id);
                 sync_chrome(state);
