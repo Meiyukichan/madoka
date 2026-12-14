@@ -2054,7 +2054,13 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(web_log).ok();
         for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
-            // 取整条带 token 的地址：端口和 token 一起用，不再自己拼（dsh 实际打印的端口才是真的）。             if let Some(url) = parse_launch_url(&line) {                 let mut slot = sink.lock().unwrap();                 if slot.is_none() {                     *slot = Some(url);                 }             }
+            // 取整条带 token 的地址：端口和 token 一起用，不再自己拼。
+            if let Some(url) = parse_launch_url(&line) {
+                let mut slot = sink.lock().unwrap();
+                if slot.is_none() {
+                    *slot = Some(url);
+                }
+            }
             if let Some(f) = file.as_mut() {
                 let _ = writeln!(f, "{line}");
             }
