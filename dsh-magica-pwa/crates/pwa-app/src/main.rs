@@ -946,7 +946,7 @@ fn sync_chrome(state: &Rc<RefCell<Shell>>) {
     let list = shell
         .tabs
         .iter()
-        .map(|tab| format!("{{\"id\":{},\"label\":{}}}", tab.id, json_string(&tab.label)))
+        .map(|tab| format!("{{\"id\":{},\"label\":{},\"home\":{}}}", tab.id, json_string(&tab.label), tab.home))
         .collect::<Vec<_>>()
         .join(",");
     log(&format!("sync 标签表: {list} active={}", shell.active));

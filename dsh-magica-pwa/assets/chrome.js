@@ -53,7 +53,8 @@ window.onerror = (message, source, line) => {
  * @param {number} active
  */
 window.__sync = (list, active) => {
-	TABS = list || [];
+	// Home 页签固定在第一位（像 Edge 的固定标签页），其余按 id 排。
+	TABS = (list || []).slice().sort((a, b) => (b.home ? 1 : 0) - (a.home ? 1 : 0) || a.id - b.id);
 	activeId = active;
 	tabsEl.textContent = '';
 	for (const tab of TABS) {
@@ -61,7 +62,9 @@ window.__sync = (list, active) => {
 		button.className = 'tab';
 		button.setAttribute('role', 'tab');
 		button.setAttribute('aria-selected', String(tab.id === active));
+		// 只有 Home 页签带鲸鱼图标（标题栏原来那个独立 logo 已并入它）。
 		button.innerHTML =
+			(tab.home ? '<span class="icon"><img src="/whale.svg" alt=""></span>' : '<span class="icon"></span>') +
 			'<span class="label"></span>' +
 			'<span class="close" title="关闭标签页"><svg viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg></span>';
 		// label 兜底：Rust 那边偶尔会给空串（页面标题还没到），不能让它渲染成空白标签。
