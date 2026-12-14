@@ -313,6 +313,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
 
     let mut shell = state.borrow_mut();
+    let mut has_home = shell.tabs.iter().any(|t| t.home);
         shell.chrome = Some(chrome);
         shell.chrome_hwnd = chrome_hwnd;
     }
@@ -656,13 +657,20 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
     // 第一个创建的标签就是「home」：不管它是占位还是直接给了地址（--url 启动）。
     let is_first_tab = shell.tabs.is_empty();
+    // 这个标签是不是 DSH 页面：--url 显式给了地址就用它，否则是空（占位，等 dsh web 就绪）。
+    let is_dsh = {
+        let base = dsh_url_base(if shell.dsh_url.is_empty() { url } else { &shell.dsh_url });
+        !base.is_empty() && url.starts_with(&base) && base == dsh_url_base(url)
+    };
     shell.tabs.push(Tab {
         id,
         label,
         view,
         last_active: now_ms(),
         suspended: std::sync::atomic::AtomicBool::new(false),
-        home: is_first_tab,
+        // home = **DSH 同源**的那个标签（不是"第一个标签"：用外部地址启动时会把
+        // GitHub/example.com 误当成 home，关掉它就退出了整个 app）。
+        home: is_first_tab && is_dsh, 
         placeholder: is_placeholder,
         url: url.to_string(),
         discarded: false,
@@ -1616,20 +1624,24 @@ fn resume_tab(tab: &Tab) {
 
 fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
     log(&format!("dsh web 就绪：{url}"));
-    // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
-
     let mut shell = state.borrow_mut();
     shell.dsh_url = url.to_string();
-    // **只导航占位标签**：启动就绪前用户可能已经打开了别的站点（例如 GitHub），
-    // 之前无差别 load_url 会把那些标签也带回 dsh web（实测过）。
+    // 只导航**占位**标签：启动就绪前用户可能已经打开了别的站点，
+    // 无差别 load_url 会把那些标签也带回 dsh web（实测过）。
+    let mut has_home = shell.tabs.iter().any(|t| t.home);
     for tab in &mut shell.tabs {
         if !tab.placeholder {
-            log(&format!("navigate_all_tabs: 跳过标签 {}（已有自己的地址）", tab.id));
             continue;
         }
         tab.placeholder = false;
         log(&format!("navigate_all_tabs: 导航标签 {} 到 dsh web", tab.id));
         let _ = tab.view.load_url(url);
+        // 无 --url 启动时首个标签是空的，它就是 DSH 主标签：补 home 标记。
+        if !has_home {
+            tab.home = true;
+            has_home = true;
+        }
+        tab.url = url.to_string();
     }
 }
 
