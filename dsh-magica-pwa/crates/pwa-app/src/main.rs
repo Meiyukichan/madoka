@@ -248,6 +248,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     //   ① `--url` 指定了地址 → 立即可用
     //   ② 否则先给占位页，后台线程按「3081 复用 → 自己起 → 回退 3080」解析，
     //      完成后通过 channel 把地址送回主线程，由主线程导航标签。
+    // 快速路径：上次登记的地址若验签通过，就在建窗口前同步取到它。
+    // 这样复用已有 dsh web 时不会先闪一下「正在启动 dsh web…」。
+    let url_override = url_override.or_else(|| { read_recorded_url().filter(|u| url_authenticated(u)) });
+
     let (dsh_url, url_rx) = match url_override.clone() {
         Some(explicit) => (explicit, None),
         None => (String::new(), Some(start_dsh_loader(dir.clone()))),
