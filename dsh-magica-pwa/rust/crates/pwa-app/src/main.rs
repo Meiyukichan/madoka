@@ -560,8 +560,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     //      完成后通过 channel 把地址送回主线程，由主线程导航标签。
     // 快速路径：上次登记的地址若验签通过，就在建窗口前同步取到它。
     // 这样复用已有 dsh web 时不会先闪一下「正在启动 dsh web…」。
-    let url_override =
-        url_override.or_else(|| read_recorded_url().filter(|u| url_authenticated(u)));
+    // 重启后的新壳不再验证旧地址（刚杀掉的 dsh web 的地址必然失效，验证要白等 HTTP 超时）。
+    let restarted = std::env::var_os("DSH_PWA_RESTARTED").is_some();
+    if restarted {
+        // 只对本进程生效，别让以后拉起的子进程（新窗口）继承。
+        unsafe {
+            std::env::remove_var("DSH_PWA_RESTARTED");
+        }
+    }
+    let url_override = url_override.or_else(|| {
+        if restarted {
+            None
+        } else {
+            read_recorded_url().filter(|u| url_authenticated(u))
+        }
+    });
 
     let (dsh_url, url_rx) = match url_override.clone() {
         Some(explicit) => (explicit, None),
@@ -3245,37 +3258,12 @@ fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
     let _ = state;
     // 正式环境：**所有 dsh web 端口一起停**（含 3080），不再有「保留宿主」的特例。
     log(&format!("重启 dsh web：停止 {} / 3081 上的所有实例", dsh_port()));
-    let script = concat!(
-        "$targets = @(); ",
-        "$rec = Join-Path $env:USERPROFILE '.dsh\\storages\\pwa\\runtime.json'; ",
-        "if (Test-Path $rec) { $targets += ((Get-Content $rec -Raw | ConvertFrom-Json).pid) }; ",
-        "foreach ($port in 3080,3081) { ",
-        "  $targets += (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess) ",
-        "}; ",
-        "$targets = $targets | Where-Object { $_ -gt 0 } | Select-Object -Unique; ",
-        "foreach ($id in $targets) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }; ",
-        "\"killed=$($targets.Count)\""
-    )
-    .replace("3080,3081", &format!("{},3081", dsh_port()));
-    match Command::new("powershell")
-        .args(["-NoProfile", "-Command", &script])
-        .output()
-    {
-        Ok(output) => log(&format!(
-            "停止结果：{}",
-            String::from_utf8_lossy(&output.stdout).trim()
-        )),
-        Err(error) => log(&format!("停止进程失败：{error}")),
-    }
-    // 等端口释放（最多 4 秒），再重启自己。
-    for _ in 0..40 {
-        if !port_open(dsh_port()) {
-            break;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
+    let started = std::time::Instant::now();
+    let killed = kill_ports(&[dsh_port(), 3081]);
+    log(&format!("停止结果：killed={killed} 用时 {:?}", started.elapsed()));
+    // 拉起新壳：带 DSH_PWA_RESTARTED，跳过「上次登记地址」的验证（刚亲手杀掉，必然失效）。
     match std::env::current_exe() {
-        Ok(exe) => match Command::new(exe).spawn() {
+        Ok(exe) => match Command::new(exe).env("DSH_PWA_RESTARTED", "1").spawn() {
             Ok(child) => {
                 log(&format!("已重新拉起壳（pid={}）", child.id()));
                 std::process::exit(0);
@@ -3410,12 +3398,15 @@ fn token_from_url(url: &str) -> Option<String> {
 
 fn resolve_dsh_url(dir: &PathBuf) -> String {
     // ① 上次登记的地址（含 token）仍可用 → 直接复用，不 spawn。
-    if let Some(recorded) = read_recorded_url() {
-        if url_authenticated(&recorded) {
-            log(&format!("复用上次登记的地址：{recorded}"));
-            return recorded;
+    //    DSH_PWA_RESTARTED：刚被杀掉的 dsh web 地址必然失效，跳过验证直接重建。
+    if std::env::var_os("DSH_PWA_RESTARTED").is_none() {
+        if let Some(recorded) = read_recorded_url() {
+            if url_authenticated(&recorded) {
+                log(&format!("复用上次登记的地址：{recorded}"));
+                return recorded;
+            }
+            log("上次登记的地址已失效，重新解析");
         }
-        log("上次登记的地址已失效，重新解析");
     }
 
     // ② 3080 上已有实例：有缓存 token 就用它拼地址；没 token 就重启拿一个新的。
@@ -3462,19 +3453,54 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
 }
 
 /// 结束正在监听 3080 的 dsh web（重启用）。
-fn kill_dsh_web() {
-    use std::process::Command;
-    let script = "$p = Get-NetTCPConnection -LocalPort 3080 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; foreach ($id in $p) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }".replace("3080", &dsh_port().to_string());
-    let _ = Command::new("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-        .output();
-    for _ in 0..60 {
-        if !port_open(dsh_port()) {
+/// 一次性列出若干本地端口上的监听进程（`netstat -ano`，比每次起 PowerShell 快一个数量级）。
+fn listening_pids(ports: &[u16]) -> Vec<u32> {
+    let Ok(output) = Command::new("netstat").args(["-ano", "-p", "tcp"]).output() else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut pids: Vec<u32> = Vec::new();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 5 || !cols[3].eq_ignore_ascii_case("LISTENING") {
+            continue;
+        }
+        let Some(port_text) = cols[1].rsplit(':').next() else {
+            continue;
+        };
+        let Ok(port) = port_text.parse::<u16>() else {
+            continue;
+        };
+        if !ports.contains(&port) {
+            continue;
+        }
+        if let Ok(pid) = cols[4].parse::<u32>() {
+            if pid > 0 && !pids.contains(&pid) {
+                pids.push(pid);
+            }
+        }
+    }
+    pids
+}
+
+/// 结束这些端口上的监听进程，并等端口释放（最多 2 秒）。返回结束的进程数。
+fn kill_ports(ports: &[u16]) -> usize {
+    let pids = listening_pids(ports);
+    for pid in &pids {
+        let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
+    }
+    for _ in 0..40 {
+        if !ports.iter().any(|port| port_open(*port)) {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(50));
     }
-    log(&format!("已结束 {} 上的 dsh web", dsh_port()));
+    pids.len()
+}
+
+fn kill_dsh_web() {
+    let count = kill_ports(&[dsh_port()]);
+    log(&format!("已结束 {} 上的 dsh web（{count} 个进程）", dsh_port()));
 }
 
 fn port_open(port: u16) -> bool {
