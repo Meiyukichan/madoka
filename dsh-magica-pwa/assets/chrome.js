@@ -244,7 +244,7 @@ ipc('log:chrome ready');
 // WM_NCHITTEST 在无边框窗口的边缘收不到（实测恒为 HTCLIENT），所以由页面自己
 // 算鼠标是否贴着窗口边缘，命中就通知宿主调 drag_resize_window 走原生缩放。
 (function () {
-	const EDGE = 3;
+	const EDGE = 2;
 	const root = document.documentElement;
 	let pressed = false;
 

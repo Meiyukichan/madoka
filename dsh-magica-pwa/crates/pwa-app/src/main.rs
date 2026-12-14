@@ -160,7 +160,9 @@ const SATURATE_JS: &str = r#"
 const EDGE_JS: &str = r#"(function () {
   if (window.__dshEdgeResize) return;
   window.__dshEdgeResize = true;
-  var EDGE = 3;
+  var EDGE = 2;
+  // 最大化时由 Rust 置为 true：最大化后不可缩放，四边不该出现拉伸光标。
+  window.__noResize = false;
   var CURSORS = {
     left: 'ew-resize', right: 'ew-resize',
     top: 'ns-resize', bottom: 'ns-resize',
@@ -168,6 +170,8 @@ const EDGE_JS: &str = r#"(function () {
     'top-right': 'nesw-resize', 'bottom-left': 'nesw-resize'
   };
   function dirAt(x, y) {
+    // 最大化 / 全屏时不可缩放：直接不判定边缘（否则四边都会出现拉伸光标）。
+    if (window.__noResize) { document.documentElement.style.cursor = ''; return; }
     var w = window.innerWidth, h = window.innerHeight;
     var l = x <= EDGE, r = x >= w - EDGE, t = y <= EDGE, b = y >= h - EDGE;
     if (t && l) return 'top-left';
@@ -910,6 +914,22 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     // 父窗口收不到 WM_NCHITTEST，系统就不会显示缩放光标、也拖不动边缘。
     // 最大化时窗口会外扩 8px，再多让 4px 保证标题栏不被裁。
     let inset = if state.borrow().window.is_maximized() { 8.0 } else { 0.0 };
+    // 最大化/还原切换时同步给页面：最大化后四边不该出现拉伸光标。
+    {
+        static LAST_MAXIMIZED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        let maximized = state.borrow().window.is_maximized();
+        if LAST_MAXIMIZED.swap(maximized, std::sync::atomic::Ordering::SeqCst) != maximized {
+            let script = format!("window.__noResize = {maximized}");
+            let shell = state.borrow();
+            if let Some(chrome) = shell.chrome.as_ref() {
+                let _ = chrome.evaluate_script(&script);
+            }
+            for tab in &shell.tabs {
+                let _ = tab.view.evaluate_script(&script);
+            }
+        }
+    }
     let shell = state.borrow();
     let scale = shell.window.scale_factor();
     // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
@@ -1045,6 +1065,16 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                     // （RefCell already borrowed，实测）。
                     let index = { state.borrow().index_of(tab_id) };
                     if let Some(index) = index {
+                        // 每次导航后补一次最大化标记：注入脚本会把 __noResize 重置为 false，
+                        // 只在 WM_SIZE 里设的话，最大化之后再导航就失效了。
+                        {
+                            let maximized = state.borrow().window.is_maximized();
+                            if let Some(tab) = state.borrow().tabs.iter().find(|t| t.id == tab_id) {
+                                let _ = tab.view.evaluate_script(&format!(
+                                    "window.__noResize = {maximized}"
+                                ));
+                            }
+                        }
                         // 空标题**不覆盖**：被卸载的标签加载 about:blank，标题是空串，
                         // 以前会兜底成「新标签」，把真实标题冲掉（用户看到一堆"新标签"）。
                         let next = trimmed.chars().take(60).collect::<String>();
