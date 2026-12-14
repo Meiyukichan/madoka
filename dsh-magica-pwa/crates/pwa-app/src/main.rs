@@ -2546,6 +2546,8 @@ fn build_tab_view(
         ))
         // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
         .with_initialization_script(EDGE_JS)
+        // 浏览器式缩放：Ctrl+滚轮 / Ctrl+= / Ctrl+- / Ctrl+0（WebView2 原生实现，wry 默认关闭）。
+        .with_hotkeys_zoom(true)
         .build_as_child(window.as_ref())?;
     Ok(view)
 }
