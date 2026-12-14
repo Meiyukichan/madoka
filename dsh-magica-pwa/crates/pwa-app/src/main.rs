@@ -423,7 +423,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                               // kind=tab：模拟「点 GitHub」，走完整的 open: 命令链路。
                               // kind=cookie：用不带 token 的裸地址开标签，检验会话 cookie 是否共享。
                               // kind=many：连开 11 个外部标签（场景测试用）。
-                              let script = if kind == "many" {
+                              // kind=address：验证「＋ → 输入地址 → 回车」链路。
+                              let script = if kind == "address" {
+                                  String::from(concat!(
+                                      "(function(){window.__openAddressBar && window.__openAddressBar();",
+                                      "var el=document.getElementById('address');",
+                                      "el.value='example.com';",
+                                      "el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})();"
+                                  ))
+                              } else if kind == "many" {
                                   String::from(concat!(
                                       "(function(){var urls=['https://example.com/','https://example.org/','https://example.net/',",
                                       "'https://www.iana.org/','https://httpbin.org/','https://jsonplaceholder.typicode.com/',",
@@ -880,6 +888,7 @@ fn sync_chrome(state: &Rc<RefCell<Shell>>) {
         .map(|tab| format!("{{\"id\":{},\"label\":{}}}", tab.id, json_string(&tab.label)))
         .collect::<Vec<_>>()
         .join(",");
+    log(&format!("sync 标签表: {list} active={}", shell.active));
     let script = format!("window.__sync([{list}], {});", shell.active);
     let _ = chrome.evaluate_script(&script);
 }
@@ -1430,33 +1439,12 @@ fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<(u32, Str
 const THEME_PROBE: &str = "JSON.stringify({dark: !!(document.body && document.body.hasAttribute('data-ds-dark-theme')), color: (document.querySelector('meta[name=\"theme-color\"]') || {getAttribute: function(){return '';}}).getAttribute('content') || '', title: document.title || ''})";
 
 /// 处理探针结果：更新标签名与主题（只在真的变了时才动）。
-fn handle_theme_probe(state: &Rc<RefCell<Shell>>, probe_id: u32, result: &str) {
+fn handle_theme_probe(state: &Rc<RefCell<Shell>>, _probe_id: u32, result: &str) {
     let text = result.trim_matches('"').replace("\\\"", "\"");
     let dark = text.contains("\"dark\":true");
-    let title = extract_field(&text, "title");
     let color = extract_field(&text, "color");
-
-    if !title.is_empty() {
-        let mut changed = false;
-        {
-            // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
-
-    let mut shell = state.borrow_mut();
-            let active = shell.active;
-            if let Some(tab) = shell.tabs.iter_mut().find(|tab| tab.id == active) {
-                // 内容的标题只在「不是空白页」时更新：被卸载的标签是 about:blank，
-              // 它的标题会把页签名覆盖成「新标签」（实测）。
-              // 被卸载的标签是 about:blank，它的标题会把页签名覆盖成「新标签」（实测）。
-              if !tab.discarded && tab.label != title {
-                    tab.label = title;
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            sync_chrome(state);
-        }
-    }
+    // 标题**不在这里处理**：页签名只由网页自己上报的 `title:` IPC 决定，
+    // 和正常浏览器一致；这里只负责明暗与底色。
     apply_theme(state, if dark { "dark" } else { "light" }, &color);
 }
 /// 从 `{"k":"v"}` 里粗取一个字符串字段（只为避免引 JSON 依赖）。

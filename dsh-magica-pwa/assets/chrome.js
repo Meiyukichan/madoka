@@ -363,3 +363,47 @@ ipc('log:chrome ready');
 	}, { passive: false });
 	window.__tabsWheel = true;
 })();
+// ── 新建标签：＋ → 地址输入框 → 回车加载 ─────────────────────────────────────
+(function () {
+	const plus = document.getElementById('plus');
+	const input = document.getElementById('address');
+	const drag = document.getElementById('drag');
+	if (!plus || !input) return;
+
+	function normalize(text) {
+		let value = (text || '').trim();
+		if (!value) return '';
+		if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) return value;      // 已有协议
+		if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(value)) return 'http://' + value;
+		return 'https://' + value;
+	}
+
+	function show() {
+		if (window.__suppressTip) window.__suppressTip();
+		input.hidden = false;
+		if (drag) drag.style.display = 'none';
+		input.value = '';
+		input.focus();
+	}
+
+	function hide() {
+		input.hidden = true;
+		input.value = '';
+		if (drag) drag.style.display = '';
+	}
+
+	function submit() {
+		const url = normalize(input.value);
+		if (url) ipc('open:' + url);
+		hide();
+	}
+
+	plus.addEventListener('click', () => { input.hidden ? show() : hide(); });
+	input.addEventListener('keydown', (event) => {
+		if (event.key === 'Enter') { event.preventDefault(); submit(); }
+		else if (event.key === 'Escape') { event.preventDefault(); hide(); }
+	});
+	input.addEventListener('blur', () => { if (!input.hidden) hide(); });
+	window.__openAddressBar = show;
+	window.__submitAddressBar = submit;
+})();
