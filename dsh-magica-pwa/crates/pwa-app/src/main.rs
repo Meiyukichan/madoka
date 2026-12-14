@@ -509,7 +509,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 struct Tab {
     id: u32,
     label: String,
-    view: WebView,
+    /// 被丢弃（discard）时为 None：WebView 已销毁，切回时按 url 重建。
+    view: Option<WebView>,
     /// 最近一次被激活的时刻（毫秒），给 LRU 卸载与挂起策略共用。
     last_active: u64,
     /// 是否已提交过挂起请求（后台标签省内存，方案 B）。
@@ -520,8 +521,10 @@ struct Tab {
     placeholder: bool,
     /// 这个标签打开的地址（用来判断它是不是 DSH 页面）。
     url: String,
-    /// 内容是否已被卸载（标签还在，WebView 被导航到 about:blank 省内存）。
+    /// 内容是否已被丢弃（view=None，切回时重建）。
     discarded: bool,
+    /// 是否已经拿到页面真实标题：没标题的标签先不丢弃，否则页签名只剩站点域名。
+    has_title: bool,
     /// 上一次设过的内存档位（true=Low）。避免每次切标签都重设触发重绘。
     low_memory: std::cell::Cell<bool>,
 }
@@ -549,6 +552,47 @@ impl Shell {
 
 // ── 标签管理 ───────────────────────────────────────────────────────────────
 
+
+impl Tab {
+    /// 显示/隐藏。被丢弃（view=None）时什么都不做。
+    fn set_visible(&self, visible: bool) {
+        if let Some(view) = self.view.as_ref() {
+            let _ = view.set_visible(visible);
+        }
+    }
+
+    /// 载入地址。被丢弃时不做事（重建时才用）。
+    fn load(&self, url: &str) {
+        if let Some(view) = self.view.as_ref() {
+            let _ = view.load_url(url);
+        }
+    }
+
+    fn reload_view(&self) {
+        if let Some(view) = self.view.as_ref() {
+            let _ = view.reload();
+        }
+    }
+
+    fn set_bounds(&self, bounds: Rect) {
+        if let Some(view) = self.view.as_ref() {
+            let _ = view.set_bounds(bounds);
+        }
+    }
+
+    fn focus_view(&self) {
+        if let Some(view) = self.view.as_ref() {
+            let _ = view.focus();
+        }
+    }
+
+    fn eval(&self, script: &str) {
+        if let Some(view) = self.view.as_ref() {
+            let _ = view.evaluate_script(script);
+        }
+    }
+}
+
 fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::error::Error>> {
     let (window, id, bounds) = {
         // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
@@ -571,98 +615,9 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         (Arc::clone(&shell.window), id, bounds)
     };
 
-    // 每个标签都要有自己的 IPC handler：只有标题栏那个装了的话，
-    // 标签页 post 的 title/theme 消息会没有去处（实测主题一直不同步）。
-    let ipc_state = Rc::clone(state);
-    // 新窗口请求（target=_blank / window.open）：拒绝弹原生窗口，转成壳里的新标签页。
-    let new_tab_tx = state.borrow().new_tab_tx.clone();
+    // 占位标签（地址还没解析出来）先显示一句提示，避免一片空白。
     let is_placeholder = url.is_empty();
-    // 新标签首帧是透明的：在页面画出来之前会透出**下面那个标签**（看起来像"先显示了 dsh web"）。
-    // 给一个不透明的主题底色，过渡期就是纯色而不是别人的页面。
-    let backdrop: wry::RGBA = { 
-        let shell = state.borrow();
-        match shell.applied_theme.as_deref() {
-            Some(theme) if theme.starts_with("dark") => (22, 24, 29, 255),
-            Some(_) => (255, 255, 255, 255),
-            // 主题还不知道时**按浅色**兜底：DSH 默认是浅色，如果这里用深色，
-            // 新标签会先黑一下再变白。
-            None => (255, 255, 255, 255),
-        }
-    };
-    let view = WebViewBuilder::new()
-        .with_background_color(backdrop)
-        // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
-        .with_url(if is_placeholder { "about:blank" } else { url })
-        .with_ipc_handler(move |request: wry::http::Request<String>| {
-            handle_command(&ipc_state, request.body());
-        })
-        .with_new_window_req_handler(move |target, _features| {
-            if let Some(tx) = new_tab_tx.as_ref() {
-                let _ = tx.send(target);
-            }
-            wry::NewWindowResponse::Deny
-        })
-        .with_bounds(bounds)
-        // 标题跟页面走，不写死：普通浏览器标签也是这么来的。
-        // 页面自己的 `<script>` 在 WebView2 里不一定执行，所以用宿主注入的初始化脚本：
-        // 盯 `<title>` 回推标签名，盯主题属性回推明暗。
-        .with_initialization_script(&format!(
-            r#"(function () {{
-  const post = (text) => {{ try {{ window.ipc.postMessage(text); }} catch (e) {{}} }};
-  // 自检：脚本一跑就先报个到，用来判断注入是否生效（不依赖 DOM）。
-  post('hello:'.concat('{id}'));
-  const sendTitle = () => {{ post('title:{id}:' + (document.title || '')); }};
-
-  // DSH 把主题写在三处：body[data-ds-dark-theme] 是明暗本身，
-  // html[data-ds-theme-source] 是 light/dark/system，meta[theme-color] 是实际底色。
-  //
-  // **只在 DSH 页面里上报**：外部站点（GitHub 等）也有 meta[theme-color]，
-  // 让它们参与会瞬间把标题栏刷成别的颜色（黑/白闪）。判断方法：本页面同源才算 DSH。
-  const readTheme = () => {{
-    const dark = document.body ? document.body.hasAttribute('data-ds-dark-theme') : false;
-    const meta = document.querySelector('meta[name="theme-color"]');
-    const color = meta ? (meta.getAttribute('content') || '') : '';
-    // 只有具备 DSH 主题标记的页面才上报（外部站点没有 data-ds-dark-theme，
-    // 但可能有 meta[theme-color]，所以要求两者至少有一个 DSH 特征）。
-    const isDsh = document.body && (
-      document.body.hasAttribute('data-ds-dark-theme') ||
-      document.documentElement.hasAttribute('data-ds-theme-source')
-    );
-    if (!isDsh) return;
-    post('theme:' + (dark ? 'dark' : 'light') + ':' + color);
-  }};
-  const watchTheme = () => {{
-    readTheme();
-    if (document.body) {{
-      new MutationObserver(readTheme).observe(document.body, {{ attributes: true, attributeFilter: ['data-ds-dark-theme'] }});
-    }}
-    new MutationObserver(readTheme).observe(document.documentElement, {{ attributes: true, attributeFilter: ['data-ds-theme-source'] }});
-    new MutationObserver(readTheme).observe(document.head, {{ childList: true, subtree: true }});
-    try {{
-      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readTheme);
-    }} catch (e) {{}}
-  }};
-
-  const start = () => {{
-    sendTitle();
-    const node = document.querySelector('head > title');
-    if (node) new MutationObserver(sendTitle).observe(node, {{ childList: true, characterData: true, subtree: true }});
-    else setTimeout(sendTitle, 300);
-    watchTheme();
-  }};
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-  else start();
-  // 初始化脚本执行时 window.ipc 可能还没挂上，前 10 秒补几次（幂等，服务端只取最后值）。
-  let tries = 0;
-  const retry = setInterval(() => {{
-    if (++tries > 5) {{ clearInterval(retry); return; }}
-    sendTitle(); readTheme();
-  }}, 2000);
-}})();"#
-        ))
-        // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
-        .with_initialization_script(EDGE_JS)
-        .build_as_child(window.as_ref())?;
+    let view = build_tab_view(state, id, url, bounds)?;
 
     if is_placeholder {
         show_placeholder(&view);
@@ -701,7 +656,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     shell.tabs.push(Tab {
         id,
         label,
-        view,
+        view: Some(view),
         last_active: now_ms(),
         suspended: std::sync::atomic::AtomicBool::new(false),
         // home = **DSH 同源**的那个标签（不是"第一个标签"：用外部地址启动时会把
@@ -713,11 +668,12 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         placeholder: is_placeholder,
         url: url.to_string(),
         discarded: false,
+        has_title: false,
         low_memory: std::cell::Cell::new(false),
     });
     shell.active = id;
     for tab in &shell.tabs {
-        let _ = tab.view.set_visible(tab.id == id);
+        tab.set_visible(tab.id == id);
         // 切回前台：之前若被挂起，立刻唤醒（否则切回来是一片空白）。
         if tab.id == id {
             resume_tab(tab);
@@ -752,7 +708,8 @@ fn apply_memory_policy(tab: &Tab, visible: bool) {
         }
         tab.low_memory.set(want_low);
         let level = if visible { MemoryUsageLevel::Normal } else { MemoryUsageLevel::Low };
-        if let Err(error) = tab.view.set_memory_usage_level(level) {
+        let set = tab.view.as_ref().map(|view| view.set_memory_usage_level(level)).unwrap_or(Ok(()));
+        if let Err(error) = set {
             log(&format!("设置内存档位失败（tab {}）：{error}", tab.id));
         }
     }
@@ -761,47 +718,82 @@ fn apply_memory_policy(tab: &Tab, visible: bool) {
 }
 
 fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
-    // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
-
-    let mut shell = state.borrow_mut();
-    if shell.index_of(id).is_none() {
+    if state.borrow().index_of(id).is_none() {
         return;
     }
+    // 被丢弃的标签先重建 WebView（view=None 表示已销毁）。
+    ensure_view(state, id);
+
+    let mut shell = state.borrow_mut();
     shell.active = id;
     let now = now_ms();
     for tab in &mut shell.tabs {
         if tab.id == id {
             tab.last_active = now;
-        }
-    }
-    // 内容被卸载过（about:blank）→ 重新加载它自己的地址，并清掉标记。
-    for tab in &mut shell.tabs {
-        if tab.id == id && tab.discarded {
             tab.discarded = false;
-            if !tab.url.is_empty() {
-                crate::log(&format!("恢复被卸载的标签 {}：{}", tab.id, tab.url));
-                let _ = tab.view.load_url(&tab.url);
-            }
         }
     }
-    // 先显示目标标签、再隐藏其它标签。
-    // 反过来的话中间会露出一帧窗口背景（浅色主题下就是白闪，深色就是黑闪）。
+    for tab in &mut shell.tabs {
+        if tab.id == id {
+            tab.discarded = false;
+        }
+    }
+    // 先显示目标标签、再隐藏其它标签：反序会露一帧窗口背景（白闪/黑闪）。
     for tab in &shell.tabs {
         if tab.id == id {
-            let _ = tab.view.set_visible(true);
+            tab.set_visible(true);
         }
     }
     for tab in &shell.tabs {
         if tab.id != id {
-            let _ = tab.view.set_visible(false);
+            tab.set_visible(false);
         }
         apply_memory_policy(tab, tab.id == id);
     }
     if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == id) {
-        let _ = tab.view.focus();
+    tab.focus_view();
     }
-    // 超出驻留上限时卸掉最久没看的那一个（不含当前标签）。
     unload_excess_tabs(&mut shell);
+}
+
+/// 按需重建被丢弃的标签：用同一条构建链新建 WebView，再按当前布局摆好。
+fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
+    let needs = {
+        let shell = state.borrow();
+        match shell.tabs.iter().find(|t| t.id == id) {
+            Some(tab) => tab.view.is_none(),
+            None => false,
+        }
+    };
+    if !needs {
+        return;
+    }
+    let (url, bounds) = {
+        let shell = state.borrow();
+        let tab = match shell.tabs.iter().find(|t| t.id == id) {
+            Some(tab) => tab,
+            None => return,
+        };
+        let (width, height) = native_frame::client_size(&shell.window);
+        let scale = shell.window.scale_factor();
+        let (w, h) = logical_size(tao::dpi::PhysicalSize::new(width, height), scale);
+        let inset = if shell.window.is_maximized() { 8.0 } else { 0.0 };
+        let bounds = Rect {
+            position: Position::Logical(LogicalPosition::new(inset, inset + BAR_HEIGHT)),
+            size: Size::Logical(LogicalSize::new(w - inset * 2.0 + 2.0, (h - BAR_HEIGHT - inset).max(0.0) + 2.0)),
+        };
+        (tab.url.clone(), bounds)
+    };
+    match build_tab_view(state, id, &url, bounds) {
+        Ok(view) => {
+            log(&format!("重建被丢弃的标签 {id}：{url}"));
+            if let Some(tab) = state.borrow_mut().tabs.iter_mut().find(|t| t.id == id) {
+                tab.view = Some(view);
+                tab.discarded = false;
+            }
+        }
+        Err(error) => log(&format!("重建标签 {id} 失败：{error}")),
+    }
 }
 
 /// 驻留上限：超过就把最久未激活的标签销毁（回来时按 URL 重建）。
@@ -812,27 +804,52 @@ const MAX_LIVE_TABS: usize = 3;
 /// 之前这里是直接把标签从列表里删掉——于是 12 个标签只剩 3 个，页签凭空消失。
 /// 浏览器不会这样：标签一直在，切回来重新加载。这里用「导航到 about:blank」实现同样效果，
 /// 不需要把 WebView 变成 Option（改动面小、也不影响 relayout/sync 等调用点）。
+/// 驻留策略（用户要求）：DSH 标签最多 2 个在线（home + 最近用的那个），
+/// 外部站点最多 2 个在线；其余一律**真丢弃**——销毁 WebView，内存和渲染进程一起回收。
+/// 页签本身保留（标题、url、home 标记都不变），切回时由 ensure_view 重建。
 fn unload_excess_tabs(shell: &mut Shell) {
+    const MAX_LIVE_DSH: usize = 2;
+    const MAX_LIVE_OTHER: usize = 2;
     let active = shell.active;
+    let dsh_base = dsh_url_base(&shell.dsh_url);
     loop {
-        let living = shell.tabs.iter().filter(|tab| !tab.discarded).count();
-        if living <= MAX_LIVE_TABS {
+        let live_dsh = shell
+            .tabs
+            .iter()
+            .filter(|t| t.view.is_some() && !dsh_base.is_empty() && t.url.starts_with(&dsh_base))
+            .count();
+        let live_other = shell
+            .tabs
+            .iter()
+            .filter(|t| t.view.is_some() && (dsh_base.is_empty() || !t.url.starts_with(&dsh_base)))
+            .count();
+        let over_dsh = live_dsh.saturating_sub(MAX_LIVE_DSH);
+        let over_other = live_other.saturating_sub(MAX_LIVE_OTHER);
+        if over_dsh == 0 && over_other == 0 {
             break;
         }
+        // 优先丢弃超额的那一类里最久没用的；home 和当前标签永不丢弃。
+        let want_dsh = over_dsh > 0;
         let victim = shell
             .tabs
             .iter()
-            .filter(|tab| !tab.discarded && tab.id != active && !tab.home)
-            .min_by_key(|tab| tab.last_active)
-            .map(|tab| tab.id);
+            .filter(|t| {
+                t.view.is_some()
+                    && t.has_title
+                    && t.id != active
+                    && !t.home
+                    && ((want_dsh && !dsh_base.is_empty() && t.url.starts_with(&dsh_base))
+                        || (!want_dsh && (dsh_base.is_empty() || !t.url.starts_with(&dsh_base))))
+            })
+            .min_by_key(|t| t.last_active)
+            .map(|t| t.id);
         let Some(victim) = victim else { break };
         if let Some(index) = shell.index_of(victim) {
-            let tab = &mut shell.tabs[index];
-            // 先打标记再导航：about:blank 会立刻上报一个空标题，顺序反了就会被
-            // 当成真实标题写进标签名（把「新标签」冲上去）。
-            tab.discarded = true;
-            let _ = tab.view.load_url("about:blank");
-            log(&format!("卸载标签 {} 的内容以控制内存（页签保留）", tab.id));
+            let label = shell.tabs[index].label.clone();
+            shell.tabs[index].view = None;
+            shell.tabs[index].discarded = true;
+            shell.tabs[index].low_memory.set(true);
+            log(&format!("丢弃标签 {}（{label}）以省内存", victim));
         }
     }
 }
@@ -847,7 +864,7 @@ fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
         std::process::exit(0);
     }
     let removed = shell.tabs.remove(index);
-    let _ = removed.view.set_visible(false);
+    removed.set_visible(false);
     if shell.tabs.is_empty() {
         shell.active = 0;
         return;
@@ -856,7 +873,7 @@ fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
         let next = shell.tabs[index.saturating_sub(1)].id;
         shell.active = next;
         for tab in &shell.tabs {
-            let _ = tab.view.set_visible(tab.id == next);
+            tab.set_visible(tab.id == next);
         }
     }
 }
@@ -926,7 +943,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
                 let _ = chrome.evaluate_script(&script);
             }
             for tab in &shell.tabs {
-                let _ = tab.view.evaluate_script(&script);
+                tab.eval(&script);
             }
         }
     }
@@ -952,7 +969,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
         });
     }
     for tab in &shell.tabs {
-        let _ = tab.view.set_bounds(Rect {
+        tab.set_bounds(Rect {
             position: Position::Logical(LogicalPosition::new(inset, inset + BAR_HEIGHT)),
                 size: Size::Logical(LogicalSize::new(inner_width, body + 2.0)),
         });
@@ -1070,7 +1087,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                         {
                             let maximized = state.borrow().window.is_maximized();
                             if let Some(tab) = state.borrow().tabs.iter().find(|t| t.id == tab_id) {
-                                let _ = tab.view.evaluate_script(&format!(
+                                tab.eval(&format!(
                                     "window.__noResize = {maximized}"
                                 ));
                             }
@@ -1084,6 +1101,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                                 let tab = &mut shell.tabs[index];
                                 if tab.label != next {
                                     tab.label = next;
+                                    tab.has_title = true;
                                     true
                                 } else {
                                     false
@@ -1157,12 +1175,12 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
         "reload" => {
             let shell = state.borrow();
             if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) {
-                let _ = tab.view.reload();
+                tab.reload_view();
             }
         }
         "reload-all" => {
             for tab in &state.borrow().tabs {
-                let _ = tab.view.reload();
+                tab.reload_view();
             }
         }
         "devtools" => {
@@ -1171,7 +1189,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             {
                 let shell = state.borrow();
                 if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) {
-                    tab.view.open_devtools();
+                    if let Some(view) = tab.view.as_ref() { view.open_devtools(); }
                 }
             }
             #[cfg(not(debug_assertions))]
@@ -1527,7 +1545,8 @@ fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<(u32, Str
                 .unwrap_or(shell.active),
         };
         let Some(tab) = shell.tabs.iter().find(|tab| tab.id == probe_id) else { return };
-    let _ = tab.view.evaluate_script_with_callback(THEME_PROBE, move |result| {
+    let Some(view) = tab.view.as_ref() else { return };
+    let _ = view.evaluate_script_with_callback(THEME_PROBE, move |result| {
         // 带上探测对象：结果里的 title 只能写回这个标签，不能写回"当前激活标签"。
         let _ = tx.send((probe_id, result));
     });
@@ -1702,14 +1721,14 @@ fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
             continue;
         }
         if now.saturating_sub(tab.last_active) >= IDLE_BEFORE_SUSPEND_MS {
-            let _ = suspend::suspend(&tab.view, &tab.suspended);
+            if let Some(view) = tab.view.as_ref() { let _ = suspend::suspend(view, &tab.suspended); }
         }
     }
 }
 
 /// 切到某个标签时唤醒它。
 fn resume_tab(tab: &Tab) {
-    let _ = suspend::resume(&tab.view, &tab.suspended);
+    if let Some(view) = tab.view.as_ref() { let _ = suspend::resume(view, &tab.suspended); }
 }
 
 fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
@@ -1725,7 +1744,7 @@ fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
         }
         tab.placeholder = false;
         log(&format!("navigate_all_tabs: 导航标签 {} 到 dsh web", tab.id));
-        let _ = tab.view.load_url(url);
+        tab.load(url);
         // 无 --url 启动时首个标签是空的，它就是 DSH 主标签：补 home 标记。
         if !has_home {
             tab.home = true;
@@ -2018,4 +2037,107 @@ fn log(message: &str) {
             let _ = file.flush();
         }
     }
+}
+
+/// 建一个标签 WebView。open_tab 与「重建被丢弃的标签」共用同一条构建链。
+fn build_tab_view(
+    state: &Rc<RefCell<Shell>>,
+    id: u32,
+    url: &str,
+    bounds: Rect,
+) -> Result<WebView, Box<dyn std::error::Error>> {
+    let window = Arc::clone(&state.borrow().window);
+    // 每个标签都要有自己的 IPC handler：只有标题栏那个装了的话，
+    // 标签页 post 的 title/theme 消息会没有去处（实测主题一直不同步）。
+    let ipc_state = Rc::clone(state);
+    // 新窗口请求（target=_blank / window.open）：拒绝弹原生窗口，转成壳里的新标签页。
+    let new_tab_tx = state.borrow().new_tab_tx.clone();
+    let is_placeholder = url.is_empty();
+    // 新标签首帧是透明的：在页面画出来之前会透出**下面那个标签**（看起来像"先显示了 dsh web"）。
+    // 给一个不透明的主题底色，过渡期就是纯色而不是别人的页面。
+    let backdrop: wry::RGBA = { 
+        let shell = state.borrow();
+        match shell.applied_theme.as_deref() {
+            Some(theme) if theme.starts_with("dark") => (22, 24, 29, 255),
+            Some(_) => (255, 255, 255, 255),
+            // 主题还不知道时**按浅色**兜底：DSH 默认是浅色，如果这里用深色，
+            // 新标签会先黑一下再变白。
+            None => (255, 255, 255, 255),
+        }
+    };
+    let view = WebViewBuilder::new()
+        .with_background_color(backdrop)
+        // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
+        .with_url(if is_placeholder { "about:blank" } else { url })
+        .with_ipc_handler(move |request: wry::http::Request<String>| {
+            handle_command(&ipc_state, request.body());
+        })
+        .with_new_window_req_handler(move |target, _features| {
+            if let Some(tx) = new_tab_tx.as_ref() {
+                let _ = tx.send(target);
+            }
+            wry::NewWindowResponse::Deny
+        })
+        .with_bounds(bounds)
+        // 标题跟页面走，不写死：普通浏览器标签也是这么来的。
+        // 页面自己的 `<script>` 在 WebView2 里不一定执行，所以用宿主注入的初始化脚本：
+        // 盯 `<title>` 回推标签名，盯主题属性回推明暗。
+        .with_initialization_script(&format!(
+            r#"(function () {{
+  const post = (text) => {{ try {{ window.ipc.postMessage(text); }} catch (e) {{}} }};
+  // 自检：脚本一跑就先报个到，用来判断注入是否生效（不依赖 DOM）。
+  post('hello:'.concat('{id}'));
+  const sendTitle = () => {{ post('title:{id}:' + (document.title || '')); }};
+
+  // DSH 把主题写在三处：body[data-ds-dark-theme] 是明暗本身，
+  // html[data-ds-theme-source] 是 light/dark/system，meta[theme-color] 是实际底色。
+  //
+  // **只在 DSH 页面里上报**：外部站点（GitHub 等）也有 meta[theme-color]，
+  // 让它们参与会瞬间把标题栏刷成别的颜色（黑/白闪）。判断方法：本页面同源才算 DSH。
+  const readTheme = () => {{
+    const dark = document.body ? document.body.hasAttribute('data-ds-dark-theme') : false;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    const color = meta ? (meta.getAttribute('content') || '') : '';
+    // 只有具备 DSH 主题标记的页面才上报（外部站点没有 data-ds-dark-theme，
+    // 但可能有 meta[theme-color]，所以要求两者至少有一个 DSH 特征）。
+    const isDsh = document.body && (
+      document.body.hasAttribute('data-ds-dark-theme') ||
+      document.documentElement.hasAttribute('data-ds-theme-source')
+    );
+    if (!isDsh) return;
+    post('theme:' + (dark ? 'dark' : 'light') + ':' + color);
+  }};
+  const watchTheme = () => {{
+    readTheme();
+    if (document.body) {{
+      new MutationObserver(readTheme).observe(document.body, {{ attributes: true, attributeFilter: ['data-ds-dark-theme'] }});
+    }}
+    new MutationObserver(readTheme).observe(document.documentElement, {{ attributes: true, attributeFilter: ['data-ds-theme-source'] }});
+    new MutationObserver(readTheme).observe(document.head, {{ childList: true, subtree: true }});
+    try {{
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readTheme);
+    }} catch (e) {{}}
+  }};
+
+  const start = () => {{
+    sendTitle();
+    const node = document.querySelector('head > title');
+    if (node) new MutationObserver(sendTitle).observe(node, {{ childList: true, characterData: true, subtree: true }});
+    else setTimeout(sendTitle, 300);
+    watchTheme();
+  }};
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+  // 初始化脚本执行时 window.ipc 可能还没挂上，前 10 秒补几次（幂等，服务端只取最后值）。
+  let tries = 0;
+  const retry = setInterval(() => {{
+    if (++tries > 5) {{ clearInterval(retry); return; }}
+    sendTitle(); readTheme();
+  }}, 2000);
+}})();"#
+        ))
+        // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
+        .with_initialization_script(EDGE_JS)
+        .build_as_child(window.as_ref())?;
+    Ok(view)
 }
