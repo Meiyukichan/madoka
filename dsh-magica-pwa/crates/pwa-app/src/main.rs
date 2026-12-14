@@ -374,6 +374,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             handle_command(&ipc_state, request.body());
         })
         .build_as_child(window.as_ref())?;
+    // 标题栏页面固定 100% 缩放：profile 里若残留过 zoom，CSS px 与窗口逻辑 px 的比例
+    // 就会偏（实测约 1.14 倍），菜单/提示条的高度换算跟着全错。
+    let _ = chrome.zoom(1.0);
     // 记下标题栏 WebView 的 HWND：菜单增高后要把它提到同层最前，否则被标签 WebView 盖住。
     let chrome_hwnd = find_chrome_hwnd(window.as_ref());
     {
