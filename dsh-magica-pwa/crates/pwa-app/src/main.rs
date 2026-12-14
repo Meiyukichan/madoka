@@ -1857,8 +1857,19 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
 
     let mut active_port = DSH_PORT;
     let token = if port_open(DSH_PORT) {
-        log("复用已在运行的 dsh web（3081）");
-        read_cached_token(&dir.join("token.json"))
+        match read_cached_token(&dir.join("token.json")) {
+            Some(cached) => {
+                log("复用已在运行的 dsh web（3081），使用已缓存 token");
+                Some(cached)
+            }
+            None => {
+                // 3081 在跑但数据目录里没有 token：结束它再重新拉起，拿一个新 token。
+                log("3081 在运行但没有 token → 重启 dsh web 以获取新 token");
+                kill_dsh_web();
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                spawn_dsh_web(dir).ok().flatten()
+            }
+        }
     } else {
         log("启动 dsh web");
         let spawned = spawn_dsh_web(dir).ok().flatten();
