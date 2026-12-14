@@ -12,6 +12,11 @@
 		--dim: #9aa0a6;
 		--chip: #2f3339;
 		--hover: rgba(255, 255, 255, .07);
+		/* 页签：非激活也要有底，激活要明显区分（深色主题）。 */
+		--tab-bg: rgba(255, 255, 255, .045);
+		--tab-active-bg: #454a53;
+		--tab-active-ring: rgba(255, 255, 255, .10);
+		--tab-active-shadow: 0 1px 2px rgba(0, 0, 0, .45);
 		--danger: #c42b1c;
 		--menu-fill: #232324;
 		--menu-border: rgba(255, 255, 255, .08);
@@ -28,6 +33,11 @@
 		--dim: #5f6774;
 		--chip: #f5f6f8;
 		--hover: rgba(38, 49, 72, .06);
+		/* 页签：非激活也要有底，激活要明显区分（浅色主题）。 */
+		--tab-bg: rgba(38, 49, 72, .035);
+		--tab-active-bg: #e6eaf0;
+		--tab-active-ring: rgba(38, 49, 72, .12);
+		--tab-active-shadow: 0 1px 2px rgba(16, 24, 40, .16);
 		--menu-fill: #ffffff;
 		--menu-border: rgba(0, 0, 0, .08);
 		--logo-ink: #0f1115;
@@ -57,11 +67,13 @@
 	/* Chrome 的等宽模型：基准宽 180px，空间不够时所有标签等比收缩（最小 48px），
 	   富余时最多长到 220px。宽度与标题长短无关，所以增删标签时位置不会乱跳。 */
 	.tab { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 10px; border: 0; border-radius: 8px;
-		background: transparent; color: var(--dim); font: inherit; cursor: default;
+		background: var(--tab-bg); color: var(--dim); font: inherit; cursor: default;
 		width: 180px; flex: 1 1 auto; min-width: 48px; max-width: 220px;
 		transition: width 140ms ease, background-color 120ms ease; }
 	.tab:hover { background: var(--hover); color: var(--fg); }
-	.tab[aria-selected="true"] { background: var(--chip); color: var(--fg); }
+	/* 激活页签：实心底 + 细描边 + 阴影，浅色/深色主题下都能一眼看出选中。 */
+	.tab[aria-selected="true"] { background: var(--tab-active-bg); color: var(--fg);
+		box-shadow: inset 0 0 0 .5px var(--tab-active-ring), var(--tab-active-shadow); }
 	.tab .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.tab .close { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; opacity: .6; }
 	.tab:hover .close, .tab[aria-selected="true"] .close { opacity: .65; }
