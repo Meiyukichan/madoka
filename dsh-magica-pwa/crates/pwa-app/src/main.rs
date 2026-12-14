@@ -422,7 +422,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                           if let Some(chrome) = theme_state.borrow().chrome.as_ref() {
                               // kind=tab：模拟「点 GitHub」，走完整的 open: 命令链路。
                               // kind=cookie：用不带 token 的裸地址开标签，检验会话 cookie 是否共享。
-                              let script = if kind == "saturate" {
+                              // kind=many：连开 11 个外部标签（场景测试用）。
+                              let script = if kind == "many" {
+                                  String::from(concat!(
+                                      "(function(){var urls=['https://example.com/','https://example.org/','https://example.net/',",
+                                      "'https://www.iana.org/','https://httpbin.org/','https://jsonplaceholder.typicode.com/',",
+                                      "'https://www.wikipedia.org/','https://www.mozilla.org/','https://www.python.org/',",
+                                      "'https://www.rust-lang.org/','https://www.debian.org/'];",
+                                      "var i=0;(function next(){if(i>=urls.length)return;",
+                                      "window.ipc.postMessage('open:'+urls[i++]);setTimeout(next,900);})();})();"
+                                  ))
+                              } else if kind == "saturate" {
                                   // 饱和自测：脚本化点击所有按钮（DOM 路径，覆盖真实处理器）
                                   String::from(SATURATE_JS)
                               } else if kind == "cookie" {
@@ -497,6 +507,8 @@ struct Tab {
     placeholder: bool,
     /// 这个标签打开的地址（用来判断它是不是 DSH 页面）。
     url: String,
+    /// 内容是否已被卸载（标签还在，WebView 被导航到 about:blank 省内存）。
+    discarded: bool,
 }
 
 struct Shell {
@@ -645,6 +657,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         home: is_first_tab,
         placeholder: is_placeholder,
         url: url.to_string(),
+        discarded: false,
     });
     shell.active = id;
     for tab in &shell.tabs {
@@ -699,6 +712,16 @@ fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
             tab.last_active = now;
         }
     }
+    // 内容被卸载过（about:blank）→ 重新加载它自己的地址，并清掉标记。
+    for tab in &mut shell.tabs {
+        if tab.id == id && tab.discarded {
+            tab.discarded = false;
+            if !tab.url.is_empty() {
+                crate::log(&format!("恢复被卸载的标签 {}：{}", tab.id, tab.url));
+                let _ = tab.view.load_url(&tab.url);
+            }
+        }
+    }
     for tab in &shell.tabs {
         let _ = tab.view.set_visible(tab.id == id);
         apply_memory_policy(tab, tab.id == id);
@@ -713,21 +736,30 @@ fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
 /// 驻留上限：超过就把最久未激活的标签销毁（回来时按 URL 重建）。
 const MAX_LIVE_TABS: usize = 3;
 
+/// 超出常驻上限时，把最久未用的标签**内容**卸掉，但**标签本身保留**。
+///
+/// 之前这里是直接把标签从列表里删掉——于是 12 个标签只剩 3 个，页签凭空消失。
+/// 浏览器不会这样：标签一直在，切回来重新加载。这里用「导航到 about:blank」实现同样效果，
+/// 不需要把 WebView 变成 Option（改动面小、也不影响 relayout/sync 等调用点）。
 fn unload_excess_tabs(shell: &mut Shell) {
-    while shell.tabs.len() > MAX_LIVE_TABS {
-        let active = shell.active;
+    let active = shell.active;
+    loop {
+        let living = shell.tabs.iter().filter(|tab| !tab.discarded).count();
+        if living <= MAX_LIVE_TABS {
+            break;
+        }
         let victim = shell
             .tabs
             .iter()
-            .filter(|tab| tab.id != active)
+            .filter(|tab| !tab.discarded && tab.id != active && !tab.home)
             .min_by_key(|tab| tab.last_active)
             .map(|tab| tab.id);
         let Some(victim) = victim else { break };
         if let Some(index) = shell.index_of(victim) {
-            let removed = shell.tabs.remove(index);
-            log(&format!("卸载最久未用的标签（tab {}）以控制内存", removed.id));
-            // 显式销毁：drop 掉 WebView 就回收渲染进程。
-            drop(removed);
+            let tab = &mut shell.tabs[index];
+            let _ = tab.view.load_url("about:blank");
+            tab.discarded = true;
+            log(&format!("卸载标签 {} 的内容以控制内存（页签保留）", tab.id));
         }
     }
 }
@@ -1412,7 +1444,10 @@ fn handle_theme_probe(state: &Rc<RefCell<Shell>>, probe_id: u32, result: &str) {
     let mut shell = state.borrow_mut();
             let active = shell.active;
             if let Some(tab) = shell.tabs.iter_mut().find(|tab| tab.id == active) {
-                if tab.label != title {
+                // 内容的标题只在「不是空白页」时更新：被卸载的标签是 about:blank，
+              // 它的标题会把页签名覆盖成「新标签」（实测）。
+              // 被卸载的标签是 about:blank，它的标题会把页签名覆盖成「新标签」（实测）。
+              if !tab.discarded && tab.label != title {
                     tab.label = title;
                     changed = true;
                 }

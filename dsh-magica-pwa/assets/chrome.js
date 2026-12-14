@@ -351,3 +351,15 @@ ipc('log:chrome ready');
 		});
 	}
 })();
+
+// 标签过多时（宽度不够）支持滚轮横向滚动，否则被裁掉的标签点不到。
+(function () {
+	const el = document.getElementById('tabs');
+	if (!el) return;
+	el.addEventListener('wheel', (event) => {
+		if (el.scrollWidth <= el.clientWidth) return;
+		event.preventDefault();
+		el.scrollLeft += event.deltaY !== 0 ? event.deltaY : event.deltaX;
+	}, { passive: false });
+	window.__tabsWheel = true;
+})();

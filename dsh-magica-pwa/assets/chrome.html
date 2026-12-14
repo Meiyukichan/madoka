@@ -50,7 +50,10 @@
 		mask: var(--logo) center / contain no-repeat;
 	}
 
-	#tabs { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+	/* 标签多的时候要**能收缩**，否则超出部分被裁掉、也点不到（12 个标签只显示 3 个）。 */
+	#tabs { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden;
+		scrollbar-width: none; }
+	#tabs::-webkit-scrollbar { display: none; }
 	.tab { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 10px; border: 0; border-radius: 8px;
 		background: transparent; color: var(--dim); font: inherit; cursor: default; max-width: 200px; flex: 0 0 auto; }
 	.tab:hover { background: var(--hover); color: var(--fg); }
