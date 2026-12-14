@@ -82,7 +82,7 @@ const WHALE_SVG: &str = include_str!("../../../icons/whale.svg");
 const EDGE_JS: &str = r#"(function () {
   if (window.__dshEdgeResize) return;
   window.__dshEdgeResize = true;
-  var EDGE = 6;
+  var EDGE = 3;
   var CURSORS = {
     left: 'ew-resize', right: 'ew-resize',
     top: 'ns-resize', bottom: 'ns-resize',
@@ -695,7 +695,9 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     // 不补偿的话标题栏顶部被裁掉，看起来"偏上"。这里按 8px 内缩回来。
     let body = (height - BAR_HEIGHT - inset).max(0.0);
     log(&format!("relayout: 窗口 {width}x{height} inset={inset} body={body}"));
-    let inner_width = (width - inset * 2.0).max(0.0);
+    // 多给 2px：WebView 子窗口与客户区之间可能差 1px（取整/DPI），
+    // 那 1px 会露出窗口背景刷（浅色主题下就是一条白边）。超出的部分被窗口裁掉。
+    let inner_width = (width - inset * 2.0 + 2.0).max(0.0);
     if let Some(chrome) = shell.chrome.as_ref() {
         let _ = chrome.set_bounds(Rect {
             position: Position::Logical(LogicalPosition::new(inset, inset)),
@@ -705,7 +707,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     for tab in &shell.tabs {
         let _ = tab.view.set_bounds(Rect {
             position: Position::Logical(LogicalPosition::new(inset, inset + BAR_HEIGHT)),
-            size: Size::Logical(LogicalSize::new(inner_width, body)),
+                size: Size::Logical(LogicalSize::new(inner_width, body + 2.0)),
         });
     }
 }

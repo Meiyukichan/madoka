@@ -67,7 +67,12 @@ pub fn enable_resize_border(window: &tao::window::Window) {
         SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush as isize);
 
         let style = SetWindowLongW(hwnd, GWL_STYLE, 0);
-        let wanted = style | (WS_THICKFRAME as i32) | (WS_MINIMIZEBOX as i32) | (WS_MAXIMIZEBOX as i32);
+        // **不加 WS_THICKFRAME**：它会让 DWM 给窗口画一圈 1px 边框（浅色主题下是白线）。
+        // 拖拽缩放已经改由页面判定 + 自己轮询光标（begin_manual_resize），不需要这个样式。
+        // tao 建窗时带了 WS_THICKFRAME，必须**显式清掉**：它会带来 DWM 的 1px 边框。
+        let wanted = (style & !(WS_THICKFRAME as i32))
+            | (WS_MINIMIZEBOX as i32)
+            | (WS_MAXIMIZEBOX as i32);
         SetWindowLongW(hwnd, GWL_STYLE, wanted);
         // FRAMECHANGED：让系统立刻按新样式重算边框，否则要等下一次移动/缩放才生效。
         SetWindowPos(
