@@ -3483,18 +3483,31 @@ fn listening_pids(ports: &[u16]) -> Vec<u32> {
     pids
 }
 
-/// 结束这些端口上的监听进程，并等端口释放（最多 2 秒）。返回结束的进程数。
+/// 结束这些端口上的监听进程（连同子进程树），并等端口真正没有监听者。返回结束的进程数。
 fn kill_ports(ports: &[u16]) -> usize {
+    let t0 = std::time::Instant::now();
     let pids = listening_pids(ports);
+    let found = t0.elapsed();
     for pid in &pids {
-        let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
+        // /T 连子进程一起杀：node 可能派生子进程继承监听句柄，只杀主进程端口不会立刻释放。
+        let _ = Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .output();
     }
-    for _ in 0..40 {
-        if !ports.iter().any(|port| port_open(*port)) {
+    let killed = t0.elapsed();
+    for _ in 0..20 {
+        // 用 netstat 判断「还有没有监听进程」，不用 TCP connect（连接超时会白等 400ms×N）。
+        if listening_pids(ports).is_empty() {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    log(&format!(
+        "停进程明细：pids={pids:?} 查找 {:?} 终止 {:?} 等释放 {:?}",
+        found,
+        killed - found,
+        t0.elapsed() - killed
+    ));
     pids.len()
 }
 
