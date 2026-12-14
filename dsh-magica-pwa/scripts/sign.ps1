@@ -1,0 +1,117 @@
+﻿<#
+.SYNOPSIS
+  给 dsh-magica-pwa.exe 做 Authenticode 签名。
+
+.DESCRIPTION
+  Windows 的 SmartScreen 只认「受信任的代码签名证书」。本脚本支持三种证书来源：
+
+  1. PFX 文件（CI 里最常用，证书从 Secrets 还原成临时文件）
+       ./scripts/sign.ps1 -Pfx .\cert.pfx -PfxPassword $env:CERT_PASSWORD
+
+  2. 证书存储里的指纹（证书装在 CurrentUser\My 或 LocalMachine\My）
+       ./scripts/sign.ps1 -Thumbprint ABCDEF...
+
+  3. 自签名（**仅用于验证流水线**，别人机器上仍会警告）
+       ./scripts/sign.ps1 -SelfSigned
+
+  时间戳是必须的：证书一般 1~3 年就过期，带时间戳的签名在过期后依然有效。
+#>
+[CmdletBinding(DefaultParameterSetName = 'Pfx')]
+param(
+    [string]$Exe,
+
+    [Parameter(ParameterSetName = 'Pfx', Mandatory = $true)]
+    [string]$Pfx,
+
+    [Parameter(ParameterSetName = 'Pfx')]
+    [string]$PfxPassword,
+
+    [Parameter(ParameterSetName = 'Store', Mandatory = $true)]
+    [string]$Thumbprint,
+
+    [Parameter(ParameterSetName = 'Self', Mandatory = $true)]
+    [switch]$SelfSigned,
+
+    [string]$TimestampUrl = 'http://timestamp.digicert.com'
+)
+
+$ErrorActionPreference = 'Stop'
+
+# $PSScriptRoot 在 param 默认值里不可靠（-File 调用时可能为空），所以放到外面算。
+if (-not $Exe) {
+    $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+    $Exe = Join-Path $here '..\target\release\dsh-magica-pwa.exe'
+}
+
+function Find-SignTool {
+    $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+
+    $kits = 'C:\Program Files (x86)\Windows Kits\10\bin'
+    if (Test-Path $kits) {
+        $found = Get-ChildItem $kits -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+        if ($found) { return $found.FullName }
+    }
+    throw '找不到 signtool.exe：请安装 Windows SDK（签名工具组件），或把 signtool 放进 PATH。'
+}
+
+if (-not (Test-Path $Exe)) {
+    throw "找不到待签名文件：$Exe（先运行 cargo build --release）"
+}
+
+$signTool = Find-SignTool
+Write-Host "signtool : $signTool"
+Write-Host "target   : $Exe"
+
+$arguments = @('sign', '/fd', 'SHA256', '/td', 'SHA256', '/tr', $TimestampUrl, '/v')
+
+switch ($PSCmdlet.ParameterSetName) {
+    'Pfx' {
+        $arguments += @('/f', (Resolve-Path $Pfx).Path)
+        if ($PfxPassword) { $arguments += @('/p', $PfxPassword) }
+    }
+    'Store' {
+        $cert = Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My -ErrorAction SilentlyContinue |
+            Where-Object { $_.Thumbprint -eq $Thumbprint } |
+            Select-Object -First 1
+        if (-not $cert) { throw "证书存储里找不到指纹 $Thumbprint" }
+        Write-Host "证书     : $($cert.Subject)"
+        $arguments += @('/sha1', $Thumbprint)
+    }
+    'Self' {
+        # 只用于验证流水线：自签名证书不受任何其他机器信任。
+        $name = "CN=dsh-magica-pwa self-signed (pipeline test)"
+        $cert = Get-ChildItem Cert:\CurrentUser\My -ErrorAction SilentlyContinue |
+            Where-Object { $_.Subject -eq $name } |
+            Select-Object -First 1
+        if (-not $cert) {
+            Write-Host '生成自签名证书（仅本机信任）…'
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $name `
+                -KeyUsage DigitalSignature -CertStoreLocation 'Cert:\CurrentUser\My' `
+                -NotAfter (Get-Date).AddYears(3) -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3')
+        }
+        Write-Host "证书     : $($cert.Subject)  $($cert.Thumbprint)"
+        $arguments += @('/sha1', $cert.Thumbprint)
+    }
+}
+
+$arguments += $Exe
+& $signTool @arguments
+if ($LASTEXITCODE -ne 0) { throw "signtool 退出码 $LASTEXITCODE" }
+
+$signature = Get-AuthenticodeSignature $Exe
+Write-Host ''
+Write-Host "签名状态 : $($signature.Status)"
+Write-Host "签名者   : $($signature.SignerCertificate.Subject)"
+Write-Host "时间戳   : $($signature.TimeStamperCertificate.Subject)"
+if ($signature.Status -ne 'Valid') {
+    if ($PSCmdlet.ParameterSetName -eq 'Self') {
+        Write-Warning '自签名在未安装该证书的机器上是 NotTrusted —— 这是预期行为，仅用于验证流水线。'
+    }
+    else {
+        throw "签名未通过验证：$($signature.StatusMessage)"
+    }
+}

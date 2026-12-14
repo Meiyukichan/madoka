@@ -13,9 +13,16 @@ fn main() {
 
             let mut resource = winresource::WindowsResource::new();
             resource.set_icon("../../icons/app.ico");
-            resource.set("ProductName", "dsh-magica-pwa");
-            resource.set("FileDescription", "DSH PWA shell");
+            // 版本信息：签名的证书主体会对照这些字段，缺 CompanyName / LegalCopyright
+            // 会让「数字签名」标签里显示为空白，正规分发前必须补齐。
+            let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".into());
+            resource.set("ProductName", "DSH Magica PWA");
+            resource.set("FileDescription", "DSH Magica PWA — dsh web 的桌面外壳");
             resource.set("OriginalFilename", "dsh-magica-pwa.exe");
+            resource.set("CompanyName", "Meiyukichan");
+            resource.set("LegalCopyright", "Copyright © 2026 Meiyukichan");
+            resource.set("FileVersion", &version);
+            resource.set("ProductVersion", &version);
             if let Err(error) = resource.compile() {
                 // 图标只是外观：嵌不进去也要能构建出来。
                 println!("cargo:warning=图标资源未嵌入：{error}");
