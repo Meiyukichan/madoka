@@ -372,10 +372,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 记下标题栏 WebView 的 HWND：菜单增高后要把它提到同层最前，否则被标签 WebView 盖住。
     let chrome_hwnd = find_chrome_hwnd(window.as_ref());
     {
-        // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
-
         let mut shell = state.borrow_mut();
-        let mut has_home = shell.tabs.iter().any(|t| t.home);
         shell.chrome = Some(chrome);
         shell.chrome_hwnd = chrome_hwnd;
     }
@@ -654,16 +651,12 @@ impl Tab {
 }
 
 fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let (window, id, bounds) = {
-        // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
-
+    let (id, bounds) = {
         let mut shell = state.borrow_mut();
-        let size = shell.window.inner_size();
         let scale = shell.window.scale_factor();
         // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
         let (width, height) = {
             let (w, h) = native_frame::client_size(&shell.window);
-            let _ = size;
             logical_size(tao::dpi::PhysicalSize::new(w, h), scale)
         };
         let id = shell.next_id;
@@ -672,7 +665,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
             position: Position::Logical(LogicalPosition::new(0.0, BAR_HEIGHT)),
             size: Size::Logical(LogicalSize::new(width, (height - BAR_HEIGHT).max(0.0))),
         };
-        (Arc::clone(&shell.window), id, bounds)
+        (id, bounds)
     };
 
     // 占位标签（地址还没解析出来）先显示一句提示，避免一片空白。
@@ -885,14 +878,6 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
     }
 }
 
-/// 驻留上限：超过就把最久未激活的标签销毁（回来时按 URL 重建）。
-const MAX_LIVE_TABS: usize = 3;
-
-/// 超出常驻上限时，把最久未用的标签**内容**卸掉，但**标签本身保留**。
-///
-/// 之前这里是直接把标签从列表里删掉——于是 12 个标签只剩 3 个，页签凭空消失。
-/// 浏览器不会这样：标签一直在，切回来重新加载。这里用「导航到 about:blank」实现同样效果，
-/// 不需要把 WebView 变成 Option（改动面小、也不影响 relayout/sync 等调用点）。
 /// 驻留策略（用户要求）：DSH 标签最多 2 个在线（home + 最近用的那个），
 /// 外部站点最多 2 个在线；其余一律**真丢弃**——销毁 WebView，内存和渲染进程一起回收。
 /// 页签本身保留（标题、url、home 标记都不变），切回时由 ensure_view 重建。
@@ -900,7 +885,6 @@ fn unload_excess_tabs(shell: &mut Shell) {
     const MAX_LIVE_DSH: usize = 2;
     const MAX_LIVE_OTHER: usize = 2;
     let active = shell.active;
-    let dsh_base = dsh_url_base(&shell.dsh_url);
     loop {
         let live_dsh = shell
             .tabs
@@ -1379,9 +1363,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                 _ => {}
             }
         }
-        _ => {}
-        // 兜底必须放在最后：Rust 里 catch-all 之后的臂不可达，
-        // 之前把它放在中间，导致 new/activate/closetab/reload/log/menu 全部失效（实测）。
+        // 兜底必须放在最后：Rust 里 catch-all 之后的臂不可达。
         other => log(&format!("未知命令：{other}")),
     }
 }
@@ -1713,7 +1695,6 @@ fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<(u32, Str
     let shell = state.borrow();
     // 主题探测对象：当前标签是 DSH 页面就跟随它，否则回退到 home 标签。
     // 外部站点（如 GitHub）没有 DSH 的主题标记，跟着它会把标题栏带成深色。
-    let dsh_base = dsh_url_base(&shell.dsh_url);
     let is_dsh_tab = |tab: &Tab| tab.is_dsh;
     let probe_id = match shell.tabs.iter().find(|tab| tab.id == shell.active) {
         Some(tab) if is_dsh_tab(tab) => tab.id,
@@ -1907,7 +1888,6 @@ fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
     let shell = state.borrow();
     let now = now_ms();
     let active = shell.active;
-    let dsh_base = dsh_url_base(&shell.dsh_url);
     for (_index, tab) in shell.tabs.iter().enumerate() {
         // `active` 是标签 id，不是下标——这里按 id 比较。
         if tab.id == active {

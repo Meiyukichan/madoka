@@ -1578,10 +1578,6 @@ dependencies = [
 name = "pwa-app"
 version = "0.1.0"
 dependencies = [
- "pwa-runtime",
- "pwa-theme",
- "pwa-titlebar",
- "pwa-webviews",
  "tao",
  "tiny_http",
  "webview2-com",
@@ -1589,29 +1585,6 @@ dependencies = [
  "windows-core",
  "windows-sys 0.101.0",
  "winresource",
- "wry",
-]
-
-[[package]]
-name = "pwa-runtime"
-version = "0.1.0"
-
-[[package]]
-name = "pwa-theme"
-version = "0.1.0"
-
-[[package]]
-name = "pwa-titlebar"
-version = "0.1.0"
-dependencies = [
- "pwa-theme",
-]
-
-[[package]]
-name = "pwa-webviews"
-version = "0.1.0"
-dependencies = [
- "pwa-theme",
  "wry",
 ]
 

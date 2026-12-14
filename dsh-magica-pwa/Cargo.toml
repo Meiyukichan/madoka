@@ -2,10 +2,6 @@
 resolver = "3"
 members = [
   "crates/pwa-app",
-  "crates/pwa-titlebar",
-  "crates/pwa-runtime",
-  "crates/pwa-theme",
-  "crates/pwa-webviews",
 ]
 
 [workspace.package]
@@ -15,10 +11,6 @@ license = "MIT"
 rust-version = "1.85"
 
 [workspace.dependencies]
-pwa-runtime = { path = "crates/pwa-runtime" }
-pwa-theme = { path = "crates/pwa-theme" }
-pwa-titlebar = { path = "crates/pwa-titlebar" }
-pwa-webviews = { path = "crates/pwa-webviews" }
 
 tao = "0.38.0"
 wry = "0.58.2"

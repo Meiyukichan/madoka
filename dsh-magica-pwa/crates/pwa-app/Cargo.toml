@@ -10,10 +10,6 @@ name = "dsh-magica-pwa"
 path = "src/main.rs"
 
 [dependencies]
-pwa-runtime.workspace = true
-pwa-theme.workspace = true
-pwa-titlebar.workspace = true
-pwa-webviews.workspace = true
 
 tao.workspace = true
 tiny_http.workspace = true

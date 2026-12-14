@@ -92,21 +92,19 @@ pub fn enable_resize_border(window: &tao::window::Window) {
             DwmSetWindowAttribute,
         };
         let corner: i32 = DWMWCP_ROUND;
-        unsafe {
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-                &corner as *const i32 as *const core::ffi::c_void,
-                core::mem::size_of::<i32>() as u32,
-            );
-            let no_border: u32 = DWMWA_COLOR_NONE;
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_BORDER_COLOR as u32,
-                &no_border as *const u32 as *const core::ffi::c_void,
-                core::mem::size_of::<u32>() as u32,
-            );
-        }
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            &corner as *const i32 as *const core::ffi::c_void,
+            core::mem::size_of::<i32>() as u32,
+        );
+        let no_border: u32 = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR as u32,
+            &no_border as *const u32 as *const core::ffi::c_void,
+            core::mem::size_of::<u32>() as u32,
+        );
         crate::log(&format!(
             "native_frame: 边缘缩放已开启（style 0x{style:X} -> 0x{wanted:X}）"
         ));
@@ -237,20 +235,10 @@ thread_local! {
 }
 
 #[cfg(windows)]
-fn is_resize_code(code: i32) -> bool {
-    // 10..17 就是 HTLEFT/HTRIGHT/HTTOP/HTBOTTOM 与四个角（这里用数字避免常量未导入的问题）。
-    (10..=17).contains(&code)
-}
-
-#[cfg(windows)]
 const SUBCLASS_ID: usize = 0x5A17;
 
-/// 窗口尺寸变化时的重排回调（由 main 注册，内部就是调 relayout）。
-///
-/// 为什么需要它：拖边缘缩放时 Windows 会进入**模态 sizing 循环**，把事件循环挡住，
-/// tao 的 `Resized` 事件要等松手才送达 —— 那之前 WebView 一直停在旧尺寸，
-/// 看上去就是「窗口不动、松手才跳」。`WM_SIZE` 在模态循环里照样送达，
-/// 在这里直接重排就能实时跟随。
+// 窗口尺寸变化时的重排回调（由 main 注册，内部就是调 relayout）。
+// WM_SIZE 在系统模态 sizing 循环里照样送达，在这里直接重排能让 WebView 实时跟随。
 #[cfg(windows)]
 thread_local! {
     static RELAYOUT_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>> =
@@ -290,7 +278,7 @@ pub fn begin_manual_resize(window: &tao::window::Window, direction: &str) {
         };
         let mut cursor = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
         unsafe {
-            if GetWindowRect(hwnd, &mut start) == 0 || GetCursorPos(&mut cursor) == 0 {
+            if window_rect(hwnd, &mut start) == 0 || GetCursorPos(&mut cursor) == 0 {
                 return;
             }
         }
@@ -358,9 +346,7 @@ pub fn begin_manual_resize(window: &tao::window::Window, direction: &str) {
     let _ = (window, direction);
 }
 
-/// 边缘按下时的缩放回调（由 main 注册，内部调 tao 的 `drag_resize_window`）。
-///
-/// 参数是 HT* 方向码（10=左 11=右 12=上 13=左上 14=右上 15=下 16=左下 17=右下）。
+// 边缘按下时的缩放回调（由 main 注册）。
 #[cfg(windows)]
 thread_local! {
     static RESIZE_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(i32)>>> =
@@ -372,14 +358,6 @@ pub fn set_resize_hook(hook: std::rc::Rc<dyn Fn(i32)>) {
     RESIZE_HOOK.with(|slot| {
         *slot.borrow_mut() = Some(hook);
     });
-}
-
-#[cfg(windows)]
-fn run_resize_hook(code: i32) {
-    let hook = RESIZE_HOOK.with(|slot| slot.borrow().clone());
-    if let Some(hook) = hook {
-        hook(code);
-    }
 }
 
 /// 注册重排回调。调用方保证：回调里只做尺寸计算与 `set_bounds`，不重入。
@@ -400,10 +378,6 @@ fn run_relayout_hook() {
 }
 
 #[cfg(windows)]
-type SubclassProc =
-    unsafe extern "system" fn(*mut core::ffi::c_void, u32, usize, isize, usize, usize) -> isize;
-
-#[cfg(windows)]
 unsafe extern "system" fn subclass_proc(
     hwnd: *mut core::ffi::c_void,
     message: u32,
@@ -415,8 +389,8 @@ unsafe extern "system" fn subclass_proc(
     use windows_sys::Win32::UI::Shell::DefSubclassProc;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON,
-        HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO, NCCALCSIZE_PARAMS, WM_GETMINMAXINFO,
-        WM_NCCALCSIZE, WM_NCHITTEST, WM_SIZE,
+        HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO, WM_GETMINMAXINFO, WM_LBUTTONUP,
+        WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_SIZE,
     };
 
     // 探针：确认子类过程真的在收消息（最多 8 条，避免刷屏）。
@@ -562,7 +536,7 @@ unsafe extern "system" fn subclass_proc(
                 right: 0,
                 bottom: 0,
             };
-            if GetWindowRect(hwnd, &mut rect) == 0 {
+            if window_rect(hwnd, &mut rect) == 0 {
                 return result;
             }
 
@@ -650,13 +624,6 @@ unsafe extern "system" fn subclass_proc(
 }
 
 #[cfg(windows)]
-static OLD_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
-
-#[cfg(windows)]
-type WndProc = unsafe extern "system" fn(*mut core::ffi::c_void, u32, usize, isize) -> isize;
-
-#[cfg(windows)]
-#[cfg(windows)]
 #[repr(C)]
 struct Rect {
     left: i32,
@@ -666,7 +633,7 @@ struct Rect {
 }
 
 #[cfg(windows)]
-unsafe fn GetWindowRect(hwnd: *mut core::ffi::c_void, rect: &mut Rect) -> i32 {
+unsafe fn window_rect(hwnd: *mut core::ffi::c_void, rect: &mut Rect) -> i32 {
     windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(
         hwnd,
         rect as *mut Rect as *mut windows_sys::Win32::Foundation::RECT,
