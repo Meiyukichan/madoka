@@ -1,0 +1,6 @@
+# 单包工程：'.' 必须在列表里，否则 pnpm 不认为它是 workspace 成员。
+packages:
+  - '.'
+autoInstallPeers: false
+allowBuilds:
+  esbuild: false

@@ -1,0 +1,174 @@
+/**
+ * 设置页样式（全局注入方案，与 rune/castboard 一致）。
+ *
+ * esbuild CLI 不做 CSS Modules；按仓库插件惯例在模块执行期注入带 `data-plugin` 的
+ * `<style>`，卸载 / HMR 时由模块系统按 `data-plugin` 回收。行样式逐值照抄官方
+ * `packages/client/locale/src/client/LanguageRow.module.css` 与
+ * `packages/client/ui-theme/src/client/FontSizeRow.module.css`；颜色只用 `--dsw-alias-*` token。
+ * @module dsh-magica-pwa/client/styles
+ */
+export const PLUGIN_ID = '@meiyukichan/dsh-magica-pwa'
+const STYLE_ID = 'dsh-magica-pwa-panel'
+
+export const cls = {
+  section: 'pwa-section',
+  rows: 'pwa-rows',
+  row: 'pwa-row',
+  rowText: 'pwa-row-text',
+  title: 'pwa-title',
+  control: 'pwa-control',
+  stepper: 'pwa-stepper',
+  number: 'pwa-number',
+  arrows: 'pwa-arrows',
+  arrow: 'pwa-arrow',
+  unit: 'pwa-unit',
+  textInput: 'pwa-text-input',
+  status: 'pwa-status',
+} as const
+
+const CSS = `
+.${cls.section} {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.${cls.rows} {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.${cls.rows} > .${cls.row}:last-child {
+  border-bottom: none;
+}
+.${cls.row} {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+.${cls.rowText} {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 48px;
+}
+.${cls.title} {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+}
+.${cls.control} {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.${cls.stepper} {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 96px;
+  height: 36px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.${cls.stepper}:focus-within {
+  outline: var(--dsw-focus-ring-width, 2px) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+.${cls.stepper} > .${cls.number} {
+  width: 100%;
+  height: 100%;
+  padding: 0 26px 0 10px;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+}
+.${cls.stepper} > .${cls.number} > input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  text-align: center;
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+}
+.${cls.arrows} {
+  position: absolute;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 0;
+}
+.${cls.stepper}:hover .${cls.arrows},
+.${cls.stepper}:focus-within .${cls.arrows} {
+  opacity: 1;
+}
+.${cls.arrow} {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 12px;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 75%, transparent);
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+}
+.${cls.arrow}:hover:not(:disabled) {
+  background: var(--dsw-alias-bg-layer-1);
+}
+.${cls.arrow}:disabled {
+  color: var(--dsw-alias-label-caption);
+  cursor: default;
+}
+.${cls.unit} {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+}
+.${cls.row} .${cls.textInput} {
+  width: 340px;
+  max-width: 52vw;
+}
+.${cls.status} {
+  padding: 16px 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.${cls.rows} + .${cls.status} {
+  padding-top: 12px;
+  padding-bottom: 0;
+}
+.${cls.status}[data-error='true'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+`
+
+/** 注入一次样式表（幂等；返回卸载 disposer）。 */
+export function installStyles(): () => void {
+  if (typeof document === 'undefined') return () => undefined
+  const existing = document.getElementById(STYLE_ID)
+  if (existing !== null) return () => { existing.remove() }
+  const style = document.createElement('style')
+  style.id = STYLE_ID
+  style.dataset.plugin = PLUGIN_ID
+  style.dataset.pluginCss = 'pwa-desktop'
+  style.textContent = CSS
+  document.head.appendChild(style)
+  return () => { style.remove() }
+}

@@ -1,5 +1,19 @@
-﻿target/
-.tmp-search/
-.tmp/
+node_modules/
+lib/
+build/
+lib-tests/
+.pnpm-store/
+.pnpm-cache/
+.pnpm-local/
+.corepack/
 *.log
-.perf/
+*.tsbuildinfo
+*.js.map
+.DS_Store
+Thumbs.db
+
+# Rust 桌面壳（本地构建产物与调试材料）
+rust/target/
+rust/.tmp-search/
+rust/.tmp/
+rust/.perf/
