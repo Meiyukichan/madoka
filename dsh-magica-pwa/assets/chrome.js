@@ -7,6 +7,30 @@
 const CHROME_SLACK = 4;
 const BAR_REST_HEIGHT = 32 + CHROME_SLACK;
 
+// 高度自适应：menu-h 的数值是 Rust 侧的逻辑像素，而页面是按 CSS 像素量的；
+// 高 DPI 下两者换算比例可能不是 1:1（实测约 1.14）。先按比例请求，下一帧再用
+// window.innerHeight 复核，不够就按实测比例再补（最多 5 次，会收敛）。
+let heightRatio = 1;
+let heightNeed = 0;
+
+function applyHeight(need, attempt) {
+	const req = Math.max(BAR_REST_HEIGHT, Math.ceil(need * heightRatio) + 2);
+	ipc('menu-h:' + req);
+	requestAnimationFrame(() => {
+		if (need !== heightNeed) return; // 期间需求变了，让新的那次负责
+		const got = window.innerHeight || 0;
+		if (got > 0 && got + 0.5 < need && attempt < 5) {
+			heightRatio = Math.min(2, Math.max(heightRatio, req / got));
+			applyHeight(need, attempt + 1);
+		}
+	});
+}
+
+function ensureHeight(cssNeed) {
+	heightNeed = Math.max(1, Math.ceil(cssNeed));
+	applyHeight(heightNeed, 0);
+}
+
 const tabsEl = document.getElementById('tabs');
 const bar = document.getElementById('bar');
 const dragEl = document.getElementById('drag');
@@ -146,7 +170,7 @@ function closeMenu() {
 	menuEl.classList.remove('open');
 	menuEl.textContent = '';
 	if (moreButton) moreButton.setAttribute('aria-expanded', 'false');
-	ipc('menu-h:' + BAR_REST_HEIGHT);
+	if (bar) ensureHeight(bar.getBoundingClientRect().bottom + 2);
 }
 
 function openMenu(kind) {
@@ -179,10 +203,10 @@ function openMenu(kind) {
 	menuEl.classList.add('open');
 	menuOpen = true;
 	if (moreButton) moreButton.setAttribute('aria-expanded', String(kind === 'more'));
-	// 先加 .open 再量高度，否则量到 0；再通知 Rust 增高（+8 给阴影留余量）。
-	const height = Math.ceil(34 + menuEl.getBoundingClientRect().height + 8 + CHROME_SLACK);
-	ipc('log:menu-h ' + height);
-	ipc('menu-h:' + height);
+	// 先加 .open 再量底边，否则量到 0；阴影是 0 8px 28px → 底部再留 8+28+2。
+	const need = Math.ceil(menuEl.getBoundingClientRect().bottom + 8 + 28 + 2);
+	ipc('log:menu-h ' + need);
+	ensureHeight(need);
 }
 
 // 暴露给宿主：自测/宿主脚本按名字打开菜单（闭包里的函数全局看不到）。
@@ -326,7 +350,6 @@ ipc('log:chrome ready');
 		tip.classList.add('show');
 		if (!grown) {
 			grown = true;
-			ipc('menu-h:' + (72 + CHROME_SLACK));
 		}
 		const box = anchor.getBoundingClientRect();
 		const width = tip.getBoundingClientRect().width;
@@ -335,8 +358,8 @@ ipc('log:chrome ready');
 		let left = box.left - width - 6;
 		if (left < 6) left = Math.min(box.right + 6, window.innerWidth - width - 6);
 		tip.style.left = left + 'px';
-		// **不再增高 WebView**：resize 会打断紧接着的点击（实测过：悬停后再点没反应）。
-		// 提示条直接画在标题栏内，靠左对齐锚点，不遮挡按钮本身。
+		// 按提示条**真实底边 + 阴影**要高度：阴影 0 4px 14px，再多 2px 余量。
+		ensureHeight(tip.getBoundingClientRect().bottom + 4 + 14 + 2);
 	}
 
 	// 供菜单/命令调用：立即收起提示，并在本次悬停内不再弹出。
@@ -351,7 +374,7 @@ ipc('log:chrome ready');
 		tip.classList.remove('show');
 		if (grown) {
 			grown = false;
-			ipc('menu-h:' + BAR_REST_HEIGHT);
+			if (bar) ensureHeight(bar.getBoundingClientRect().bottom + 2);
 		}
 	}
 
@@ -437,3 +460,6 @@ ipc('log:chrome ready');
 		timer = setTimeout(() => el.classList.remove('show'), 1200);
 	};
 })();
+
+// 启动时校准一次静止高度：#bar 的底边（含 1px 分隔线）必须完整可见。
+if (bar) ensureHeight(bar.getBoundingClientRect().bottom + 2);
