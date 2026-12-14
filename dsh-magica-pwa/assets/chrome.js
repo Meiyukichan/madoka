@@ -419,3 +419,16 @@ ipc('log:chrome ready');
 	window.__openAddressBar = show;
 	window.__submitAddressBar = submit;
 })();
+
+// ── 缩放百分比提示（Ctrl+滚轮 / Ctrl+± / Ctrl+0 时由 Rust 调用）───────────────
+(function () {
+	const el = document.getElementById('zoomtip');
+	if (!el) return;
+	let timer = 0;
+	window.__showZoom = function (pct) {
+		el.textContent = pct + '%';
+		el.classList.add('show');
+		clearTimeout(timer);
+		timer = setTimeout(() => el.classList.remove('show'), 1200);
+	};
+})();

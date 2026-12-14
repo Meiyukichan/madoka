@@ -142,6 +142,13 @@
 		box-shadow: 0 4px 14px rgba(0,0,0,.24); white-space: nowrap; display: none; pointer-events: none; }
 	#tip.show { display: block; }
 	.mi.sep { height: .5px; padding: 0; margin: 4px 6px; background: var(--menu-border); pointer-events: none; }
+	/* 缩放百分比提示：Ctrl+滚轮 / Ctrl+± / Ctrl+0 时短暂显示，仿浏览器/PWA 的缩放浮层。 */
+	#zoomtip { position: fixed; left: 50%; top: 4px; transform: translateX(-50%);
+		padding: 2px 8px; border-radius: 6px; font-size: 12px; line-height: 1.4;
+		background: var(--tab-active-bg); color: var(--fg);
+		border: .5px solid var(--tab-active-ring); box-shadow: var(--tab-active-shadow);
+		opacity: 0; transition: opacity 120ms ease; pointer-events: none; }
+	#zoomtip.show { opacity: 1; }
 </style>
 </head><body>
 <div id="bar">
@@ -168,6 +175,7 @@
 
 <div id="menu" role="menu"></div>
 <div id="tip"></div>
+<div id="zoomtip"></div>
 
 
 </body></html>

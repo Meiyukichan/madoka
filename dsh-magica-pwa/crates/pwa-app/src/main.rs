@@ -585,6 +585,8 @@ struct Tab {
     is_dsh: bool,
     /// 上一次设过的内存档位（true=Low）。避免每次切标签都重设触发重绘。
     low_memory: std::cell::Cell<bool>,
+    /// 页面缩放比例（1.0 = 100%）。由 Ctrl+滚轮 / Ctrl+± / Ctrl+0 调整。
+    zoom: f64,
 }
 
 struct Shell {
@@ -739,6 +741,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         has_title: false,
         is_dsh: initial_is_dsh,
         low_memory: std::cell::Cell::new(false),
+        zoom: 1.0,
     });
     shell.active = id;
     for tab in &shell.tabs {
@@ -871,6 +874,17 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
     match build_tab_view(state, id, &url, bounds) {
         Ok(view) => {
             log(&format!("重建被丢弃的标签 {id}：{url}"));
+            // 缩放比是标签级状态：重建 WebView 后重新应用，避免 discard 后回到 100%。
+            let zoom = state
+                .borrow()
+                .tabs
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.zoom)
+                .unwrap_or(1.0);
+            if zoom != 1.0 {
+                let _ = view.zoom(zoom);
+            }
             if let Some(tab) = state.borrow_mut().tabs.iter_mut().find(|t| t.id == id) {
                 tab.view = Some(view);
                 tab.discarded = false;
@@ -1367,6 +1381,37 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                 5 => open_url(GITHUB_URL),
                 6 => handle_command(state, "devtools"),
                 _ => {}
+            }
+        }
+        "zoom" => {
+            let rest = argument.unwrap_or("");
+            if let Some((id_text, delta_text)) = rest.split_once(':') {
+                if let (Ok(tab_id), Ok(delta)) = (id_text.parse::<u32>(), delta_text.parse::<i32>()) {
+                    let mut next = None;
+                    {
+                        let mut shell = state.borrow_mut();
+                        if let Some(tab) = shell.tabs.iter_mut().find(|t| t.id == tab_id) {
+                            tab.zoom = if delta == 0 {
+                                1.0
+                            } else {
+                                (tab.zoom + delta as f64 * 0.1).clamp(0.5, 3.0)
+                            };
+                            if let Some(view) = tab.view.as_ref() {
+                                let _ = view.zoom(tab.zoom);
+                            }
+                            next = Some(tab.zoom);
+                        }
+                    }
+                    if let Some(zoom) = next {
+                        let shell = state.borrow();
+                        if let Some(chrome) = shell.chrome.as_ref() {
+                            let pct = (zoom * 100.0).round() as i32;
+                            let _ = chrome.evaluate_script(&format!(
+                                "window.__showZoom && window.__showZoom({pct})"
+                            ));
+                        }
+                    }
+                }
             }
         }
         // 兜底必须放在最后：Rust 里 catch-all 之后的臂不可达。
@@ -2020,11 +2065,17 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
         if let Some(cached) = read_cached_token(&dir.join("token.json")) {
             let token = cached.trim().to_string();
             if !token.is_empty() {
-                log("复用已在运行的 dsh web（3080），使用已缓存 token");
-                return format!("http://127.0.0.1:{DSH_PORT}/?token={token}");
+                let url = format!("http://127.0.0.1:{DSH_PORT}/?token={token}");
+                // 缓存的 token 可能已过期（dsh web 重启过），**验证过才复用**，
+                // 否则打开的就是鉴权失败页。
+                if url_authenticated(&url) {
+                    log("复用已在运行的 dsh web（3080），使用已缓存 token");
+                    return url;
+                }
+                log("缓存的 token 已失效");
             }
         }
-        log("3080 在运行但没有 token → 重启 dsh web 以获取新 token");
+        log("3080 在运行但没有可用 token → 重启 dsh web 以获取新 token");
         kill_dsh_web();
         std::thread::sleep(std::time::Duration::from_millis(600));
     } else {
@@ -2542,6 +2593,19 @@ fn build_tab_view(
   }};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
+  // 浏览器式缩放：Ctrl+滚轮 / Ctrl+= / Ctrl+- / Ctrl+0，由 Rust 侧记缩放比并刷新标题栏百分比。
+  document.addEventListener('wheel', (e) => {{
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    post('zoom:{id}:' + (e.deltaY < 0 ? 1 : -1));
+  }}, {{ passive: false }});
+  document.addEventListener('keydown', (e) => {{
+    if (!e.ctrlKey || e.altKey) return;
+    if (e.key === '=' || e.key === '+') {{ e.preventDefault(); post('zoom:{id}:1'); }}
+    else if (e.key === '-') {{ e.preventDefault(); post('zoom:{id}:-1'); }}
+    else if (e.key === '0') {{ e.preventDefault(); post('zoom:{id}:0'); }}
+  }});
+
   // 初始化脚本执行时 window.ipc 可能还没挂上，前 10 秒补几次（幂等，服务端只取最后值）。
   let tries = 0;
   const retry = setInterval(() => {{
@@ -2552,8 +2616,6 @@ fn build_tab_view(
         ))
         // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
         .with_initialization_script(EDGE_JS)
-        // 浏览器式缩放：Ctrl+滚轮 / Ctrl+= / Ctrl+- / Ctrl+0（WebView2 原生实现，wry 默认关闭）。
-        .with_hotkeys_zoom(true)
         .build_as_child(window.as_ref())?;
     Ok(view)
 }
