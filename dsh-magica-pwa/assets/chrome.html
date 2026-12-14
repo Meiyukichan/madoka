@@ -54,8 +54,12 @@
 	#tabs { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden;
 		scrollbar-width: none; }
 	#tabs::-webkit-scrollbar { display: none; }
+	/* Chrome 的等宽模型：基准宽 180px，空间不够时所有标签等比收缩（最小 48px），
+	   富余时最多长到 220px。宽度与标题长短无关，所以增删标签时位置不会乱跳。 */
 	.tab { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 10px; border: 0; border-radius: 8px;
-		background: transparent; color: var(--dim); font: inherit; cursor: default; max-width: 200px; flex: 0 0 auto; }
+		background: transparent; color: var(--dim); font: inherit; cursor: default;
+		width: 180px; flex: 1 1 auto; min-width: 48px; max-width: 220px;
+		transition: width 140ms ease, background-color 120ms ease; }
 	.tab:hover { background: var(--hover); color: var(--fg); }
 	.tab[aria-selected="true"] { background: var(--chip); color: var(--fg); }
 	.tab .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
