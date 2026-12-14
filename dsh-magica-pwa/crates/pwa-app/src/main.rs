@@ -48,7 +48,7 @@ const SHELL_PORT: u16 = 3084;
 /// 标题栏高度（逻辑像素）。
 const BAR_HEIGHT: f64 = 32.0;
 /// 等 `dsh web` 打印「带 token 的地址」的上限。窗口早就画出来了，等多久都不影响体验。
-const TOKEN_WAIT: Duration = Duration::from_secs(120);
+const TOKEN_WAIT: Duration = Duration::from_secs(180);
 
 /// 把 SVG 变成可放进 CSS 的 data URI（百分号编码，不引入 base64 依赖）。
 fn svg_data_uri(svg: &str) -> String {
@@ -2061,18 +2061,8 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
         }
     });
 
-    thread::spawn(move || {
-        let _ = child.wait();
-    });
 
-    let deadline = Instant::now() + TOKEN_WAIT;
-    while Instant::now() < deadline {
-        if let Some(value) = found.lock().unwrap().clone() {
-            return Ok(Some(value));
-        }
-        thread::sleep(Duration::from_millis(150));
-    }
-    Ok(None)
+    let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));     let exited_flag = Arc::clone(&exited);     thread::spawn(move || {         let _ = child.wait();         exited_flag.store(true, std::sync::atomic::Ordering::SeqCst);     });      let deadline = Instant::now() + TOKEN_WAIT;     loop {         if let Some(value) = found.lock().unwrap().clone() {             return Ok(Some(value));         }         if exited.load(std::sync::atomic::Ordering::SeqCst) {             crate::log("dsh web 提前退出，没有等到地址");             return Ok(None);         }         if Instant::now() >= deadline {             break;         }         thread::sleep(Duration::from_millis(150));     }     crate::log(&format!("等待 dsh web 打印地址超时（{}s）", TOKEN_WAIT.as_secs()));     Ok(None)
 }
 
 // ── token 缓存 ─────────────────────────────────────────────────────────────
