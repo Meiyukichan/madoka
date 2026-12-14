@@ -75,8 +75,12 @@
 	.tab[aria-selected="true"] { background: var(--tab-active-bg); color: var(--fg);
 		box-shadow: inset 0 0 0 .5px var(--tab-active-ring), var(--tab-active-shadow); }
 	/* Home 页签的鲸鱼图标（其它页签这个 span 是空的，只占位保持对齐一致）。 */
-	.tab .icon { width: 14px; height: 14px; display: grid; place-items: center; flex: 0 0 auto; }
-	.tab .icon img { width: 14px; height: 14px; display: block; }
+	.tab .icon { width: 16px; height: 16px; display: grid; place-items: center; flex: 0 0 auto; }
+	/* Home 的鲸鱼用 mask + currentColor：颜色跟随页签文字色，深浅主题自动适配；
+	   用 <img> 会把颜色写死（深色主题下几乎看不见）。 */
+	.tab .icon.home { background-color: currentColor;
+		-webkit-mask: url(/whale.svg) no-repeat center / contain;
+		mask: url(/whale.svg) no-repeat center / contain; }
 	.tab .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.tab .close { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; opacity: .6; }
 	.tab:hover .close, .tab[aria-selected="true"] .close { opacity: .65; }
