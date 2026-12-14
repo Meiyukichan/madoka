@@ -211,6 +211,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
     // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
     let dir = writable_dir();
+    if let Some(u) = std::env::args().skip(1).collect::<Vec<_>>().windows(2).find(|w| w[0] == "--url").map(|w| w[1].clone()) {
+        if let Some(t) = token_from_url(&u) {
+            save_cached_token(&cache_dir().join("token.json"), &t);
+            crate::log("已缓存 --url 里的 token");
+        }
+    }
     // profile 放 %LOCALAPPDATA%\dsh-magica-pwa\WebView2，用环境变量指过去
     // （wry 的 WebContext 在本组合下会 0x8000FFFF，环境变量实测有效）。
     {
@@ -1804,6 +1810,41 @@ fn start_dsh_loader(dir: std::path::PathBuf) -> std::sync::mpsc::Receiver<String
 }
 
 /// 解析顺序：3081 复用 → 自己起 → 回退 3080。
+/// 把旧版本留下的 token / runtime 记录搬到新数据目录（只在目标不存在时复制）。
+fn migrate_legacy() {
+    let new_dir = user_data_dir();
+    let mut olds: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
+    // 旧 token 缓存：%LOCALAPPDATA%\dsh-pwa\token.json
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        olds.push((
+            std::path::PathBuf::from(local).join("dsh-pwa").join("token.json"),
+            cache_dir().join("token.json"),
+        ));
+    }
+    // 旧 runtime 记录：~/.dsh/storages/pwa/runtime.json
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        olds.push((
+            std::path::PathBuf::from(home).join(".dsh").join("storages").join("pwa").join("runtime.json"),
+            new_dir.join("runtime.json"),
+        ));
+    }
+    for (old, new) in olds {
+        if !new.exists() && old.exists() {
+            if let Ok(bytes) = std::fs::read(&old) {
+                let _ = std::fs::write(&new, bytes);
+                crate::log(&format!("迁移旧数据：{} -> {}", old.display(), new.display()));
+            }
+        }
+    }
+}
+
+/// 从地址里取 ?token= 的值。
+fn token_from_url(url: &str) -> Option<String> {
+    let rest = url.split("token=").nth(1)?;
+    let value = rest.split(['&', '#']).next().unwrap_or("").trim();
+    if value.is_empty() { None } else { Some(value.to_string()) }
+}
+
 fn resolve_dsh_url(dir: &PathBuf) -> String {
     // 快速路径：上次登记过、实例还活着、token 仍有效 → 直接用它，不再 spawn。
     if let Some(recorded) = read_recorded_url() {
@@ -1853,6 +1894,22 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
         record_runtime(pid, &url);
     }
     url
+}
+
+/// 结束正在监听 3081 的 dsh web（重启用）。
+fn kill_dsh_web() {
+    use std::process::Command;
+    let script = "$p = Get-NetTCPConnection -LocalPort 3081 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; foreach ($id in $p) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }";
+    let _ = Command::new("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+        .output();
+    for _ in 0..60 {
+        if !port_open(DSH_PORT) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    log("已结束 3081 上的 dsh web");
 }
 
 fn port_open(port: u16) -> bool {
@@ -2053,12 +2110,6 @@ fn log(message: &str) {
     // 日志写到数据目录，不放在 exe 旁边。
     let mut targets = Vec::new();
     targets.push(user_data_dir().join("shell.log"));
-    let mut targets = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            targets.push(dir.join("shell.log"));
-        }
-    }
     targets.push(cache_dir().join(format!("shell-{}.log", std::process::id())));
     for path in targets {
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
