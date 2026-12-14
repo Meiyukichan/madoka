@@ -23,6 +23,11 @@
 		/* 鲸鱼 logo 的墨色：与 DSH 的 FishLogo 同义（它用 fill=currentColor，即主文字色）。 */
 		--logo-ink: #f9fafb;
 		--logo: url("__LOGO_URI_DARK__");
+		/* 地址输入框（DSH Input 风格）：深浅两套底色/边框/聚焦主色。 */
+		--input-bg: rgba(255, 255, 255, .06);
+		--input-bg-focus: rgba(255, 255, 255, .10);
+		--input-border: rgba(255, 255, 255, .20);
+		--accent: rgb(122, 170, 255);
 	}
 	/* 浅色：值取自 DSH 的 alias token（design-platform.css），不是我们自造的灰。 */
 	:root[data-theme="light"] {
@@ -42,6 +47,10 @@
 		--menu-border: rgba(0, 0, 0, .08);
 		--logo-ink: #0f1115;
 		--logo: url("__LOGO_URI_LIGHT__");
+		--input-bg: rgba(38, 49, 72, .04);
+		--input-bg-focus: #ffffff;
+		--input-border: rgba(0, 0, 0, .16);
+		--accent: rgb(65, 118, 230);
 	}
 
 	* { box-sizing: border-box; }
@@ -185,6 +194,28 @@
 	@keyframes pwa-download-indeterminate {
 		0% { transform: translateX(-110%); }
 		100% { transform: translateX(310%); }
+	}
+	/* 地址输入框（点 ＋ 打开，替代页签行）：DSH Input 风格 —— 圆角、深浅底色、聚焦主色描边。 */
+	#address {
+		flex: 0 1 240px;
+		min-width: 120px;
+		height: 24px;
+		padding: 0 10px;
+		border: .5px solid var(--input-border);
+		border-radius: 8px;
+		background: var(--input-bg);
+		color: var(--fg);
+		font: inherit;
+		font-size: 12.5px;
+		line-height: 22px;
+		outline: none;
+		transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+	}
+	#address::placeholder { color: var(--dim); }
+	#address:focus {
+		background: var(--input-bg-focus);
+		border-color: var(--accent);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
 	}
 </style>
 </head><body>
