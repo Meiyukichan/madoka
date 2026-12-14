@@ -347,7 +347,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 注入时机不一定是「loading 中」：DOM 已就绪时 DOMContentLoaded 不会再触发，
     // 那个回调就永远不跑 —— 表现为标题栏所有按钮失效、IPC 一条都收不到（实测）。
     let boot = format!(
-        "(function(){{var run=function(){{{boot_js}}};if(document.readyState==='loading'){{document.addEventListener('DOMContentLoaded',run);}}else{{run();}}}})();"
+        "(function(){{if(window.__chromeBooted)return;window.__chromeBooted=true;var run=function(){{{boot_js}}};if(document.readyState==='loading'){{document.addEventListener('DOMContentLoaded',run);}}else{{run();}}}})();"
     );
     let chrome = WebViewBuilder::new()
         // 透明背景：菜单打开时这个 WebView 会临时变高，菜单之外的区域要透出页面。

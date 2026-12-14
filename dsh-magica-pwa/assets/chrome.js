@@ -1,3 +1,7 @@
+// 防止双重启动：宿主注入（boot）与页面 <script> 兜底只跑一份。
+if (window.__chromeBooted) { throw new Error('chrome already booted'); }
+window.__chromeBooted = true;
+
 // 标题栏页面的全部脚本。契约：Rust 是状态的唯一持有人，这里只负责画 + 把点击变成 IPC。
 //
 // IPC 命令名必须与 `crates/pwa-app/src/main.rs` 的 handle_command 完全一致。
