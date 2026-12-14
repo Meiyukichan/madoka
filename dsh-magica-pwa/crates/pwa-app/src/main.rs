@@ -372,7 +372,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let theme_state = Rc::clone(&state);
     let next_theme_poll = std::cell::Cell::new(std::time::Instant::now() + Duration::from_millis(1200));
     // 探针结果经 channel 回到主线程（回调要求 Send，不能直接捕获 Rc）。
-    let (theme_tx, theme_rx) = std::sync::mpsc::channel::<String>();
+    let (theme_tx, theme_rx) = std::sync::mpsc::channel::<(u32, String)>();
 
     event_loop.run(move |event, _, control_flow| {
         if !probed.get() {
@@ -465,7 +465,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
               // 后台标签空闲就挂起（方案 B：真正的内存回收，见 suspend.rs）。
               apply_suspend_policy(&theme_state);
             while let Ok(probe) = theme_rx.try_recv() {
-                handle_theme_probe(&theme_state, &probe);
+                handle_theme_probe(&theme_state, probe.0, &probe.1);
             }
             *control_flow = ControlFlow::WaitUntil(next_theme_poll.get());
         }
@@ -1369,7 +1369,7 @@ fn dsh_url_base(url: &str) -> String {
     }
 }
 
-fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<String>) {
+fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<(u32, String)>) {
     // 回调必须 Send（wry 在 webview 线程上执行），所以不能把 Rc 带进去：
     // 用 channel 把结果送回来，由主线程处理。
     let tx = tx.clone();
@@ -1389,7 +1389,8 @@ fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<String>) 
         };
         let Some(tab) = shell.tabs.iter().find(|tab| tab.id == probe_id) else { return };
     let _ = tab.view.evaluate_script_with_callback(THEME_PROBE, move |result| {
-        let _ = tx.send(result);
+        // 带上探测对象：结果里的 title 只能写回这个标签，不能写回"当前激活标签"。
+        let _ = tx.send((probe_id, result));
     });
 }
 
@@ -1397,7 +1398,7 @@ fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<String>) 
 const THEME_PROBE: &str = "JSON.stringify({dark: !!(document.body && document.body.hasAttribute('data-ds-dark-theme')), color: (document.querySelector('meta[name=\"theme-color\"]') || {getAttribute: function(){return '';}}).getAttribute('content') || '', title: document.title || ''})";
 
 /// 处理探针结果：更新标签名与主题（只在真的变了时才动）。
-fn handle_theme_probe(state: &Rc<RefCell<Shell>>, result: &str) {
+fn handle_theme_probe(state: &Rc<RefCell<Shell>>, probe_id: u32, result: &str) {
     let text = result.trim_matches('"').replace("\\\"", "\"");
     let dark = text.contains("\"dark\":true");
     let title = extract_field(&text, "title");
@@ -1567,10 +1568,16 @@ fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
     let shell = state.borrow();
     let now = now_ms();
     let active = shell.active;
+    let dsh_base = dsh_url_base(&shell.dsh_url);
     for (_index, tab) in shell.tabs.iter().enumerate() {
         // `active` 是标签 id，不是下标——这里按 id 比较。
         if tab.id == active {
             // 前台标签必须保持运行，挂起的立刻唤醒（否则切回来是一片空白）。
+            continue;
+        }
+        // **DSH 页签不挂起**：它上面挂着 WebSocket，挂起会断线，切回来就变成
+        // 「重新连接」（用户报过）。其他站点没有长连接，可以放心挂起。
+        if !dsh_base.is_empty() && tab.url.starts_with(&dsh_base) {
             continue;
         }
         if now.saturating_sub(tab.last_active) >= IDLE_BEFORE_SUSPEND_MS {
