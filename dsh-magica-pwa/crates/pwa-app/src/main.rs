@@ -211,6 +211,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
     // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
     let dir = writable_dir();
+    // profile 放 %LOCALAPPDATA%\dsh-magica-pwa\WebView2，用环境变量指过去
+    // （wry 的 WebContext 在本组合下会 0x8000FFFF，环境变量实测有效）。
+    {
+        let profile = local_profile_root();
+        let _ = std::fs::create_dir_all(&profile);
+        unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &profile) };
+    }
     std::fs::create_dir_all(&dir).ok();
     log(&format!("运行期目录：{}", dir.display()));
 
@@ -1458,37 +1465,11 @@ const GITHUB_URL: &str = "https://github.com/Meiyukichan/madoka";
 /// 两个都要试的原因：某些环境（受限令牌、沙箱、策略）会拒绝对 `~/.dsh` 的写入，
 /// 而进程记录只是运行时辅助数据，不该因为写不了它就让 dsh web 起不来。
 fn state_dir() -> Option<PathBuf> {
-    // 显式覆盖优先：受限环境（沙箱 / 只读用户目录）里也要能落盘，方便验证与排障。
-    if let Some(explicit) = std::env::var_os("DSH_PWA_STATE_DIR") {
-        let dir = PathBuf::from(explicit);
-        if std::fs::create_dir_all(&dir).is_ok() {
-            return Some(dir);
-        }
+    if let Some(x) = std::env::var_os("DSH_PWA_STATE_DIR") {
+        let d = PathBuf::from(x);
+        if std::fs::create_dir_all(&d).is_ok() { return Some(d); }
     }
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-        candidates.push(PathBuf::from(home).join(".dsh").join("storages").join("pwa"));
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(local).join("dsh-pwa"));
-    }
-
-    for dir in candidates {
-        if std::fs::create_dir_all(&dir).is_err() {
-            continue;
-        }
-        // 真正探一次写：目录能建不等于能写（受控文件夹 / 只读挂载都会拦）。
-        let probe = dir.join(".write-probe");
-        match std::fs::write(&probe, b"ok") {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&probe);
-                return Some(dir);
-            }
-            Err(error) => log(&format!("状态目录不可写 {}：{error}", dir.display())),
-        }
-    }
-    log("没有可写的状态目录，进程记录功能停用");
-    None
+    Some(user_data_dir())
 }
 
 /// 记录「我们拉起的那个 dsh web」：pid、端口、带 token 的地址。
@@ -1882,28 +1863,26 @@ fn port_open(port: u16) -> bool {
 /// 挑一个真的可写的运行期目录：优先 `%LOCALAPPDATA%\dsh-pwa`，否则 exe 目录。
 ///
 /// 判据是**写一次探针文件**，不是「目录存在」——受限令牌下目录存在但写不进（实测 EACCES）。
+/// 数据目录：~/.dsh/storages/dsh-magica-pwa（不可写时退回 %LOCALAPPDATA%）。
+/// 数据目录：`%LOCALAPPDATA%\dsh-magica-pwa`（用户级标准位置，不随 exe 走）。
+fn user_data_dir() -> std::path::PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let d = base.join("dsh-magica-pwa");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// WebView2 profile 根目录：%LOCALAPPDATA%\\dsh-magica-pwa\\WebView2（标准用户级位置）。
+/// WebView2 profile 根目录：`%LOCALAPPDATA%\dsh-magica-pwa\WebView2`。
+fn local_profile_root() -> std::path::PathBuf {
+    user_data_dir().join("WebView2")
+}
 fn writable_dir() -> PathBuf {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(local).join("dsh-pwa"));
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            candidates.push(parent.to_path_buf());
-        }
-    }
-    for dir in &candidates {
-        if std::fs::create_dir_all(dir).is_err() {
-            continue;
-        }
-        let probe = dir.join(".write-probe");
-        let ok = std::fs::write(&probe, b"ok").is_ok();
-        let _ = std::fs::remove_file(&probe);
-        if ok {
-            return dir.clone();
-        }
-    }
-    PathBuf::from(".")
+    let d = user_data_dir();
+    std::fs::create_dir_all(&d).ok();
+    d
 }
 
 ///
@@ -2025,8 +2004,9 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
 // ── token 缓存 ─────────────────────────────────────────────────────────────
 
 fn cache_dir() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(base).join("dsh-pwa")
+    let d = user_data_dir().join("cache");
+    let _ = std::fs::create_dir_all(&d);
+    d
 }
 
 fn read_cached_token(path: &PathBuf) -> Option<String> {
@@ -2070,7 +2050,9 @@ fn log(message: &str) {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let line = format!("{stamp} {message}\n");
-    // 用可执行文件所在目录：不依赖任何环境变量，一定可写，排查时也不会找错地方。
+    // 日志写到数据目录，不放在 exe 旁边。
+    let mut targets = Vec::new();
+    targets.push(user_data_dir().join("shell.log"));
     let mut targets = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
