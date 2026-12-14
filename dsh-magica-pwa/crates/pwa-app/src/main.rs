@@ -8,7 +8,7 @@
 //! ```text
 //! 窗口（无边框）
 //! ├─ chrome   WebView：38px 高的标题栏（鲸鱼 / 标签 / ⋯ / 窗口按钮），内联 HTML
-//! └─ tab×N    WebView：每个标签一个独立 WebView，直接加载 http://127.0.0.1:3081
+//! └─ tab×N    WebView：每个标签一个独立 WebView，直接加载 http://127.0.0.1:3080
 //! ```
 //!
 //! 为什么每个标签一个 WebView，而不是一个页面套 iframe：iframe 是**嵌套浏览上下文**，
@@ -38,10 +38,8 @@ use tao::window::{Window, WindowBuilder};
 use wry::dpi::{Position, Size};
 use wry::{Rect, WebView, WebViewBuilder};
 
-/// `dsh web` 的端口。与开发用的 3080 分开，避免互相当成「已经在跑」。
-const DSH_PORT: u16 = 3081;
-/// 宿主（用户自己那份 DSH）常用的端口：3081 起不来时回退到这里。
-const HOST_PORT: u16 = 3080;
+/// `dsh web` 的端口：正式环境直接用 3080。
+const DSH_PORT: u16 = 3080;
 /// 壳自己的页面端口：只发标题栏那张 HTML 和图标，不转发任何数据。
 ///
 /// 为什么不用 `with_html`：WebView2 把 `NavigateToString` 的文档当无来源文档，页面里的内联
@@ -282,7 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 之前把「等端口 + 抓 token」放在建窗口之前，冷启动要等十几秒才见到窗口。
     //
     //   ① `--url` 指定了地址 → 立即可用
-    //   ② 否则先给占位页，后台线程按「3081 复用 → 自己起 → 回退 3080」解析，
+    //   ② 否则先给占位页，后台线程按「3080 复用 → 没有就自己起」解析，
     //      完成后通过 channel 把地址送回主线程，由主线程导航标签。
     // 快速路径：上次登记的地址若验签通过，就在建窗口前同步取到它。
     // 这样复用已有 dsh web 时不会先闪一下「正在启动 dsh web…」。
@@ -502,7 +500,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                   // 饱和自测：脚本化点击所有按钮（DOM 路径，覆盖真实处理器）
                                   String::from(SATURATE_JS)
                               } else if kind == "cookie" {
-                                  String::from("window.ipc.postMessage('open:http://127.0.0.1:3081/')")
+                                  String::from("window.ipc.postMessage('open:http://127.0.0.1:3080/')")
                               } else if kind == "tab" {
                                   String::from("window.ipc.postMessage('open:https://github.com/Meiyukichan/madoka/tree/main')")
                               } else {
@@ -681,7 +679,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
 
     let mut shell = state.borrow_mut();
-    // 初始按地址猜一下（3081 的启动标签会立刻为 true），页面加载后以内容上报为准。
+    // 初始按地址猜一下（3080 的启动标签会立刻为 true），页面加载后以内容上报为准。
     let initial_is_dsh = {
         let base = dsh_url_base(if shell.dsh_url.is_empty() { url } else { &shell.dsh_url });
         same_origin(url, &base)
@@ -706,7 +704,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 第一个创建的标签就是「home」：不管它是占位还是直接给了地址（--url 启动）。
     let is_first_tab = shell.tabs.is_empty();
     // 这个标签是不是 DSH 页面：--url 显式给了地址就用它，否则是空（占位，等 dsh web 就绪）。
-    // home 的**严格定义**：app 启动时加载的那个 dsh web（默认 3081）。
+    // home 的**严格定义**：app 启动时加载的那个 dsh web（默认 3080）。
     // 判据 = 它是第一个标签 且 地址与本次启动的 dsh 地址同源。
     // 手动开的 3082 虽然也是 dsh web，但不是 home，关掉它不会退出 app。
     let is_dsh = {
@@ -1224,7 +1222,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             let target = {
                 let shell = state.borrow();
                 if shell.dsh_url.is_empty() {
-                    String::from("http://127.0.0.1:3081/")
+                    String::from("http://127.0.0.1:3080/")
                 } else {
                     shell.dsh_url.clone()
                 }
@@ -1579,7 +1577,7 @@ fn url_authenticated(url: &str) -> bool {
 /// 判断地址是否属于某个 origin（scheme://host:port）。
 ///
 /// 只作**初始猜测**用：真正判定「是不是 dsh web」靠页面内容上报（见 dsh:<id>:<0|1>），
-/// 因为 3082 端口上也可能是 dsh web，而 3081 也可能是别的东西。
+/// 因为 3082 端口上也可能是 dsh web，而 3080 也可能是别的东西。
 fn same_origin(url: &str, base: &str) -> bool {
     if base.is_empty() || !url.starts_with(base) {
         return false;
@@ -1708,7 +1706,7 @@ fn ask_restart_confirmation(state: &Rc<RefCell<Shell>>) {
     if let Some(chrome) = shell.chrome.as_ref() {
         // 只在页面就绪时调用；失败就退化成直接确认，不让功能卡死。
         let _ = chrome.evaluate_script(
-            "window.__confirmRestart && window.__confirmRestart('重启会结束其它 dsh web 实例（3080 宿主保留）')",
+            "window.__confirmRestart && window.__confirmRestart('重启会结束所有 dsh web 实例（含 3080）')",
         );
         log("已弹出重启确认条");
     }
@@ -1721,33 +1719,22 @@ fn ask_restart_confirmation(state: &Rc<RefCell<Shell>>) {
 /// `DSH_PWA_RESTART_INCLUDE_HOST=1`。
 fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
     let _ = state;
-    let include_host = std::env::var("DSH_PWA_RESTART_INCLUDE_HOST").as_deref() == Ok("1");
-    log(&format!("重启 dsh web：开始（包含宿主={include_host}）"));
-    let script = format!(
-        "$targets = @(); \
-        $rec = Join-Path $env:USERPROFILE '.dsh\\storages\\pwa\\runtime.json'; \
-        if (Test-Path $rec) {{ $targets += ((Get-Content $rec -Raw | ConvertFrom-Json).pid) }}; \
-        $targets = $targets | Where-Object {{ $_ -gt 0 }} | Select-Object -Unique; \
-        if ($targets.Count -eq 0) {{ \
-          $targets = Get-CimInstance Win32_Process | Where-Object {{ \
-            $_.Name -eq 'node.exe' -and $_.CommandLine -match 'dsh' -and $_.CommandLine -match 'web' \
-          }} | Select-Object -ExpandProperty ProcessId \
-        }}; \
-        $hostPid = (Get-NetTCPConnection -LocalPort {host} -State Listen -ErrorAction SilentlyContinue \
-          | Select-Object -First 1).OwningProcess; \
-        $skipped = 0; \
-        if (-not {include}) {{ \
-          $skipped = ($targets | Where-Object {{ $_ -eq $hostPid }}).Count; \
-          $targets = $targets | Where-Object {{ $_ -ne $hostPid }} \
-        }}; \
-        foreach ($id in $targets) {{ Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }}; \
-        \"killed=$($targets.Count) skipped=$skipped\"",
-        host = HOST_PORT,
-        include = if include_host { "$true" } else { "$false" },
+    // 正式环境：**所有 dsh web 端口一起停**（含 3080），不再有「保留宿主」的特例。
+    log("重启 dsh web：停止 3080 / 3081 上的所有实例");
+    let script = concat!(
+        "$targets = @(); ",
+        "$rec = Join-Path $env:USERPROFILE '.dsh\\storages\\pwa\\runtime.json'; ",
+        "if (Test-Path $rec) { $targets += ((Get-Content $rec -Raw | ConvertFrom-Json).pid) }; ",
+        "foreach ($port in 3080,3081) { ",
+        "  $targets += (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess) ",
+        "}; ",
+        "$targets = $targets | Where-Object { $_ -gt 0 } | Select-Object -Unique; ",
+        "foreach ($id in $targets) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }; ",
+        "\"killed=$($targets.Count)\""
     );
-    match Command::new("powershell").args(["-NoProfile", "-Command", &script]).output() {
+    match Command::new("powershell").args(["-NoProfile", "-Command", script]).output() {
         Ok(output) => log(&format!(
-            "停止结果：{}（宿主端口 {HOST_PORT} 已跳过）",
+            "停止结果：{}",
             String::from_utf8_lossy(&output.stdout).trim()
         )),
         Err(error) => log(&format!("停止进程失败：{error}")),
@@ -1849,7 +1836,7 @@ fn start_dsh_loader(dir: std::path::PathBuf) -> std::sync::mpsc::Receiver<String
     rx
 }
 
-/// 解析顺序：3081 复用 → 自己起 → 回退 3080。
+/// 解析顺序：3080 复用（读缓存 token）→ 没有就自己拉起 dsh web。
 
 /// 从地址里取 ?token= 的值。
 fn token_from_url(url: &str) -> Option<String> {
@@ -1872,12 +1859,12 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
     let token = if port_open(DSH_PORT) {
         match read_cached_token(&dir.join("token.json")) {
             Some(cached) => {
-                log("复用已在运行的 dsh web（3081），使用已缓存 token");
+                log("复用已在运行的 dsh web（3080），使用已缓存 token");
                 Some(cached)
             }
             None => {
-                // 3081 在跑但数据目录里没有 token：结束它再重新拉起，拿一个新 token。
-                log("3081 在运行但没有 token → 重启 dsh web 以获取新 token");
+                // 3080 在跑但数据目录里没有 token：结束它再重新拉起，拿一个新 token。
+                log("3080 在运行但没有 token → 重启 dsh web 以获取新 token");
                 kill_dsh_web();
                 std::thread::sleep(std::time::Duration::from_millis(600));
                 spawn_dsh_web(dir).ok().flatten()
@@ -1888,11 +1875,6 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
         let spawned = spawn_dsh_web(dir).ok().flatten();
         if port_open(DSH_PORT) {
             spawned
-        } else if port_open(HOST_PORT) {
-            log(&format!("{DSH_PORT} 未能就绪，回退到 {HOST_PORT}（详见 dsh-web.log）"));
-            active_port = HOST_PORT;
-            // 缓存 token 是给 3081 的，换端口必须丢弃，否则只会打开鉴权失败页。
-            None
         } else {
             spawned
         }
@@ -1920,10 +1902,10 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
     url
 }
 
-/// 结束正在监听 3081 的 dsh web（重启用）。
+/// 结束正在监听 3080 的 dsh web（重启用）。
 fn kill_dsh_web() {
     use std::process::Command;
-    let script = "$p = Get-NetTCPConnection -LocalPort 3081 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; foreach ($id in $p) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }";
+    let script = "$p = Get-NetTCPConnection -LocalPort 3080 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; foreach ($id in $p) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }";
     let _ = Command::new("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
         .output();
@@ -1933,7 +1915,7 @@ fn kill_dsh_web() {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    log("已结束 3081 上的 dsh web");
+    log("已结束 3080 上的 dsh web");
 }
 
 fn port_open(port: u16) -> bool {
@@ -2332,7 +2314,7 @@ fn build_tab_view(
       (typeof window.__ModuleLoader__ === 'object' && window.__ModuleLoader__ !== null)
     );
     // **内容级判定**：只有真的 dsh web 才有这些标记（3082 端口的 dsh web 也有，
-    // 而 3081 上如果换成别的东西就没有）。结果上报给 Rust，用于驻留/挂起策略。
+    // 而 3080 上如果换成别的东西就没有）。结果上报给 Rust，用于驻留/挂起策略。
     if (window.__dshReported !== isDsh) {{
       window.__dshReported = isDsh;
       post('dsh:{id}:' + (isDsh ? '1' : '0'));
