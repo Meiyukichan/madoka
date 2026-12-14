@@ -1,0 +1,123 @@
+name: Release PWA shell
+
+# 触发方式：
+#   1. 手动 workflow_dispatch（先验证流程）
+#   2. 推 `pwa-v*` 标签（例如 pwa-v0.1.0）
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'pwa-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (windows-x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dsh-magica-pwa
+
+      - name: Build release
+        working-directory: dsh-magica-pwa
+        run: cargo build --release --locked
+
+      - name: Smoke test
+        working-directory: dsh-magica-pwa
+        shell: pwsh
+        run: |
+          cargo test --release --locked
+          $exe = "target\release\dsh-magica-pwa.exe"
+          if (-not (Test-Path $exe)) { throw "exe 未产出" }
+          $vi = (Get-Item $exe).VersionInfo
+          Write-Host "Company=$($vi.CompanyName) Product=$($vi.ProductName) Version=$($vi.FileVersion)"
+          if (-not $vi.CompanyName) { throw "缺少 CompanyName，签名会显示空白发布者" }
+
+      # 未签名产物：签名任务的输入，也是「没配签名」时的兜底发布物。
+      - name: Upload unsigned artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-magica-pwa-unsigned
+          path: dsh-magica-pwa/target/release/dsh-magica-pwa.exe
+          if-no-files-found: error
+
+  # 免费 OSS 签名（SignPath Foundation）。
+  # SIGNPATH_ORGANIZATION_ID 未配置时整步跳过，仓库照常可用。
+  sign:
+    name: Sign (SignPath)
+    needs: build
+    if: vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dsh-magica-pwa-unsigned
+          path: unsigned
+
+      - name: Zip for SignPath
+        run: |
+          cd unsigned
+          zip -r ../unsigned.zip dsh-magica-pwa.exe
+
+      - name: Submit signing request
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIG_SLUG }}
+          path: unsigned.zip
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Upload signed artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-magica-pwa-signed
+          path: signed/dsh-magica-pwa.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [build, sign]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dsh-magica-pwa-*
+          path: artifacts
+
+      - name: Collect assets
+        run: |
+          mkdir -p out
+          if [ -f artifacts/dsh-magica-pwa-signed/dsh-magica-pwa.exe ]; then
+            cp artifacts/dsh-magica-pwa-signed/dsh-magica-pwa.exe out/dsh-magica-pwa.exe
+            echo "SIGN_STATE=signed" >> "$GITHUB_ENV"
+          else
+            cp artifacts/dsh-magica-pwa-unsigned/dsh-magica-pwa.exe out/dsh-magica-pwa.exe
+            echo "SIGN_STATE=unsigned" >> "$GITHUB_ENV"
+          fi
+          ls -l out
+
+      - name: Create release
+        if: startsWith(github.ref, 'refs/tags/pwa-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/dsh-magica-pwa.exe
+          name: DSH Magica PWA ${{ github.ref_name }}
+          body: |
+            DSH Magica PWA —— dsh web 的桌面外壳（Rust + WebView2）。
+
+            构建来源：`${{ github.sha }}`
+            签名状态：`${{ env.SIGN_STATE }}`（`signed` = 已通过 SignPath 代码签名）
