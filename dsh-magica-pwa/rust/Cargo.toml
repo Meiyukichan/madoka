@@ -13,7 +13,9 @@ rust-version = "1.85"
 [workspace.dependencies]
 
 tao = "0.38.0"
-wry = "0.58.2"
+# `devtools`：wry 的 WebView::open_devtools 在 release 下由这个 feature 打开（Windows 实现是
+# WebView2 的 OpenDevToolsWindow，新建一个 DevTools 窗口）。没有它 release 里连方法都不存在。
+wry = { version = "0.58.2", features = ["devtools"] }
 # 过渡期保留：HTML 标题栏需要一个只发三张静态资源的 loopback 服务。
 tiny_http = "0.12.0"
 windows-sys = { version = "0.101.0", features = [
@@ -21,6 +23,7 @@ windows-sys = { version = "0.101.0", features = [
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_System_Threading",
+  "Win32_System_Com",
   "Win32_Security",
   "Win32_UI_Controls",
   "Win32_UI_HiDpi",

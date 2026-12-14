@@ -14,8 +14,28 @@ const BAR_REST_HEIGHT = BAR_PX + CHROME_SLACK;
 // Rust 按物理像素设 WebView 大小。不能把 CSS px 当窗口逻辑像素用：两者在高 DPI 下比例不一致。
 let heightNeed = 0;
 
+// 当前所有浮层（菜单 / tooltip / 下载 toast）需要的总高度：取各自底边最大值。
+// 多个浮层同时存在时不能被其中一个收起就压回 32px（会裁掉另一个）。
+function currentChromeNeed() {
+	const barEl = document.getElementById('bar');
+	let need = barEl ? barEl.getBoundingClientRect().bottom : BAR_PX + CHROME_SLACK;
+	const menu = document.getElementById('menu');
+	if (menu && menu.classList.contains('open')) {
+		need = Math.max(need, menu.getBoundingClientRect().bottom + 8 + 28 + 2);
+	}
+	const tip = document.getElementById('tip');
+	if (tip && tip.classList.contains('show')) {
+		need = Math.max(need, tip.getBoundingClientRect().bottom + 4 + 14 + 2);
+	}
+	const toast = document.getElementById('download');
+	if (toast && toast.classList.contains('show')) {
+		need = Math.max(need, toast.getBoundingClientRect().bottom + 8);
+	}
+	return need;
+}
+
 function ensureHeight(cssNeed) {
-	heightNeed = Math.max(1, Math.ceil(cssNeed));
+	heightNeed = Math.max(1, Math.ceil(cssNeed), Math.ceil(currentChromeNeed()));
 	ipc('menu-h:' + Math.ceil(heightNeed * (window.devicePixelRatio || 1)));
 }
 function reportBar() {
@@ -151,7 +171,8 @@ const MENU_ITEMS = {
 		{ sep: true },
 		{ label: '在浏览器中预览', disabled: true },
 		{ label: 'GitHub 仓库', cmd: 'open:https://github.com/Meiyukichan/madoka/tree/main' },
-		{ label: '开发者工具', disabled: true },
+		{ label: '我的下载', cmd: 'open-downloads' },
+		{ label: '开发者工具', cmd: 'devtools' },
 	],
 };
 let menuOpen = false;
@@ -183,6 +204,8 @@ function openMenu(kind) {
 		if (!item.sep) {
 			row.textContent = item.label;
 			// disabled 的项外观与普通项完全一致，只是不绑 click —— 点了没有任何反应。
+			// 加个 class 只给自测识别（没有对应 CSS，不影响外观）。
+			if (item.disabled) row.classList.add('disabled');
 			if (!item.disabled) {
 				row.addEventListener('click', () => {
 					closeMenu();
@@ -449,6 +472,114 @@ ipc('log:chrome ready');
 		clearTimeout(timer);
 		timer = setTimeout(() => el.classList.remove('show'), 1200);
 	};
+})();
+
+// ── 下载提示（toast，由 Rust 调 window.__download）────────────────────────────
+// 画在标题栏下方：显示时临时撑高 chrome WebView（ensureHeight），几秒后收回。
+// 进行中的下载只在开始时弹一次（避免长时间挡住页面顶部），后续进度更新文字与进度条；
+// 完成 / 失败时再弹一次，6 秒后自动消失。完整进度在「我的下载」页里看。
+(function () {
+	const el = document.getElementById('download');
+	if (!el) return;
+	const mainEl = el.querySelector('.download-main');
+	const subEl = el.querySelector('.download-sub');
+	const barEl = el.querySelector('.download-bar');
+	const fillEl = barEl ? barEl.querySelector('i') : null;
+	const iconEl = el.querySelector('.dl-icon');
+	const ICONS = {
+		running: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11m0 0l-4-4m4 4l4-4M5 17.5v1.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5"/></svg>',
+		completed: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg>',
+		failed: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>',
+	};
+	let hideTimer = 0;
+	let runningShown = false;
+
+	function formatBytes(bytes) {
+		const n = Number(bytes) || 0;
+		if (n < 1024) return n + ' B';
+		if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+		if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+		return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+	}
+
+	function hide() {
+		if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
+		el.classList.remove('show');
+		// 收回增高前重新量一次：菜单 / tooltip 还开着的话不能压到它们。
+		ensureHeight(currentChromeNeed());
+	}
+
+	function setIcon(state) {
+		if (iconEl) iconEl.innerHTML = ICONS[state] || ICONS.running;
+	}
+
+	window.__download = function (info) {
+		if (!info || !info.id) { runningShown = false; hide(); return; }
+		const name = info.name || '下载';
+		const state = info.state || 'running';
+		const total = Number(info.total) || 0;
+		const received = Number(info.received) || 0;
+		if (state === 'running') {
+			let progressText = '';
+			if (total > 0) {
+				const pct = Math.max(0, Math.min(100, Math.floor((received / total) * 100)));
+				progressText = pct + '%';
+				if (fillEl) fillEl.style.width = pct + '%';
+				if (barEl) barEl.classList.remove('indeterminate');
+			} else {
+				progressText = received > 0 ? '已下载 ' + formatBytes(received) : '';
+				if (barEl) barEl.classList.add('indeterminate');
+			}
+			el.classList.add('running');
+			setIcon('running');
+			if (mainEl) mainEl.textContent = '正在下载：' + name;
+			if (subEl) {
+				subEl.textContent = (progressText ? progressText + ' · ' : '') +
+					'点击 更多 - 我的下载 查看进度';
+			}
+			if (!runningShown) {
+				runningShown = true;
+				el.classList.add('show');
+				ensureHeight(currentChromeNeed());
+				if (hideTimer) clearTimeout(hideTimer);
+				hideTimer = setTimeout(hide, 5000);
+			}
+			return;
+		}
+		runningShown = false;
+		el.classList.remove('running');
+		let main = '';
+		let sub = '';
+		if (state === 'completed') {
+			main = '已下载：' + name;
+			sub = info.path || '已保存到默认下载目录';
+			setIcon('completed');
+		} else if (info.interruptReason === 26) {
+			main = '已取消：' + name;
+			sub = '下载已取消';
+			setIcon('failed');
+		} else if (info.interruptReason === 27) {
+			main = '下载中断：' + name;
+			sub = '应用退出，尚未完成';
+			setIcon('failed');
+		} else {
+			main = '下载失败：' + name;
+			sub = info.error || '下载被中断';
+			setIcon('failed');
+		}
+		if (mainEl) mainEl.textContent = main;
+		if (subEl) subEl.textContent = sub;
+		if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
+		el.classList.add('show');
+		ensureHeight(currentChromeNeed());
+		hideTimer = setTimeout(hide, 6000);
+	};
+
+	// 点 toast（进行中 / 已完成都行）→ 打开「我的下载」页并收起提示。
+	el.addEventListener('click', () => {
+		ipc('open-downloads');
+		hide();
+	});
 })();
 
 // 启动时把 #bar 的物理底边报给 Rust（标签 WebView 从这里开始），并按需校准标题栏高度。

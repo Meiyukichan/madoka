@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="__THEME__" style="--pwa-bar-bg: __BAR_BG__"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>我的下载</title>
+<style>
+	/* 3084 的本地页拿不到 DSH 的 CSS，所以把 DSH 的 alias token 值抄成壳自己的
+	   --pwa-* 变量（来源：packages/client/ui-theme/src/styles/design-platform.css + base.css）。
+	   深浅两套跟随标题栏主题（html[data-theme] 由 Rust 注入、/downloads.json 轮询兜底、
+	   主题切换时 Rust 还会直接调 window.__theme）。 */
+	:root {
+		--pwa-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+			"Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+		--pwa-radius-xs: 4px;
+		--pwa-radius-sm: 8px;
+		--pwa-radius-md: 12px;
+		--pwa-radius-lg: 16px;
+		--pwa-radius-pill: 999px;
+	}
+	:root[data-theme="light"] {
+		color-scheme: light;
+		/* 页面底色 == 标题栏的 --bar（默认 #ffffff；Rust 会把壳当前 --bar 值写进 --pwa-bar-bg）。 */
+		--pwa-bar-bg: #ffffff;
+		--pwa-bg-base: var(--pwa-bar-bg);
+		/* 浅色：白底 + 浅灰卡片层（在标题栏底色上叠一点黑）。 */
+		--pwa-bg-layer-1: color-mix(in srgb, black 3%, var(--pwa-bar-bg));
+		--pwa-bg-layer-2: color-mix(in srgb, black 6%, var(--pwa-bar-bg));
+		--pwa-bg-layer-3: color-mix(in srgb, black 9%, var(--pwa-bar-bg));
+		--pwa-bg-overlay: rgb(233, 236, 242);
+		--pwa-label-primary: rgb(15, 17, 21);
+		--pwa-label-secondary: rgb(97, 102, 107);
+		--pwa-label-tertiary: rgb(129, 133, 140);
+		--pwa-label-caption: rgb(173, 178, 184);
+		--pwa-border-l1: rgba(0, 0, 0, .04);
+		--pwa-border-l2: rgba(0, 0, 0, .08);
+		--pwa-border-l3: rgba(0, 0, 0, .12);
+		--pwa-border-l4: rgba(0, 0, 0, .16);
+		--pwa-interactive-hover: rgba(38, 49, 72, .06);
+		--pwa-interactive-active: rgba(38, 49, 72, .1);
+		--pwa-brand-primary: rgb(15, 17, 21);
+		--pwa-state-success: rgb(34, 197, 94);
+		--pwa-state-error: rgb(236, 19, 19);
+		--pwa-state-warn: rgb(245, 158, 11);
+		--pwa-link: rgb(65, 118, 230);
+		--pwa-progress-track: rgba(38, 49, 72, .08);
+		--pwa-scrollbar: rgba(38, 49, 72, .18);
+	}
+	:root[data-theme="dark"] {
+		color-scheme: dark;
+		/* 页面底色 == 标题栏的 --bar（默认 #16181d；Rust 会把壳当前 --bar 值写进 --pwa-bar-bg）。 */
+		--pwa-bar-bg: #16181d;
+		--pwa-bg-base: var(--pwa-bar-bg);
+		/* 深色：在标题栏底色上叠一点白，卡片比背景略亮（约 #1f2228 / #252931）。 */
+		--pwa-bg-layer-1: color-mix(in srgb, white 5%, var(--pwa-bar-bg));
+		--pwa-bg-layer-2: color-mix(in srgb, white 8%, var(--pwa-bar-bg));
+		--pwa-bg-layer-3: color-mix(in srgb, white 11%, var(--pwa-bar-bg));
+		--pwa-bg-overlay: rgb(97, 102, 107);
+		--pwa-label-primary: rgb(249, 250, 251);
+		--pwa-label-secondary: rgb(207, 211, 214);
+		--pwa-label-tertiary: rgb(173, 178, 184);
+		--pwa-label-caption: rgb(129, 133, 140);
+		--pwa-border-l1: rgba(255, 255, 255, .05);
+		--pwa-border-l2: rgba(255, 255, 255, .08);
+		--pwa-border-l3: rgba(255, 255, 255, .12);
+		--pwa-border-l4: rgba(255, 255, 255, .16);
+		--pwa-interactive-hover: rgba(255, 255, 255, .07);
+		--pwa-interactive-active: rgba(255, 255, 255, .12);
+		--pwa-brand-primary: rgb(249, 250, 251);
+		--pwa-state-success: rgb(34, 197, 94);
+		--pwa-state-error: rgb(242, 90, 90);
+		--pwa-state-warn: rgb(245, 158, 11);
+		--pwa-link: rgb(122, 170, 255);
+		--pwa-progress-track: rgba(255, 255, 255, .1);
+		--pwa-scrollbar: rgba(255, 255, 255, .18);
+	}
+
+	* { box-sizing: border-box; }
+	html, body { min-height: 100%; }
+	html { background: var(--pwa-bg-base); scrollbar-color: var(--pwa-scrollbar) transparent; }
+	body { margin: 0; background: var(--pwa-bg-base); color: var(--pwa-label-primary);
+		font: 13px/1.5 var(--pwa-font); -webkit-font-smoothing: antialiased; }
+	::-webkit-scrollbar { width: 10px; height: 10px; }
+	::-webkit-scrollbar-track { background: transparent; }
+	::-webkit-scrollbar-thumb { background: var(--pwa-scrollbar); border-radius: 999px; border: 2px solid transparent;
+		background-clip: content-box; }
+	::selection { background: var(--pwa-bg-overlay); }
+
+	.page { max-width: 820px; margin: 0 auto; padding: 26px 28px 40px; }
+	.page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px;
+		margin-bottom: 16px; }
+	.head-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+	h1 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 600; letter-spacing: -.01em;
+		color: var(--pwa-label-primary); }
+	.count { font-size: 12px; color: var(--pwa-label-tertiary); font-variant-numeric: tabular-nums; }
+
+	button { font: inherit; }
+	.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px;
+		padding: 0 10px; border-radius: var(--pwa-radius-md); border: .5px solid var(--pwa-border-l2);
+		background: var(--pwa-bg-layer-2); color: var(--pwa-label-primary); font-size: 12.5px;
+		line-height: 1; white-space: nowrap; cursor: default;
+		transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
+	.btn:hover { background: var(--pwa-interactive-hover); border-color: var(--pwa-border-l3); }
+	.btn:active { background: var(--pwa-interactive-active); }
+	.btn:focus-visible { outline: 2px solid var(--pwa-link); outline-offset: 1px; }
+	.btn svg { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor;
+		stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+	/* 下载列表：紧凑行，外层一张带描边的面板，行间 0.5px 分隔。 */
+	.list { display: flex; flex-direction: column; }
+	.rows { display: flex; flex-direction: column; background: var(--pwa-bg-layer-1);
+		border: .5px solid var(--pwa-border-l2); border-radius: var(--pwa-radius-md);
+		overflow: hidden; }
+	.row { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 9px 12px;
+		transition: background-color 120ms ease; }
+	.row + .row { border-top: .5px solid var(--pwa-border-l2); }
+	.row:hover { background: var(--pwa-interactive-hover); }
+
+	.file-icon { flex: 0 0 auto; width: 34px; height: 34px; border-radius: var(--pwa-radius-sm);
+		background: var(--pwa-bg-layer-2); border: .5px solid var(--pwa-border-l1);
+		display: grid; place-items: center; color: var(--pwa-label-secondary); }
+	.file-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4;
+		stroke-linecap: round; stroke-linejoin: round; }
+
+	.row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+	.row-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+	.row-name { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 600; line-height: 1.4;
+		color: var(--pwa-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.badge { flex: 0 0 auto; display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
+		border-radius: var(--pwa-radius-pill); font-size: 12px; line-height: 1; white-space: nowrap;
+		font-variant-numeric: tabular-nums; }
+	.badge.success { color: var(--pwa-state-success);
+		background: color-mix(in srgb, var(--pwa-state-success) 12%, transparent); }
+	.badge.error { color: var(--pwa-state-error);
+		background: color-mix(in srgb, var(--pwa-state-error) 12%, transparent); }
+	.badge.running, .badge.muted { color: var(--pwa-label-tertiary);
+		background: color-mix(in srgb, var(--pwa-label-tertiary) 12%, transparent); }
+
+	.row-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px;
+		color: var(--pwa-label-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap;
+		overflow: hidden; }
+	.row-meta .sep { flex: 0 0 auto; opacity: .6; }
+	.row-meta .fixed { flex: 0 0 auto; }
+	.row-path { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+		white-space: nowrap; color: var(--pwa-label-tertiary); }
+
+	.progress { height: 4px; border-radius: var(--pwa-radius-pill); background: var(--pwa-progress-track);
+		overflow: hidden; margin: 2px 0 1px; }
+	.progress > i { display: block; height: 100%; border-radius: var(--pwa-radius-pill);
+		background: var(--pwa-brand-primary); transition: width 160ms linear; }
+	.progress.indeterminate > i { width: 35%; animation: pwa-indeterminate 1.15s ease-in-out infinite; }
+	@keyframes pwa-indeterminate {
+		0% { transform: translateX(-110%); }
+		100% { transform: translateX(310%); }
+	}
+
+	.row-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; opacity: .72;
+		transition: opacity 120ms ease; }
+	.row:hover .row-actions, .row:focus-within .row-actions { opacity: 1; }
+	.row-action { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px;
+		border: 0; border-radius: var(--pwa-radius-sm); background: transparent;
+		color: var(--pwa-label-secondary); font-size: 12px; line-height: 1; white-space: nowrap;
+		cursor: default; transition: background-color 120ms ease, color 120ms ease; }
+	.row-action:hover:not(:disabled) { background: var(--pwa-interactive-hover);
+		color: var(--pwa-label-primary); }
+	.row-action:active:not(:disabled) { background: var(--pwa-interactive-active); }
+	.row-action:focus-visible { outline: 2px solid var(--pwa-link); outline-offset: 1px; }
+	.row-action:disabled { opacity: .38; }
+	.row-action svg { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor;
+		stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+	.row-action.cancel:hover:not(:disabled) { color: var(--pwa-state-error); }
+
+	.empty { display: flex; flex-direction: column; align-items: center; justify-content: center;
+		gap: 6px; padding: 78px 20px 88px; text-align: center; }
+	.empty-icon { width: 56px; height: 56px; border-radius: var(--pwa-radius-lg);
+		background: var(--pwa-interactive-hover); display: grid; place-items: center;
+		color: var(--pwa-label-tertiary); margin-bottom: 6px; }
+	.empty-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.4;
+		stroke-linecap: round; stroke-linejoin: round; }
+	.empty-title { font-size: 14px; color: var(--pwa-label-secondary); }
+	.empty-sub { font-size: 12px; color: var(--pwa-label-tertiary); }
+
+	@media (max-width: 620px) {
+		.row-action .action-label { display: none; }
+		.page { padding: 20px 16px 32px; }
+	}
+</style>
+</head><body>
+<div class="page">
+	<header class="page-head">
+		<div class="head-title">
+			<h1>我的下载</h1>
+			<span id="count" class="count"></span>
+		</div>
+		<button id="open-folder" class="btn">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
+			打开下载文件夹
+		</button>
+	</header>
+	<main id="list" class="list"></main>
+</div>
+<script>
+(function () {
+	var listEl = document.getElementById('list');
+	var countEl = document.getElementById('count');
+	var folderBtn = document.getElementById('open-folder');
+	var lastKey = '';
+
+	var FILE_ICON =
+		'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z"/><path d="M14 3.5V8h4.5"/></svg>';
+	var ARCHIVE_ICON =
+		'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M10 4v4h4V4M10 8v4h4V8M12 12v5"/></svg>';
+	var IMAGE_ICON =
+		'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="M20 16l-4.5-4.5L7 20"/></svg>';
+	var FOLDER_ICON =
+		'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>';
+	var OPEN_ICON =
+		'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4.5h5.5V10"/><path d="M19.3 4.7L11 13"/><path d="M18 13.5v4a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>';
+	var CANCEL_ICON =
+		'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
+	var EMPTY_ICON =
+		'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11m0 0l-4-4m4 4l4-4M5 17.5v1.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5"/></svg>';
+
+	function ipc(text) {
+		try { if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(text); } catch (e) {}
+	}
+
+	function applyTheme(mode, barBg) {
+		var theme = mode === 'light' ? 'light' : 'dark';
+		if (document.documentElement.dataset.theme !== theme) {
+			document.documentElement.dataset.theme = theme;
+		}
+		document.documentElement.style.colorScheme = theme;
+		if (barBg) document.documentElement.style.setProperty('--pwa-bar-bg', barBg);
+	}
+	window.__theme = applyTheme;
+
+	function el(tag, className, text) {
+		var node = document.createElement(tag);
+		if (className) node.className = className;
+		if (text !== undefined && text !== null) node.textContent = text;
+		return node;
+	}
+
+	function formatBytes(bytes) {
+		var n = Number(bytes) || 0;
+		if (n < 1024) return n + ' B';
+		if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+		if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+		return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+	}
+
+	function formatTime(ms) {
+		if (!ms) return '';
+		var d = new Date(Number(ms) || 0);
+		if (isNaN(d.getTime())) return '';
+		function pad(n) { return n < 10 ? '0' + n : '' + n; }
+		return (d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' +
+			pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+	}
+
+	function fileIcon(name) {
+		if (/\.(zip|rar|7z|tar|gz|tgz|bz2|xz)$/i.test(name || '')) return ARCHIVE_ICON;
+		if (/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(name || '')) return IMAGE_ICON;
+		return FILE_ICON;
+	}
+
+	function stateText(item) {
+		var state = item.state || 'running';
+		if (state === 'completed') return '已完成';
+		if (state === 'interrupted') {
+			// 26 = 用户取消；27 = 应用退出（重启后把上次未完成的标成它）。
+			if (item.interruptReason === 26) return '已取消';
+			if (item.interruptReason === 27) return '已中断';
+			return '失败';
+		}
+		var total = Number(item.total) || 0;
+		var received = Number(item.received) || 0;
+		if (total > 0) {
+			return '下载中 ' + Math.max(0, Math.min(100, Math.floor((received / total) * 100))) + '%';
+		}
+		return '下载中';
+	}
+
+	function isMutedInterrupt(item) {
+		return item.state === 'interrupted' && (item.interruptReason === 26 || item.interruptReason === 27);
+	}
+
+	function sizeText(item) {
+		var total = Number(item.total) || 0;
+		var received = Number(item.received) || 0;
+		if (total > 0) return formatBytes(received) + ' / ' + formatBytes(total);
+		if ((item.state || 'running') === 'completed') return formatBytes(received);
+		return '已下载 ' + formatBytes(received);
+	}
+
+	function renderEmpty() {
+		listEl.textContent = '';
+		var empty = el('div', 'empty');
+		var icon = el('div', 'empty-icon');
+		icon.innerHTML = EMPTY_ICON;
+		empty.appendChild(icon);
+		empty.appendChild(el('div', 'empty-title', '还没有下载'));
+		empty.appendChild(el('div', 'empty-sub', '在 DSH 里下载的文件会显示在这里'));
+		listEl.appendChild(empty);
+		countEl.textContent = '';
+	}
+
+	function render(items) {
+		if (!items || !items.length) {
+			renderEmpty();
+			return;
+		}
+		countEl.textContent = '共 ' + items.length + ' 项';
+		listEl.textContent = '';
+		var rows = el('div', 'rows');
+		for (var i = 0; i < items.length; i++) {
+			var item = items[i];
+			var state = item.state || 'running';
+			var total = Number(item.total) || 0;
+			var received = Number(item.received) || 0;
+
+			var row = el('div', 'row');
+			row.title = item.path || '';
+
+			var icon = el('div', 'file-icon');
+			icon.innerHTML = fileIcon(item.name);
+			row.appendChild(icon);
+
+			var main = el('div', 'row-main');
+			var title = el('div', 'row-title');
+			var name = el('div', 'row-name', item.name || '下载');
+			name.title = item.path || item.name || '';
+			title.appendChild(name);
+			var badgeClass = state === 'completed' ? 'success' : state === 'running' ? 'running'
+				: (isMutedInterrupt(item) ? 'muted' : 'error');
+			var badge = el('span', 'badge ' + badgeClass, stateText(item));
+			title.appendChild(badge);
+			main.appendChild(title);
+
+			if (state === 'running') {
+				var bar = el('div', 'progress');
+				var fill = document.createElement('i');
+				if (total > 0) {
+					fill.style.width = Math.max(0, Math.min(100, Math.floor((received / total) * 100))) + '%';
+				} else {
+					bar.classList.add('indeterminate');
+				}
+				bar.appendChild(fill);
+				main.appendChild(bar);
+			}
+
+			var meta = el('div', 'row-meta');
+			meta.appendChild(el('span', 'fixed', sizeText(item)));
+			meta.appendChild(el('span', 'sep', '·'));
+			meta.appendChild(el('span', 'fixed', '开始 ' + formatTime(item.startedAt)));
+			if (item.finishedAt) {
+				meta.appendChild(el('span', 'sep', '·'));
+				meta.appendChild(el('span', 'fixed', '结束 ' + formatTime(item.finishedAt)));
+			}
+			if (state === 'interrupted' && item.error && !isMutedInterrupt(item)) {
+				meta.appendChild(el('span', 'sep', '·'));
+				meta.appendChild(el('span', 'fixed', '原因：' + item.error));
+			}
+			main.appendChild(meta);
+			row.appendChild(main);
+
+			var actions = el('div', 'row-actions');
+			var reveal = el('button', 'row-action');
+			reveal.innerHTML = FOLDER_ICON + '<span class="action-label">在文件夹中查看</span>';
+			reveal.title = item.path ? '在文件夹中查看：' + item.path : '在文件夹中查看';
+			reveal.setAttribute('data-reveal', String(item.id));
+			actions.appendChild(reveal);
+			var open = el('button', 'row-action');
+			open.innerHTML = OPEN_ICON + '<span class="action-label">打开文件</span>';
+			open.title = '打开文件';
+			open.setAttribute('data-open', String(item.id));
+			if (state !== 'completed') open.disabled = true;
+			actions.appendChild(open);
+			if (state === 'running') {
+				var cancel = el('button', 'row-action cancel');
+				cancel.innerHTML = CANCEL_ICON + '<span class="action-label">取消</span>';
+				cancel.title = '取消下载';
+				cancel.setAttribute('data-cancel', String(item.id));
+				actions.appendChild(cancel);
+			}
+			row.appendChild(actions);
+
+			rows.appendChild(row);
+		}
+		listEl.appendChild(rows);
+	}
+
+	function poll() {
+		fetch('/downloads.json', { cache: 'no-store' })
+			.then(function (res) { return res.json(); })
+			.then(function (data) {
+				if (data && data.theme) applyTheme(data.theme, data.barBg);
+				var items = (data && data.downloads) || [];
+				var key = JSON.stringify(items);
+				if (key === lastKey) return;
+				lastKey = key;
+				render(items);
+			})
+			.catch(function () {});
+	}
+
+	listEl.addEventListener('click', function (event) {
+		var target = event.target;
+		if (!target || !target.closest) return;
+		// 按钮里包含图标 <svg> 和文字 <span>：必须用 closest 找按钮，
+		// 否则点文字/图标时 event.target 不是带 data-* 的 button，命令就发不出去。
+		var reveal = target.closest('[data-reveal]');
+		if (reveal) { ipc('downloads-reveal:' + reveal.getAttribute('data-reveal')); return; }
+		var open = target.closest('[data-open]');
+		if (open && !open.disabled) { ipc('downloads-open:' + open.getAttribute('data-open')); return; }
+		var cancel = target.closest('[data-cancel]');
+		if (cancel) ipc('downloads-cancel:' + cancel.getAttribute('data-cancel'));
+	});
+	folderBtn.addEventListener('click', function () { ipc('open-downloads-folder'); });
+
+	// 首屏先画空状态，第一次轮询回来再替换。
+	renderEmpty();
+	poll();
+	setInterval(poll, 800);
+})();
+</script>
+</body></html>

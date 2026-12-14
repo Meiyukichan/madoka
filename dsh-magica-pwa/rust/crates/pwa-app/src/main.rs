@@ -336,6 +336,7 @@ fn configured_logo_uris() -> (String, String, bool) {
 
 const CHROME_HTML: &str = include_str!("../../../assets/chrome.html");
 const CHROME_JS: &str = include_str!("../../../assets/chrome.js");
+const DOWNLOADS_HTML: &str = include_str!("../../../assets/downloads.html");
 const WHALE_SVG: &str = include_str!("../../../icons/whale.svg");
 
 /// 注入到每个标签页的边缘缩放探针。
@@ -367,14 +368,12 @@ const SATURATE_JS: &str = r#"
         log('05 more.click', click('#more'));
         setTimeout(function () {
           var all = document.querySelectorAll('#menu .mi:not(.sep)');
-          log('06 more 项数=6', all.length === 6);
+          log('06 more 项数=7', all.length === 7);
           var disabled = document.querySelectorAll('#menu .mi.disabled').length;
-          log('07 禁用项(应为0，外观与普通项一致)', disabled === 0);
-          log('08 开发者工具点不动', (function () {
+          log('07 禁用项=1（仅「在浏览器中预览」）', disabled === 1);
+          log('08 开发者工具可用', (function () {
             var el = all[all.length - 1];
-            var before = window.__lastCmd || '';
-            el.click();
-            return true;
+            return !!el && el.textContent === '开发者工具' && !el.classList.contains('disabled');
           })());
           if (q('#more')) q('#more').click();
           setTimeout(function () {
@@ -475,6 +474,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
     // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
     let dir = writable_dir();
+    // 启动就读回下载记录（上次退出时还在进行中的会被标成已中断），并立刻回写一次。
+    let _ = downloads_store();
+    if let Err(error) = persist_downloads() {
+        log(&format!("初始化下载记录文件失败：{error}"));
+    }
     // 单实例：已有实例在跑 → 把它的窗口提到前台然后退出（避免 profile 被锁报 0x800700AA）。
     // --new-window：跳过单实例检查，占一个独立 profile 目录（WebView2 不允许跨进程共用 profile）。
     let new_window = std::env::args().any(|arg| arg == "--new-window");
@@ -1683,18 +1687,75 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             }
         }
         "devtools" => {
-            // wry 的 `open_devtools` 只在 debug 构建里提供，release 下直接没有这个方法。
-            #[cfg(debug_assertions)]
-            {
+            // 无参（标题栏菜单）→ 当前活动标签；带参（标签页里的 F12）→ 指定标签。
+            let id = argument_id.unwrap_or_else(|| state.borrow().active);
+            let found = {
                 let shell = state.borrow();
-                if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) {
-                    if let Some(view) = tab.view.as_ref() {
-                        view.open_devtools();
-                    }
+                match shell.tabs.iter().find(|tab| tab.id == id) {
+                    Some(tab) => match tab.view.as_ref() {
+                        Some(view) => {
+                            view.open_devtools();
+                            true
+                        }
+                        None => false,
+                    },
+                    None => false,
+                }
+            };
+            log(&format!(
+                "devtools: tab {id} {}",
+                if found { "打开" } else { "没有可打开的 WebView" }
+            ));
+        }
+        // 「我的下载」：全 app 只保留一个下载页签。已存在 → 激活它并关掉多余的；
+        // 不存在 → 通过异步通道新建（和 open 一样，避免在 IPC 回调里直接建 WebView）。
+        "open-downloads" => {
+            let target = format!("{}/downloads", shell_origin());
+            let existing: Vec<u32> = {
+                let shell = state.borrow();
+                shell
+                    .tabs
+                    .iter()
+                    .filter(|tab| is_downloads_url(&tab.url))
+                    .map(|tab| tab.id)
+                    .collect()
+            };
+            if let Some((&keep, extras)) = existing.split_first() {
+                for id in extras {
+                    crate::log(&format!("关闭重复的下载页签：{id}"));
+                    close_tab(state, *id);
+                }
+                activate_tab(state, keep);
+                sync_chrome(state);
+                crate::log(&format!("激活已有下载页签：{keep}"));
+            } else {
+                crate::log(&format!("新标签（我的下载）：{target}"));
+                let queued = match state.borrow().new_tab_tx.as_ref() {
+                    Some(tx) => tx.send(target).is_ok(),
+                    None => false,
+                };
+                if !queued {
+                    crate::log("新标签通道不可用");
                 }
             }
-            #[cfg(not(debug_assertions))]
-            log("release 构建不提供开发者工具");
+        }
+        "downloads-reveal" => {
+            if let Some(id) = argument_id {
+                reveal_download(id);
+            }
+        }
+        "downloads-open" => {
+            if let Some(id) = argument_id {
+                open_download(id);
+            }
+        }
+        "downloads-cancel" => {
+            if let Some(id) = argument_id {
+                cancel_download(id);
+            }
+        }
+        "open-downloads-folder" => {
+            open_folder(&downloads_dir());
         }
         // 页面自己报上来的诊断（WebView2 里没有控制台）。
         "log" => {
@@ -1757,6 +1818,849 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
         other => log(&format!("未知命令：{other}")),
     }
 }
+
+// ── 下载记录 / 进度 / 标题栏提示 ────────────────────────────────────────────
+//
+// 为什么自己接 `ICoreWebView2_4::add_DownloadStarting`：wry 0.58 的默认下载处理只把文件
+// 静默落到「下载」目录（SetHandled(true) + 默认 ResultFilePath），没有进度也没有提示。
+// 这里额外挂一个事件处理器：不弹保存对话框、不改 ResultFilePath（保持系统默认下载行为），
+// 只记录默认落盘路径并订阅 DownloadOperation 的 BytesReceivedChanged / StateChanged，
+// 把进度推给标题栏 toast 与「我的下载」页；「在文件夹中查看」用 explorer /select。
+
+#[derive(Clone)]
+struct DownloadRecord {
+    id: u32,
+    /// 保存后的文件名（选路径后取文件名；未选前是建议名）。
+    name: String,
+    /// 最终保存路径（ResultFilePath）。
+    path: String,
+    url: String,
+    /// TotalBytesToReceive；-1 = 未知（没有 Content-Length）。
+    total: i64,
+    received: i64,
+    /// running | completed | interrupted
+    state: &'static str,
+    interrupt_reason: i32,
+    started_at: u64,
+    finished_at: u64,
+}
+
+struct DownloadsStore {
+    next_id: u32,
+    items: Vec<DownloadRecord>,
+}
+
+fn downloads_store() -> &'static Mutex<DownloadsStore> {
+    static STORE: std::sync::OnceLock<Mutex<DownloadsStore>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| {
+        let mut store = DownloadsStore {
+            next_id: 1,
+            items: Vec::new(),
+        };
+        load_downloads_into(&mut store);
+        Mutex::new(store)
+    })
+}
+
+/// 拿下载记录表的锁；某个线程 panic 过也不让整张表跟着失效。
+fn downloads_lock() -> std::sync::MutexGuard<'static, DownloadsStore> {
+    downloads_store().lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// 下载记录的落盘路径：`~/.dsh/storages/dsh-pwa/downloads.json`（与 settings 同目录），
+/// 不可写时退回 `%LOCALAPPDATA%\dsh-magica-pwa\downloads.json`。
+fn downloads_store_path() -> PathBuf {
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        let dir = PathBuf::from(home)
+            .join(".dsh")
+            .join("storages")
+            .join("dsh-pwa");
+        if std::fs::create_dir_all(&dir).is_ok() {
+            return dir.join("downloads.json");
+        }
+    }
+    user_data_dir().join("downloads.json")
+}
+
+fn write_downloads_atomic(path: &PathBuf, text: &str) -> std::io::Result<()> {
+    // 先写临时文件再改名：避免进程在写一半时退出把记录文件写坏。
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, text)?;
+    std::fs::rename(&temp, path)?;
+    Ok(())
+}
+
+/// 持久化文件内容：`{"nextId": N, "downloads": [最新在前...]}`（最多 200 条）。
+fn downloads_file_json(store: &DownloadsStore) -> String {
+    let mut records: Vec<&DownloadRecord> = store.items.iter().collect();
+    records.sort_by(|a, b| {
+        b.started_at
+            .cmp(&a.started_at)
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    let mut out = format!("{{\"nextId\":{},\"downloads\":[", store.next_id);
+    for (index, record) in records.iter().take(200).enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&download_record_json(record));
+    }
+    out.push_str("]}\n");
+    out
+}
+
+fn persist_downloads() -> std::io::Result<()> {
+    let text = {
+        let store = downloads_lock();
+        downloads_file_json(&store)
+    };
+    let path = downloads_store_path();
+    match write_downloads_atomic(&path, &text) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let fallback = user_data_dir().join("downloads.json");
+            if fallback != path {
+                write_downloads_atomic(&fallback, &text)?;
+                log(&format!("下载记录已改写到回退路径：{}", fallback.display()));
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+/// 进度更新很密集：进度最多每 500ms 落盘一次，状态变化（开始/完成/失败）强制落盘。
+fn maybe_persist_downloads(force: bool) {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = now_ms();
+    if !force {
+        let last = LAST.load(std::sync::atomic::Ordering::Relaxed);
+        if now.saturating_sub(last) < 500 {
+            return;
+        }
+    }
+    LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+    if let Err(error) = persist_downloads() {
+        log(&format!("写下载记录失败：{error}"));
+    }
+}
+
+/// 从磁盘读回下载记录。上次退出时还是 running 的按「已中断（应用退出）」处理。
+fn load_downloads_into(store: &mut DownloadsStore) {
+    let (path, text) = {
+        let primary = downloads_store_path();
+        let mut found = std::fs::read_to_string(&primary).ok().map(|text| (primary.clone(), text));
+        if found.is_none() {
+            let fallback = user_data_dir().join("downloads.json");
+            if fallback != primary {
+                found = std::fs::read_to_string(&fallback)
+                    .ok()
+                    .map(|text| (fallback, text));
+            }
+        }
+        match found {
+            Some(value) => value,
+            None => return,
+        }
+    };
+    log(&format!("读回下载记录：{}", path.display()));
+    let mut changed = false;
+    if let Some(next) = json_i64(&text, &["nextId"]) {
+        store.next_id = next.max(1) as u32;
+    }
+    for object in json_objects_in_array(&text, "downloads") {
+        let Some(id) = json_i64(object, &["id"]) else {
+            continue;
+        };
+        let raw_state = json_text(object, &["state"]).unwrap_or_default();
+        let mut reason = json_i64(object, &["interruptReason"]).unwrap_or(0) as i32;
+        let mut finished_at = json_i64(object, &["finishedAt"]).unwrap_or(0).max(0) as u64;
+        let state: &'static str = match raw_state.as_str() {
+            "completed" => "completed",
+            "interrupted" => "interrupted",
+            // 上次退出时还在进行中的：重启后标记为中断（原因 27 = 应用退出）。
+            _ => {
+                changed = true;
+                reason = 27;
+                if finished_at == 0 {
+                    finished_at = now_ms();
+                }
+                "interrupted"
+            }
+        };
+        let started_at = json_i64(object, &["startedAt"]).unwrap_or(0) as u64;
+        store.items.push(DownloadRecord {
+            id: id.max(1) as u32,
+            name: json_text(object, &["name"]).unwrap_or_else(|| "下载".to_string()),
+            path: json_text(object, &["path"]).unwrap_or_default(),
+            url: json_text(object, &["url"]).unwrap_or_default(),
+            total: json_i64(object, &["total"]).unwrap_or(-1),
+            received: json_i64(object, &["received"]).unwrap_or(0),
+            state,
+            interrupt_reason: reason,
+            started_at: started_at.max(1),
+            finished_at,
+        });
+    }
+    let max_id = store.items.iter().map(|record| record.id).max().unwrap_or(0);
+    store.next_id = store.next_id.max(max_id + 1);
+    store.items.sort_by(|a, b| {
+        b.started_at
+            .cmp(&a.started_at)
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    store.items.truncate(200);
+    if changed {
+        log("下载记录：上次未完成的下载已标记为中断");
+    }
+}
+
+/// 读 `"key": [ {...}, {...} ]` 里的每个对象文本。
+fn json_objects_in_array<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let Some(at) = json_value_start(text, &[key]) else {
+        return out;
+    };
+    let src = &text[at..];
+    if !src.starts_with('[') {
+        return out;
+    }
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut start: Option<usize> = None;
+    for (index, ch) in src.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => {
+                if depth == 0 {
+                    start = Some(index);
+                }
+                depth += 1;
+            }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(begin) = start {
+                        out.push(&src[begin..=index]);
+                    }
+                    start = None;
+                }
+            }
+            ']' if depth == 0 => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+fn json_i64(text: &str, keys: &[&str]) -> Option<i64> {
+    let at = json_value_start(text, keys)?;
+    let rest = &text[at..];
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .unwrap_or(rest.len());
+    rest[..end].parse::<i64>().ok()
+}
+
+/// 超上限（200 条）时丢弃最旧的记录；不会丢掉正在进行的下载。
+fn trim_downloads(store: &mut DownloadsStore) {
+    while store.items.len() > 200 {
+        let victim = store
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| record.state != "running")
+            .min_by_key(|(_, record)| record.started_at)
+            .map(|(index, _)| index)
+            .or_else(|| {
+                store
+                    .items
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, record)| record.started_at)
+                    .map(|(index, _)| index)
+            });
+        match victim {
+            Some(index) => {
+                store.items.remove(index);
+            }
+            None => break,
+        }
+    }
+}
+
+fn download_begin(url: &str, name: &str, path: &str) -> u32 {
+    let id = {
+        let mut store = downloads_lock();
+        let id = store.next_id;
+        store.next_id += 1;
+        store.items.push(DownloadRecord {
+            id,
+            name: name.to_string(),
+            path: path.to_string(),
+            url: url.to_string(),
+            total: -1,
+            received: 0,
+            state: "running",
+            interrupt_reason: 0,
+            started_at: now_ms(),
+            finished_at: 0,
+        });
+        trim_downloads(&mut store);
+        id
+    };
+    maybe_persist_downloads(true);
+    id
+}
+
+fn download_snapshot(id: u32) -> Option<DownloadRecord> {
+    let store = downloads_lock();
+    store.items.iter().find(|item| item.id == id).cloned()
+}
+
+fn update_download(
+    id: u32,
+    update: impl FnOnce(&mut DownloadRecord),
+) -> Option<DownloadRecord> {
+    let mut store = downloads_lock();
+    let item = store.items.iter_mut().find(|item| item.id == id)?;
+    update(item);
+    Some(item.clone())
+}
+
+/// 下载中断原因码 → 给用户看的中文说明（对应 COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON）。
+fn interrupt_reason_text(code: i32) -> &'static str {
+    match code {
+        0 => "",
+        1 => "文件写入失败",
+        2 => "没有写入权限",
+        3 => "磁盘空间不足",
+        4 => "文件名过长",
+        5 => "文件过大",
+        6 | 8 | 9 => "被安全策略拦截",
+        7 => "文件暂时不可写",
+        10 => "下载内容被截断",
+        11 => "文件校验失败",
+        12 => "网络错误",
+        13 => "网络超时",
+        14 => "网络断开",
+        15 => "服务器不可用",
+        16 => "请求无效",
+        17 => "服务器错误",
+        18 => "服务器不支持分段下载",
+        19 => "服务器响应内容异常",
+        20 => "服务器要求身份验证",
+        21 => "证书有问题",
+        22 => "服务器拒绝访问",
+        23 => "服务器响应异常",
+        24 => "内容长度不匹配",
+        25 => "跨域重定向被拒绝",
+        26 => "已取消下载",
+        27 => "应用退出",
+        28 => "下载已暂停",
+        29 => "下载进程崩溃",
+        _ => "下载中断",
+    }
+}
+
+/// 一条下载记录 → JSON（`/downloads.json` 与标题栏浮层共用同一套字段）。
+fn download_record_json(record: &DownloadRecord) -> String {
+    let error = if record.state == "interrupted" {
+        let text = interrupt_reason_text(record.interrupt_reason);
+        if text.is_empty() { "下载中断".to_string() } else { text.to_string() }
+    } else {
+        String::new()
+    };
+    format!(
+        "{{\"id\":{},\"name\":{},\"path\":{},\"url\":{},\"total\":{},\"received\":{},\"state\":{},\"interruptReason\":{},\"error\":{},\"startedAt\":{},\"finishedAt\":{}}}",
+        record.id,
+        json_string(&record.name),
+        json_string(&record.path),
+        json_string(&record.url),
+        record.total,
+        record.received,
+        json_string(record.state),
+        record.interrupt_reason,
+        json_string(&error),
+        record.started_at,
+        record.finished_at,
+    )
+}
+
+fn downloads_json() -> String {
+    let store = downloads_lock();
+    let mut records: Vec<&DownloadRecord> = store.items.iter().collect();
+    records.sort_by(|a, b| {
+        b.started_at
+            .cmp(&a.started_at)
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    let mut out = String::from("{\"downloads\":[");
+    for (index, record) in records.iter().take(200).enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&download_record_json(record));
+    }
+    out.push_str("],\"theme\":");
+    out.push_str(&json_string(&theme_mode()));
+    out.push_str(",\"barBg\":");
+    out.push_str(&json_string(&theme_bar()));
+    out.push('}');
+    out
+}
+
+/// 当前标题栏主题（`downloads` 页据此切深浅色；默认按 chrome 页的深色）。
+/// 状态必须是模块级共享的：读写函数各自写 `static` 会各持一份，永远读不到更新。
+static THEME_MODE: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new();
+static THEME_BAR: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new();
+
+fn theme_mode() -> String {
+    THEME_MODE
+        .get_or_init(|| Mutex::new("dark".to_string()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+}
+
+fn set_theme_mode(mode: &str) {
+    let store = THEME_MODE.get_or_init(|| Mutex::new("dark".to_string()));
+    let mut guard = store.lock().unwrap_or_else(|error| error.into_inner());
+    if guard.as_str() != mode {
+        *guard = mode.to_string();
+    }
+}
+
+/// 标题栏当前底色（`--bar` 的实际值，默认深色 #16181d / 浅色 #ffffff）；
+/// 「我的下载」页背景要与标题栏一致，所以通过 `/downloads.json` 的 `barBg` 提供给页面。
+fn theme_bar() -> String {
+    THEME_BAR
+        .get_or_init(|| Mutex::new("#16181d".to_string()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+}
+
+fn set_theme_bar(color: &str) {
+    let store = THEME_BAR.get_or_init(|| Mutex::new("#16181d".to_string()));
+    let mut guard = store.lock().unwrap_or_else(|error| error.into_inner());
+    if guard.as_str() != color {
+        *guard = color.to_string();
+    }
+}
+
+fn push_download_overlay(state: &Rc<RefCell<Shell>>, record: &DownloadRecord) {
+    let shell = state.borrow();
+    if let Some(chrome) = shell.chrome.as_ref() {
+        let payload = download_record_json(record);
+        let _ = chrome.evaluate_script(&format!(
+            "window.__download && window.__download({payload})"
+        ));
+    }
+}
+
+/// 取路径最后一段（文件名）。同时接受 `\` 与 `/`。
+fn file_name_of(path: &str) -> String {
+    path.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// 「下载」目录：优先系统 Known Folder（可能被重定向），退回 `%USERPROFILE%\Downloads`。
+fn downloads_dir() -> String {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Com::CoTaskMemFree;
+        use windows_sys::Win32::UI::Shell::{
+            FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+        };
+        let mut raw: windows_sys::core::PWSTR = std::ptr::null_mut();
+        let hr = SHGetKnownFolderPath(
+            &FOLDERID_Downloads,
+            KF_FLAG_DEFAULT as u32,
+            std::ptr::null_mut(),
+            &mut raw,
+        );
+        if hr == 0 && !raw.is_null() {
+            let mut len = 0usize;
+            while *raw.add(len) != 0 {
+                len += 1;
+            }
+            let text = String::from_utf16_lossy(std::slice::from_raw_parts(raw, len));
+            CoTaskMemFree(raw as *const core::ffi::c_void);
+            if !text.is_empty() {
+                return text;
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        if !home.is_empty() {
+            return std::path::PathBuf::from(home)
+                .join("Downloads")
+                .display()
+                .to_string();
+        }
+    }
+    String::new()
+}
+
+/// 用 explorer 打开目录 / 在目录中选中文件。
+fn open_folder(path: &str) {
+    if path.is_empty() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("explorer").arg(path).spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+}
+
+/// 下载页 / 标题栏浮层的「在文件夹中查看」：按记录 id 找到路径并让 explorer 选中它。
+fn reveal_download(id: u32) {
+    let Some(record) = download_snapshot(id) else {
+        log(&format!("downloads-reveal: 找不到下载记录 {id}"));
+        return;
+    };
+    log(&format!("downloads-reveal: id={id} path={}", record.path));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if record.path.is_empty() {
+            open_folder(&downloads_dir());
+            return;
+        }
+        let path = std::path::Path::new(&record.path);
+        if path.exists() {
+            let _ = Command::new("explorer")
+                .raw_arg(format!("/select,\"{}\"", path.display()))
+                .spawn();
+        } else if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() && parent.exists() {
+                open_folder(&parent.to_string_lossy());
+            } else {
+                open_folder(&downloads_dir());
+            }
+        } else {
+            open_folder(&downloads_dir());
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = record;
+}
+
+/// 用系统默认程序打开已完成的下载文件。
+fn open_download(id: u32) {
+    let Some(record) = download_snapshot(id) else {
+        log(&format!("downloads-open: 找不到下载记录 {id}"));
+        return;
+    };
+    if record.state != "completed" {
+        log(&format!("downloads-open: 下载未完成，忽略（id={id}）"));
+        return;
+    }
+    log(&format!("downloads-open: id={id} path={}", record.path));
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        if record.path.is_empty() {
+            log("downloads-open: 路径为空，忽略");
+            return;
+        }
+        if !std::path::Path::new(&record.path).exists() {
+            log(&format!("downloads-open: 文件已不存在：{}", record.path));
+            reveal_download(id);
+            return;
+        }
+        let verb: Vec<u16> = "open\0".encode_utf16().collect();
+        let file: Vec<u16> = std::ffi::OsStr::new(&record.path)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // ShellExecuteW 返回值 ≤32 表示失败；比 cmd /C start 更稳（含空格/括号/中文的路径）。
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        } as isize;
+        if result <= 32 {
+            log(&format!(
+                "downloads-open: ShellExecuteW 失败（返回 {result}），改用资源管理器查看"
+            ));
+            reveal_download(id);
+        } else {
+            log(&format!("downloads-open: ShellExecuteW 成功（返回 {result}）"));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = record;
+}
+
+// 下载操作与事件处理器的常驻容器。COM 在 add_* 时会自己 AddRef，但这里再保一份，
+// 避免它被提前释放；下载结束（completed/interrupted）后移除。只在主线程访问
+// （事件回调在 UI 线程派发），所以用线程本地表，不需要 Send。
+#[cfg(windows)]
+thread_local! {
+    static DOWNLOAD_OBJECTS: RefCell<std::collections::HashMap<u32, Vec<Box<dyn std::any::Any>>>> =
+        RefCell::new(std::collections::HashMap::new());
+    // 取消下载需要拿到 DownloadOperation 本体（Any 表里取不到具体类型）。
+    static DOWNLOAD_OPERATIONS: RefCell<
+        std::collections::HashMap<
+            u32,
+            webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation,
+        >,
+    > = RefCell::new(std::collections::HashMap::new());
+}
+
+#[cfg(windows)]
+fn keep_download_object(id: u32, object: Box<dyn std::any::Any>) {
+    DOWNLOAD_OBJECTS.with(|map| {
+        map.borrow_mut().entry(id).or_default().push(object);
+    });
+}
+
+#[cfg(windows)]
+fn release_download_objects(id: u32) {
+    DOWNLOAD_OBJECTS.with(|map| {
+        map.borrow_mut().remove(&id);
+    });
+    DOWNLOAD_OPERATIONS.with(|map| {
+        map.borrow_mut().remove(&id);
+    });
+}
+
+/// 「取消下载」：调用 DownloadOperation::Cancel，状态会变成 interrupted（原因码 26）。
+fn cancel_download(id: u32) {
+    #[cfg(windows)]
+    {
+        let operation = DOWNLOAD_OPERATIONS
+            .with(|map| map.borrow().get(&id).cloned());
+        match operation {
+            Some(operation) => {
+                log(&format!("downloads-cancel: id={id}"));
+                if let Err(error) = unsafe { operation.Cancel() } {
+                    log(&format!("取消下载失败（id={id}）：{error}"));
+                }
+            }
+            None => log(&format!("downloads-cancel: 没有进行中的下载 {id}")),
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = id;
+}
+
+/// 从 DownloadOperation 读当前状态并写回记录 + 通知标题栏。
+#[cfg(windows)]
+fn refresh_download(
+    state: &Rc<RefCell<Shell>>,
+    id: u32,
+    operation: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+    };
+    let mut total: i64 = -1;
+    let _ = unsafe { operation.TotalBytesToReceive(&mut total) };
+    let mut received: i64 = 0;
+    let _ = unsafe { operation.BytesReceived(&mut received) };
+    let mut download_state =
+        webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_DOWNLOAD_STATE::default();
+    let _ = unsafe { operation.State(&mut download_state) };
+    let mut reason = webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+    let _ = unsafe { operation.InterruptReason(&mut reason) };
+    let mut path_ptr = windows_core::PWSTR::null();
+    let path = if unsafe { operation.ResultFilePath(&mut path_ptr) }.is_ok() {
+        webview2_com::take_pwstr(path_ptr)
+    } else {
+        String::new()
+    };
+    let next_state = if download_state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+        "completed"
+    } else if download_state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+        "interrupted"
+    } else {
+        "running"
+    };
+    let finished = next_state != "running";
+    let record = update_download(id, |item| {
+        item.total = total;
+        item.received = received;
+        item.state = next_state;
+        item.interrupt_reason = reason.0;
+        if !path.is_empty() {
+            item.path = path;
+        }
+        if finished && item.finished_at == 0 {
+            item.finished_at = now_ms();
+        }
+    });
+    maybe_persist_downloads(finished);
+    if let Some(record) = record {
+        push_download_overlay(state, &record);
+        if finished {
+            let outcome = if record.state == "completed" {
+                "完成"
+            } else if record.interrupt_reason == 26 {
+                "取消"
+            } else {
+                "失败"
+            };
+            log(&format!(
+                "下载{outcome}：id={} {} -> {}（收到 {}/{} 字节）",
+                record.id,
+                record.name,
+                record.path,
+                record.received,
+                record.total,
+            ));
+            release_download_objects(id);
+        }
+    }
+}
+
+/// 订阅某个下载操作的进度/状态变化事件，并保留对象引用。
+#[cfg(windows)]
+fn register_download_events(
+    state: &Rc<RefCell<Shell>>,
+    id: u32,
+    operation: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation,
+) {
+    use webview2_com::{BytesReceivedChangedEventHandler, StateChangedEventHandler};
+    let bytes_state = Rc::clone(state);
+    let bytes_handler = BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+        if let Some(op) = op {
+            refresh_download(&bytes_state, id, &op);
+        }
+        Ok(())
+    }));
+    let state_state = Rc::clone(state);
+    let state_handler = StateChangedEventHandler::create(Box::new(move |op, _| {
+        if let Some(op) = op {
+            refresh_download(&state_state, id, &op);
+        }
+        Ok(())
+    }));
+    let mut bytes_token = 0i64;
+    let mut state_token = 0i64;
+    if let Err(error) = unsafe { operation.add_BytesReceivedChanged(&bytes_handler, &mut bytes_token) }
+    {
+        log(&format!("add_BytesReceivedChanged 失败：{error}"));
+    }
+    if let Err(error) = unsafe { operation.add_StateChanged(&state_handler, &mut state_token) } {
+        log(&format!("add_StateChanged 失败：{error}"));
+    }
+    keep_download_object(id, Box::new(operation.clone()));
+    keep_download_object(id, Box::new(bytes_handler));
+    keep_download_object(id, Box::new(state_handler));
+    DOWNLOAD_OPERATIONS.with(|map| {
+        map.borrow_mut().insert(id, operation.clone());
+    });
+}
+
+/// 处理一次 DownloadStarting（不弹对话框、不改保存路径）：记录默认落盘路径、订阅进度事件。
+///
+/// wry 0.58 默认就注册了一个 DownloadStarting 处理器，把 ResultFilePath 设为 WebView2 给出的
+/// 默认路径（Downloads）并 SetHandled(true)，所以默认下载 UI 本来就不会出现。这里不碰
+/// ResultFilePath，只额外挂进度监听 + 通知标题栏 toast。
+#[cfg(windows)]
+fn handle_download_starting(
+    state: &Rc<RefCell<Shell>>,
+    args: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadStartingEventArgs,
+) {
+    use windows_core::PWSTR;
+    // 隐藏 WebView2 默认下载 UI：Handled=true 只影响默认下载浮窗，不改保存路径、不取消下载。
+    // 不设 ResultFilePath（保持默认保存到 Downloads），不设 Cancel。
+    match unsafe { args.SetHandled(true) } {
+        Ok(()) => log("DownloadStarting: 默认下载 UI 已隐藏（Handled=true）"),
+        Err(error) => log(&format!("DownloadStarting SetHandled 失败：{error}")),
+    }
+    let mut path_ptr = PWSTR::null();
+    let default_path = if unsafe { args.ResultFilePath(&mut path_ptr) }.is_ok() {
+        webview2_com::take_pwstr(path_ptr)
+    } else {
+        String::new()
+    };
+    let operation = unsafe { args.DownloadOperation() };
+    let url = match &operation {
+        Ok(op) => {
+            let mut uri_ptr = PWSTR::null();
+            if unsafe { op.Uri(&mut uri_ptr) }.is_ok() {
+                webview2_com::take_pwstr(uri_ptr)
+            } else {
+                String::new()
+            }
+        }
+        Err(_) => String::new(),
+    };
+    let mut name = file_name_of(&default_path);
+    if name.is_empty() {
+        name = "download".to_string();
+    }
+    log(&format!("下载请求：{name}（默认路径 {default_path}）"));
+    let id = download_begin(&url, &name, &default_path);
+    match operation {
+        Ok(op) => register_download_events(state, id, &op),
+        Err(error) => log(&format!("取 DownloadOperation 失败（无进度）：{error}")),
+    }
+    if let Some(record) = download_snapshot(id) {
+        push_download_overlay(state, &record);
+    }
+}
+
+/// 给标签 WebView 挂上自己的 DownloadStarting 事件（用 WebView2 原生接口，wry 0.58 的
+/// with_download_started_handler 拿不到进度，而且默认处理器静默落盘）。
+#[cfg(windows)]
+fn install_download_handler(state: &Rc<RefCell<Shell>>, view: &WebView) {
+    use webview2_com::DownloadStartingEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_4;
+    use wry::WebViewExtWindows;
+    use windows_core::Interface;
+    let core = view.webview();
+    let webview4: ICoreWebView2_4 = match core.cast() {
+        Ok(webview) => webview,
+        Err(error) => {
+            log(&format!("下载处理注册失败（cast ICoreWebView2_4）：{error}"));
+            return;
+        }
+    };
+    let callback_state = Rc::clone(state);
+    let handler = DownloadStartingEventHandler::create(Box::new(move |_sender, args| {
+        let Some(args) = args else {
+            return Ok(());
+        };
+        handle_download_starting(&callback_state, args);
+        Ok(())
+    }));
+    let mut token = 0i64;
+    match unsafe { webview4.add_DownloadStarting(&handler, &mut token) } {
+        Ok(()) => log("下载监听已注册（标签 WebView）"),
+        Err(error) => log(&format!("add_DownloadStarting 失败：{error}")),
+    }
+}
+
+#[cfg(not(windows))]
+fn install_download_handler(_state: &Rc<RefCell<Shell>>, _view: &WebView) {}
 
 /// 「⋯」的原生弹出菜单。
 ///
@@ -1918,7 +2822,55 @@ fn popup_menu(_window: &Window) -> u32 {
 
 // ── 标题栏页面的 loopback 服务 ─────────────────────────────────────────────
 
-/// 只发两样东西：标题栏 HTML 和鲸鱼图标。端口被占时自动换一个空闲端口。
+/// 测试用慢速下载的 reader：每吐 256KB 才 sleep 150ms（仅 `/__slow_download_test` 使用）。
+/// 注意不能每次 `read` 都 sleep：tiny_http 可能用很小的缓冲区调用 read，会把 4MB 拖到几分钟。
+struct SlowDownloadReader {
+    remaining: usize,
+    since_sleep: usize,
+}
+
+impl std::io::Read for SlowDownloadReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.remaining == 0 {
+            return Ok(0);
+        }
+        let count = buf.len().min(self.remaining).min(256 * 1024);
+        buf[..count].fill(0x61);
+        self.remaining -= count;
+        self.since_sleep += count;
+        if self.since_sleep >= 256 * 1024 {
+            self.since_sleep = 0;
+            thread::sleep(Duration::from_millis(150));
+        }
+        Ok(count)
+    }
+}
+
+/// 壳页面服务实际使用的 origin（端口被占时 `serve_shell_pages` 会自动+1，所以动态记录）。
+static SHELL_ORIGIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn shell_origin() -> String {
+    SHELL_ORIGIN
+        .get()
+        .cloned()
+        .unwrap_or_else(|| format!("http://127.0.0.1:{SHELL_PORT}"))
+}
+
+/// 是不是壳自己的「我的下载」页（`http://127.0.0.1:<shell_port>/downloads`）。
+fn is_downloads_url(url: &str) -> bool {
+    let origin = shell_origin();
+    if !url.starts_with(&origin) {
+        return false;
+    }
+    let path = url[origin.len()..]
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("");
+    path.trim_end_matches('/') == "/downloads"
+}
+
+/// 只发壳自己的静态页：标题栏 HTML/JS、鲸鱼图标、下载页（/downloads + /downloads.json）。
+/// 端口被占时自动换一个空闲端口。
 fn serve_shell_pages(page: String) -> Result<String, Box<dyn std::error::Error>> {
     let mut port = SHELL_PORT;
     let server = loop {
@@ -1938,10 +2890,59 @@ fn serve_shell_pages(page: String) -> Result<String, Box<dyn std::error::Error>>
     thread::spawn(move || {
         for request in server.incoming_requests() {
             let path = request.url().split('?').next().unwrap_or("/").to_string();
+            // 测试钩子：设了 DSH_PWA_TEST_SLOW_DOWNLOAD 才提供 4MB 慢速下载，用来验证进度条/百分比。
+            if path == "/__slow_download_test"
+                && std::env::var_os("DSH_PWA_TEST_SLOW_DOWNLOAD").is_some()
+            {
+                let total = 4 * 1024 * 1024usize;
+                let mut headers = Vec::new();
+                if let Ok(header) = tiny_http::Header::from_bytes(
+                    &b"Content-Type"[..],
+                    &b"application/octet-stream"[..],
+                ) {
+                    headers.push(header);
+                }
+                if let Ok(header) = tiny_http::Header::from_bytes(
+                    &b"Content-Disposition"[..],
+                    &b"attachment; filename=\"dsh-pwa slow (test).txt\""[..],
+                ) {
+                    headers.push(header);
+                }
+                let response = tiny_http::Response::new(
+                    tiny_http::StatusCode(200),
+                    headers,
+                    SlowDownloadReader {
+                        remaining: total,
+                        since_sleep: 0,
+                    },
+                    Some(total),
+                    None,
+                )
+                // tiny_http 默认对 ≥32KB 的响应改用 chunked；测试要验证「已知总大小 → 百分比」，
+                // 所以强制按 Content-Length 发。
+                .with_chunked_threshold(usize::MAX);
+                // 慢下载会占住服务线程；放到独立线程里，免得 /downloads.json 轮询被它堵住。
+                thread::spawn(move || {
+                    let _ = request.respond(response);
+                });
+                continue;
+            }
             let (body, kind, status) = match path.as_str() {
                 "/chrome" | "/" => (page.clone(), "text/html; charset=utf-8", 200),
                 "/chrome.js" => (script.clone(), "application/javascript; charset=utf-8", 200),
                 "/whale.svg" => (whale.clone(), "image/svg+xml", 200),
+                "/downloads" => (
+                    DOWNLOADS_HTML
+                        .replace("__THEME__", &theme_mode())
+                        .replace("__BAR_BG__", &theme_bar()),
+                    "text/html; charset=utf-8",
+                    200,
+                ),
+                "/downloads.json" => (
+                    downloads_json(),
+                    "application/json; charset=utf-8",
+                    200,
+                ),
                 _ => ("not found".to_string(), "text/plain; charset=utf-8", 404),
             };
             let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], kind.as_bytes())
@@ -1953,6 +2954,7 @@ fn serve_shell_pages(page: String) -> Result<String, Box<dyn std::error::Error>>
         }
     });
 
+    let _ = SHELL_ORIGIN.set(format!("http://127.0.0.1:{port}"));
     log(&format!("标题栏页面：http://127.0.0.1:{port}/chrome"));
     Ok(format!("http://127.0.0.1:{port}/chrome"))
 }
@@ -2147,26 +3149,47 @@ fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
         }
         shell.applied_theme = Some(key);
     }
+    let mode_norm = if mode == "light" { "light" } else { "dark" };
+    // 标题栏底色：页面报告的 meta theme-color；没给就按模式用默认值（与 chrome.html 的 --bar 一致）。
+    let safe_color: String = color
+        .chars()
+        .filter(|c| {
+            c.is_ascii_alphanumeric()
+                || *c == '#'
+                || *c == '('
+                || *c == ')'
+                || *c == ','
+                || *c == ' '
+                || *c == '.'
+                || *c == '%'
+        })
+        .collect();
+    let bar_bg = if safe_color.is_empty() {
+        if mode_norm == "dark" {
+            "#16181d".to_string()
+        } else {
+            "#ffffff".to_string()
+        }
+    } else {
+        safe_color.clone()
+    };
+    set_theme_mode(mode_norm);
+    set_theme_bar(&bar_bg);
     log(&format!("主题同步：{mode} {color}"));
     let shell = state.borrow();
     if let Some(chrome) = shell.chrome.as_ref() {
         // 颜色必须转义成 JS 字符串字面量；拿不到就只切模式（CSS 变量兜底）。
-        let safe: String = color
-            .chars()
-            .filter(|c| {
-                c.is_ascii_alphanumeric()
-                    || *c == '#'
-                    || *c == '('
-                    || *c == ')'
-                    || *c == ','
-                    || *c == ' '
-                    || *c == '.'
-                    || *c == '%'
-            })
-            .collect();
         let _ = chrome.evaluate_script(&format!(
-            "window.__setTheme && window.__setTheme('{mode}', '{safe}')"
+            "window.__setTheme && window.__setTheme('{mode}', '{safe_color}')"
         ));
+    }
+    // 「我的下载」页签也要马上跟着换肤（轮询 `/downloads.json` 也能兜底，但切换应有即时反馈）。
+    for tab in &shell.tabs {
+        if tab.url.starts_with(&shell_origin()) && tab.url.contains("/downloads") {
+            tab.eval(&format!(
+                "window.__theme && window.__theme('{mode_norm}', '{bar_bg}')"
+            ));
+        }
     }
     native_frame::set_dark(&shell.window, mode == "dark");
     // 兜底：不依赖标题栏页面自己的脚本，直接改根元素上的 data-theme。
@@ -2178,14 +3201,9 @@ fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
         let _ = chrome.evaluate_script(&script);
     }
     // 边框跟着标题栏底色走（默认值兜底，避免取不到颜色时闪白边）。
-    let border = if color.is_empty() {
-        if mode == "dark" { "#16181d" } else { "#ffffff" }
-    } else {
-        color
-    };
-    native_frame::set_border_color(&shell.window, border);
+    native_frame::set_border_color(&shell.window, &bar_bg);
     // 客户区外围那圈由背景刷填充，颜色必须跟着主题，否则浅色下会露黑边。
-    native_frame::set_background(&shell.window, border);
+    native_frame::set_background(&shell.window, &bar_bg);
 }
 
 /// 刷新下拉：原生弹出菜单（刷新当前页 / 全部重载 / 重启 dsh web）。
@@ -2867,6 +3885,9 @@ fn build_tab_view(
     };
     let view = WebViewBuilder::new()
         .with_background_color(backdrop)
+        // release 下 wry 默认关闭 devtools（SetAreDevToolsEnabled(false)）；「开发者工具」
+        // 菜单项与 F12 都依赖它，所以显式打开。
+        .with_devtools(true)
         // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
         .with_url(if is_placeholder { "about:blank" } else { url })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
@@ -2953,6 +3974,13 @@ fn build_tab_view(
     else if (e.key === '-') {{ e.preventDefault(); post('zoom:{id}:-1'); }}
     else if (e.key === '0') {{ e.preventDefault(); post('zoom:{id}:0'); }}
   }});
+  // F12 打开 DevTools（capture 阶段先拿到，输入框里也能生效）。
+  document.addEventListener('keydown', (e) => {{
+    if (e.key !== 'F12') return;
+    e.preventDefault();
+    e.stopPropagation();
+    post('devtools:{id}');
+  }}, true);
 
   // 初始化脚本执行时 window.ipc 可能还没挂上，前 10 秒补几次（幂等，服务端只取最后值）。
   let tries = 0;
@@ -2965,5 +3993,7 @@ fn build_tab_view(
         // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
         .with_initialization_script(EDGE_JS)
         .build_as_child(window.as_ref())?;
+    // 下载：保存对话框 + 进度事件（每个标签单独注册，挂在这个 WebView 上）。
+    install_download_handler(state, &view);
     Ok(view)
 }

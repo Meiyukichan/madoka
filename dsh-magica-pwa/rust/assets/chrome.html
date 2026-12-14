@@ -153,6 +153,39 @@
 		border: .5px solid var(--tab-active-ring); box-shadow: var(--tab-active-shadow);
 		opacity: 0; transition: opacity 120ms ease; pointer-events: none; }
 	#zoomtip.show { opacity: 1; }
+
+	/* 下载提示 toast：位于标题栏下方（显示时由 chrome.js 撑高 WebView）。
+	   菜单面板风格：--menu-fill / 12px 圆角 / 同 #menu 的阴影，14px 主文案 + 12px 次文案。 */
+	#download { position: fixed; top: calc(var(--bar-h, 32px) + 8px); left: 50%;
+		transform: translateX(-50%); width: max-content; max-width: min(460px, calc(100vw - 24px));
+		display: none; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px;
+		background: var(--menu-fill); border: .5px solid var(--menu-border);
+		box-shadow: 0 8px 28px rgba(0, 0, 0, .28), 0 2px 6px rgba(0, 0, 0, .18);
+		color: var(--fg); cursor: pointer; pointer-events: auto;
+		transition: border-color 120ms ease, background-color 120ms ease; }
+	#download.show { display: flex; }
+	#download:hover { border-color: var(--tab-active-ring); }
+	#download:hover .dl-icon { background: var(--tab-active-bg); color: var(--fg); }
+	#download .dl-icon { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 8px;
+		background: var(--hover); display: grid; place-items: center; color: var(--dim); }
+	#download .dl-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor;
+		stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+	#download .dl-body { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+	#download .download-main { font-size: 14px; font-weight: 500; line-height: 1.35; color: var(--fg);
+		white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	#download .download-sub { font-size: 12px; line-height: 1.35; color: var(--dim);
+		white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	#download .download-bar { display: none; height: 4px; margin-top: 4px; border-radius: 999px;
+		background: var(--hover); overflow: hidden; }
+	#download.running .download-bar { display: block; }
+	#download .download-bar > i { display: block; height: 100%; width: 0%; border-radius: 999px;
+		background: var(--fg); transition: width 160ms linear; }
+	#download .download-bar.indeterminate > i { width: 35%; animation: pwa-download-indeterminate 1.15s ease-in-out infinite; }
+	#download .download-bar.indeterminate { display: block; }
+	@keyframes pwa-download-indeterminate {
+		0% { transform: translateX(-110%); }
+		100% { transform: translateX(310%); }
+	}
 </style>
 </head><body>
 <div id="bar">
@@ -180,6 +213,14 @@
 <div id="menu" role="menu"></div>
 <div id="tip"></div>
 <div id="zoomtip"></div>
+<div id="download">
+	<span class="dl-icon" aria-hidden="true"></span>
+	<div class="dl-body">
+		<div class="download-main"></div>
+		<div class="download-sub"></div>
+		<div class="download-bar"><i></i></div>
+	</div>
+</div>
 
 
 </body></html>
