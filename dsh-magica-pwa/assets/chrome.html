@@ -169,14 +169,5 @@
 <div id="menu" role="menu"></div>
 <div id="tip"></div>
 
-<script>
-  // 兜底：只有宿主注入没跑（__chromeBooted 未置位）时才加载 chrome.js。
-  document.addEventListener('DOMContentLoaded', function () {
-    if (window.__chromeBooted) return;
-    window.__chromeBooted = true;
-    var s = document.createElement('script');
-    s.src = '/chrome.js';
-    document.body.appendChild(s);
-  });
-</script>
+
 </body></html>
