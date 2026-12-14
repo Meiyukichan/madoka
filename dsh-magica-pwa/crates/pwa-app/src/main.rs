@@ -2062,7 +2062,30 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
     });
 
 
-    let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));     let exited_flag = Arc::clone(&exited);     thread::spawn(move || {         let _ = child.wait();         exited_flag.store(true, std::sync::atomic::Ordering::SeqCst);     });      let deadline = Instant::now() + TOKEN_WAIT;     loop {         if let Some(value) = found.lock().unwrap().clone() {             return Ok(Some(value));         }         if exited.load(std::sync::atomic::Ordering::SeqCst) {             crate::log("dsh web 提前退出，没有等到地址");             return Ok(None);         }         if Instant::now() >= deadline {             break;         }         thread::sleep(Duration::from_millis(150));     }     crate::log(&format!("等待 dsh web 打印地址超时（{}s）", TOKEN_WAIT.as_secs()));     Ok(None)
+        let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let exited_flag = Arc::clone(&exited);
+        // 进程退出 = 失败，立即结束等待；拿到地址 = 成功，也立即返回。
+        thread::spawn(move || {
+            let _ = child.wait();
+            exited_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+
+        let deadline = Instant::now() + TOKEN_WAIT;
+        loop {
+            if let Some(value) = found.lock().unwrap().clone() {
+                return Ok(Some(value));
+            }
+            if exited.load(std::sync::atomic::Ordering::SeqCst) {
+                crate::log("dsh web 提前退出，没有等到地址");
+                return Ok(None);
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(150));
+        }
+        crate::log(&format!("等待 dsh web 打印地址超时（{}s）", TOKEN_WAIT.as_secs()));
+        Ok(None)
 }
 
 // ── token 缓存 ─────────────────────────────────────────────────────────────
