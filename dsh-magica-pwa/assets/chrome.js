@@ -307,6 +307,10 @@ ipc('log:chrome ready');
 		clearTimeout(hideTimer);
 		tip.textContent = text;
 		tip.classList.add('show');
+		if (!grown) {
+			grown = true;
+			ipc('menu-h:72');
+		}
 		const box = anchor.getBoundingClientRect();
 		const width = tip.getBoundingClientRect().width;
 		// 放在锚点**左侧**，避免盖住被悬停的按钮（盖住会让 hover 抖动）；
@@ -328,6 +332,10 @@ ipc('log:chrome ready');
 
 	function hideTip() {
 		tip.classList.remove('show');
+		if (grown) {
+			grown = false;
+			ipc('menu-h:32');
+		}
 	}
 
 	for (const el of document.querySelectorAll('[data-tip]')) {
