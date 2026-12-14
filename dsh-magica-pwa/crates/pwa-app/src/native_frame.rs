@@ -15,7 +15,7 @@ const RESIZE_BORDER: i32 = 6;
 
 /// 标题栏高度（逻辑像素），与 chrome.html 的 32px 一致。
 #[cfg(windows)]
-const BAR_HEIGHT_LOGICAL: f64 = 32.0;
+// 标题栏热区高度取自运行时配置：crate::bar_height()
 /// 单个窗口按钮宽度（逻辑像素），与 chrome.html 的 46px 一致。
 #[cfg(windows)]
 const BUTTON_WIDTH_LOGICAL: f64 = 46.0;
@@ -583,7 +583,7 @@ unsafe extern "system" fn subclass_proc(
             // 返回 HTMINBUTTON / HTMAXBUTTON / HTCLOSE 之后，点击、双击、以及 **Snap Layouts**
             // 的悬停弹窗全部由系统负责 —— 这是自绘按钮拿不到的能力。
             let scale = dpi_scale(hwnd);
-            let bar_height = (BAR_HEIGHT_LOGICAL * scale).round() as i32;
+            let bar_height = (crate::bar_height() * scale).round() as i32;
             let button_width = (BUTTON_WIDTH_LOGICAL * scale).round() as i32;
             let top = rect.top;
             if y >= top && y < top + bar_height {

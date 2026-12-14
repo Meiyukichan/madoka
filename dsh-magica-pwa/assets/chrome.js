@@ -5,7 +5,10 @@
 // 与 Rust 的 CHROME_SLACK 保持一致：标题栏 WebView 比 #bar 多留 4px 余量，
 // 否则高 DPI 下视口短几像素会裁掉 #bar 底部的留白和分隔线。
 const CHROME_SLACK = 4;
-const BAR_REST_HEIGHT = 32 + CHROME_SLACK;
+// 标题栏高度（CSS px）：Rust 从 ~/.dsh/storages/dsh-pwa/settings.json 读后注入此占位符。
+const BAR_PX = Number(__BAR_HEIGHT__) > 0 ? Number(__BAR_HEIGHT__) : 32;
+document.documentElement.style.setProperty('--bar-h', BAR_PX + 'px');
+const BAR_REST_HEIGHT = BAR_PX + CHROME_SLACK;
 
 // 高度自适应：menu-h 的数值是 Rust 侧的逻辑像素，而页面是按 CSS 像素量的；
 // 高 DPI 下两者换算比例可能不是 1:1（实测约 1.14）。先按比例请求，下一帧再用

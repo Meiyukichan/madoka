@@ -44,8 +44,49 @@ const DSH_PORT: u16 = 3080;
 /// 为什么不用 `with_html`：WebView2 把 `NavigateToString` 的文档当无来源文档，页面里的内联
 /// 脚本在这个环境下不执行（同一份 HTML 在 Chromium 里正常）。走一次 loopback HTTP 就正常。
 const SHELL_PORT: u16 = 3084;
-/// 标题栏高度（逻辑像素）。
+/// 标题栏高度（逻辑像素）的默认值。
 const BAR_HEIGHT: f64 = 32.0;
+/// 可配置的标题栏高度：读 `~/.dsh/storages/dsh-pwa/settings.json` 的 `barHeight`
+/// （也接受 `bar_height`），缺省 32，范围 22~64。
+fn bar_height() -> f64 {
+    static VALUE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(load_bar_height)
+}
+
+fn load_bar_height() -> f64 {
+    let Ok(home) = std::env::var("USERPROFILE") else {
+        return BAR_HEIGHT;
+    };
+    let path = std::path::PathBuf::from(home)
+        .join(".dsh")
+        .join("storages")
+        .join("dsh-pwa")
+        .join("settings.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return BAR_HEIGHT;
+    };
+    let compact = text.replace(&[' ', '\t', '\n', '\r'][..], "");
+    let lower = compact.to_ascii_lowercase();
+    let value = ["\"barheight\":", "\"bar_height\":"].iter().find_map(|key| {
+        let at = lower.find(key)? + key.len();
+        let rest = &compact[at..];
+        let end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+            .unwrap_or(rest.len());
+        rest[..end].parse::<f64>().ok()
+    });
+    match value {
+        Some(v) if (22.0..=64.0).contains(&v) => {
+            log(&format!("标题栏高度：{} -> {v}", path.display()));
+            v
+        }
+        Some(v) => {
+            log(&format!("标题栏高度 {v} 超出范围 [22, 64]，用默认 {BAR_HEIGHT}"));
+            BAR_HEIGHT
+        }
+        None => BAR_HEIGHT,
+    }
+}
 /// 标题栏 WebView 比 `#bar` 多出来的余量（逻辑像素）。
 ///
 /// 高 DPI 下 WebView 的 CSS 视口会比设定的逻辑高度短几像素，裁掉的正好是标题栏
@@ -344,7 +385,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .replace("__LOGO__", "")
         .replace("__LOGO_URI__", &svg_data_uri(WHALE_SVG))
         .replace("__TABS__", "[{\"id\":1,\"label\":\"DSH\"}]")
-        .replace("__ACTIVE__", "1");
+        .replace("__ACTIVE__", "1")
+        .replace("__BAR_HEIGHT__", &bar_height().to_string());
     let ipc_state = Rc::clone(&state);
     // 标题栏页面走 loopback HTTP；页面里的 JS 改由**初始化脚本**注入。
     //
@@ -355,7 +397,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // JS 改成注入后，占位符要在 JS 上再替换一次（HTML 里那份替换与它无关）。
     let boot_js = CHROME_JS
         .replace("__TABS__", "[{\"id\":1,\"label\":\"DSH\"}]")
-        .replace("__ACTIVE__", "1");
+        .replace("__ACTIVE__", "1")
+        .replace("__BAR_HEIGHT__", &bar_height().to_string());
     // 注入时机不一定是「loading 中」：DOM 已就绪时 DOMContentLoaded 不会再触发，
     // 那个回调就永远不跑 —— 表现为标题栏所有按钮失效、IPC 一条都收不到（实测）。
     let boot = format!(
@@ -368,7 +411,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_initialization_script(&boot)
         .with_bounds(Rect {
             position: Position::Logical(LogicalPosition::new(0.0, 0.0)),
-            size: Size::Logical(LogicalSize::new(width, BAR_HEIGHT + CHROME_SLACK)),
+            size: Size::Logical(LogicalSize::new(width, bar_height() + CHROME_SLACK)),
         })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
             handle_command(&ipc_state, request.body());
@@ -672,8 +715,8 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         let id = shell.next_id;
         shell.next_id += 1;
         let bounds = Rect {
-            position: Position::Logical(LogicalPosition::new(0.0, BAR_HEIGHT)),
-            size: Size::Logical(LogicalSize::new(width, (height - BAR_HEIGHT).max(0.0))),
+            position: Position::Logical(LogicalPosition::new(0.0, bar_height())),
+            size: Size::Logical(LogicalSize::new(width, (height - bar_height()).max(0.0))),
         };
         (id, bounds)
     };
@@ -871,10 +914,10 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
             0.0
         };
         let bounds = Rect {
-            position: Position::Logical(LogicalPosition::new(inset, inset + BAR_HEIGHT)),
+            position: Position::Logical(LogicalPosition::new(inset, inset + bar_height())),
             size: Size::Logical(LogicalSize::new(
                 w - inset * 2.0 + 2.0,
-                (h - BAR_HEIGHT - inset).max(0.0) + 2.0,
+                (h - bar_height() - inset).max(0.0) + 2.0,
             )),
         };
         (tab.url.clone(), bounds)
@@ -1080,7 +1123,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     };
     // 最大化时窗口比工作区大一圈（外扩边框在屏幕外），客户区原点变成 (-8,-8)。
     // 不补偿的话标题栏顶部被裁掉，看起来"偏上"。这里按 8px 内缩回来。
-    let body = (height - BAR_HEIGHT - inset).max(0.0);
+    let body = (height - bar_height() - inset).max(0.0);
     log(&format!(
         "relayout: 窗口 {width}x{height} inset={inset} body={body}"
     ));
@@ -1090,12 +1133,12 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     if let Some(chrome) = shell.chrome.as_ref() {
         let _ = chrome.set_bounds(Rect {
             position: Position::Logical(LogicalPosition::new(inset, inset)),
-            size: Size::Logical(LogicalSize::new(inner_width, BAR_HEIGHT + CHROME_SLACK)),
+            size: Size::Logical(LogicalSize::new(inner_width, bar_height() + CHROME_SLACK)),
         });
     }
     for tab in &shell.tabs {
         tab.set_bounds(Rect {
-            position: Position::Logical(LogicalPosition::new(inset, inset + BAR_HEIGHT)),
+            position: Position::Logical(LogicalPosition::new(inset, inset + bar_height())),
             size: Size::Logical(LogicalSize::new(inner_width, body + 2.0)),
         });
     }
@@ -1223,7 +1266,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                             position: Position::Logical(LogicalPosition::new(inset, inset)),
                             size: Size::Logical(LogicalSize::new(
                                 (width - inset * 2.0).max(0.0),
-                                height.max(BAR_HEIGHT + CHROME_SLACK),
+                                height.max(bar_height() + CHROME_SLACK),
                             )),
                         });
                     }
