@@ -59,7 +59,7 @@ window.__sync = (list, active) => {
 	tabsEl.textContent = '';
 	for (const tab of TABS) {
 		const button = document.createElement('button');
-		button.className = 'tab';
+		button.className = tab.home ? 'tab has-pin' : 'tab';
 		button.setAttribute('role', 'tab');
 		button.setAttribute('aria-selected', String(tab.id === active));
 		// 只有 Home 页签带鲸鱼图标（标题栏原来那个独立 logo 已并入它）。

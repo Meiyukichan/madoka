@@ -68,6 +68,8 @@
 	   富余时最多长到 220px。宽度与标题长短无关，所以增删标签时位置不会乱跳。 */
 	.tab { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 10px; border: 0; border-radius: 8px;
 		/* 非激活页签也用正文色（灰字看起来发脏、很怪）；区分只靠底色。 */
+		/* 标题在页签内**居中**（Chrome 也是这样），短标题不会贴左。 */
+		justify-content: center;
 		background: var(--tab-bg); color: var(--fg); font: inherit; cursor: default;
 		width: 180px; flex: 1 1 auto; min-width: 48px; max-width: 220px;
 		transition: width 140ms ease, background-color 120ms ease; }
@@ -76,9 +78,14 @@
 	.tab[aria-selected="true"] { background: var(--tab-active-bg); color: var(--fg);
 		box-shadow: inset 0 0 0 .5px var(--tab-active-ring), var(--tab-active-shadow); }
 	/* Home 页签的鲸鱼图标（其它页签这个 span 是空的，只占位保持对齐一致）。 */
-	/* Home 页签用一枚 pin 钉子标记（其它页签不带图标）。颜色跟随页签文字色。 */
-	.tab .icon { width: 13px; height: 13px; display: grid; place-items: center; flex: 0 0 auto; }
-	.tab .icon svg { width: 11px; height: 11px; fill: currentColor; display: block; }
+	/* Home 页签的 pin：绝对定位在右上角当角标，**不占布局宽度**，
+	   这样它和普通页签的标题起点完全对齐。颜色跟随页签文字色。 */
+	.tab { position: relative; }
+	.tab .icon { position: absolute; top: 2px; right: 2px; width: 9px; height: 9px;
+		pointer-events: none; opacity: .75; }
+	.tab .icon svg { width: 9px; height: 9px; fill: currentColor; display: block; }
+	/* 有角标的页签右侧多留一点，避免和关闭按钮叠在一起。 */
+	.tab.has-pin { padding-right: 12px; }
 	.tab .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.tab .close { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; opacity: .6; }
 	.tab:hover .close, .tab[aria-selected="true"] .close { opacity: .65; }
