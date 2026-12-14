@@ -187,6 +187,12 @@ window.__closeMenu = closeMenu;
 if (refreshBtn) refreshBtn.addEventListener('click', () => openMenu('refresh'));
 if (moreButton) moreButton.addEventListener('click', () => openMenu('more'));
 
+// 鼠标移出整个标题栏（进入页面）时关掉菜单。
+document.addEventListener('mouseleave', () => { if (menuOpen) closeMenu(); });
+
+// 鼠标移出整个标题栏（进入页面）时关掉菜单。
+document.addEventListener('mouseleave', () => { if (menuOpen) closeMenu(); });
+
 // 点菜单以外的地方关闭。注意：**不要**在 window 上挂 blur 关闭 ——
 // 打开菜单会增高 WebView，增高本身会触发 blur，菜单会被自己立刻关掉（实测）。
 document.addEventListener('mousedown', (event) => {
@@ -304,6 +310,9 @@ ipc('log:chrome ready');
 	let suppressed = false;
 
 	function showTip(anchor) {
+		// 菜单开着的时候不弹 tooltip：tooltip 会把 WebView 高度设成 72，
+		// 正在显示的菜单（需要 145）会被裁成只剩第一行（用户反馈过）。
+		if (menuOpen) return;
 		if (suppressed) return;
 		const text = anchor.getAttribute('data-tip');
 		if (!text) return;
