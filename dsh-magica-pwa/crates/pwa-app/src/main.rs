@@ -46,6 +46,11 @@ const DSH_PORT: u16 = 3080;
 const SHELL_PORT: u16 = 3084;
 /// 标题栏高度（逻辑像素）。
 const BAR_HEIGHT: f64 = 32.0;
+/// 标题栏 WebView 比 `#bar` 多出来的余量（逻辑像素）。
+///
+/// 高 DPI 下 WebView 的 CSS 视口会比设定的逻辑高度短几像素，裁掉的正好是标题栏
+/// 最下面的 4px 呼吸区和 1px 分隔线。多给 4px，WebView 下部是透明的，页面照常透出。
+const CHROME_SLACK: f64 = 4.0;
 /// 等 `dsh web` 打印「带 token 的地址」的上限。窗口早就画出来了，等多久都不影响体验。
 const TOKEN_WAIT: Duration = Duration::from_secs(180);
 
@@ -363,7 +368,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_initialization_script(&boot)
         .with_bounds(Rect {
             position: Position::Logical(LogicalPosition::new(0.0, 0.0)),
-            size: Size::Logical(LogicalSize::new(width, BAR_HEIGHT)),
+            size: Size::Logical(LogicalSize::new(width, BAR_HEIGHT + CHROME_SLACK)),
         })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
             handle_command(&ipc_state, request.body());
@@ -1082,7 +1087,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     if let Some(chrome) = shell.chrome.as_ref() {
         let _ = chrome.set_bounds(Rect {
             position: Position::Logical(LogicalPosition::new(inset, inset)),
-            size: Size::Logical(LogicalSize::new(inner_width, BAR_HEIGHT)),
+            size: Size::Logical(LogicalSize::new(inner_width, BAR_HEIGHT + CHROME_SLACK)),
         });
     }
     for tab in &shell.tabs {
@@ -1215,7 +1220,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                             position: Position::Logical(LogicalPosition::new(inset, inset)),
                             size: Size::Logical(LogicalSize::new(
                                 (width - inset * 2.0).max(0.0),
-                                height.max(BAR_HEIGHT),
+                                height.max(BAR_HEIGHT + CHROME_SLACK),
                             )),
                         });
                     }

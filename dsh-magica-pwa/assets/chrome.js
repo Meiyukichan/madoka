@@ -2,6 +2,11 @@
 //
 // IPC 命令名必须与 `crates/pwa-app/src/main.rs` 的 handle_command 完全一致。
 
+// 与 Rust 的 CHROME_SLACK 保持一致：标题栏 WebView 比 #bar 多留 4px 余量，
+// 否则高 DPI 下视口短几像素会裁掉 #bar 底部的留白和分隔线。
+const CHROME_SLACK = 4;
+const BAR_REST_HEIGHT = 32 + CHROME_SLACK;
+
 const tabsEl = document.getElementById('tabs');
 const bar = document.getElementById('bar');
 const dragEl = document.getElementById('drag');
@@ -141,7 +146,7 @@ function closeMenu() {
 	menuEl.classList.remove('open');
 	menuEl.textContent = '';
 	if (moreButton) moreButton.setAttribute('aria-expanded', 'false');
-	ipc('menu-h:32');
+	ipc('menu-h:' + BAR_REST_HEIGHT);
 }
 
 function openMenu(kind) {
@@ -175,7 +180,7 @@ function openMenu(kind) {
 	menuOpen = true;
 	if (moreButton) moreButton.setAttribute('aria-expanded', String(kind === 'more'));
 	// 先加 .open 再量高度，否则量到 0；再通知 Rust 增高（+8 给阴影留余量）。
-	const height = Math.ceil(34 + menuEl.getBoundingClientRect().height + 8);
+	const height = Math.ceil(34 + menuEl.getBoundingClientRect().height + 8 + CHROME_SLACK);
 	ipc('log:menu-h ' + height);
 	ipc('menu-h:' + height);
 }
@@ -321,7 +326,7 @@ ipc('log:chrome ready');
 		tip.classList.add('show');
 		if (!grown) {
 			grown = true;
-			ipc('menu-h:72');
+			ipc('menu-h:' + (72 + CHROME_SLACK));
 		}
 		const box = anchor.getBoundingClientRect();
 		const width = tip.getBoundingClientRect().width;
@@ -346,7 +351,7 @@ ipc('log:chrome ready');
 		tip.classList.remove('show');
 		if (grown) {
 			grown = false;
-			ipc('menu-h:32');
+			ipc('menu-h:' + BAR_REST_HEIGHT);
 		}
 	}
 
