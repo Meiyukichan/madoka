@@ -212,7 +212,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
     let dir = writable_dir();
     // 单实例：已有实例在跑 → 把它的窗口提到前台然后退出（避免 profile 被锁报 0x800700AA）。
-    if already_running() {
+    // --new-window：跳过单实例检查，占一个独立 profile 目录（WebView2 不允许跨进程共用 profile）。
+    let new_window = std::env::args().any(|arg| arg == "--new-window");
+    if !new_window && already_running() {
         focus_existing_window();
         return Ok(());
     }
@@ -225,7 +227,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // profile 放 %LOCALAPPDATA%\dsh-magica-pwa\WebView2，用环境变量指过去
     // （wry 的 WebContext 在本组合下会 0x8000FFFF，环境变量实测有效）。
     {
-        let profile = local_profile_root();
+        let profile = if new_window {
+            let base = local_profile_root();
+            let mut chosen = base.clone();
+            for n in 2..64 {
+                let cand = base.with_file_name(format!("WebView2-{n}"));
+                if !cand.exists() {
+                    chosen = cand;
+                    break;
+                }
+            }
+            chosen
+        } else {
+            local_profile_root()
+        };
         let _ = std::fs::create_dir_all(&profile);
         unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &profile) };
     }
