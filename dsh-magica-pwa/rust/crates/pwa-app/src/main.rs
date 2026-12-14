@@ -249,6 +249,8 @@ fn dsh_port() -> u16 {
 /// 高 DPI 下 WebView 的 CSS 视口会比设定的逻辑高度短几像素，裁掉的正好是标题栏
 /// 最下面的 4px 呼吸区和 1px 分隔线。多给 4px，WebView 下部是透明的，页面照常透出。
 const CHROME_SLACK: f64 = 4.0;
+/// 本进程是不是被「重启 dsh web」拉起来的（用来跳过对刚被我们杀掉的旧地址的验证）。
+static RESTARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// 等 `dsh web` 打印「带 token 的地址」的上限。窗口早就画出来了，等多久都不影响体验。
 const TOKEN_WAIT: Duration = Duration::from_secs(180);
 
@@ -563,7 +565,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 重启后的新壳不再验证旧地址（刚杀掉的 dsh web 的地址必然失效，验证要白等 HTTP 超时）。
     let restarted = std::env::var_os("DSH_PWA_RESTARTED").is_some();
     if restarted {
-        // 只对本进程生效，别让以后拉起的子进程（新窗口）继承。
+        // 记到进程内静态量（env 要马上清掉，别让以后拉起的子进程/新窗口继承；
+        // 解析线程稍后要读这个状态，所以不能用 env）。
+        RESTARTED.store(true, std::sync::atomic::Ordering::SeqCst);
         unsafe {
             std::env::remove_var("DSH_PWA_RESTARTED");
         }
@@ -3399,7 +3403,7 @@ fn token_from_url(url: &str) -> Option<String> {
 fn resolve_dsh_url(dir: &PathBuf) -> String {
     // ① 上次登记的地址（含 token）仍可用 → 直接复用，不 spawn。
     //    DSH_PWA_RESTARTED：刚被杀掉的 dsh web 地址必然失效，跳过验证直接重建。
-    if std::env::var_os("DSH_PWA_RESTARTED").is_none() {
+    if !RESTARTED.load(std::sync::atomic::Ordering::SeqCst) {
         if let Some(recorded) = read_recorded_url() {
             if url_authenticated(&recorded) {
                 log(&format!("复用上次登记的地址：{recorded}"));
