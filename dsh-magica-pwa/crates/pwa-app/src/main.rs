@@ -525,6 +525,8 @@ struct Tab {
     discarded: bool,
     /// 是否已经拿到页面真实标题：没标题的标签先不丢弃，否则页签名只剩站点域名。
     has_title: bool,
+    /// 这个页签**实际加载的是不是 dsh web**（由页面内容上报，不靠端口猜）。
+    is_dsh: bool,
     /// 上一次设过的内存档位（true=Low）。避免每次切标签都重设触发重绘。
     low_memory: std::cell::Cell<bool>,
 }
@@ -626,6 +628,11 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
 
     let mut shell = state.borrow_mut();
+    // 初始按地址猜一下（3081 的启动标签会立刻为 true），页面加载后以内容上报为准。
+    let initial_is_dsh = {
+        let base = dsh_url_base(if shell.dsh_url.is_empty() { url } else { &shell.dsh_url });
+        same_origin(url, &base)
+    };
     // 初始标签名用**站点名**（等网页上报标题后会被替换）：
     // 这样即使标签内容还没加载/被卸载，标题栏也能看出它是哪个站点。
     let label = if shell.tabs.is_empty() {
@@ -669,6 +676,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         url: url.to_string(),
         discarded: false,
         has_title: false,
+        is_dsh: initial_is_dsh,
         low_memory: std::cell::Cell::new(false),
     });
     shell.active = id;
@@ -816,12 +824,12 @@ fn unload_excess_tabs(shell: &mut Shell) {
         let live_dsh = shell
             .tabs
             .iter()
-            .filter(|t| t.view.is_some() && !dsh_base.is_empty() && t.url.starts_with(&dsh_base))
+            .filter(|t| t.view.is_some() && t.is_dsh)
             .count();
         let live_other = shell
             .tabs
             .iter()
-            .filter(|t| t.view.is_some() && (dsh_base.is_empty() || !t.url.starts_with(&dsh_base)))
+            .filter(|t| t.view.is_some() && !t.is_dsh)
             .count();
         let over_dsh = live_dsh.saturating_sub(MAX_LIVE_DSH);
         let over_other = live_other.saturating_sub(MAX_LIVE_OTHER);
@@ -838,8 +846,8 @@ fn unload_excess_tabs(shell: &mut Shell) {
                     && t.has_title
                     && t.id != active
                     && !t.home
-                    && ((want_dsh && !dsh_base.is_empty() && t.url.starts_with(&dsh_base))
-                        || (!want_dsh && (dsh_base.is_empty() || !t.url.starts_with(&dsh_base))))
+                    && ((want_dsh && t.is_dsh)
+                        || (!want_dsh && !t.is_dsh))
             })
             .min_by_key(|t| t.last_active)
             .map(|t| t.id);
@@ -1030,6 +1038,32 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
         // 注意：这里 `name` 已经被 `:` 切过第一段，所以带参命令要在**参数**上判断前缀，
         // 不能判断 name（写成 `name.starts_with("theme:")` 永远不成立，实测踩过）。
         "hello" => log(&format!("标签 IPC 自检通过：{argument:?}")),
+        // dsh:<tabId>:<0|1>：页面自己报告「我是不是 dsh web」。
+        "dsh" => {
+            let rest = argument.unwrap_or("");
+            if let Some((id_text, flag)) = rest.split_once(':') {
+                if let Ok(tab_id) = id_text.parse::<u32>() {
+                    let is_dsh = flag.trim() == "1";
+                    let changed = {
+                        let mut shell = state.borrow_mut();
+                        match shell.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                            Some(tab) => {
+                                if tab.is_dsh != is_dsh {
+                                    tab.is_dsh = is_dsh;
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            None => false,
+                        }
+                    };
+                    if changed {
+                        crate::log(&format!("内容上报 tab {tab_id}: dsh={is_dsh}（{}）", if changed { "变化" } else { "未变" }));
+                    }
+                }
+            }
+        }
         "theme" => {
             // theme:<dark|light>:<#rrggbb?>
             let rest = argument.unwrap_or("");
@@ -1515,6 +1549,19 @@ fn url_authenticated(url: &str) -> bool {
 /// 为什么不靠页面 post：页面侧的观察器在真实 DSH 页面上是否触发不可控，
 /// 而 `evaluate_script` 是同步问一次、结果确定。
 /// 取 DSH 地址的「协议://主机:端口」部分，用来判断某个标签是不是 DSH 页面。
+/// 判断地址是否属于某个 origin（scheme://host:port）。
+///
+/// 只作**初始猜测**用：真正判定「是不是 dsh web」靠页面内容上报（见 dsh:<id>:<0|1>），
+/// 因为 3082 端口上也可能是 dsh web，而 3081 也可能是别的东西。
+fn same_origin(url: &str, base: &str) -> bool {
+    if base.is_empty() || !url.starts_with(base) {
+        return false;
+    }
+    match url[base.len()..].chars().next() {
+        None => true,
+        Some(c) => c == '/' || c == '?' || c == '#',
+    }
+}
 fn dsh_url_base(url: &str) -> String {
     match url.find("://") {
         Some(scheme_end) => {
@@ -1534,7 +1581,7 @@ fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<(u32, Str
         // 主题探测对象：当前标签是 DSH 页面就跟随它，否则回退到 home 标签。
         // 外部站点（如 GitHub）没有 DSH 的主题标记，跟着它会把标题栏带成深色。
         let dsh_base = dsh_url_base(&shell.dsh_url);
-        let is_dsh_tab = |tab: &Tab| !dsh_base.is_empty() && tab.url.starts_with(&dsh_base);
+        let is_dsh_tab = |tab: &Tab| tab.is_dsh;
         let probe_id = match shell.tabs.iter().find(|tab| tab.id == shell.active) {
             Some(tab) if is_dsh_tab(tab) => tab.id,
             _ => shell
@@ -1717,7 +1764,7 @@ fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
         }
         // **DSH 页签不挂起**：它上面挂着 WebSocket，挂起会断线，切回来就变成
         // 「重新连接」（用户报过）。其他站点没有长连接，可以放心挂起。
-        if !dsh_base.is_empty() && tab.url.starts_with(&dsh_base) {
+        if tab.is_dsh {
             continue;
         }
         if now.saturating_sub(tab.last_active) >= IDLE_BEFORE_SUSPEND_MS {
@@ -2100,10 +2147,23 @@ fn build_tab_view(
     const color = meta ? (meta.getAttribute('content') || '') : '';
     // 只有具备 DSH 主题标记的页面才上报（外部站点没有 data-ds-dark-theme，
     // 但可能有 meta[theme-color]，所以要求两者至少有一个 DSH 特征）。
-    const isDsh = document.body && (
-      document.body.hasAttribute('data-ds-dark-theme') ||
-      document.documentElement.hasAttribute('data-ds-theme-source')
+    // 判定「是不是 dsh web」只看**页面自己的标记**，不看端口：
+    //   1) html[data-ds-theme-source]：DSH 的主题引导脚本在 DOMContentLoaded 前就会写上
+    //      （源码 apps/desktop/src/preload-theme.ts 有说明），浅色深色都在；
+    //   2) body[data-ds-dark-theme]：深色时存在；
+    //   3) window.__ModuleLoader__：DSH 客户端模块加载器，任何 dsh web 页面都有。
+    // 三者满足任意一个即认为是 dsh web —— 3082 端口的 dsh web 同样命中，GitHub 不会命中。
+    const isDsh = !!(
+      document.documentElement.hasAttribute('data-ds-theme-source') ||
+      (document.body && document.body.hasAttribute('data-ds-dark-theme')) ||
+      (typeof window.__ModuleLoader__ === 'object' && window.__ModuleLoader__ !== null)
     );
+    // **内容级判定**：只有真的 dsh web 才有这些标记（3082 端口的 dsh web 也有，
+    // 而 3081 上如果换成别的东西就没有）。结果上报给 Rust，用于驻留/挂起策略。
+    if (window.__dshReported !== isDsh) {{
+      window.__dshReported = isDsh;
+      post('dsh:{id}:' + (isDsh ? '1' : '0'));
+    }}
     if (!isDsh) return;
     post('theme:' + (dark ? 'dark' : 'light') + ':' + color);
   }};
