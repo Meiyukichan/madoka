@@ -1,4 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Win32 FFI 集中在这几个 unsafe fn 里；Rust 2024 的 unsafe_op_in_unsafe_fn lint 要求每个调用
+// 再包一层 unsafe 块，这里统一豁免（unsafe 边界已在函数签名上）。
+#![allow(unsafe_op_in_unsafe_fn)]
 
 //! DSH 桌面壳（Rust）。
 //!

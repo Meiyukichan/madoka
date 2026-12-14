@@ -3,6 +3,7 @@ name = "pwa-app"
 description = "dsh-magica-pwa 的可执行入口：窗口、事件循环、各 crate 的装配"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
