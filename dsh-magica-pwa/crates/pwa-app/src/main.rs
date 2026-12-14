@@ -298,19 +298,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let boot = format!(
         "(function(){{var run=function(){{{boot_js}}};if(document.readyState==='loading'){{document.addEventListener('DOMContentLoaded',run);}}else{{run();}}}})();"
     );
-    let chrome = WebViewBuilder::new()
-        // 透明背景：菜单打开时这个 WebView 会临时变高，菜单之外的区域要透出页面。
-        .with_transparent(true)
-        .with_url(&page_url)
-        .with_initialization_script(&boot)
-        .with_bounds(Rect {
-            position: Position::Logical(LogicalPosition::new(0.0, 0.0)),
-            size: Size::Logical(LogicalSize::new(width, BAR_HEIGHT)),
-        })
-        .with_ipc_handler(move |request: wry::http::Request<String>| {
-            handle_command(&ipc_state, request.body());
-        })
-          .build_as_child(window.as_ref())?;
+    let chrome = WEB_CONTEXT.with(|cell| {
+        // 标题栏与标签共用同一个 profile（都落到 ~/.dsh/storages/dsh-magica-pwa/WebView2），
+        // 否则默认 profile 会跟着 exe 走，exe 旁边又出现 .WebView2 文件夹。
+        let mut guard = cell.borrow_mut();
+        let ctx = guard.get_or_insert_with(|| {
+            wry::WebContext::new(Some(user_data_dir().join("WebView2")))
+        });
+        WebViewBuilder::new_with_web_context(ctx)
+            // 透明背景：菜单打开时这个 WebView 会临时变高，菜单之外的区域要透出页面。
+            .with_transparent(true)
+            .with_url(&page_url)
+            .with_initialization_script(&boot)
+            .with_bounds(Rect {
+                position: Position::Logical(LogicalPosition::new(0.0, 0.0)),
+                size: Size::Logical(LogicalSize::new(width, BAR_HEIGHT)),
+            })
+            .with_ipc_handler(move |request: wry::http::Request<String>| {
+                handle_command(&ipc_state, request.body());
+            })
+            .build_as_child(window.as_ref())
+    })?;
     // 记下标题栏 WebView 的 HWND：菜单增高后要把它提到同层最前，否则被标签 WebView 盖住。
     let chrome_hwnd = find_child_hwnd(window.as_ref(), 60);
     {
@@ -552,6 +560,34 @@ impl Shell {
     }
 }
 
+
+/// 应用数据目录：`~/.dsh/storages/dsh-magica-pwa`（不可写时退回 %LOCALAPPDATA%）。
+///
+/// 放这里而不是 exe 旁边：exe 会被复制到桌面/U 盘，数据目录跟着走就会
+/// 在桌面留下文件夹，而且换位置丢失登录 cookie。
+fn user_data_dir() -> std::path::PathBuf {
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let dir = std::path::PathBuf::from(home)
+            .join(".dsh")
+            .join("storages")
+            .join("dsh-magica-pwa");
+        if std::fs::create_dir_all(&dir).is_ok() {
+            return dir;
+        }
+    }
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("dsh-magica-pwa");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+thread_local! {
+    /// 所有标签共用同一个 WebView2 profile（cookie 共享），目录固定，不随 exe 走。
+    static WEB_CONTEXT: std::cell::RefCell<Option<wry::WebContext>> =
+        const { std::cell::RefCell::new(None) };
+}
 // ── 标签管理 ───────────────────────────────────────────────────────────────
 
 
@@ -2070,13 +2106,9 @@ fn log(message: &str) {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let line = format!("{stamp} {message}\n");
-    // 用可执行文件所在目录：不依赖任何环境变量，一定可写，排查时也不会找错地方。
+    // 日志写到用户数据目录，不放在 exe 旁边（exe 会被复制到桌面/U 盘）。
     let mut targets = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            targets.push(dir.join("shell.log"));
-        }
-    }
+    targets.push(user_data_dir().join("shell.log"));
     targets.push(cache_dir().join(format!("shell-{}.log", std::process::id())));
     for path in targets {
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
@@ -2112,92 +2144,100 @@ fn build_tab_view(
             None => (255, 255, 255, 255),
         }
     };
-    let view = WebViewBuilder::new()
-        .with_background_color(backdrop)
-        // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
-        .with_url(if is_placeholder { "about:blank" } else { url })
-        .with_ipc_handler(move |request: wry::http::Request<String>| {
-            handle_command(&ipc_state, request.body());
-        })
-        .with_new_window_req_handler(move |target, _features| {
-            if let Some(tx) = new_tab_tx.as_ref() {
-                let _ = tx.send(target);
-            }
-            wry::NewWindowResponse::Deny
-        })
-        .with_bounds(bounds)
-        // 标题跟页面走，不写死：普通浏览器标签也是这么来的。
-        // 页面自己的 `<script>` 在 WebView2 里不一定执行，所以用宿主注入的初始化脚本：
-        // 盯 `<title>` 回推标签名，盯主题属性回推明暗。
-        .with_initialization_script(&format!(
-            r#"(function () {{
-  const post = (text) => {{ try {{ window.ipc.postMessage(text); }} catch (e) {{}} }};
-  // 自检：脚本一跑就先报个到，用来判断注入是否生效（不依赖 DOM）。
-  post('hello:'.concat('{id}'));
-  const sendTitle = () => {{ post('title:{id}:' + (document.title || '')); }};
-
-  // DSH 把主题写在三处：body[data-ds-dark-theme] 是明暗本身，
-  // html[data-ds-theme-source] 是 light/dark/system，meta[theme-color] 是实际底色。
-  //
-  // **只在 DSH 页面里上报**：外部站点（GitHub 等）也有 meta[theme-color]，
-  // 让它们参与会瞬间把标题栏刷成别的颜色（黑/白闪）。判断方法：本页面同源才算 DSH。
-  const readTheme = () => {{
-    const dark = document.body ? document.body.hasAttribute('data-ds-dark-theme') : false;
-    const meta = document.querySelector('meta[name="theme-color"]');
-    const color = meta ? (meta.getAttribute('content') || '') : '';
-    // 只有具备 DSH 主题标记的页面才上报（外部站点没有 data-ds-dark-theme，
-    // 但可能有 meta[theme-color]，所以要求两者至少有一个 DSH 特征）。
-    // 判定「是不是 dsh web」只看**页面自己的标记**，不看端口：
-    //   1) html[data-ds-theme-source]：DSH 的主题引导脚本在 DOMContentLoaded 前就会写上
-    //      （源码 apps/desktop/src/preload-theme.ts 有说明），浅色深色都在；
-    //   2) body[data-ds-dark-theme]：深色时存在；
-    //   3) window.__ModuleLoader__：DSH 客户端模块加载器，任何 dsh web 页面都有。
-    // 三者满足任意一个即认为是 dsh web —— 3082 端口的 dsh web 同样命中，GitHub 不会命中。
-    const isDsh = !!(
-      document.documentElement.hasAttribute('data-ds-theme-source') ||
-      (document.body && document.body.hasAttribute('data-ds-dark-theme')) ||
-      (typeof window.__ModuleLoader__ === 'object' && window.__ModuleLoader__ !== null)
-    );
-    // **内容级判定**：只有真的 dsh web 才有这些标记（3082 端口的 dsh web 也有，
-    // 而 3081 上如果换成别的东西就没有）。结果上报给 Rust，用于驻留/挂起策略。
-    if (window.__dshReported !== isDsh) {{
-      window.__dshReported = isDsh;
-      post('dsh:{id}:' + (isDsh ? '1' : '0'));
-    }}
-    if (!isDsh) return;
-    post('theme:' + (dark ? 'dark' : 'light') + ':' + color);
-  }};
-  const watchTheme = () => {{
-    readTheme();
-    if (document.body) {{
-      new MutationObserver(readTheme).observe(document.body, {{ attributes: true, attributeFilter: ['data-ds-dark-theme'] }});
-    }}
-    new MutationObserver(readTheme).observe(document.documentElement, {{ attributes: true, attributeFilter: ['data-ds-theme-source'] }});
-    new MutationObserver(readTheme).observe(document.head, {{ childList: true, subtree: true }});
-    try {{
-      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readTheme);
-    }} catch (e) {{}}
-  }};
-
-  const start = () => {{
-    sendTitle();
-    const node = document.querySelector('head > title');
-    if (node) new MutationObserver(sendTitle).observe(node, {{ childList: true, characterData: true, subtree: true }});
-    else setTimeout(sendTitle, 300);
-    watchTheme();
-  }};
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-  else start();
-  // 初始化脚本执行时 window.ipc 可能还没挂上，前 10 秒补几次（幂等，服务端只取最后值）。
-  let tries = 0;
-  const retry = setInterval(() => {{
-    if (++tries > 5) {{ clearInterval(retry); return; }}
-    sendTitle(); readTheme();
-  }}, 2000);
-}})();"#
-        ))
-        // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
-        .with_initialization_script(EDGE_JS)
-        .build_as_child(window.as_ref())?;
+    let view = WEB_CONTEXT.with(|cell| {
+        // 用 wry 的 WebContext 显式指定 profile 目录（不靠 WEBVIEW2_USER_DATA_FOLDER 环境变量：
+        // 那条路在本组合下会让环境创建失败 0x8000FFFF）。所有标签共用同一个 context → cookie 共享。
+        let mut guard = cell.borrow_mut();
+        let ctx = guard.get_or_insert_with(|| {
+            wry::WebContext::new(Some(user_data_dir().join("WebView2")))
+        });
+        WebViewBuilder::new_with_web_context(ctx)
+            .with_background_color(backdrop)
+            // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
+            .with_url(if is_placeholder { "about:blank" } else { url })
+            .with_ipc_handler(move |request: wry::http::Request<String>| {
+                handle_command(&ipc_state, request.body());
+            })
+            .with_new_window_req_handler(move |target, _features| {
+                if let Some(tx) = new_tab_tx.as_ref() {
+                    let _ = tx.send(target);
+                }
+                wry::NewWindowResponse::Deny
+            })
+            .with_bounds(bounds)
+            // 标题跟页面走，不写死：普通浏览器标签也是这么来的。
+            // 页面自己的 `<script>` 在 WebView2 里不一定执行，所以用宿主注入的初始化脚本：
+            // 盯 `<title>` 回推标签名，盯主题属性回推明暗。
+            .with_initialization_script(&format!(
+                r#"(function () {{
+      const post = (text) => {{ try {{ window.ipc.postMessage(text); }} catch (e) {{}} }};
+      // 自检：脚本一跑就先报个到，用来判断注入是否生效（不依赖 DOM）。
+      post('hello:'.concat('{id}'));
+      const sendTitle = () => {{ post('title:{id}:' + (document.title || '')); }};
+    
+      // DSH 把主题写在三处：body[data-ds-dark-theme] 是明暗本身，
+      // html[data-ds-theme-source] 是 light/dark/system，meta[theme-color] 是实际底色。
+      //
+      // **只在 DSH 页面里上报**：外部站点（GitHub 等）也有 meta[theme-color]，
+      // 让它们参与会瞬间把标题栏刷成别的颜色（黑/白闪）。判断方法：本页面同源才算 DSH。
+      const readTheme = () => {{
+        const dark = document.body ? document.body.hasAttribute('data-ds-dark-theme') : false;
+        const meta = document.querySelector('meta[name="theme-color"]');
+        const color = meta ? (meta.getAttribute('content') || '') : '';
+        // 只有具备 DSH 主题标记的页面才上报（外部站点没有 data-ds-dark-theme，
+        // 但可能有 meta[theme-color]，所以要求两者至少有一个 DSH 特征）。
+        // 判定「是不是 dsh web」只看**页面自己的标记**，不看端口：
+        //   1) html[data-ds-theme-source]：DSH 的主题引导脚本在 DOMContentLoaded 前就会写上
+        //      （源码 apps/desktop/src/preload-theme.ts 有说明），浅色深色都在；
+        //   2) body[data-ds-dark-theme]：深色时存在；
+        //   3) window.__ModuleLoader__：DSH 客户端模块加载器，任何 dsh web 页面都有。
+        // 三者满足任意一个即认为是 dsh web —— 3082 端口的 dsh web 同样命中，GitHub 不会命中。
+        const isDsh = !!(
+          document.documentElement.hasAttribute('data-ds-theme-source') ||
+          (document.body && document.body.hasAttribute('data-ds-dark-theme')) ||
+          (typeof window.__ModuleLoader__ === 'object' && window.__ModuleLoader__ !== null)
+        );
+        // **内容级判定**：只有真的 dsh web 才有这些标记（3082 端口的 dsh web 也有，
+        // 而 3081 上如果换成别的东西就没有）。结果上报给 Rust，用于驻留/挂起策略。
+        if (window.__dshReported !== isDsh) {{
+          window.__dshReported = isDsh;
+          post('dsh:{id}:' + (isDsh ? '1' : '0'));
+        }}
+        if (!isDsh) return;
+        post('theme:' + (dark ? 'dark' : 'light') + ':' + color);
+      }};
+      const watchTheme = () => {{
+        readTheme();
+        if (document.body) {{
+          new MutationObserver(readTheme).observe(document.body, {{ attributes: true, attributeFilter: ['data-ds-dark-theme'] }});
+        }}
+        new MutationObserver(readTheme).observe(document.documentElement, {{ attributes: true, attributeFilter: ['data-ds-theme-source'] }});
+        new MutationObserver(readTheme).observe(document.head, {{ childList: true, subtree: true }});
+        try {{
+          matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readTheme);
+        }} catch (e) {{}}
+      }};
+    
+      const start = () => {{
+        sendTitle();
+        const node = document.querySelector('head > title');
+        if (node) new MutationObserver(sendTitle).observe(node, {{ childList: true, characterData: true, subtree: true }});
+        else setTimeout(sendTitle, 300);
+        watchTheme();
+      }};
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+      else start();
+      // 初始化脚本执行时 window.ipc 可能还没挂上，前 10 秒补几次（幂等，服务端只取最后值）。
+      let tries = 0;
+      const retry = setInterval(() => {{
+        if (++tries > 5) {{ clearInterval(retry); return; }}
+        sendTitle(); readTheme();
+      }}, 2000);
+    }})();"#
+            ))
+            // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
+            .with_initialization_script(EDGE_JS)
+            .build_as_child(window.as_ref())
+    })?;
     Ok(view)
 }
