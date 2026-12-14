@@ -49,6 +49,8 @@ const BAR_HEIGHT: f64 = 32.0;
 /// 启动时从 `~/.dsh/storages/dsh-pwa/settings.json` 读到的配置（缺省用默认值）。
 struct Settings {
     bar_height: f64,
+    /// `dsh web` 的端口（默认 3080）；也接受 launchCommand 里的 --port。
+    port: u16,
     /// 自定义 logo（浅色/深色主题各一张）的绝对路径；都没有 = 用内置鲸鱼 SVG。
     logo_light: Option<String>,
     logo_dark: Option<String>,
@@ -160,6 +162,7 @@ fn json_object<'a>(text: &'a str, keys: &[&str]) -> Option<&'a str> {
 fn load_settings() -> Settings {
     let mut settings = Settings {
         bar_height: BAR_HEIGHT,
+        port: DSH_PORT,
         logo_light: None,
         logo_dark: None,
         launch_command: None,
@@ -170,6 +173,13 @@ fn load_settings() -> Settings {
     let Ok(text) = std::fs::read_to_string(&path) else {
         return settings;
     };
+    if let Some(v) = json_number(&text, &["port", "dshPort", "dsh_port"]) {
+        if (1.0..=65535.0).contains(&v) {
+            settings.port = v as u16;
+        } else {
+            log(&format!("端口 {v} 无效，用默认 {DSH_PORT}"));
+        }
+    }
     if let Some(v) = json_number(&text, &["barHeight", "bar_height"]) {
         if (22.0..=64.0).contains(&v) {
             settings.bar_height = v;
@@ -195,10 +205,27 @@ fn load_settings() -> Settings {
         json_text(&text, &["launchCommand", "launch_command", "command", "startupCommand"])
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+    // 端口：settings 里的 port / dshPort；没写就从 launchCommand 的 --port 取。
+    if json_value_start(&text, &["port", "dshPort", "dsh_port"]).is_none() {
+        if let Some(cmd) = &settings.launch_command {
+            if let Some(pos) = cmd.find("--port") {
+                let rest = cmd[pos + 6..].trim_start();
+                let end = rest
+                    .find(|c: char| !c.is_ascii_digit())
+                    .unwrap_or(rest.len());
+                if let Ok(v) = rest[..end].parse::<u16>() {
+                    if v > 0 {
+                        settings.port = v;
+                    }
+                }
+            }
+        }
+    }
     log(&format!(
-        "配置：{}（barHeight={} logoLight={:?} logoDark={:?} launchCommand={:?}）",
+        "配置：{}（barHeight={} port={} logoLight={:?} logoDark={:?} launchCommand={:?}）",
         path.display(),
         settings.bar_height,
+        settings.port,
         settings.logo_light,
         settings.logo_dark,
         settings.launch_command
@@ -208,6 +235,11 @@ fn load_settings() -> Settings {
 
 fn bar_height() -> f64 {
     settings().bar_height
+}
+
+/// dsh web 端口（可配置，默认 3080）。
+fn dsh_port() -> u16 {
+    settings().port
 }
 /// 标题栏 WebView 比 `#bar` 多出来的余量（逻辑像素）。
 ///
@@ -747,7 +779,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                   // 饱和自测：脚本化点击所有按钮（DOM 路径，覆盖真实处理器）
                                   String::from(SATURATE_JS)
                               } else if kind == "cookie" {
-                                  String::from("window.ipc.postMessage('open:http://127.0.0.1:3080/')")
+                                  format!("window.ipc.postMessage('open:http://127.0.0.1:{}/')", dsh_port())
                               } else if kind == "tab" {
                                   String::from("window.ipc.postMessage('open:https://github.com/Meiyukichan/madoka/tree/main')")
                               } else {
@@ -1539,7 +1571,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             let target = {
                 let shell = state.borrow();
                 if shell.dsh_url.is_empty() {
-                    String::from("http://127.0.0.1:3080/")
+                    format!("http://127.0.0.1:{}/", dsh_port())
                 } else {
                     shell.dsh_url.clone()
                 }
@@ -2129,7 +2161,7 @@ fn ask_restart_confirmation(state: &Rc<RefCell<Shell>>) {
 fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
     let _ = state;
     // 正式环境：**所有 dsh web 端口一起停**（含 3080），不再有「保留宿主」的特例。
-    log("重启 dsh web：停止 3080 / 3081 上的所有实例");
+    log(&format!("重启 dsh web：停止 {} / 3081 上的所有实例", dsh_port()));
     let script = concat!(
         "$targets = @(); ",
         "$rec = Join-Path $env:USERPROFILE '.dsh\\storages\\pwa\\runtime.json'; ",
@@ -2140,9 +2172,10 @@ fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
         "$targets = $targets | Where-Object { $_ -gt 0 } | Select-Object -Unique; ",
         "foreach ($id in $targets) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }; ",
         "\"killed=$($targets.Count)\""
-    );
+    )
+    .replace("3080,3081", &format!("{},3081", dsh_port()));
     match Command::new("powershell")
-        .args(["-NoProfile", "-Command", script])
+        .args(["-NoProfile", "-Command", &script])
         .output()
     {
         Ok(output) => log(&format!(
@@ -2153,7 +2186,7 @@ fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
     }
     // 等端口释放（最多 4 秒），再重启自己。
     for _ in 0..40 {
-        if !port_open(DSH_PORT) {
+        if !port_open(dsh_port()) {
             break;
         }
         thread::sleep(Duration::from_millis(100));
@@ -2279,7 +2312,7 @@ fn port_from_url(url: &str) -> u16 {
     authority
         .rsplit_once(':')
         .and_then(|(_, port)| port.parse::<u16>().ok())
-        .unwrap_or(DSH_PORT)
+        .unwrap_or(dsh_port())
 }
 
 fn token_from_url(url: &str) -> Option<String> {
@@ -2303,21 +2336,21 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
     }
 
     // ② 3080 上已有实例：有缓存 token 就用它拼地址；没 token 就重启拿一个新的。
-    if port_open(DSH_PORT) {
+    if port_open(dsh_port()) {
         if let Some(cached) = read_cached_token(&dir.join("token.json")) {
             let token = cached.trim().to_string();
             if !token.is_empty() {
-                let url = format!("http://127.0.0.1:{DSH_PORT}/?token={token}");
+                let url = format!("http://127.0.0.1:{}/?token={token}", dsh_port());
                 // 缓存的 token 可能已过期（dsh web 重启过），**验证过才复用**，
                 // 否则打开的就是鉴权失败页。
                 if url_authenticated(&url) {
-                    log("复用已在运行的 dsh web（3080），使用已缓存 token");
+                    log(&format!("复用已在运行的 dsh web（{}），使用已缓存 token", dsh_port()));
                     return url;
                 }
                 log("缓存的 token 已失效");
             }
         }
-        log("3080 在运行但没有可用 token → 重启 dsh web 以获取新 token");
+        log(&format!("{} 在运行但没有可用 token → 重启 dsh web 以获取新 token", dsh_port()));
         kill_dsh_web();
         std::thread::sleep(std::time::Duration::from_millis(600));
     } else {
@@ -2340,7 +2373,7 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
         None => {
             // 超时/失败：端口可能已经起来了，退回裸地址（靠已有 cookie）
             log("没有等到 dsh web 打印地址：走裸地址，依赖已保存的会话 cookie");
-            format!("http://127.0.0.1:{DSH_PORT}/")
+            format!("http://127.0.0.1:{}/", dsh_port())
         }
     }
 }
@@ -2348,17 +2381,17 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
 /// 结束正在监听 3080 的 dsh web（重启用）。
 fn kill_dsh_web() {
     use std::process::Command;
-    let script = "$p = Get-NetTCPConnection -LocalPort 3080 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; foreach ($id in $p) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }";
+    let script = "$p = Get-NetTCPConnection -LocalPort 3080 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; foreach ($id in $p) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }".replace("3080", &dsh_port().to_string());
     let _ = Command::new("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
         .output();
     for _ in 0..60 {
-        if !port_open(DSH_PORT) {
+        if !port_open(dsh_port()) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    log("已结束 3080 上的 dsh web");
+    log(&format!("已结束 {} 上的 dsh web", dsh_port()));
 }
 
 fn port_open(port: u16) -> bool {
@@ -2432,7 +2465,7 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
                     path.to_string_lossy().as_ref(),
                     "web",
                     "--port",
-                    &DSH_PORT.to_string(),
+                    &dsh_port().to_string(),
                     "--no-open",
                 ]);
                 command
@@ -2445,7 +2478,7 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
                     "dsh",
                     "web",
                     "--port",
-                    &DSH_PORT.to_string(),
+                    &dsh_port().to_string(),
                     "--no-open",
                 ]);
                 command
