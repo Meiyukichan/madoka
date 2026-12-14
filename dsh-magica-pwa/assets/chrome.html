@@ -22,7 +22,7 @@
 		--menu-border: rgba(255, 255, 255, .08);
 		/* 鲸鱼 logo 的墨色：与 DSH 的 FishLogo 同义（它用 fill=currentColor，即主文字色）。 */
 		--logo-ink: #f9fafb;
-		--logo: url("__LOGO_URI__");
+		--logo: url("__LOGO_URI_DARK__");
 	}
 	/* 浅色：值取自 DSH 的 alias token（design-platform.css），不是我们自造的灰。 */
 	:root[data-theme="light"] {
@@ -41,6 +41,7 @@
 		--menu-fill: #ffffff;
 		--menu-border: rgba(0, 0, 0, .08);
 		--logo-ink: #0f1115;
+		--logo: url("__LOGO_URI_LIGHT__");
 	}
 
 	* { box-sizing: border-box; }
@@ -59,6 +60,9 @@
 		-webkit-mask: var(--logo) center / contain no-repeat;
 		mask: var(--logo) center / contain no-repeat;
 	}
+	/* 自定义 logo：保留原图颜色（不走 mask 着色），深浅主题各取一张。 */
+	#logo.custom { background-color: transparent; -webkit-mask: none; mask: none;
+		background: var(--logo) center / contain no-repeat; }
 
 	/* 标签多的时候要**能收缩**，否则超出部分被裁掉、也点不到（12 个标签只显示 3 个）。 */
 	#tabs { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden;
@@ -152,7 +156,7 @@
 </style>
 </head><body>
 <div id="bar">
-	<span id="logo"></span>
+	<span id="logo"__LOGO_CLASS__></span>
 	<div id="tabs" role="tablist"></div>
 	<button id="plus" data-tip="新建标签（输入地址）"><svg viewBox="0 0 10 10"><path d="M5 2v6M2 5h6"/></svg></button>
 	<input id="address" hidden placeholder="输入地址后回车，例如 example.com" spellcheck="false">

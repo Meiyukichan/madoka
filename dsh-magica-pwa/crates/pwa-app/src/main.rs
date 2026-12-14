@@ -46,46 +46,168 @@ const DSH_PORT: u16 = 3080;
 const SHELL_PORT: u16 = 3084;
 /// 标题栏高度（逻辑像素）的默认值。
 const BAR_HEIGHT: f64 = 32.0;
-/// 可配置的标题栏高度：读 `~/.dsh/storages/dsh-pwa/settings.json` 的 `barHeight`
-/// （也接受 `bar_height`），缺省 32，范围 22~64。
-fn bar_height() -> f64 {
-    static VALUE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *VALUE.get_or_init(load_bar_height)
+/// 启动时从 `~/.dsh/storages/dsh-pwa/settings.json` 读到的配置（缺省用默认值）。
+struct Settings {
+    bar_height: f64,
+    /// 自定义 logo（浅色/深色主题各一张）的绝对路径；都没有 = 用内置鲸鱼 SVG。
+    logo_light: Option<String>,
+    logo_dark: Option<String>,
+    /// 拉起 dsh web 的命令（默认 `dsh web --port 3080 --no-open`）。
+    launch_command: Option<String>,
 }
 
-fn load_bar_height() -> f64 {
-    let Ok(home) = std::env::var("USERPROFILE") else {
-        return BAR_HEIGHT;
-    };
-    let path = std::path::PathBuf::from(home)
-        .join(".dsh")
-        .join("storages")
-        .join("dsh-pwa")
-        .join("settings.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return BAR_HEIGHT;
-    };
-    let compact = text.replace(&[' ', '\t', '\n', '\r'][..], "");
-    let lower = compact.to_ascii_lowercase();
-    let value = ["\"barheight\":", "\"bar_height\":"].iter().find_map(|key| {
-        let at = lower.find(key)? + key.len();
-        let rest = &compact[at..];
-        let end = rest
-            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
-            .unwrap_or(rest.len());
-        rest[..end].parse::<f64>().ok()
-    });
-    match value {
-        Some(v) if (22.0..=64.0).contains(&v) => {
-            log(&format!("标题栏高度：{} -> {v}", path.display()));
-            v
+fn settings() -> &'static Settings {
+    static VALUE: std::sync::OnceLock<Settings> = std::sync::OnceLock::new();
+    VALUE.get_or_init(load_settings)
+}
+
+fn settings_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var("USERPROFILE").ok()?;
+    Some(
+        std::path::PathBuf::from(home)
+            .join(".dsh")
+            .join("storages")
+            .join("dsh-pwa")
+            .join("settings.json"),
+    )
+}
+
+/// 在 JSON 文本里找到 `"key":` 后面的值起始位置（键名大小写不敏感）。
+fn json_value_start(text: &str, keys: &[&str]) -> Option<usize> {
+    let lower = text.to_ascii_lowercase();
+    for key in keys {
+        let needle = format!("\"{}\"", key.to_ascii_lowercase());
+        let mut from = 0;
+        while let Some(pos) = lower[from..].find(&needle) {
+            let after = from + pos + needle.len();
+            let trimmed = text[after..].trim_start();
+            if let Some(after_colon) = trimmed.strip_prefix(':') {
+                let value = after_colon.trim_start();
+                return Some(text.len() - value.len());
+            }
+            from = after;
         }
-        Some(v) => {
-            log(&format!("标题栏高度 {v} 超出范围 [22, 64]，用默认 {BAR_HEIGHT}"));
-            BAR_HEIGHT
-        }
-        None => BAR_HEIGHT,
     }
+    None
+}
+
+fn json_number(text: &str, keys: &[&str]) -> Option<f64> {
+    let at = json_value_start(text, keys)?;
+    let rest = &text[at..];
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+        .unwrap_or(rest.len());
+    rest[..end].parse::<f64>().ok()
+}
+
+fn json_text(text: &str, keys: &[&str]) -> Option<String> {
+    let at = json_value_start(text, keys)?;
+    let rest = text[at..].strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some(other) => out.push(other),
+                None => break,
+            },
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+/// 取 `"key": { ... }` 的对象文本（含花括号）。
+fn json_object<'a>(text: &'a str, keys: &[&str]) -> Option<&'a str> {
+    let at = json_value_start(text, keys)?;
+    let src = &text[at..];
+    if !src.starts_with('{') {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, c) in src.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&src[..i + 1]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn load_settings() -> Settings {
+    let mut settings = Settings {
+        bar_height: BAR_HEIGHT,
+        logo_light: None,
+        logo_dark: None,
+        launch_command: None,
+    };
+    let Some(path) = settings_path() else {
+        return settings;
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return settings;
+    };
+    if let Some(v) = json_number(&text, &["barHeight", "bar_height"]) {
+        if (22.0..=64.0).contains(&v) {
+            settings.bar_height = v;
+        } else {
+            log(&format!("标题栏高度 {v} 超出范围 [22, 64]，用默认 {BAR_HEIGHT}"));
+        }
+    }
+    // logo：字符串 = 深浅共用一张；对象 { "light": ..., "dark": ... } = 按主题分别取。
+    if let Some(obj) = json_object(&text, &["logo"]) {
+        let clean = |v: Option<String>| {
+            v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        };
+        settings.logo_light = clean(json_text(obj, &["light"]));
+        settings.logo_dark = clean(json_text(obj, &["dark"]));
+    } else if let Some(single) = json_text(&text, &["logo"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        settings.logo_light = Some(single.clone());
+        settings.logo_dark = Some(single);
+    }
+    settings.launch_command =
+        json_text(&text, &["launchCommand", "launch_command", "command", "startupCommand"])
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+    log(&format!(
+        "配置：{}（barHeight={} logoLight={:?} logoDark={:?} launchCommand={:?}）",
+        path.display(),
+        settings.bar_height,
+        settings.logo_light,
+        settings.logo_dark,
+        settings.launch_command
+    ));
+    settings
+}
+
+fn bar_height() -> f64 {
+    settings().bar_height
 }
 /// 标题栏 WebView 比 `#bar` 多出来的余量（逻辑像素）。
 ///
@@ -111,6 +233,70 @@ fn svg_data_uri(svg: &str) -> String {
         }
     }
     out
+}
+
+/// 二进制文件 → data URI（百分号编码，不引入 base64 依赖）。
+fn bytes_data_uri(mime: &str, bytes: &[u8]) -> String {
+    let mut out = format!("data:{mime},");
+    for &b in bytes {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// 读一张配置的 logo 图片 → data URI。读不到返回 None（该主题回退内置鲸鱼）。
+fn read_logo_file(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = std::path::PathBuf::from(raw);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            log(&format!("logo 读取失败 {}：{error}", path.display()));
+            return None;
+        }
+    };
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "bmp" => "image/bmp",
+        _ => "image/png",
+    };
+    log(&format!(
+        "使用配置的 logo：{}（{mime}，{} 字节）",
+        path.display(),
+        bytes.len()
+    ));
+    Some(bytes_data_uri(mime, &bytes))
+}
+
+/// 解析配置的 logo → (浅色主题 URI, 深色主题 URI, 是否自定义)。
+/// 没配 → 两张都用内置鲸鱼 SVG（mask 模式）；只配一张 → 两个主题共用。
+fn configured_logo_uris() -> (String, String, bool) {
+    let builtin = svg_data_uri(WHALE_SVG);
+    let light = settings().logo_light.as_deref().and_then(read_logo_file);
+    let dark = settings().logo_dark.as_deref().and_then(read_logo_file);
+    match (light, dark) {
+        (None, None) => (builtin.clone(), builtin, false),
+        (Some(l), None) => (l.clone(), l, true),
+        (None, Some(d)) => (d.clone(), d, true),
+        (Some(l), Some(d)) => (l, d, true),
+    }
 }
 
 const CHROME_HTML: &str = include_str!("../../../assets/chrome.html");
@@ -381,9 +567,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (width, _height) = logical_size(size, scale);
 
     // 首个标签的 id 固定为 1，直接写进 HTML：标题栏不必等 IPC 才有内容。
+    let (logo_light, logo_dark, logo_custom) = configured_logo_uris();
     let initial = CHROME_HTML
-        .replace("__LOGO__", "")
-        .replace("__LOGO_URI__", &svg_data_uri(WHALE_SVG))
+        .replace("__LOGO_URI_LIGHT__", &logo_light)
+        .replace("__LOGO_URI_DARK__", &logo_dark)
+        .replace(
+            "__LOGO_CLASS__",
+            if logo_custom { " class=\"custom\"" } else { "" },
+        )
         .replace("__TABS__", "[{\"id\":1,\"label\":\"DSH\"}]")
         .replace("__ACTIVE__", "1")
         .replace("__BAR_HEIGHT__", &bar_height().to_string());
@@ -2225,32 +2416,40 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
     // 日志固定写到 exe 旁边：这是唯一保证可写的位置（用户目录可能被策略/沙箱拦住）。
     let web_log = dir.join("dsh-web.log");
     let dsh = resolve_dsh();
-    let mut command = match &dsh {
-        Some(path) => {
-            log(&format!("使用 {}", path.display()));
-            let mut command = Command::new("cmd");
-            command.args([
-                "/C",
-                path.to_string_lossy().as_ref(),
-                "web",
-                "--port",
-                &DSH_PORT.to_string(),
-                "--no-open",
-            ]);
-            command
-        }
-        None => {
-            log("PATH 里没找到 dsh.cmd，退回 `cmd /C dsh`");
-            let mut command = Command::new("cmd");
-            command.args([
-                "/C",
-                "dsh",
-                "web",
-                "--port",
-                &DSH_PORT.to_string(),
-                "--no-open",
-            ]);
-            command
+    let custom_command = settings().launch_command.clone();
+    let mut command = if let Some(custom) = custom_command {
+        log(&format!("使用配置的启动命令：{custom}"));
+        let mut command = Command::new("cmd");
+        command.args(["/C", custom.as_str()]);
+        command
+    } else {
+        match &dsh {
+            Some(path) => {
+                log(&format!("使用 {}", path.display()));
+                let mut command = Command::new("cmd");
+                command.args([
+                    "/C",
+                    path.to_string_lossy().as_ref(),
+                    "web",
+                    "--port",
+                    &DSH_PORT.to_string(),
+                    "--no-open",
+                ]);
+                command
+            }
+            None => {
+                log("PATH 里没找到 dsh.cmd，退回 `cmd /C dsh`");
+                let mut command = Command::new("cmd");
+                command.args([
+                    "/C",
+                    "dsh",
+                    "web",
+                    "--port",
+                    &DSH_PORT.to_string(),
+                    "--no-open",
+                ]);
+                command
+            }
         }
     };
     command
