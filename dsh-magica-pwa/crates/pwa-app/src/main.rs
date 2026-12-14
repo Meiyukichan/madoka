@@ -211,6 +211,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
     // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
     let dir = writable_dir();
+    // 单实例：已有实例在跑 → 把它的窗口提到前台然后退出（避免 profile 被锁报 0x800700AA）。
+    if already_running() {
+        focus_existing_window();
+        return Ok(());
+    }
     if let Some(u) = std::env::args().skip(1).collect::<Vec<_>>().windows(2).find(|w| w[0] == "--url").map(|w| w[1].clone()) {
         if let Some(t) = token_from_url(&u) {
             save_cached_token(&cache_dir().join("token.json"), &t);
@@ -2086,6 +2091,45 @@ fn json_string(value: &str) -> String {
 }
 
 // ── 日志 ───────────────────────────────────────────────────────────────────
+
+/// 用命名互斥量判断是否已有实例在跑（Local\ 前缀 = 当前会话内唯一）。
+#[cfg(windows)]
+fn already_running() -> bool {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    let name: Vec<u16> = "Local\\dsh-magica-pwa-single\0".encode_utf16().collect();
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        // 句柄故意不关：进程退出时系统回收；保住互斥量到进程结束。
+        if handle.is_null() {
+            return false;
+        }
+        GetLastError() == ERROR_ALREADY_EXISTS
+    }
+}
+
+#[cfg(not(windows))]
+fn already_running() -> bool {
+    false
+}
+
+/// 把已存在实例的窗口提到前台。
+#[cfg(windows)]
+fn focus_existing_window() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE};
+    let title: Vec<u16> = "DSH\0".encode_utf16().collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn focus_existing_window() {}
 
 fn log(message: &str) {
     use std::io::Write;
