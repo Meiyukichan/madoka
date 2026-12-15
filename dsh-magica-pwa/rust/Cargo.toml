@@ -41,3 +41,7 @@ panic = "unwind"
 strip = true
 codegen-units = 1
 opt-level = "s"
+
+# 本地补丁：tao 事件处理器重入时不再 panic（见 vendor/tao/src/.../runner.rs）+
+[patch.crates-io]
+tao = { path = "vendor/tao" }

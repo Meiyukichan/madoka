@@ -1650,7 +1650,7 @@ fn sync_chrome(state: &Rc<RefCell<Shell>>) {
 static SESSION_RESTORED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// 正在创建 WebView2（build_as_child 会阻塞并嵌套泵消息）的标记。
 /// 这期间必须跳过 relayout（set_bounds 重入 WebView2 会死锁——压力测试实测卡死）。
-static IN_WEBVIEW_CREATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static IN_WEBVIEW_CREATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PENDING_RELAYOUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// 正在创建的 WebView 起点时刻（毫秒）；0 = 没有在创建。看门狗用它检测 wry 创建卡死。

@@ -401,6 +401,17 @@ unsafe extern "system" fn subclass_proc(
             crate::log(&format!("subclass: msg=0x{message:04X}"));
         }
     }
+    // 创建 WebView2 期间（wry 在嵌套消息循环里等控制器创建回调）不把消息派发给 tao：
+    // cdb 抓栈证实此时窗口消息派发会重入 WebView2 的 COM/RPC 调用，偶发死锁。
+    // 创建期间只保留命中测试结果，其余直接返回 0。
+    if crate::IN_WEBVIEW_CREATE.load(std::sync::atomic::Ordering::SeqCst) {
+        return if message == WM_NCHITTEST {
+            HTCLIENT as isize
+        } else {
+            0
+        };
+    }
+
     match message {
         // wParam = TRUE：把客户区收缩掉一圈边框厚度再返回 0。
         //
