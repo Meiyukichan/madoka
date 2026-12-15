@@ -35,7 +35,7 @@ windows-sys = { version = "0.101.0", features = [
 # 产物只有一个 exe；WebView2 Runtime 是系统组件（Win10 1803+ / Win11 自带），不打包 Chromium。
 [profile.release]
 lto = "fat"
-panic = "abort"
+panic = "unwind"
 strip = true
 codegen-units = 1
 opt-level = "s"

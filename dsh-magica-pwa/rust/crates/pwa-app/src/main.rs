@@ -679,7 +679,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             size: Size::Logical(LogicalSize::new(width, bar_height() + CHROME_SLACK)),
         })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
-            handle_command(&ipc_state, request.body());
+            guard("ipc", || handle_command(&ipc_state, request.body()));
         })
         .build_as_child(window.as_ref())?;
     // 标题栏页面固定 100% 缩放：profile 里若残留过 zoom，CSS px 与窗口逻辑 px 的比例
@@ -850,13 +850,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                   }
               }
               // 标签页里点了 target=_blank / window.open：在这里变成壳里的新标签页。
-              while let Ok(target) = new_tab_rx.try_recv() {
-                  crate::log(&format!("新标签请求：{target}"));
-                  if let Err(error) = open_tab(&theme_state, &target) {
-                      crate::log(&format!("新标签失败：{error}"));
-                  }
-                  sync_chrome(&theme_state);
-              }
+                while let Ok(target) = new_tab_rx.try_recv() {
+                    crate::log(&format!("新标签请求：{target}"));
+                    guard("new-tab", || {
+                        if let Err(error) = open_tab(&theme_state, &target) {
+                            crate::log(&format!("新标签失败：{error}"));
+                        }
+                        sync_chrome(&theme_state);
+                    });
+                }
               // 后台标签空闲就挂起（方案 B：真正的内存回收，见 suspend.rs）。
               apply_suspend_policy(&theme_state);
             while let Ok(probe) = theme_rx.try_recv() {
@@ -2707,7 +2709,7 @@ fn install_download_handler(state: &Rc<RefCell<Shell>>, view: &WebView) {
         let Some(args) = args else {
             return Ok(());
         };
-        handle_download_starting(&callback_state, args);
+        guard("download-starting", || handle_download_starting(&callback_state, args));
         Ok(())
     }));
     let mut token = 0i64;
@@ -3941,6 +3943,18 @@ fn log(message: &str) {
     }
 }
 
+/// 在 Rust ↔ WebView2 的边界处拦截 panic（release 的 panic 策略是 unwind）：
+/// 单个 IPC 回调/新标签创建里的异常不应该让整个桌面壳直接消失。
+/// 钩子（set_hook）负责记下位置与回溯，这里负责让进程继续活着。
+fn guard<T>(label: &str, work: impl FnOnce() -> T) -> Option<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+        Ok(value) => Some(value),
+        Err(_) => {
+            log(&format!("已拦截 panic：{label}"));
+            None
+        }
+    }
+}
 /// 建一个标签 WebView。open_tab 与「重建被丢弃的标签」共用同一条构建链。
 fn build_tab_view(
     state: &Rc<RefCell<Shell>>,
@@ -3975,12 +3989,14 @@ fn build_tab_view(
         // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
         .with_url(if is_placeholder { "about:blank" } else { url })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
-            handle_command(&ipc_state, request.body());
+            guard("ipc", || handle_command(&ipc_state, request.body()));
         })
         .with_new_window_req_handler(move |target, _features| {
-            if let Some(tx) = new_tab_tx.as_ref() {
-                let _ = tx.send(target);
-            }
+            guard("new-window", || {
+                if let Some(tx) = new_tab_tx.as_ref() {
+                    let _ = tx.send(target);
+                }
+            });
             wry::NewWindowResponse::Deny
         })
         .with_bounds(bounds)
