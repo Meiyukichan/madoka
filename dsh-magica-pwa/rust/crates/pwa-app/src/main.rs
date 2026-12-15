@@ -473,7 +473,23 @@ const EDGE_JS: &str = r#"(function () {
 })();"#;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
+    // 崩溃诊断：release 配置 panic = "abort"，任何 panic 会直接终止进程且不留痕迹。
+    // 先写下 panic 位置、消息与回溯，方便从 shell.log 里定位（钩子本身不得再 panic）。
+    std::panic::set_hook(Box::new(|info| {
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown>".to_string());
+        let message = if let Some(text) = info.payload().downcast_ref::<&str>() {
+            (*text).to_string()
+        } else if let Some(text) = info.payload().downcast_ref::<String>() {
+            text.clone()
+        } else {
+            "<non-string panic>".to_string()
+        };
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        crate::log(&format!("PANIC at {location}: {message}\n{backtrace}"));
+    }));    // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
     // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
     let dir = writable_dir();
     // 启动就读回下载记录（上次退出时还在进行中的会被标成已中断），并立刻回写一次。
