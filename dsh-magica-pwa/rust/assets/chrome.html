@@ -28,6 +28,11 @@
 		--input-bg-focus: rgba(255, 255, 255, .10);
 		--input-border: rgba(255, 255, 255, .20);
 		--accent: rgb(122, 170, 255);
+		/* DSH 字体 token：标题栏页签走 DSH 的正文字体栈。 */
+		--dsh-font-family-text-default: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+		--dsw-font-family: var(--dsh-font-family-text-default);
+		--dsw-font-family-brand: "Montserrat", var(--dsh-font-family-text-default);
+		--dsh-font-family-code-default: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei";
 	}
 	/* 浅色：值取自 DSH 的 alias token（design-platform.css），不是我们自造的灰。 */
 	:root[data-theme="light"] {
@@ -79,11 +84,11 @@
 	#tabs::-webkit-scrollbar { display: none; }
 	/* Chrome 的等宽模型：基准宽 180px，空间不够时所有标签等比收缩（最小 48px），
 	   富余时最多长到 220px。宽度与标题长短无关，所以增删标签时位置不会乱跳。 */
-	.tab { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 10px; border: 0; border-radius: 8px;
+	.tab { display: flex; align-items: center; gap: 6px; height: calc(var(--bar-h, 32px) - 8px); padding: 0 4px 0 10px; border: 0; border-radius: 8px;
 		/* 非激活页签也用正文色（灰字看起来发脏、很怪）；区分只靠底色。 */
 		/* 标题在页签内**居中**（Chrome 也是这样），短标题不会贴左。 */
 		justify-content: center;
-		background: var(--tab-bg); color: var(--fg); font: inherit; cursor: default;
+		background: var(--tab-bg); color: var(--fg); font-family: var(--dsw-font-family); font-size: 14px; line-height: 1.2; cursor: default;
 		width: 180px; flex: 1 1 auto; min-width: 48px; max-width: 220px;
 		transition: width 140ms ease, background-color 120ms ease; }
 	.tab:hover { background: var(--hover); color: var(--fg); }
