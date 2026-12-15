@@ -649,6 +649,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         applied_theme: None,
         bar_phys: 0.0,
         chrome_phys: 0.0,
+        webview_env: None,
     }));
 
     // 新标签请求通道：标签页里的 target=_blank / window.open 会从这里回来。
@@ -707,11 +708,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 标题栏页面固定 100% 缩放：profile 里若残留过 zoom，CSS px 与窗口逻辑 px 的比例
     // 就会偏（实测约 1.14 倍），菜单/提示条的高度换算跟着全错。
     let _ = chrome.zoom(1.0);
+    // 所有标签共享同一个 WebView2 环境（≈ Chrome 的共享浏览器进程）：
+    // wry 默认给每个 WebView 新建一个环境，频繁开关标签会反复起停 msedgewebview2，
+    // 实测偶尔卡死在 CreateCoreWebView2Controller。共享环境后创建更快、更省内存。
+    #[cfg(windows)]
+    let shared_environment = {
+        use wry::WebViewExtWindows;
+        Some(chrome.environment())
+    };
+    #[cfg(not(windows))]
+    let shared_environment: Option<()> = None;
     // 记下标题栏 WebView 的 HWND：菜单增高后要把它提到同层最前，否则被标签 WebView 盖住。
     let chrome_hwnd = find_chrome_hwnd(window.as_ref());
     {
         let mut shell = state.borrow_mut();
         shell.chrome = Some(chrome);
+        shell.webview_env = shared_environment;
         shell.chrome_hwnd = chrome_hwnd;
     }
 
@@ -1004,6 +1016,11 @@ struct Shell {
     bar_phys: f64,
     /// 标题栏 WebView 当前的物理高度（菜单/提示打开时更高）；0 = 用 bar_phys。
     chrome_phys: f64,
+    /// 所有标签共享的 WebView2 环境（≈ Chrome 的共享浏览器进程）；None = 退回每标签新建环境。
+    #[cfg(windows)]
+    webview_env: Option<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment>,
+    #[cfg(not(windows))]
+    webview_env: Option<()>,
 }
 
 impl Shell {
@@ -4721,7 +4738,22 @@ fn build_tab_view(
       // 首帧底色用当前（或上次持久化）的主题底色：刷新/新标签不会白一下黑一下。
       let backdrop: wry::RGBA = theme_rgba();
     let _create_guard = CreateGuard::new();
-    let view = WebViewBuilder::new()
+    log(&format!("WebView 创建开始：id={id} url={}", redact_url(url)));
+    let view = {
+        #[cfg(windows)]
+        {
+            use wry::WebViewBuilderExtWindows;
+            let builder = WebViewBuilder::new();
+            match state.borrow().webview_env.clone() {
+                Some(env) => builder.with_environment(env),
+                None => builder,
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            WebViewBuilder::new()
+        }
+    }
         .with_background_color(backdrop)
         // release 下 wry 默认关闭 devtools（SetAreDevToolsEnabled(false)）；「开发者工具」
         // 菜单项与 F12 都依赖它，所以显式打开。
@@ -4845,6 +4877,7 @@ fn build_tab_view(
         // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
         .with_initialization_script(EDGE_JS)
         .build_as_child(window.as_ref())?;
+      log(&format!("WebView 创建完成：id={id}"));
       drop(_create_guard);
       flush_pending_relayout(state);
     // 下载：保存对话框 + 进度事件（每个标签单独注册，挂在这个 WebView 上）。
