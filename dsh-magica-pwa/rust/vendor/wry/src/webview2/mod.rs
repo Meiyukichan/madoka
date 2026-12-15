@@ -423,58 +423,70 @@ impl InnerWebView {
     background_color: Option<(u8, u8, u8, u8)>,
     profile_name: Option<&str>,
   ) -> Result<ICoreWebView2Controller> {
-    let (tx, rx) = mpsc::channel();
-
-    // we don't use CreateCoreWebView2ControllerCompletedHandler::wait_for_async
-    // as it uses an mspc::channel under the hood, so we can avoid using two channels
-    // by manually creating the callback handler and use webview2_com::with_with_bump
-    let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
-      move |error_code, controller| {
-        let result = (|| {
-          error_code?;
-          controller.ok_or_else(|| windows::core::Error::from(E_POINTER).into())
-        })();
-        tx.send(result)
-          .map_err(|_| windows::core::Error::from(E_UNEXPECTED))
-      },
-    ));
-
-    unsafe {
-      match env.cast::<ICoreWebView2Environment10>() {
-        Ok(env10) => {
-          let controller_opts = env10.CreateCoreWebView2ControllerOptions()?;
-
-          if let Some((r, g, b, mut a)) = background_color {
-            if let Ok(opts3) = controller_opts.cast::<ICoreWebView2ControllerOptions3>() {
-              if a != 0 {
-                a = 255;
+    // 本地补丁（dsh-magica-pwa）：有界等待 + 重试。WebView2 偶发不回调
+    // CreateCoreWebView2Controller 的完成事件（实测），无限 GetMessage 等会把 UI 线程整个卡死。
+    const ATTEMPTS: u32 = 3;
+    const WAIT_MS: u64 = 2500;
+    let mut last_error: Option<String> = None;
+    for attempt in 0..ATTEMPTS {
+      let (tx, rx) = mpsc::channel::<windows::core::Result<ICoreWebView2Controller>>();
+      let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+        move |error_code, controller| {
+          let result = (|| {
+            error_code?;
+            controller.ok_or_else(|| windows::core::Error::from(E_POINTER).into())
+          })();
+          tx.send(result)
+            .map_err(|_| windows::core::Error::from(E_UNEXPECTED))
+        },
+      ));
+      unsafe {
+        match env.cast::<ICoreWebView2Environment10>() {
+          Ok(env10) => {
+            let controller_opts = env10.CreateCoreWebView2ControllerOptions()?;
+            if let Some((r, g, b, mut a)) = background_color {
+              if let Ok(opts3) = controller_opts.cast::<ICoreWebView2ControllerOptions3>() {
+                if a != 0 {
+                  a = 255;
+                }
+                opts3.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                  R: r,
+                  G: g,
+                  B: b,
+                  A: a,
+                })?;
               }
-              opts3.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                R: r,
-                G: g,
-                B: b,
-                A: a,
-              })?;
             }
+            controller_opts.SetIsInPrivateModeEnabled(incognito)?;
+            if let Some(name) = profile_name {
+              controller_opts.SetProfileName(&HSTRING::from(name))?;
+            }
+            dbg(&format!("wry: create_controller: attempt {attempt}: calling CreateCoreWebView2ControllerWithOptions"));
+            env10.CreateCoreWebView2ControllerWithOptions(hwnd, &controller_opts, &handler)?;
+            dbg(&format!("wry: create_controller: attempt {attempt}: Create call returned"));
           }
-
-          controller_opts.SetIsInPrivateModeEnabled(incognito)?;
-
-          if let Some(name) = profile_name {
-            controller_opts.SetProfileName(&HSTRING::from(name))?;
-          }
-
-          dbg("wry: calling CreateCoreWebView2ControllerWithOptions");
-          env10.CreateCoreWebView2ControllerWithOptions(hwnd, &controller_opts, &handler)?;
+          _ => env.CreateCoreWebView2Controller(hwnd, &handler)?,
         }
-        _ => env.CreateCoreWebView2Controller(hwnd, &handler)?,
+      }
+      match wait_with_pump_timeout(&rx, std::time::Duration::from_millis(WAIT_MS)) {
+        Some(result) => {
+          dbg(&format!("wry: create_controller: attempt {attempt}: callback received"));
+          return result.map_err(Into::into);
+        }
+        None => {
+          dbg(&format!("wry: create_controller: attempt {attempt}: TIMEOUT waiting callback, retry"));
+          last_error = Some(format!(
+            "WebView2 controller creation timed out after {WAIT_MS}ms (attempt {})",
+            attempt + 1
+          ));
+        }
       }
     }
-
-    dbg("wry: create_controller: waiting for CoreWebView2Controller callback");
-    let wait = webview2_com::wait_with_pump(rx);
-    dbg(&format!("wry: create_controller: wait done ok={}", wait.is_ok()));
-    wait?
+    Err(std::io::Error::new(
+      std::io::ErrorKind::TimedOut,
+      last_error.unwrap_or_else(|| "WebView2 controller creation failed".to_string()),
+    )
+    .into())
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -2098,5 +2110,38 @@ fn dbg(msg: &str) {
         .open(dir.join("wry-debug.log"))
     {
         let _ = writeln!(file, "{msg}");
+    }
+}
+
+/// 本地补丁：有界等待（超时返回 None），期间照常泵消息。
+fn wait_with_pump_timeout<T>(
+    rx: &std::sync::mpsc::Receiver<T>,
+    timeout: std::time::Duration,
+) -> Option<T> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
+    };
+    let deadline = std::time::Instant::now() + timeout;
+    let mut msg = MSG::default();
+    loop {
+        if let Ok(value) = rx.try_recv() {
+            return Some(value);
+        }
+        unsafe {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if std::time::Instant::now() >= deadline {
+                    return None;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        if let Ok(value) = rx.try_recv() {
+            return Some(value);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
