@@ -968,11 +968,20 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         } else {
             bar_height() * scale
         };
+        // 最大化时客户区四周各外扩 8px（边框在屏幕外），新标签也要同样内缩，否则顶到任务栏下。
+        let inset = if shell.window.is_maximized() { 8.0 } else { 0.0 };
+        let inset_px = inset * scale;
         let id = shell.next_id;
         shell.next_id += 1;
         let bounds = Rect {
-            position: Position::Physical(PhysicalPosition::new(0, bar_phys as i32)),
-            size: Size::Physical(PhysicalSize::new(cw, (ch as f64 - bar_phys).max(0.0) as u32)),
+            position: Position::Physical(PhysicalPosition::new(
+                inset_px as i32,
+                (inset_px + bar_phys) as i32,
+            )),
+            size: Size::Physical(PhysicalSize::new(
+                (cw as f64 - inset_px * 2.0 + 2.0).max(0.0) as u32,
+                (ch as f64 - bar_phys - inset_px * 2.0).max(0.0) as u32,
+            )),
         };
         (id, bounds)
     };
@@ -1181,7 +1190,7 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
             )),
             size: Size::Physical(PhysicalSize::new(
                 (width as f64 - inset_px * 2.0 + 2.0).max(0.0) as u32,
-                ((height as f64 - bar_phys - inset_px).max(0.0) + 2.0) as u32,
+                (height as f64 - bar_phys - inset_px * 2.0).max(0.0) as u32,
             )),
         };
         (tab.url.clone(), bounds)
@@ -1395,7 +1404,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     } else {
         bar_phys
     };
-    let body_phys = (ch as f64 - bar_phys - inset_px).max(0.0);
+    let body_phys = (ch as f64 - bar_phys - inset_px * 2.0).max(0.0);
     log(&format!(
         "relayout: 客户区 {cw}x{ch} dpi={scale} bar_phys={bar_phys} chrome_phys={chrome_phys} body={body_phys}"
     ));
@@ -1415,7 +1424,7 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
             )),
             size: Size::Physical(PhysicalSize::new(
                 inner_width as u32,
-                (body_phys + 2.0) as u32,
+                body_phys as u32,
             )),
         });
     }
