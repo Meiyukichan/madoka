@@ -1178,6 +1178,8 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
             let view = tab.view.take().expect("池中标签必有 WebView");
             let _ = view.set_bounds(bounds);
             let _ = view.zoom(1.0);
+            // 主题可能在该 WebView 池里时变过：复用时重新对齐一次背景色（防白闪）。
+            let _ = view.set_background_color(theme_rgba());
             if is_placeholder {
                 let _ = view.load_url("about:blank");
                 show_placeholder(&view);
