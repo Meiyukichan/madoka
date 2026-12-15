@@ -405,9 +405,8 @@ unsafe extern "system" fn subclass_proc(
     match message {
         // wParam = TRUE：把客户区收缩掉一圈边框厚度再返回 0。
         //
-        // 系统标题栏因此消失（只剩我们那一行），但那圈 frame margin 交给 DWM 画
-        // （颜色由 DWMWA_BORDER_COLOR 控制、跟随主题），内容不再压到窗口最外沿 ——
-        // 之前"透出桌面形成白边"就是因为内容铺到边、而最外 1~2px 没有东西覆盖。
+        // 系统标题栏因此消失（只剩我们那一行），客户区铺满整个窗口；
+        // DWM 窗口边框保持不绘制（DWMWA_COLOR_NONE），不跟随标题栏主题色。
         WM_NCCALCSIZE if wparam == 1 => {
             // 客户区铺满整个窗口：不再留那 1px 给系统当缩放边框。
             //
@@ -670,34 +669,6 @@ pub fn set_background(window: &tao::window::Window, rgb: &str) {
     let _ = (window, rgb);
 }
 
-/// 把窗口那 1px 边框设成和标题栏同色：`DWMWA_COLOR_NONE` 在部分 Win11 版本上不生效，
-/// 而调成背景色在任何版本上都能"看不见"。
-///
-/// @param rgb - 形如 `#16181d`（也接受 `rgb(...)`，解析失败就跳过）。
-pub fn set_border_color(window: &tao::window::Window, rgb: &str) {
-    #[cfg(windows)]
-    {
-        use tao::platform::windows::WindowExtWindows;
-        use windows_sys::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute};
-
-        let Some((r, g, b)) = parse_rgb(rgb) else {
-            return;
-        };
-        // COLORREF 是 0x00BBGGRR。
-        let color: u32 = (u32::from(b) << 16) | (u32::from(g) << 8) | u32::from(r);
-        let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
-        unsafe {
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_BORDER_COLOR as u32,
-                &color as *const u32 as *const core::ffi::c_void,
-                core::mem::size_of::<u32>() as u32,
-            );
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = (window, rgb);
-}
 
 /// 解析 `#rrggbb` 或 `rgb(r,g,b)`。
 #[cfg(windows)]

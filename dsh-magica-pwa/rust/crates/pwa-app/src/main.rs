@@ -640,9 +640,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 边缘缩放：无边框窗口默认没有可拖拽的边框，手动补 WS_THICKFRAME 让系统提供。
     native_frame::enable_resize_border(&window);
     native_frame::install(&window);
-    // 启动瞬间就把窗口/边框底色设成上次的主题色：第一帧不会露默认白底/黑底。
+    // 启动瞬间就把窗口底色设成上次的主题色：第一帧不会露默认白底/黑底（边框保持无，不跟随主题）。
     native_frame::set_background(&window, &theme_bar());
-    native_frame::set_border_color(&window, &theme_bar());
 
     let state = Rc::new(RefCell::new(Shell {
         window: Arc::clone(&window),
@@ -3958,9 +3957,7 @@ fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
         );
         let _ = chrome.evaluate_script(&script);
     }
-    // 边框跟着标题栏底色走（默认值兜底，避免取不到颜色时闪白边）。
-    native_frame::set_border_color(&shell.window, &bar_bg);
-    // 客户区外围那圈由背景刷填充，颜色必须跟着主题，否则浅色下会露黑边。
+    // 客户区外围那圈由背景刷填充，颜色必须跟着主题，否则浅色下会露黑边（这不是边框，是窗口底色）。
     native_frame::set_background(&shell.window, &bar_bg);
 }
 
