@@ -1073,6 +1073,8 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
     // 第一个创建的标签就是「home」：不管它是占位还是直接给了地址（--url 启动）。
     let is_first_tab = shell.tabs.is_empty();
+    // 没有 home 标签时（例如主标签被关掉了），下一个同源 DSH 标签接任 home。
+    let has_home = shell.tabs.iter().any(|tab| tab.home);
     // 这个标签是不是 DSH 页面：--url 显式给了地址就用它，否则是空（占位，等 dsh web 就绪）。
     // home 的**严格定义**：app 启动时加载的那个 dsh web（默认 3080）。
     // 判据 = 它是第一个标签 且 地址与本次启动的 dsh 地址同源。
@@ -1093,7 +1095,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         suspended: std::sync::atomic::AtomicBool::new(false),
         // home = **DSH 同源**的那个标签（不是"第一个标签"：用外部地址启动时会把
         // GitHub/example.com 误当成 home，关掉它就退出了整个 app）。
-        home: is_first_tab && is_dsh,
+        home: is_dsh && (is_first_tab || !has_home),
         // 便于核对。
         // home 标记：仅当「第一个标签 + 与启动时的 dsh 地址同源」。
         // 便于核对：只有这一处会把 home 置真（另一处是 navigate_all_tabs 的占位标签）。
@@ -1287,8 +1289,8 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
 /// 外部站点最多 2 个在线；其余一律**真丢弃**——销毁 WebView，内存和渲染进程一起回收。
 /// 页签本身保留（标题、url、home 标记都不变），切回时由 ensure_view 重建。
 fn unload_excess_tabs(shell: &mut Shell) {
-    const MAX_LIVE_DSH: usize = 2;
-    const MAX_LIVE_OTHER: usize = 2;
+    const MAX_LIVE_DSH: usize = 4;
+    const MAX_LIVE_OTHER: usize = 3;
     let active = shell.active;
     loop {
         let live_dsh = shell
@@ -1336,20 +1338,26 @@ fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     let Some(index) = shell.index_of(id) else {
         return;
     };
-    // 关掉「DSH 主标签」= 关掉整个 app：这个标签是壳的本体，没有它留着空壳没意义。
-    if shell.tabs[index].home {
-        crate::log("关闭 DSH 主标签 → 退出 app");
-        drop(shell);
-        std::process::exit(0);
-    }
+    // 像 Chrome 一样：**只有关掉最后一个标签才退出 app**。
+    // 之前关掉 DSH 主标签会直接 exit，即使旁边还开着 GitHub / 我的下载，很反直觉。
+    // 主标签关掉而还有别的标签时，把 home 身份交给下一个 DSH 标签（页面里的鲸鱼图标/免丢弃）。
+    let was_home = shell.tabs[index].home;
     let removed = shell.tabs.remove(index);
     removed.set_visible(false);
+    if was_home {
+        if let Some(next_home) = shell.tabs.iter_mut().find(|tab| tab.is_dsh) {
+            next_home.home = true;
+            let next_id = next_home.id;
+            crate::log(&format!("DSH 主标签已关闭，标签 {next_id} 接任 home"));
+        }
+    }
     if shell.tabs.is_empty() {
         shell.active = 0;
         return;
     }
     if shell.active == id {
-        let next = shell.tabs[index.saturating_sub(1)].id;
+        // 和 Chrome 一样选右边那个（被关的是最后一个就选左边）。
+        let next = shell.tabs[index.min(shell.tabs.len() - 1)].id;
         shell.active = next;
         for tab in &shell.tabs {
             tab.set_visible(tab.id == next);
@@ -3381,7 +3389,7 @@ fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
 /// 为什么不用销毁重建：重建会丢滚动位置与输入框内容，还要等整页重载；
 /// `TrySuspend` 是 WebView2 官方给的路子，挂起后渲染进程内存大幅回收。
 fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
-    const IDLE_BEFORE_SUSPEND_MS: u64 = 8_000;
+    const IDLE_BEFORE_SUSPEND_MS: u64 = 30_000;
 
     let shell = state.borrow();
     let now = now_ms();
