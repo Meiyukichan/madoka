@@ -32,7 +32,8 @@ use std::time::{Duration, Instant};
 
 use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::platform::windows::EventLoopBuilderExtWindows;
 mod native_frame;
 mod suspend;
 
@@ -619,7 +620,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => (String::new(), Some(start_dsh_loader(dir.clone()))),
     };
     // ── 2. 开窗口 ──────────────────────────────────────────────────────────
-    let event_loop = EventLoop::new();
+    let mut event_loop_builder: EventLoopBuilder<()> = EventLoopBuilder::new();
+    event_loop_builder.with_msg_hook(|_msg| {
+        run_ui_work();
+        false
+    });
+    let event_loop = event_loop_builder.build();
+    let ui_proxy = event_loop.create_proxy();
     let window = Arc::new(
         WindowBuilder::new()
             .with_title("DSH")
@@ -656,6 +663,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 新标签请求通道：标签页里的 target=_blank / window.open 会从这里回来。
     let (new_tab_tx, new_tab_rx) = std::sync::mpsc::channel::<UiAction>();
     state.borrow_mut().new_tab_tx = Some(new_tab_tx);
+    UI_STATE.with(|slot| {
+        *slot.borrow_mut() = Some(Rc::clone(&state));
+    });
 
     // ── 3. 标题栏 WebView ───────────────────────────────────────────────────
     let size = window.inner_size();
@@ -795,6 +805,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (theme_tx, theme_rx) = std::sync::mpsc::channel::<(u32, String)>();
 
     event_loop.run(move |event, _, control_flow| {
+        // 创建 WebView 期间（with_msg_hook 内）嵌套消息泵派发的事件会重入这里：直接忽略。
+        if UI_BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         if !probed.get() {
             *control_flow = ControlFlow::WaitUntil(deadline);
             if std::time::Instant::now() >= deadline {
@@ -821,14 +835,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 next_theme_poll.set(std::time::Instant::now() + Duration::from_millis(1200));
                 poll_theme(&theme_state, &theme_tx);
             }
-            // dsh web 的地址解析完成后，主线程负责导航（窗口早已可见，不再等它）。
+            // 地址解析完成：只入队并唤醒；真正的导航/会话恢复在 with_msg_hook 里执行。
             if let Some(rx) = url_rx.as_ref() {
+                let mut ready = false;
                 while let Ok(url) = rx.try_recv() {
-                    navigate_all_tabs(&theme_state, &url);
-                    restore_saved_tabs(&theme_state);
+                    UI_QUEUE.with(|queue| queue.borrow_mut().push(UiAction::UrlReady(url)));
+                    ready = true;
+                }
+                if ready {
+                    let _ = ui_proxy.send_event(());
                 }
             }
-            // 把上一次探针的结果在主线程序上应用（更新标签名 / 主题）。
               // 自测（DSH_PWA_SELFTEST=<menu|more>）：启动 6 秒自动打开下拉，13 秒自动关闭。
               // 用于没有可靠鼠标注入时，验证「菜单渲染 / 增高 / 关闭缩回」三段。
               if let Ok(kind) = std::env::var("DSH_PWA_SELFTEST") {
@@ -893,55 +910,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                       }
                   }
               }
-              // 标签页里点了 target=_blank / window.open：在这里变成壳里的新标签页。
-                // 一次事件循环只处理一个 UI 动作（相邻动作至少隔 40ms 再处理）：实测「刚销毁 WebView 立刻再建一个」
-                // 会让 WebView2 的 CreateCoreWebView2Controller 进嵌套消息循环卡死（标题栏还在但 IPC 全哑）。
-                let mut had_action = false;
-                if let Ok(action) = new_tab_rx.try_recv() {
-                    had_action = true;
-                    match action {
-                        UiAction::Open(target) => {
-                            crate::log(&format!("新标签请求：{target}"));
-                            guard("new-tab", || {
-                                if let Err(error) = open_tab(&theme_state, &target) {
-                                    crate::log(&format!("新标签失败：{error}"));
-                                }
-                                sync_chrome(&theme_state);
-                            });
-                        }
-                        UiAction::Activate(id) => {
-                            guard("activate-tab", || {
-                                activate_tab(&theme_state, id);
-                                sync_chrome(&theme_state);
-                            });
-                        }
-                        UiAction::Close(id) => {
-                            crate::log(&format!("关闭标签请求：{id}"));
-                            guard("close-tab", || {
-                                close_tab(&theme_state, id);
-                                sync_chrome(&theme_state);
-                                if theme_state.borrow().tabs.is_empty() {
-                                    std::process::exit(0);
-                                }
-                            });
-                        }
-                        UiAction::OpenDownloads => {
-                            guard("open-downloads", || open_downloads_tab(&theme_state));
-                        }
-                    }
-                }
+              // UI 动作只入队并唤醒：WebView 的建/切/关放到 with_msg_hook（run_ui_work）里执行。
+              let mut queued_any = false;
+              while let Ok(action) = new_tab_rx.try_recv() {
+                  UI_QUEUE.with(|queue| queue.borrow_mut().push(action));
+                  queued_any = true;
+              }
+              if queued_any {
+                  let _ = ui_proxy.send_event(());
+              }
               apply_suspend_policy(&theme_state);
             while let Ok(probe) = theme_rx.try_recv() {
                 handle_theme_probe(&theme_state, probe.0, &probe.1);
             }
-            let mut wake = next_theme_poll.get();
-            if had_action {
-                let soon = std::time::Instant::now() + Duration::from_millis(40);
-                if soon < wake {
-                    wake = soon;
-                }
-            }
-            *control_flow = ControlFlow::WaitUntil(wake);
+            *control_flow = ControlFlow::WaitUntil(next_theme_poll.get());
         }
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
@@ -971,6 +953,79 @@ enum UiAction {
     Close(u32),
     /// 「我的下载」：已有则激活（并关掉多余重复），没有则新建。
     OpenDownloads,
+    /// 后台线程解析出了 dsh web 地址（来自 url_rx）。
+    UrlReady(String),
+}
+
+// ── 事件循环外执行 UI 工作（Chrome 式：UI 回调不阻塞在引擎创建上）─────────────────
+//
+// wry 创建 WebView2 是同步等待（wait_with_pump 泵消息）。若在 tao 的事件回调里调用，
+// 嵌套泵消息会把事件重入正被占用的回调（旧版 panic → abort 0xc0000409；panic 被吞后
+// event_handler 丢失 → 假死）。所以事件回调只把意图放进 UI_QUEUE 并唤醒事件循环，
+// 真正创建/销毁/导航统一在窗口消息循环钩子（with_msg_hook）里执行 —— 那时 tao 的事件
+// 处理器空闲且可用；期间重入的事件回调由 UI_BUSY 守卫直接忽略。
+thread_local! {
+    static UI_QUEUE: RefCell<Vec<UiAction>> = RefCell::new(Vec::new());
+    static UI_STATE: RefCell<Option<Rc<RefCell<Shell>>>> = RefCell::new(None);
+}
+static UI_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn run_ui_work() {
+    if UI_BUSY
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return;
+    }
+    let actions: Vec<UiAction> = UI_QUEUE.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
+    let state = UI_STATE.with(|slot| slot.borrow().clone());
+    if let Some(state) = state {
+        for action in actions {
+            match action {
+                UiAction::Open(target) => {
+                    crate::log(&format!("新标签请求：{}", redact_url(&target)));
+                    guard("new-tab", || {
+                        if let Err(error) = open_tab(&state, &target) {
+                            crate::log(&format!("新标签失败：{error}"));
+                        }
+                        sync_chrome(&state);
+                    });
+                }
+                UiAction::Activate(id) => {
+                    guard("activate-tab", || {
+                        activate_tab(&state, id);
+                        sync_chrome(&state);
+                    });
+                }
+                UiAction::Close(id) => {
+                    crate::log(&format!("关闭标签请求：{id}"));
+                    guard("close-tab", || {
+                        close_tab(&state, id);
+                        sync_chrome(&state);
+                        if state.borrow().tabs.is_empty() {
+                            std::process::exit(0);
+                        }
+                    });
+                }
+                UiAction::OpenDownloads => {
+                    guard("open-downloads", || open_downloads_tab(&state));
+                }
+                UiAction::UrlReady(url) => {
+                    guard("url-ready", || {
+                        navigate_all_tabs(&state, &url);
+                        restore_saved_tabs(&state);
+                        sync_chrome(&state);
+                    });
+                }
+            }
+        }
+    }
+    UI_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 struct Tab {
     id: u32,
