@@ -491,7 +491,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let backtrace = std::backtrace::Backtrace::force_capture();
         crate::log(&format!("PANIC at {location}: {message}\n{backtrace}"));
     }));
-    start_create_watchdog();
     migrate_layout();
     migrate_plaintext_secrets();
     load_persisted_theme();
@@ -1750,43 +1749,18 @@ pub(crate) static IN_WEBVIEW_CREATE: std::sync::atomic::AtomicBool = std::sync::
 static PENDING_RELAYOUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// 正在创建的 WebView 起点时刻（毫秒）；0 = 没有在创建。看门狗用它检测 wry 创建卡死。
-static CREATE_STARTED_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 struct CreateGuard;
 impl CreateGuard {
     fn new() -> Self {
         IN_WEBVIEW_CREATE.store(true, std::sync::atomic::Ordering::SeqCst);
-        CREATE_STARTED_MS.store(now_ms(), std::sync::atomic::Ordering::SeqCst);
         CreateGuard
     }
 }
 impl Drop for CreateGuard {
     fn drop(&mut self) {
         IN_WEBVIEW_CREATE.store(false, std::sync::atomic::Ordering::SeqCst);
-        CREATE_STARTED_MS.store(0, std::sync::atomic::Ordering::SeqCst);
     }
-}
-
-/// 创建 WebView 卡死看门狗：wry 的 build_as_child 偶发永不返回（WebView2 控制器创建回调不来）。
-/// 检测到创建超过 8s 未完成 → 记录日志、拉起新壳（DSH_PWA_RESTARTED）、旧进程退出；
-/// 新壳会用 config/tabs.json 恢复页签，用户看到的只是闪一下，而不是整个窗口永远卡死。
-fn start_create_watchdog() {
-    std::thread::spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(1));
-        let started = CREATE_STARTED_MS.load(std::sync::atomic::Ordering::SeqCst);
-        if started == 0 {
-            continue;
-        }
-        let limit_ms = std::env::var("DSH_PWA_CREATE_TIMEOUT_MS")             .ok()             .and_then(|value| value.parse::<u64>().ok())             .unwrap_or(8_000);         if now_ms().saturating_sub(started) < limit_ms {
-            continue;
-        }
-        CREATE_STARTED_MS.store(0, std::sync::atomic::Ordering::SeqCst);
-        log("WebView 创建超过 8s 未返回：判定为 WebView2 创建卡死，自动重启桌面壳");
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = Command::new(exe).env("DSH_PWA_RESTARTED", "1").spawn();
-        }
-        std::process::exit(0);
-    });
 }
 
 /// WebView 创建期间到达的 IPC 命令：创建时 wry 会嵌套泵消息，这时重入调用 WebView2 API
@@ -4945,7 +4919,7 @@ fn build_tab_view(
         // 标题跟页面走，不写死：普通浏览器标签也是这么来的。
         // 页面自己的 `<script>` 在 WebView2 里不一定执行，所以用宿主注入的初始化脚本：
         // 盯 `<title>` 回推标签名，盯主题属性回推明暗。
-        .with_initialization_script(&if std::env::var_os("DSH_PWA_NO_INIT").is_some() { String::new() } else { format!(
+        .with_initialization_script(&format!(
             r#"(function () {{
   const post = (text) => {{ try {{ window.ipc.postMessage(text); }} catch (e) {{}} }};
   // 自检：脚本一跑就先报个到，用来判断注入是否生效（不依赖 DOM）。
@@ -5039,9 +5013,9 @@ fn build_tab_view(
     sendTitle(); readTheme();
   }}, 2000);
 }})();"#
-        ) })
+        ))
         // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
-        .with_initialization_script(if std::env::var_os("DSH_PWA_NO_INIT").is_some() { "" } else { EDGE_JS })
+        .with_initialization_script(EDGE_JS)
         .build_as_child(window.as_ref())?;
       log(&format!("WebView 创建完成：id={id}"));
       drop(_create_guard);

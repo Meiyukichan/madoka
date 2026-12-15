@@ -409,9 +409,7 @@ impl InnerWebView {
       )?;
     }
 
-    dbg("wry: create_environment: waiting");
     let wait = webview2_com::wait_with_pump(rx);
-    dbg(&format!("wry: create_environment: wait done ok={}", wait.is_ok()));
     wait?
   }
 
@@ -461,20 +459,16 @@ impl InnerWebView {
             if let Some(name) = profile_name {
               controller_opts.SetProfileName(&HSTRING::from(name))?;
             }
-            dbg(&format!("wry: create_controller: attempt {attempt}: calling CreateCoreWebView2ControllerWithOptions"));
             env10.CreateCoreWebView2ControllerWithOptions(hwnd, &controller_opts, &handler)?;
-            dbg(&format!("wry: create_controller: attempt {attempt}: Create call returned"));
           }
           _ => env.CreateCoreWebView2Controller(hwnd, &handler)?,
         }
       }
       match wait_with_pump_timeout(&rx, std::time::Duration::from_millis(WAIT_MS)) {
         Some(result) => {
-          dbg(&format!("wry: create_controller: attempt {attempt}: callback received"));
           return result.map_err(Into::into);
         }
         None => {
-          dbg(&format!("wry: create_controller: attempt {attempt}: TIMEOUT waiting callback, retry"));
           last_error = Some(format!(
             "WebView2 controller creation timed out after {WAIT_MS}ms (attempt {})",
             attempt + 1
@@ -1480,7 +1474,6 @@ impl InnerWebView {
   #[inline]
   fn add_script_to_execute_on_document_created(webview: &ICoreWebView2, js: String) -> Result<()> {
     let webview = webview.clone();
-    dbg(&format!("wry: AddScript waiting (len={})", js.len()));
     let r = AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
       Box::new(move |handler| unsafe {
         let js = HSTRING::from(js);
@@ -1490,7 +1483,6 @@ impl InnerWebView {
       }),
       Box::new(|e, _| e),
     );
-    dbg(&format!("wry: AddScript done ok={}", r.is_ok()));
     r.map_err(Into::into)
   }
 
@@ -2096,21 +2088,6 @@ fn is_windows_7() -> bool {
   let v = windows_version::OsVersion::current();
   // windows 7 is 6.1
   v.major == 6 && v.minor == 1
-}
-
-// ── 本地调试：wry WebView 创建各阶段落日志，定位创建卡死等待点 ──────────────
-fn dbg(msg: &str) {
-    use std::io::Write;
-    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return };
-    let dir = std::path::PathBuf::from(base).join("dsh-magica-pwa").join("logs");
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("wry-debug.log"))
-    {
-        let _ = writeln!(file, "{msg}");
-    }
 }
 
 /// 本地补丁：有界等待（超时返回 None），期间照常泵消息。
