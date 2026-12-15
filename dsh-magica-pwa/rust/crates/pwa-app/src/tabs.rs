@@ -31,14 +31,16 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
         .pool
         .pop()
         .filter(|tab| tab.view.is_some());
+    let mut reveal_on_load = false;
     let (id, view) = match pooled {
         Some(mut tab) => {
             let id = tab.id;
             let view = tab.view.take().expect("池中标签必有 WebView");
-            // 复用的 WebView 可能还处于隐藏/挂起态：隐藏态下 WebView2 会以
-            // E_INVALID_STATE 拒绝 Navigate（实测复用池页停在旧页面）。先显示，再 Resume，再导航。
+            // 复用的 WebView 可能处于挂起态：先 Resume 再导航。
+            // 真实 URL 在导航完成前保持隐藏（避免露出上一个页签的旧内容）；占位页直接显示。
             let was_suspended = tab.suspended.load(std::sync::atomic::Ordering::SeqCst);
-            let _ = view.set_visible(true);
+            let _ = view.set_visible(is_placeholder);
+            reveal_on_load = !is_placeholder;
             let _ = suspend::resume(&view, &tab.suspended);
             if was_suspended {
                 log(&format!("复用池中 WebView 之前处于挂起，已先唤醒（标签 {id}）"));
@@ -55,6 +57,9 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
                 // 记录 load_url 的失败：WebView2 偶发 Navigate 被拒（E_INVALID_STATE）会让复用页停在旧页面。
                 if let Err(error) = view.load_url(url) {
                     log(&format!("复用池 WebView 导航失败（标签 {id}）：{error}"));
+                    // 加载失败也要显示（否则新页签一直隐藏）；
+                    let _ = view.set_visible(true);
+                    reveal_on_load = false;
                 }
             }
             log(&format!("复用池中 WebView（标签 {id}）：{}", redact_url(url)));
@@ -126,16 +131,22 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
         has_title: false,
         is_dsh: initial_is_dsh,
         low_memory: std::cell::Cell::new(false),
+        reveal_on_load,
         zoom: 1.0,
     });
     shell.active = id;
-    for tab in &shell.tabs {
-        tab.set_visible(tab.id == id);
-        // 切回前台：之前若被挂起，立刻唤醒（否则切回来是一片空白）。
-        if tab.id == id {
-            resume_tab(tab);
-        }
-        apply_memory_policy(tab, tab.id == id);
+        for tab in &shell.tabs {
+            // 复用池页签在新页面加载完成前保持隐藏（reveal_on_load），由 NavigationCompleted 显示。
+            if tab.id == id {
+                if !tab.reveal_on_load {
+                    tab.set_visible(true);
+                }
+                // 切回前台：之前若被挂起，立刻唤醒（否则切回来是一片空白）。
+                resume_tab(tab);
+            } else {
+                tab.set_visible(false);
+            }
+            apply_memory_policy(tab, tab.id == id);
     }
     // 新标签也可能把总数顶过上限：这时同样要卸掉最久没看的那个。
 
@@ -245,7 +256,9 @@ pub(crate) fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     // 先显示目标标签、再隐藏其它标签：反序会露一帧窗口背景（白闪/黑闪）。
     for tab in &shell.tabs {
         if tab.id == id {
-            tab.set_visible(true);
+            if !tab.reveal_on_load {
+                tab.set_visible(true);
+            }
                 // 后台挂起过的标签切回前台必须立刻 Resume，之后才能重设内存档位。
                 resume_tab(tab);
         }
@@ -257,7 +270,9 @@ pub(crate) fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
         apply_memory_policy(tab, tab.id == id);
     }
     if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == id) {
-        tab.focus_view();
+        if !tab.reveal_on_load {
+            tab.focus_view();
+        }
     }
     unload_excess_tabs(&mut shell);
 }
@@ -619,6 +634,7 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
                 has_title: false,
                 is_dsh,
                 low_memory: std::cell::Cell::new(true),
+        reveal_on_load: false,
                 zoom: 1.0,
             });
             count += 1;
@@ -766,8 +782,24 @@ pub(crate) fn install_history_reset_handler(state: &Rc<RefCell<Shell>>, view: &W
     use webview2_com::NavigationCompletedEventHandler;
     use wry::WebViewExtWindows;
     let core = view.webview();
+    let reveal_state = Rc::clone(state);
     let callback_state = Rc::clone(state);
     let handler = NavigationCompletedEventHandler::create(Box::new(move |sender, _args| {
+        // 复用池页签：新页面加载完成后才显示（加载期间保持隐藏，避免露出旧页签内容）。
+        if let Ok(mut shell) = reveal_state.try_borrow_mut() {
+            let active = shell.active;
+            if let Some(tab) = shell.tabs.iter_mut().find(|t| t.id == tab_id) {
+                if tab.reveal_on_load {
+                    tab.reveal_on_load = false;
+                        log(&format!("复用页签首帧完成，延迟显示（标签 {tab_id}）"));
+                    if tab.id == active {
+                        if let Some(view) = tab.view.as_ref() {
+                            let _ = view.set_visible(true);
+                        }
+                    }
+                }
+            }
+        }
         if !take_history_reset(tab_id) {
             return Ok(());
         }

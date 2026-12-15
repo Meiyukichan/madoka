@@ -767,6 +767,8 @@ struct Tab {
     is_dsh: bool,
     /// 上一次设过的内存档位（true=Low）。避免每次切标签都重设触发重绘。
     low_memory: std::cell::Cell<bool>,
+    /// 复用池的 WebView 在新页面导航完成前保持隐藏，避免露出上一个页签的旧内容。
+    reveal_on_load: bool,
     /// 页面缩放比例（1.0 = 100%）。由 Ctrl+滚轮 / Ctrl+± / Ctrl+0 调整。
     zoom: f64,
 }

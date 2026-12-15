@@ -4,7 +4,7 @@
 下面是 DSH 页面本身。产物是**一个 exe**。
 
 > 这是旧版 `dsh-pwa`（PowerShell + Chrome `--app`）的 Rust 重写。
-> 旧脚本留在 `scripts/` 里仅供对照，不参与运行。
+> 旧 PWA 的脚本已清理；`scripts/` 只保留构建/签名工具、`verify/` 调试页与 `ultra-stress.mjs` 压测脚本。
 
 ## 它是什么、不是什么
 
@@ -76,6 +76,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify/check-window.
 # 期望日志：主题同步：light #ffffff
 ```
 
+## 压测
+
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9366'
+node scripts/ultra-stress.mjs [轮数=100] [cdpPort=9366] [pagePort=3997]
+
+脚本自带本地测试页服务（127.0.0.1:3997，/p0../p9、/ha、/hb、/x），不点「重启 dsh web」、不关闭应用，结束时把标签收敛到 1 个。
+
 ## 内存
 
 实测（private 增量，扣掉机器上其它 WebView2 应用）：
@@ -91,4 +98,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify/check-window.
    我们抹掉非客户区后看不到系统高亮（分屏菜单仍然正常弹出）。
 2. 窗口最右侧有 1px 的可拖拽边框（`WS_THICKFRAME` 的代价，换来八向缩放）。
 3. 受限沙箱里 `~/.dsh` 不可写时，进程记录降到 `%LOCALAPPDATA%\dsh-pwa`，再不行就停用并记日志。
-4. 旧 PWA 的 `scripts/*.mjs` 未删除，仅作对照；不再被调用。
+4. 旧 PWA 的脚本已清理；`scripts/` 仅保留 `make-app-ico.mjs`、`sign.ps1`、`verify/` 与 `ultra-stress.mjs`。

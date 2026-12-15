@@ -169,6 +169,13 @@
 		stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 	.row-action.cancel:hover:not(:disabled) { color: var(--pwa-state-error); }
 
+	/* 分页：每页 10 条，底部「上一页 / 第 X / Y 页 / 下一页」。 */
+	.pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; }
+	.pager .btn:disabled { opacity: .38; cursor: default; }
+	.pager .btn:hover:disabled { background: var(--pwa-bg-layer-2); border-color: var(--pwa-border-l2); }
+	.page-info { font-size: 12px; color: var(--pwa-label-tertiary); font-variant-numeric: tabular-nums; }
+
+
 	.empty { display: flex; flex-direction: column; align-items: center; justify-content: center;
 		gap: 6px; padding: 78px 20px 88px; text-align: center; }
 	.empty-icon { width: 56px; height: 56px; border-radius: var(--pwa-radius-lg);
@@ -197,6 +204,7 @@
 		</button>
 	</header>
 	<main id="list" class="list"></main>
+	<div id="pager" class="pager"></div>
 </div>
 <script>
 (function () {
@@ -204,6 +212,10 @@
 	var countEl = document.getElementById('count');
 	var folderBtn = document.getElementById('open-folder');
 	var lastKey = '';
+	var pagerEl = document.getElementById('pager');
+	var PAGE_SIZE = 10;
+	var page = 1;
+	var currentItems = [];
 
 	var FILE_ICON =
 		'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z"/><path d="M14 3.5V8h4.5"/></svg>';
@@ -294,6 +306,9 @@
 	}
 
 	function renderEmpty() {
+		page = 1;
+		currentItems = [];
+		pagerEl.textContent = '';
 		listEl.textContent = '';
 		var empty = el('div', 'empty');
 		var icon = el('div', 'empty-icon');
@@ -311,9 +326,15 @@
 			return;
 		}
 		countEl.textContent = '共 ' + items.length + ' 项';
+		currentItems = items;
+		var totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+		if (page > totalPages) page = totalPages;
+		if (page < 1) page = 1;
+		var start = (page - 1) * PAGE_SIZE;
+		var end = Math.min(items.length, start + PAGE_SIZE);
 		listEl.textContent = '';
 		var rows = el('div', 'rows');
-		for (var i = 0; i < items.length; i++) {
+		for (var i = start; i < end; i++) {
 			var item = items[i];
 			var state = item.state || 'running';
 			var total = Number(item.total) || 0;
@@ -388,7 +409,27 @@
 			rows.appendChild(row);
 		}
 		listEl.appendChild(rows);
+		renderPager(items.length, totalPages);
 	}
+
+	function renderPager(total, totalPages) {
+		pagerEl.textContent = '';
+		if (total === 0 || totalPages <= 1) return;
+		var prev = el('button', 'btn', '上一页');
+		prev.disabled = page <= 1;
+		prev.addEventListener('click', function () {
+			if (page > 1) { page--; render(currentItems); window.scrollTo({ top: 0 }); }
+		});
+		var next = el('button', 'btn', '下一页');
+		next.disabled = page >= totalPages;
+		next.addEventListener('click', function () {
+			if (page < totalPages) { page++; render(currentItems); window.scrollTo({ top: 0 }); }
+		});
+		pagerEl.appendChild(prev);
+		pagerEl.appendChild(el('span', 'page-info', '第 ' + page + ' / ' + totalPages + ' 页'));
+		pagerEl.appendChild(next);
+	}
+
 
 	function poll() {
 		fetch('/downloads.json', { cache: 'no-store' })
