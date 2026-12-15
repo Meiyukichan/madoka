@@ -380,7 +380,7 @@ const SATURATE_JS: &str = r#"
           if (q('#more')) q('#more').click();
           setTimeout(function () {
             log('09 关闭 more 菜单', !q('#menu').classList.contains('open'));
-            log('10 github.click', click('#github'));
+            var beforeTabs = document.querySelectorAll('#tabs .tab').length; log('10 github.click', click('#github'));
             setTimeout(function () {
               var tabs = document.querySelectorAll('#tabs .tab');
               log('11 标签数>=2', tabs.length >= 2);
@@ -390,7 +390,7 @@ const SATURATE_JS: &str = r#"
                 if (close) close.click();
               }
               setTimeout(function () {
-                log('13 标签数回到 1', document.querySelectorAll('#tabs .tab').length === 1);
+                log('13 标签数回到原值', document.querySelectorAll('#tabs .tab').length === beforeTabs);
                 log('14 悬停 tooltip 出现', (function () {
                   var el = q('#refresh');
                   el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
