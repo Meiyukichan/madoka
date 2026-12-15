@@ -961,31 +961,23 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     let (id, bounds) = {
         let mut shell = state.borrow_mut();
         let scale = shell.window.scale_factor();
-        // 尺寸一律取客户区实际值（物理像素）；标签顶边 = 标题栏物理底边。
-        let (cw, ch) = native_frame::client_size(&shell.window);
         let bar_phys = if shell.bar_phys > 0.0 {
             shell.bar_phys
         } else {
             bar_height() * scale
         };
-        // 最大化时客户区四周各外扩 8px（边框在屏幕外），新标签也要同样内缩，否则顶到任务栏下。
-        let inset = if shell.window.is_maximized() { 8.0 } else { 0.0 };
-        let inset_px = inset * scale;
+        let (vx, vy, vw, vh) = visible_area(&shell.window);
         let id = shell.next_id;
         shell.next_id += 1;
         let bounds = Rect {
-            position: Position::Physical(PhysicalPosition::new(
-                inset_px as i32,
-                (inset_px + bar_phys) as i32,
-            )),
+            position: Position::Physical(PhysicalPosition::new(vx as i32, (vy + bar_phys) as i32)),
             size: Size::Physical(PhysicalSize::new(
-                (cw as f64 - inset_px * 2.0 + 2.0).max(0.0) as u32,
-                (ch as f64 - bar_phys - inset_px * 2.0).max(0.0) as u32,
+                (vw + 2.0).max(0.0) as u32,
+                (vh - bar_phys).max(0.0) as u32,
             )),
         };
         (id, bounds)
     };
-
     // 占位标签（地址还没解析出来）先显示一句提示，避免一片空白。
     let is_placeholder = url.is_empty();
     let view = build_tab_view(state, id, url, bounds)?;
@@ -1170,32 +1162,22 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
             Some(tab) => tab,
             None => return,
         };
-        let (width, height) = native_frame::client_size(&shell.window);
         let scale = shell.window.scale_factor();
-        let inset = if shell.window.is_maximized() {
-            8.0
-        } else {
-            0.0
-        };
-        let inset_px = inset * scale;
         let bar_phys = if shell.bar_phys > 0.0 {
             shell.bar_phys
         } else {
             bar_height() * scale
         };
+        let (vx, vy, vw, vh) = visible_area(&shell.window);
         let bounds = Rect {
-            position: Position::Physical(PhysicalPosition::new(
-                inset_px as i32,
-                (inset_px + bar_phys) as i32,
-            )),
+            position: Position::Physical(PhysicalPosition::new(vx as i32, (vy + bar_phys) as i32)),
             size: Size::Physical(PhysicalSize::new(
-                (width as f64 - inset_px * 2.0 + 2.0).max(0.0) as u32,
-                (height as f64 - bar_phys - inset_px * 2.0).max(0.0) as u32,
+                (vw + 2.0).max(0.0) as u32,
+                (vh - bar_phys).max(0.0) as u32,
             )),
         };
         (tab.url.clone(), bounds)
-    };
-    match build_tab_view(state, id, &url, bounds) {
+    };    match build_tab_view(state, id, &url, bounds) {
         Ok(view) => {
             log(&format!("重建被丢弃的标签 {id}：{url}"));
             // 缩放比是标签级状态：重建 WebView 后重新应用，避免 discard 后回到 100%。
@@ -1359,13 +1341,56 @@ fn find_child_hwnd(_window: &tao::window::Window, _max_height: i32) -> isize {
     0
 }
 
+/// 窗口里**真正可见**的客户区（物理像素，相对客户区左上角）：(x, y, w, h)。
+///
+/// 最大化时无边框窗口会向工作区外扩一圈（各边约 8px，具体随 DWM/DPI 变）。
+/// 直接按客户区铺 WebView 会让底部落到任务栏下面，用「8px 魔法数 + scale」补偿在不同
+/// 机器/DPI 下都不稳。这里直接取「客户区屏幕矩形 ∩ 监视器工作区」，与 DWM 外扩多少无关，
+/// 也不受 DPI 缩放、任务栏方位（底/左/右/自动隐藏）影响。非最大化时就是整块客户区。
+#[cfg(windows)]
+fn visible_area(window: &tao::window::Window) -> (f64, f64, f64, f64) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+            use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+    unsafe {
+        let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
+        let mut cr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if GetClientRect(hwnd, &mut cr) == 0 {
+            return (0.0, 0.0, 0.0, 0.0);
+        }
+        let (cw, ch) = ((cr.right - cr.left) as f64, (cr.bottom - cr.top) as f64);
+        if !window.is_maximized() {
+            return (0.0, 0.0, cw, ch);
+        }
+        let mut origin = POINT { x: 0, y: 0 };
+        ClientToScreen(hwnd, &mut origin);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
+            return (0.0, 0.0, cw, ch);
+        }
+        let work = info.rcWork;
+        let left = work.left.max(origin.x);
+        let top = work.top.max(origin.y);
+        let right = work.right.min(origin.x + cr.right);
+        let bottom = work.bottom.min(origin.y + cr.bottom);
+        (
+            (left - origin.x) as f64,
+            (top - origin.y) as f64,
+            (right - left).max(0) as f64,
+            (bottom - top).max(0) as f64,
+        )
+    }
+}
+
+#[cfg(not(windows))]
+fn visible_area(window: &tao::window::Window) -> (f64, f64, f64, f64) {
+    let (w, h) = native_frame::client_size(window);
+    (0.0, 0.0, w as f64, h as f64)
+}
 fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
-    // 最大化时窗口会比工作区大一圈（外扩的边框在屏幕外），客户区左上角因此是 (-8,-8)。
-    let inset = if state.borrow().window.is_maximized() {
-        8.0
-    } else {
-        0.0
-    };
     // 最大化/还原切换时同步给页面：最大化后四边不该出现拉伸光标。
     {
         static LAST_MAXIMIZED: std::sync::atomic::AtomicBool =
@@ -1384,16 +1409,12 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     }
     let shell = state.borrow();
     let scale = shell.window.scale_factor();
-    // 尺寸一律取客户区实际值：wry 的 inner_size 在拖拽中会滞后（实测差 16px）。
-    let (cw, ch) = {
-        let (w, h) = native_frame::client_size(&shell.window);
-        let _ = size;
-        (w, h)
-    };
-    // 布局全部用**物理像素**：标题栏的物理底边由页面按 devicePixelRatio 量好上报（bar_phys），
-    // 标签 WebView 的顶边 == 这个物理值。这样纵使 CSS px、窗口逻辑 px、物理 px 三者比例
-    // 不一致，标题栏也不会被裁，更不会多出一段透明区域盖住页面、抢走点击。
-    let inset_px = inset * scale;
+    let _ = size;
+    // 实际可见区域（物理像素，相对客户区原点）：最大化时 = 客户区 ∩ 监视器工作区。
+    let (vx, vy, vw, vh) = visible_area(&shell.window);
+    // 布局全部用**物理像素**：标题栏物理底边由页面按 devicePixelRatio 量好上报（bar_phys），
+    // 标签 WebView 的顶边 == 这个物理值。纵使 CSS px / 窗口逻辑 px / 物理 px 比例不一致，
+    // 标题栏也不会被裁，也不会多出一段透明区域盖住页面、抢走点击。
     let bar_phys = if shell.bar_phys > 0.0 {
         shell.bar_phys
     } else {
@@ -1404,23 +1425,26 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     } else {
         bar_phys
     };
-    let body_phys = (ch as f64 - bar_phys - inset_px * 2.0).max(0.0);
+    let body_phys = (vh - bar_phys).max(0.0);
     log(&format!(
-        "relayout: 客户区 {cw}x{ch} dpi={scale} bar_phys={bar_phys} chrome_phys={chrome_phys} body={body_phys}"
+        "relayout: 可见 x={vx} y={vy} {vw}x{vh} dpi={scale} bar_phys={bar_phys} chrome_phys={chrome_phys} body={body_phys}"
     ));
-    // 多给 2px：WebView 子窗口与客户区之间可能差 1px（取整），超出的部分被窗口裁掉。
-    let inner_width = (cw as f64 - inset_px * 2.0 + 2.0).max(0.0);
+    // 宽度多给 2px：WebView 子窗口与可见区差 1px 时那 1px 会露出窗口背景（浅色就是白边）。
+    let inner_width = (vw + 2.0).max(0.0);
     if let Some(chrome) = shell.chrome.as_ref() {
         let _ = chrome.set_bounds(Rect {
-            position: Position::Physical(PhysicalPosition::new(inset_px as i32, inset_px as i32)),
-            size: Size::Physical(PhysicalSize::new(inner_width as u32, chrome_phys as u32)),
+            position: Position::Physical(PhysicalPosition::new(vx as i32, vy as i32)),
+            size: Size::Physical(PhysicalSize::new(
+                inner_width as u32,
+                chrome_phys as u32,
+            )),
         });
     }
     for tab in &shell.tabs {
         tab.set_bounds(Rect {
             position: Position::Physical(PhysicalPosition::new(
-                inset_px as i32,
-                (inset_px + bar_phys) as i32,
+                vx as i32,
+                (vy + bar_phys) as i32,
             )),
             size: Size::Physical(PhysicalSize::new(
                 inner_width as u32,
@@ -1559,13 +1583,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                 if let Ok(height) = value.parse::<f64>() {
                     let mut shell = state.borrow_mut();
                     let scale = shell.window.scale_factor();
-                    let (cw, _) = native_frame::client_size(&shell.window);
-                    let inset = if shell.window.is_maximized() {
-                        8.0
-                    } else {
-                        0.0
-                    };
-                    let inset_px = inset * scale;
+                    let (vx, vy, vw, _) = visible_area(&shell.window);
                     let bar_phys = if shell.bar_phys > 0.0 {
                         shell.bar_phys
                     } else {
@@ -1579,19 +1597,17 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                     native_frame::raise_child(chrome_hwnd);
                     if let Some(chrome) = shell.chrome.as_ref() {
                         let _ = chrome.set_bounds(Rect {
-                            position: Position::Physical(PhysicalPosition::new(
-                                inset_px as i32,
-                                inset_px as i32,
-                            )),
+                            position: Position::Physical(PhysicalPosition::new(vx as i32, vy as i32)),
                             size: Size::Physical(PhysicalSize::new(
-                                (cw as f64 - inset_px * 2.0 + 2.0).max(0.0) as u32,
+                                (vw + 2.0).max(0.0) as u32,
                                 phys as u32,
                             )),
                         });
                     }
                 }
             }
-        }        "menu-refresh" => {
+        }
+        "menu-refresh" => {
             let window = Arc::clone(&state.borrow().window);
             match popup_refresh_menu(&window) {
                 1 => handle_command(state, "reload"),

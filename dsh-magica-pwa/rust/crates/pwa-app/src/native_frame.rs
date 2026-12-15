@@ -181,6 +181,7 @@ pub fn raise_child(_hwnd: isize) {}
 /// **不要用 `window.inner_size()`**：它在拖拽/最大化过程中会返回陈旧值（实测窗口已是
 /// 1296×829，它仍报 1280×820），按它布局会在右边留一条空白。
 #[cfg(windows)]
+#[allow(dead_code)] // 布局已改用 visible_area（客户区 ∩ 工作区），保留供其它平台/调试用
 pub fn client_size(window: &tao::window::Window) -> (u32, u32) {
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::Foundation::RECT;
