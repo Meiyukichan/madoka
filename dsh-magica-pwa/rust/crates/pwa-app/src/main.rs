@@ -738,6 +738,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shell.webview_env = shared_environment;
         shell.chrome_hwnd = chrome_hwnd;
     }
+    if let Some(chrome) = state.borrow().chrome.as_ref() {
+        install_process_failed_handler(&state, chrome, None);
+    }
 
     // ── 4. 第一个标签 ──────────────────────────────────────────────────────
     // `--no-tabs` 显式开关（不再用环境变量：环境残留会让标签静默消失）。
@@ -918,7 +921,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
-                relayout(&state, size);
+                // 最小化期间保持 WebView 尺寸不动（恢复时无需整体放大）。
+                let minimized = state.borrow().window.is_minimized();
+                if minimized {
+                    log("窗口最小化：跳过重排（保持 WebView 原尺寸）");
+                } else {
+                    relayout(&state, size);
+                }
             }
             _ => {}
         }
@@ -942,6 +951,8 @@ enum UiAction {
     OpenDownloads,
     /// 后台线程解析出了 dsh web 地址（来自 url_rx）。
     UrlReady(String),
+    /// WebView2 ProcessFailed：渲染进程异常后自动恢复（reload 对应 WebView，必要时重建桌面壳）。
+    Recover { tab: Option<u32>, reason: &'static str, restart: bool },
 }
 
 // ── 事件循环外执行 UI 工作（Chrome 式：UI 回调不阻塞在引擎创建上）─────────────────
@@ -1034,6 +1045,35 @@ fn run_ui_work() {
                         navigate_all_tabs(&state, &url);
                         restore_saved_tabs(&state);
                         sync_chrome(&state);
+                    });
+                }
+                UiAction::Recover { tab, reason, restart } => {
+                    crate::log(&format!("WebView2 进程异常（{reason}）：tab={tab:?}"));
+                    if restart {
+                        // 浏览器进程整体退出：这个 WebView2 环境里所有页面都已失效，只能重建桌面壳。
+                        respawn_shell();
+                    }
+                    guard("recover", || match tab {
+                        None => {
+                            // 标题栏渲染器异常：Chrome 的浏览器 UI 不依赖页面渲染器；我们的标题栏是 WebView，
+                            // 需要自己 reload 标题栏页面；短时间内连续两次失败就重建桌面壳。
+                            if titlebar_failed_too_often() {
+                                log("标题栏渲染器反复异常 → 重建桌面壳（dsh web 不受影响）");
+                                respawn_shell();
+                            }
+                            log("自动重新加载标题栏（渲染器异常恢复）");
+                            if let Some(chrome) = state.borrow().chrome.as_ref() {
+                                let _ = chrome.reload();
+                            }
+                        }
+                        Some(id) => {
+                            // 标签渲染器异常：像 Chrome 一样重新加载这个标签页。
+                            let shell = state.borrow();
+                            if let Some(tab) = shell.tabs.iter().find(|t| t.id == id) {
+                                log(&format!("自动重新加载标签 {id}（渲染器异常恢复）"));
+                                tab.reload_view();
+                            }
+                        }
                     });
                 }
             }
@@ -1649,6 +1689,14 @@ fn visible_area(window: &tao::window::Window) -> (f64, f64, f64, f64) {
     (0.0, 0.0, w as f64, h as f64)
 }
 fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
+    // 最小化时 Windows 会发一个极小的客户区尺寸；不能把 WebView 跟着缩小 ——
+    // Chrome 最小化时也不重排内容；否则恢复时要把一批 WebView（含挂起的）同步放大，
+    // 渲染器/合成器容易卡死。最小化期间保持原尺寸，恢复时尺寸不变、无需重排。
+    let minimized = state.borrow().window.is_minimized();
+    if minimized {
+        return;
+    }
+
     // 最大化/还原切换时同步给页面：最大化后四边不该出现拉伸光标。
     {
         static LAST_MAXIMIZED: std::sync::atomic::AtomicBool =
@@ -1989,7 +2037,11 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             let window = Arc::clone(&state.borrow().window);
             let _ = window.drag_window();
         }
-        "min" => state.borrow().window.set_minimized(true),
+        "min" => {
+            // 不跨窗口调用持有 RefCell borrow：最小化期间会同步派发消息，页面可能正好回 IPC（主题等）。
+            let window = Arc::clone(&state.borrow().window);
+            window.set_minimized(true);
+        }
         "max" => {
             let window = Arc::clone(&state.borrow().window);
             window.set_maximized(!window.is_maximized());
@@ -1998,7 +2050,10 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             let size = window.inner_size();
             relayout(&state, size);
         }
-        "close" => std::process::exit(0),
+        "close" => {
+            let window = Arc::clone(&state.borrow().window);
+            native_frame::post_close(&window);
+        }
         // 注意：这里 `name` 已经被 `:` 切过第一段，所以带参命令要在**参数**上判断前缀，
         // 不能判断 name（写成 `name.starts_with("theme:")` 永远不成立，实测踩过）。
         "hello" => log(&format!("标签 IPC 自检通过：{argument:?}")),
@@ -3287,6 +3342,59 @@ fn install_download_handler(state: &Rc<RefCell<Shell>>, view: &WebView) {
 #[cfg(not(windows))]
 fn install_download_handler(_state: &Rc<RefCell<Shell>>, _view: &WebView) {}
 
+/// 注册 WebView2 ProcessFailed（标准能力，等价于 Chrome 的 render-process-gone 处理）：
+/// 渲染进程崩溃/无响应时写日志，并排进 UI 队列自动恢复；浏览器进程退出时重建桌面壳。
+#[cfg(windows)]
+fn install_process_failed_handler(state: &Rc<RefCell<Shell>>, view: &WebView, tab_id: Option<u32>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
+    };
+    use webview2_com::ProcessFailedEventHandler;
+    use wry::WebViewExtWindows;
+    let core = view.webview();
+    let callback_state = Rc::clone(state);
+    let handler = ProcessFailedEventHandler::create(Box::new(move |_sender, args| {
+        let Some(args) = args else {
+            return Ok(());
+        };
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(0);
+        let _ = unsafe { args.ProcessFailedKind(&mut kind) };
+        let (reason, recover, restart) = if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
+            ("渲染进程无响应", true, false)
+        } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+            ("渲染进程退出", true, false)
+        } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+            ("浏览器进程退出", false, true)
+        } else {
+            ("其他进程异常", false, false)
+        };
+        log(&format!("ProcessFailed：{reason}（kind={} tab={tab_id:?}）", kind.0));
+        if !recover && !restart {
+            return Ok(());
+        }
+        guard("process-failed", || {
+            if let Some(tx) = callback_state.borrow().new_tab_tx.as_ref() {
+                let _ = tx.send(UiAction::Recover { tab: tab_id, reason, restart });
+            }
+        });
+        Ok(())
+    }));
+    let mut token = 0i64;
+    match unsafe { core.add_ProcessFailed(&handler, &mut token) } {
+        Ok(()) => log(if tab_id.is_some() {
+            "进程失败监听已注册（标签 WebView）"
+        } else {
+            "进程失败监听已注册（标题栏）"
+        }),
+        Err(error) => log(&format!("add_ProcessFailed 失败：{error}")),
+    }
+}
+
+#[cfg(not(windows))]
+fn install_process_failed_handler(_state: &Rc<RefCell<Shell>>, _view: &WebView, _tab_id: Option<u32>) {}
+
 /// 「⋯」的原生弹出菜单。
 ///
 /// 标题栏 WebView 只有 38px 高，HTML 下拉菜单会被这块区域裁掉；原生菜单画在窗口之外，
@@ -3908,6 +4016,35 @@ fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
     }
 }
 
+/// 标题栏渲染器在 60 秒内连续异常两次 → 返回 true（交由调用方重建桌面壳）。
+fn titlebar_failed_too_often() -> bool {
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    static LAST_MS: AtomicU64 = AtomicU64::new(0);
+    let now = now_ms();
+    let last = LAST_MS.load(Ordering::SeqCst);
+    let count = if now.saturating_sub(last) > 60_000 {
+        1
+    } else {
+        COUNT.load(Ordering::SeqCst).saturating_add(1)
+    };
+    COUNT.store(count, Ordering::SeqCst);
+    LAST_MS.store(now, Ordering::SeqCst);
+    count >= 2
+}
+
+/// 拉起一个新的桌面壳并退出当前进程（dsh web 仍在运行，新壳会复用它的地址与会话）。
+fn respawn_shell() {
+    if let Ok(exe) = std::env::current_exe() {
+        match Command::new(exe).env("DSH_PWA_RESTARTED", "1").spawn() {
+            Ok(_) => log("已拉起新的桌面壳进程"),
+            Err(error) => log(&format!("重新拉起桌面壳失败：{error}")),
+        }
+    }
+    std::process::exit(0);
+}
+
+
 /// 地址就绪后导航所有占位标签，并记下地址供「新建标签」复用。
 /// 后台标签省内存（方案 B）：非活动标签空闲 30s 后挂起，切回时立刻唤醒。
 ///
@@ -3915,6 +4052,12 @@ fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
 /// `TrySuspend` 是 WebView2 官方给的路子，挂起后渲染进程内存大幅回收。
 fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
     const IDLE_BEFORE_SUSPEND_MS: u64 = 120_000;
+
+    // 最小化期间不挂起后台标签：恢复时集中 Resume 一批 WebView 容易把合成器拖死。
+    let minimized = state.borrow().window.is_minimized();
+    if minimized {
+        return;
+    }
 
     let shell = state.borrow();
     let now = now_ms();
@@ -5024,5 +5167,6 @@ fn build_tab_view(
       flush_pending_relayout(state);
     // 下载：保存对话框 + 进度事件（每个标签单独注册，挂在这个 WebView 上）。
     install_download_handler(state, &view);
+    install_process_failed_handler(state, &view, Some(id));
     Ok(view)
 }

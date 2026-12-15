@@ -744,3 +744,14 @@ pub fn set_dark(window: &tao::window::Window, dark: bool) {
     #[cfg(not(windows))]
     let _ = (window, dark);
 }
+
+/// 让关闭走原生 WM_CLOSE → tao CloseRequested → 退出（与系统菜单 / Alt+F4 / 任务栏关闭同一条路径）。
+/// 标题栏渲染器挂死时 HTML 按钮已无法响应，这些原生关闭入口仍然可用。
+pub fn post_close(window: &tao::window::Window) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+    let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
+    unsafe {
+        let _ = PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
+}
