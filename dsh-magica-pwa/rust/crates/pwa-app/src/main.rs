@@ -490,6 +490,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let backtrace = std::backtrace::Backtrace::force_capture();
         crate::log(&format!("PANIC at {location}: {message}\n{backtrace}"));
     }));
+    start_create_watchdog();
     migrate_layout();
     migrate_plaintext_secrets();
     load_persisted_theme();
@@ -1349,8 +1350,8 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
 /// 外部站点最多 2 个在线；其余一律**真丢弃**——销毁 WebView，内存和渲染进程一起回收。
 /// 页签本身保留（标题、url、home 标记都不变），切回时由 ensure_view 重建。
 fn unload_excess_tabs(shell: &mut Shell) {
-    const MAX_LIVE_DSH: usize = 12;
-    const MAX_LIVE_OTHER: usize = 8;
+    const MAX_LIVE_DSH: usize = 64;
+    const MAX_LIVE_OTHER: usize = 64;
     let active = shell.active;
     loop {
         let live_dsh = shell
@@ -1652,17 +1653,44 @@ static SESSION_RESTORED: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 static IN_WEBVIEW_CREATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PENDING_RELAYOUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// 正在创建的 WebView 起点时刻（毫秒）；0 = 没有在创建。看门狗用它检测 wry 创建卡死。
+static CREATE_STARTED_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct CreateGuard;
 impl CreateGuard {
     fn new() -> Self {
         IN_WEBVIEW_CREATE.store(true, std::sync::atomic::Ordering::SeqCst);
+        CREATE_STARTED_MS.store(now_ms(), std::sync::atomic::Ordering::SeqCst);
         CreateGuard
     }
 }
 impl Drop for CreateGuard {
     fn drop(&mut self) {
         IN_WEBVIEW_CREATE.store(false, std::sync::atomic::Ordering::SeqCst);
+        CREATE_STARTED_MS.store(0, std::sync::atomic::Ordering::SeqCst);
     }
+}
+
+/// 创建 WebView 卡死看门狗：wry 的 build_as_child 偶发永不返回（WebView2 控制器创建回调不来）。
+/// 检测到创建超过 8s 未完成 → 记录日志、拉起新壳（DSH_PWA_RESTARTED）、旧进程退出；
+/// 新壳会用 config/tabs.json 恢复页签，用户看到的只是闪一下，而不是整个窗口永远卡死。
+fn start_create_watchdog() {
+    std::thread::spawn(|| loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let started = CREATE_STARTED_MS.load(std::sync::atomic::Ordering::SeqCst);
+        if started == 0 {
+            continue;
+        }
+        if now_ms().saturating_sub(started) < 8_000 {
+            continue;
+        }
+        CREATE_STARTED_MS.store(0, std::sync::atomic::Ordering::SeqCst);
+        log("WebView 创建超过 8s 未返回：判定为 WebView2 创建卡死，自动重启桌面壳");
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = Command::new(exe).env("DSH_PWA_RESTARTED", "1").spawn();
+        }
+        std::process::exit(0);
+    });
 }
 
 fn flush_pending_relayout(state: &Rc<RefCell<Shell>>) {
