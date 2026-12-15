@@ -334,58 +334,10 @@ if (confirmEl) {
 window.__sync(INITIAL.tabs, INITIAL.active);
 ipc('log:chrome ready');
 
-// ── 边缘缩放（页面侧判定）────────────────────────────────────────────────────
-// WM_NCHITTEST 在无边框窗口的边缘收不到（实测恒为 HTCLIENT），所以由页面自己
-// 算鼠标是否贴着窗口边缘，命中就通知宿主调 drag_resize_window 走原生缩放。
-(function () {
-	const EDGE = 2;
-	const root = document.documentElement;
-	let pressed = false;
+// 边缘缩放/拉伸光标由 Rust 注入的 EDGE_JS 统一处理（标题栏只负责窗口上/左/右边缘，
+// 标签页负责左/右/下边缘，并用顶层透明覆盖层承载光标）。这里不能保留旧的按视口四边
+// 判定：标题栏视口底边会被误认为窗口下边缘，光标状态也会与统一逻辑互相覆盖。
 
-	function directionAt(x, y) {
-		const w = root.clientWidth;
-		const h = root.clientHeight;
-		const left = x <= EDGE;
-		const right = x >= w - EDGE;
-		const top = y <= EDGE;
-		const bottom = y >= h - EDGE;
-		if (top && left) return 'top-left';
-		if (top && right) return 'top-right';
-		if (bottom && left) return 'bottom-left';
-		if (bottom && right) return 'bottom-right';
-		if (left) return 'left';
-		if (right) return 'right';
-		if (top) return 'top';
-		if (bottom) return 'bottom';
-		return '';
-	}
-
-	root.addEventListener('mousedown', (event) => {
-		if (event.button !== 0) return;
-		const direction = directionAt(event.clientX, event.clientY);
-		if (!direction) return;
-		pressed = true;
-		event.preventDefault();
-		event.stopPropagation();
-		ipc('resize:' + direction);
-	}, true);
-
-	root.addEventListener('mousemove', (event) => {
-		if (pressed) return;
-		const direction = directionAt(event.clientX, event.clientY);
-		const cursors = {
-			left: 'ew-resize', right: 'ew-resize',
-			top: 'ns-resize', bottom: 'ns-resize',
-			'top-left': 'nwse-resize', 'bottom-right': 'nwse-resize',
-			'top-right': 'nesw-resize', 'bottom-left': 'nesw-resize',
-		};
-		root.style.cursor = cursors[direction] || '';
-	});
-
-	window.addEventListener('mouseup', () => { pressed = false; });
-	// 暴露给自测/宿主。
-	window.__edgeResizeReady = true;
-})();
 // ── 自绘 tooltip（替代系统 title）─────────────────────────────────────────────
 // 系统 title 的字体/圆角/阴影跟 DSH 完全不搭；这里用同一个 data-tip 属性自绘。
 // 标题栏 WebView 只有 32px 高，提示条画在下方会被裁掉 —— 悬停时临时增高到 64px。

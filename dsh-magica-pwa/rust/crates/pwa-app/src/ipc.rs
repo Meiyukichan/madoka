@@ -482,6 +482,14 @@ pub(crate) fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             // 这之后补一次，否则标签表在页面加载完成前发出就被丢掉了。
             if argument.unwrap_or("").starts_with("chrome ready") {
                 sync_chrome(state);
+                // 标题栏页面重载后同步最大化状态（否则最大化时四边仍会显示拉伸光标）。
+                let shell = state.borrow();
+                if let Some(chrome) = shell.chrome.as_ref() {
+                    let _ = chrome.evaluate_script(&format!(
+                        "window.__noResize = {}",
+                        shell.window.is_maximized()
+                    ));
+                }
             }
         }
         "menu" => {

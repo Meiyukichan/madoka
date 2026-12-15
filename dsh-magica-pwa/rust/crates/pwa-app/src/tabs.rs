@@ -1119,6 +1119,7 @@ pub(crate) fn build_tab_view(
 }})();"#
         ))
         // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
+        .with_initialization_script("window.__dshEdgeKind = 'tab';")
         .with_initialization_script(EDGE_JS)
         .build_as_child(window.as_ref())?;
       log(&format!("WebView 创建完成：id={id}"));

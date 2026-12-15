@@ -192,7 +192,11 @@ const SATURATE_JS: &str = r#"
 const EDGE_JS: &str = r#"(function () {
   if (window.__dshEdgeResize) return;
   window.__dshEdgeResize = true;
-  var EDGE = 2;
+  // 壳有两类 WebView：标题栏 chrome 只负责窗口的上/左/右边缘；标签页负责左/右/下边缘。
+  // 不能按各自视口四边判断：标签页视口顶边在标题栏下面，会被误当成窗口上边缘；
+  // 标题栏视口底边（32px 左右）也会被误当成窗口下边缘。
+  var KIND = window.__dshEdgeKind === 'chrome' ? 'chrome' : 'tab';
+  var EDGE = 6;
   // 最大化时由 Rust 置为 true：最大化后不可缩放，四边不该出现拉伸光标。
   window.__noResize = false;
   var CURSORS = {
@@ -202,10 +206,14 @@ const EDGE_JS: &str = r#"(function () {
     'top-right': 'nesw-resize', 'bottom-left': 'nesw-resize'
   };
   function dirAt(x, y) {
-    // 最大化 / 全屏时不可缩放：直接不判定边缘（否则四边都会出现拉伸光标）。
-    if (window.__noResize) { document.documentElement.style.cursor = ''; return; }
+    if (window.__noResize) return '';
     var w = window.innerWidth, h = window.innerHeight;
-    var l = x <= EDGE, r = x >= w - EDGE, t = y <= EDGE, b = y >= h - EDGE;
+    var dpr = window.devicePixelRatio || 1;
+    // WebView 比窗口可见区多 2 个物理像素（防 1px 漏底）；右边界的页面坐标要减掉它。
+    var right = w - 2 / dpr;
+    var l = x <= EDGE, r = x >= right - EDGE;
+    var t = KIND === 'chrome' && y <= EDGE;
+    var b = KIND === 'tab' && y >= h - EDGE;
     if (t && l) return 'top-left';
     if (t && r) return 'top-right';
     if (b && l) return 'bottom-left';
@@ -215,6 +223,32 @@ const EDGE_JS: &str = r#"(function () {
     if (t) return 'top';
     if (b) return 'bottom';
     return '';
+  }
+  var overlay = null;
+  function ensureOverlay() {
+    if (overlay && overlay.parentNode) return overlay;
+    if (!document.documentElement) return null;
+    overlay = document.getElementById('__dshEdgeOverlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = '__dshEdgeOverlay';
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:transparent;display:none;';
+      (document.body || document.documentElement).appendChild(overlay);
+    }
+    return overlay;
+  }
+  function hideCursor() {
+    if (overlay) { overlay.style.display = 'none'; overlay.style.cursor = ''; }
+    if (document.documentElement) document.documentElement.style.cursor = '';
+  }
+  function setCursor(d) {
+    if (!d) { hideCursor(); return; }
+    var o = ensureOverlay();
+    if (!o) return;
+    // 用顶层透明覆盖层承载光标：页面 link/按钮/滚动条自己的 cursor 盖不掉它；
+    // 移出边缘区立即隐藏，避免光标残留。
+    o.style.display = 'block';
+    o.style.cursor = CURSORS[d];
   }
   function send(text) { try { window.ipc.postMessage(text); } catch (e) {} }
   // 标签页里的 F12 报错也回传（只报 error/warn，避免刷屏）。
@@ -234,9 +268,13 @@ const EDGE_JS: &str = r#"(function () {
     send('resize:' + d);
   }, true);
   document.addEventListener('mousemove', function (e) {
-    var d = dirAt(e.clientX, e.clientY);
-    document.documentElement.style.cursor = CURSORS[d] || '';
+    setCursor(dirAt(e.clientX, e.clientY));
   }, true);
+  // 光标离开 WebView / 窗口失焦时清掉覆盖层，防止拉伸光标残留。
+  document.addEventListener('mouseout', function (e) {
+    if (!e.relatedTarget) hideCursor();
+  }, true);
+  window.addEventListener('blur', hideCursor);
 })();"#;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -473,6 +511,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_transparent(true)
         .with_url(&page_url)
         .with_initialization_script(&boot)
+        .with_initialization_script("window.__dshEdgeKind = 'chrome';")
+        .with_initialization_script(EDGE_JS)
         .with_bounds(Rect {
             position: Position::Logical(LogicalPosition::new(0.0, 0.0)),
             size: Size::Logical(LogicalSize::new(width, bar_height() + CHROME_SLACK)),
