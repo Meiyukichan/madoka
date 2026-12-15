@@ -622,11 +622,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── 2. 开窗口 ──────────────────────────────────────────────────────────
     let mut event_loop_builder: EventLoopBuilder<()> = EventLoopBuilder::new();
     event_loop_builder.with_msg_hook(|_msg| {
+        relay_ui_ingress();
         run_ui_work();
         false
     });
     let event_loop = event_loop_builder.build();
-    let ui_proxy = event_loop.create_proxy();
     let window = Arc::new(
         WindowBuilder::new()
             .with_title("DSH")
@@ -657,6 +657,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         applied_theme: None,
         bar_phys: 0.0,
         chrome_phys: 0.0,
+        pool: Vec::new(),
         webview_env: None,
     }));
 
@@ -714,6 +715,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
             guard("ipc", || handle_command(&ipc_state, request.body()));
+            wake_event_loop(&ipc_state);
         })
         .build_as_child(window.as_ref())?;
     // 标题栏页面固定 100% 缩放：profile 里若残留过 zoom，CSS px 与窗口逻辑 px 的比例
@@ -753,6 +755,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if url_rx.is_none() {
             restore_saved_tabs(&state);
         }
+    UI_INGRESS.with(|slot| {
+        *slot.borrow_mut() = Some(UiIngress {
+            new_tab: Rc::new(RefCell::new(Some(new_tab_rx))),
+            url: Rc::new(RefCell::new(url_rx)),
+        });
+    });
     }
 
     // 边缘按下 → 交给 tao 走系统缩放。方向码是 HT* 常量，这里映射成 ResizeDirection。
@@ -835,17 +843,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 next_theme_poll.set(std::time::Instant::now() + Duration::from_millis(1200));
                 poll_theme(&theme_state, &theme_tx);
             }
-            // 地址解析完成：只入队并唤醒；真正的导航/会话恢复在 with_msg_hook 里执行。
-            if let Some(rx) = url_rx.as_ref() {
-                let mut ready = false;
-                while let Ok(url) = rx.try_recv() {
-                    UI_QUEUE.with(|queue| queue.borrow_mut().push(UiAction::UrlReady(url)));
-                    ready = true;
-                }
-                if ready {
-                    let _ = ui_proxy.send_event(());
-                }
-            }
               // 自测（DSH_PWA_SELFTEST=<menu|more>）：启动 6 秒自动打开下拉，13 秒自动关闭。
               // 用于没有可靠鼠标注入时，验证「菜单渲染 / 增高 / 关闭缩回」三段。
               if let Ok(kind) = std::env::var("DSH_PWA_SELFTEST") {
@@ -910,15 +907,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                       }
                   }
               }
-              // UI 动作只入队并唤醒：WebView 的建/切/关放到 with_msg_hook（run_ui_work）里执行。
-              let mut queued_any = false;
-              while let Ok(action) = new_tab_rx.try_recv() {
-                  UI_QUEUE.with(|queue| queue.borrow_mut().push(action));
-                  queued_any = true;
-              }
-              if queued_any {
-                  let _ = ui_proxy.send_event(());
-              }
               apply_suspend_policy(&theme_state);
             while let Ok(probe) = theme_rx.try_recv() {
                 handle_theme_probe(&theme_state, probe.0, &probe.1);
@@ -969,6 +957,33 @@ thread_local! {
     static UI_STATE: RefCell<Option<Rc<RefCell<Shell>>>> = RefCell::new(None);
 }
 static UI_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct UiIngress {
+    new_tab: Rc<RefCell<Option<std::sync::mpsc::Receiver<UiAction>>>>,
+    url: Rc<RefCell<Option<std::sync::mpsc::Receiver<String>>>>,
+}
+thread_local! {
+    static UI_INGRESS: RefCell<Option<UiIngress>> = RefCell::new(None);
+}
+
+/// 把页面/窗口回调送来的请求搬进 UI_QUEUE：在消息循环钩子里执行，随后立刻 run_ui_work。
+fn relay_ui_ingress() {
+    UI_INGRESS.with(|slot| {
+        let borrow = slot.borrow();
+        let Some(ingress) = borrow.as_ref() else { return };
+        if let Some(rx) = ingress.new_tab.borrow().as_ref() {
+            while let Ok(action) = rx.try_recv() {
+                UI_QUEUE.with(|queue| queue.borrow_mut().push(action));
+            }
+        }
+        if let Some(rx) = ingress.url.borrow().as_ref() {
+            while let Ok(url) = rx.try_recv() {
+                UI_QUEUE.with(|queue| queue.borrow_mut().push(UiAction::UrlReady(url)));
+            }
+        }
+    });
+}
+
 
 fn run_ui_work() {
     if UI_BUSY
@@ -1063,6 +1078,8 @@ struct Shell {
     /// 标签页里点开新窗口时，把 URL 送回主线程建标签（新窗口请求是异步回调）。
     new_tab_tx: Option<std::sync::mpsc::Sender<UiAction>>,
     tabs: Vec<Tab>,
+    /// Chrome 式复用池：关闭标签后保留的隐藏 WebView（保留原 tab id，注入脚本绑定仍然有效）。
+    pool: Vec<Tab>,
     active: u32,
     next_id: u32,
     /// 上一次应用过的主题（mode|color），用来跳过重复应用。
@@ -1127,39 +1144,66 @@ impl Tab {
     }
 }
 
-fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let (id, bounds) = {
-        let mut shell = state.borrow_mut();
-        let scale = shell.window.scale_factor();
-        let bar_phys = if shell.bar_phys > 0.0 {
-            shell.bar_phys
-        } else {
-            bar_height() * scale
-        };
-        let (vx, vy, vw, vh) = visible_area(&shell.window);
-        let id = shell.next_id;
-        shell.next_id += 1;
-        let bounds = Rect {
-            position: Position::Physical(PhysicalPosition::new(vx as i32, (vy + bar_phys) as i32)),
-            size: Size::Physical(PhysicalSize::new(
-                (vw + 2.0).max(0.0) as u32,
-                (vh - bar_phys).max(0.0) as u32,
-            )),
-        };
-        (id, bounds)
+/// 标签 WebView 的布局矩形（可见区去标题栏）。
+fn tab_bounds(state: &Rc<RefCell<Shell>>) -> Rect {
+    let shell = state.borrow();
+    let scale = shell.window.scale_factor();
+    let bar_phys = if shell.bar_phys > 0.0 {
+        shell.bar_phys
+    } else {
+        bar_height() * scale
     };
-    // 占位标签（地址还没解析出来）先显示一句提示，避免一片空白。
-    let is_placeholder = url.is_empty();
-    let view = build_tab_view(state, id, url, bounds)?;
-    // 新 WebView 建出来就在 z 序最上，把标题栏放回去。
-    native_frame::raise_child(state.borrow().chrome_hwnd);
-
-    if is_placeholder {
-        show_placeholder(&view);
+    let (vx, vy, vw, vh) = visible_area(&shell.window);
+    Rect {
+        position: Position::Physical(PhysicalPosition::new(vx as i32, (vy + bar_phys) as i32)),
+        size: Size::Physical(PhysicalSize::new(
+            (vw + 2.0).max(0.0) as u32,
+            (vh - bar_phys).max(0.0) as u32,
+        )),
     }
+}
 
-    // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
-
+fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    // Chrome 式：关闭标签时 WebView 留在复用池（隐藏、保留原 tab id），新标签优先复用，
+    // 不反复创建/销毁 WebView2（创建期间浏览器进程抖动会拖慢整个窗口）。
+    let is_placeholder = url.is_empty();
+    let bounds = tab_bounds(state);
+    let pooled = state
+        .borrow_mut()
+        .pool
+        .pop()
+        .filter(|tab| tab.view.is_some());
+    let (id, view) = match pooled {
+        Some(mut tab) => {
+            let id = tab.id;
+            let view = tab.view.take().expect("池中标签必有 WebView");
+            let _ = view.set_bounds(bounds);
+            let _ = view.zoom(1.0);
+            if is_placeholder {
+                let _ = view.load_url("about:blank");
+                show_placeholder(&view);
+            } else {
+                let _ = view.load_url(url);
+            }
+            log(&format!("复用池中 WebView（标签 {id}）：{}", redact_url(url)));
+            (id, view)
+        }
+        None => {
+            let id = {
+                let mut shell = state.borrow_mut();
+                let id = shell.next_id;
+                shell.next_id += 1;
+                id
+            };
+            let view = build_tab_view(state, id, url, bounds)?;
+            if is_placeholder {
+                show_placeholder(&view);
+            }
+            (id, view)
+        }
+    };
+    // 新 WebView（或复用的旧 WebView）会在 z 序上盖住标题栏，把它放回去。
+    native_frame::raise_child(state.borrow().chrome_hwnd);
     let mut shell = state.borrow_mut();
     // 初始按地址猜一下（3080 的启动标签会立刻为 true），页面加载后以内容上报为准。
     let initial_is_dsh = {
@@ -1170,8 +1214,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         });
         same_origin(url, &base)
     };
-    // 初始标签名用**站点名**（等网页上报标题后会被替换）：
-    // 这样即使标签内容还没加载/被卸载，标题栏也能看出它是哪个站点。
+    // 初始标签名用站点名（等网页上报标题后会被替换）。
     let label = if shell.tabs.is_empty() {
         "DSH".to_string()
     } else {
@@ -1181,20 +1224,14 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
             .and_then(|rest| rest.split(['/', '?']).next())
             .unwrap_or("");
         if host.is_empty() {
-            format!("标签 {}", id)
+            format!("标签 {id}")
         } else {
             host.to_string()
         }
     };
-    // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
-    // 第一个创建的标签就是「home」：不管它是占位还是直接给了地址（--url 启动）。
+    // 第一个创建的标签就是 home（启动时那个 DSH 主标签）。
     let is_first_tab = shell.tabs.is_empty();
-    // 没有 home 标签时（例如主标签被关掉了），下一个同源 DSH 标签接任 home。
     let has_home = shell.tabs.iter().any(|tab| tab.home);
-    // 这个标签是不是 DSH 页面：--url 显式给了地址就用它，否则是空（占位，等 dsh web 就绪）。
-    // home 的**严格定义**：app 启动时加载的那个 dsh web（默认 3080）。
-    // 判据 = 它是第一个标签 且 地址与本次启动的 dsh 地址同源。
-    // 手动开的 3082 虽然也是 dsh web，但不是 home，关掉它不会退出 app。
     let is_dsh = {
         let base = dsh_url_base(if shell.dsh_url.is_empty() {
             url
@@ -1209,12 +1246,8 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         view: Some(view),
         last_active: now_ms(),
         suspended: std::sync::atomic::AtomicBool::new(false),
-        // home = **DSH 同源**的那个标签（不是"第一个标签"：用外部地址启动时会把
-        // GitHub/example.com 误当成 home，关掉它就退出了整个 app）。
+        // home = DSH 同源的那个标签；主标签被关掉后下一个同源 DSH 标签接任。
         home: is_dsh && (is_first_tab || !has_home),
-        // 便于核对。
-        // home 标记：仅当「第一个标签 + 与启动时的 dsh 地址同源」。
-        // 便于核对：只有这一处会把 home 置真（另一处是 navigate_all_tabs 的占位标签）。
         placeholder: is_placeholder,
         url: url.to_string(),
         discarded: false,
@@ -1470,6 +1503,14 @@ fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     }
     let removed = shell.tabs.remove(index);
     removed.set_visible(false);
+    // Chrome 式复用：关闭的标签不销毁 WebView，留在池里（隐藏），新标签优先复用；
+    // 这样不再反复创建/销毁 WebView2（创建期间浏览器进程抖动会拖慢整个窗口）。
+    if removed.view.is_some() {
+        if shell.pool.len() >= 4 {
+            shell.pool.remove(0);
+        }
+        shell.pool.push(removed);
+    }
     if was_home {
         if let Some(next_home) = shell.tabs.iter_mut().find(|tab| tab.is_dsh) {
             next_home.home = true;
@@ -1878,7 +1919,7 @@ fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
             let label = url
                 .split("://")
                 .nth(1)
-                .and_then(|rest| rest.split(['/', '?']).next())
+            .and_then(|rest| rest.split(['/', '?']).next())
                 .filter(|host| !host.is_empty())
                 .unwrap_or("标签")
                 .to_string();
@@ -1922,6 +1963,22 @@ fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
 
 
 // ── 标题栏命令 ─────────────────────────────────────────────────────────────
+
+/// 页面/窗口回调里排进 UI 队列后，把事件循环立刻叫醒（否则动作要等下一次系统消息才被处理，
+/// 用户会看到 0.4~1.2s 的点击延迟）。PostMessage(WM_NULL) 只是唤醒消息循环，不改变界面。
+#[cfg(windows)]
+fn wake_event_loop(state: &Rc<RefCell<Shell>>) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_NULL};
+    let hwnd = state.borrow().window.hwnd() as isize as *mut core::ffi::c_void;
+    unsafe {
+        let _ = PostMessageW(hwnd, WM_NULL, 0, 0);
+    }
+}
+
+#[cfg(not(windows))]
+fn wake_event_loop(_state: &Rc<RefCell<Shell>>) {}
+
 
 fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
     // 正在创建 WebView（嵌套泵消息）→ 所有命令先排队，创建返回后再处理（避免重入 WebView2 死锁）。
@@ -4836,6 +4893,7 @@ fn build_tab_view(
     // 每个标签都要有自己的 IPC handler：只有标题栏那个装了的话，
     // 标签页 post 的 title/theme 消息会没有去处（实测主题一直不同步）。
     let ipc_state = Rc::clone(state);
+    let nw_state = Rc::clone(state);
     // 新窗口请求（target=_blank / window.open）：拒绝弹原生窗口，转成壳里的新标签页。
     let new_tab_tx = state.borrow().new_tab_tx.clone();
     let is_placeholder = url.is_empty();
@@ -4872,12 +4930,14 @@ fn build_tab_view(
           })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
             guard("ipc", || handle_command(&ipc_state, request.body()));
+            wake_event_loop(&ipc_state);
         })
         .with_new_window_req_handler(move |target, _features| {
             guard("new-window", || {
                 if let Some(tx) = new_tab_tx.as_ref() {
                     let _ = tx.send(UiAction::Open(target));
                 }
+                wake_event_loop(&nw_state);
             });
             wry::NewWindowResponse::Deny
         })

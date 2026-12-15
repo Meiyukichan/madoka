@@ -2119,8 +2119,9 @@ fn wait_with_pump_timeout<T>(
     timeout: std::time::Duration,
 ) -> Option<T> {
     use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
+        DispatchMessageW, GetClassNameW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
     };
+    use windows::Win32::Graphics::Gdi::ValidateRect;
     let deadline = std::time::Instant::now() + timeout;
     let mut msg = MSG::default();
     loop {
@@ -2129,6 +2130,21 @@ fn wait_with_pump_timeout<T>(
         }
         unsafe {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == 0x000F {
+                    // 嵌套等待时跳过 tao 自身窗口的 WM_PAINT：tao 在嵌套消息循环里会为
+                    // WM_PAINT 重新 RDW_INTERNALPAINT（无限重绘），把等待拖死。校验更新区并跳过。
+                    let mut class_buf = [0u16; 64];
+                    let class_len = GetClassNameW(msg.hwnd, &mut class_buf);
+                    let class = if class_len > 0 {
+                        String::from_utf16_lossy(&class_buf[..class_len as usize])
+                    } else {
+                        String::new()
+                    };
+                    if class == "Window Class" || class == "Tao Thread Event Target" {
+                        let _ = ValidateRect(Some(msg.hwnd), None);
+                        continue;
+                    }
+                }
                 if std::time::Instant::now() >= deadline {
                     return None;
                 }
