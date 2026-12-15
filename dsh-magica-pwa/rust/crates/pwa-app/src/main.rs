@@ -632,7 +632,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }));
 
     // 新标签请求通道：标签页里的 target=_blank / window.open 会从这里回来。
-    let (new_tab_tx, new_tab_rx) = std::sync::mpsc::channel::<String>();
+    let (new_tab_tx, new_tab_rx) = std::sync::mpsc::channel::<UiAction>();
     state.borrow_mut().new_tab_tx = Some(new_tab_tx);
 
     // ── 3. 标题栏 WebView ───────────────────────────────────────────────────
@@ -850,16 +850,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                   }
               }
               // 标签页里点了 target=_blank / window.open：在这里变成壳里的新标签页。
-                while let Ok(target) = new_tab_rx.try_recv() {
-                    crate::log(&format!("新标签请求：{target}"));
-                    guard("new-tab", || {
-                        if let Err(error) = open_tab(&theme_state, &target) {
-                            crate::log(&format!("新标签失败：{error}"));
+                while let Ok(action) = new_tab_rx.try_recv() {
+                    match action {
+                        UiAction::Open(target) => {
+                            crate::log(&format!("新标签请求：{target}"));
+                            guard("new-tab", || {
+                                if let Err(error) = open_tab(&theme_state, &target) {
+                                    crate::log(&format!("新标签失败：{error}"));
+                                }
+                                sync_chrome(&theme_state);
+                            });
                         }
-                        sync_chrome(&theme_state);
-                    });
+                        UiAction::Activate(id) => {
+                            guard("activate-tab", || {
+                                activate_tab(&theme_state, id);
+                                sync_chrome(&theme_state);
+                            });
+                        }
+                        UiAction::Close(id) => {
+                            crate::log(&format!("关闭标签请求：{id}"));
+                            guard("close-tab", || {
+                                close_tab(&theme_state, id);
+                                sync_chrome(&theme_state);
+                                if theme_state.borrow().tabs.is_empty() {
+                                    std::process::exit(0);
+                                }
+                            });
+                        }
+                        UiAction::OpenDownloads => {
+                            guard("open-downloads", || open_downloads_tab(&theme_state));
+                        }
+                    }
                 }
-              // 后台标签空闲就挂起（方案 B：真正的内存回收，见 suspend.rs）。
               apply_suspend_policy(&theme_state);
             while let Ok(probe) = theme_rx.try_recv() {
                 handle_theme_probe(&theme_state, probe.0, &probe.1);
@@ -880,6 +902,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 // ── 壳状态 ─────────────────────────────────────────────────────────────────
 
+/// 从 WebView 回调（IPC）里排进事件循环的动作。
+///
+/// **创建/重建/销毁 WebView 只能在事件循环里做**：在 WebView2 的 IPC 回调里直接做会让
+/// 消息循环重入卡死 —— 现象是「点一下之后整个标题栏/标签都点不动、也关不掉」。
+enum UiAction {
+    /// 新标签打开 URL（来自 open: / target=_blank / 打开我的下载时的重定向）。
+    Open(String),
+    /// 切到某个标签（必要时重建被丢弃的 WebView）。
+    Activate(u32),
+    /// 关闭某个标签。
+    Close(u32),
+    /// 「我的下载」：已有则激活（并关掉多余重复），没有则新建。
+    OpenDownloads,
+}
 struct Tab {
     id: u32,
     label: String,
@@ -914,7 +950,7 @@ struct Shell {
     /// 标题栏 WebView 的 HWND（菜单增高后要提到同层最前）。
     chrome_hwnd: isize,
     /// 标签页里点开新窗口时，把 URL 送回主线程建标签（新窗口请求是异步回调）。
-    new_tab_tx: Option<std::sync::mpsc::Sender<String>>,
+    new_tab_tx: Option<std::sync::mpsc::Sender<UiAction>>,
     tabs: Vec<Tab>,
     active: u32,
     next_id: u32,
@@ -1083,6 +1119,34 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+/// 「我的下载」页签：全 app 唯一（已存在就激活、关掉历史遗留的重复页签），没有才新建。
+fn open_downloads_tab(state: &Rc<RefCell<Shell>>) {
+    let target = format!("{}/downloads", shell_origin());
+    let existing: Vec<u32> = {
+        let shell = state.borrow();
+        shell
+            .tabs
+            .iter()
+            .filter(|tab| is_downloads_url(&tab.url))
+            .map(|tab| tab.id)
+            .collect()
+    };
+    if let Some((&keep, extras)) = existing.split_first() {
+        for id in extras {
+            crate::log(&format!("关闭重复的下载页签：{id}"));
+            close_tab(state, *id);
+        }
+        activate_tab(state, keep);
+        sync_chrome(state);
+        crate::log(&format!("激活已有下载页签：{keep}"));
+    } else {
+        crate::log(&format!("新标签（我的下载）：{target}"));
+        if let Err(error) = open_tab(state, &target) {
+            crate::log(&format!("新标签失败：{error}"));
+        }
+        sync_chrome(state);
+    }
+}
 /// 毫秒时间戳（LRU 用）。
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -1688,7 +1752,7 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                 // 一个 WebView，把消息循环卡死 —— 现象就是「点了 GitHub 之后标题栏全不响应」。
                 // 统一丢给事件循环处理。
                 let queued = match state.borrow().new_tab_tx.as_ref() {
-                    Some(tx) => tx.send(target).is_ok(),
+                    Some(tx) => tx.send(UiAction::Open(target)).is_ok(),
                     None => false,
                 };
                 if !queued {
@@ -1710,15 +1774,23 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
         "open-external" => open_url(argument.unwrap_or_default()),
         "new" => {
             let url = state.borrow().dsh_url.clone();
-            if let Err(error) = open_tab(state, &url) {
-                log(&format!("新标签失败：{error}"));
+            let queued = match state.borrow().new_tab_tx.as_ref() {
+                Some(tx) => tx.send(UiAction::Open(url)).is_ok(),
+                None => false,
+            };
+            if !queued {
+                crate::log("新标签通道不可用");
             }
-            sync_chrome(state);
         }
         "activate" => {
             if let Some(id) = argument_id {
-                activate_tab(state, id);
-                sync_chrome(state);
+                let queued = match state.borrow().new_tab_tx.as_ref() {
+                    Some(tx) => tx.send(UiAction::Activate(id)).is_ok(),
+                    None => false,
+                };
+                if !queued {
+                    crate::log("切换标签通道不可用");
+                }
             }
         }
         "closetab" => {
@@ -1728,10 +1800,12 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                 state.borrow().tabs.len()
             ));
             if let Some(id) = argument_id {
-                close_tab(state, id);
-                sync_chrome(state);
-                if state.borrow().tabs.is_empty() {
-                    std::process::exit(0);
+                let queued = match state.borrow().new_tab_tx.as_ref() {
+                    Some(tx) => tx.send(UiAction::Close(id)).is_ok(),
+                    None => false,
+                };
+                if !queued {
+                    crate::log("关闭标签通道不可用");
                 }
             }
         }
@@ -1769,34 +1843,14 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
         }
         // 「我的下载」：全 app 只保留一个下载页签。已存在 → 激活它并关掉多余的；
         // 不存在 → 通过异步通道新建（和 open 一样，避免在 IPC 回调里直接建 WebView）。
+        // 只排队：查重/激活/新建都在事件循环里做（UiAction::OpenDownloads）。
         "open-downloads" => {
-            let target = format!("{}/downloads", shell_origin());
-            let existing: Vec<u32> = {
-                let shell = state.borrow();
-                shell
-                    .tabs
-                    .iter()
-                    .filter(|tab| is_downloads_url(&tab.url))
-                    .map(|tab| tab.id)
-                    .collect()
+            let queued = match state.borrow().new_tab_tx.as_ref() {
+                Some(tx) => tx.send(UiAction::OpenDownloads).is_ok(),
+                None => false,
             };
-            if let Some((&keep, extras)) = existing.split_first() {
-                for id in extras {
-                    crate::log(&format!("关闭重复的下载页签：{id}"));
-                    close_tab(state, *id);
-                }
-                activate_tab(state, keep);
-                sync_chrome(state);
-                crate::log(&format!("激活已有下载页签：{keep}"));
-            } else {
-                crate::log(&format!("新标签（我的下载）：{target}"));
-                let queued = match state.borrow().new_tab_tx.as_ref() {
-                    Some(tx) => tx.send(target).is_ok(),
-                    None => false,
-                };
-                if !queued {
-                    crate::log("新标签通道不可用");
-                }
+            if !queued {
+                crate::log("新标签通道不可用");
             }
         }
         "downloads-reveal" => {
@@ -3994,7 +4048,7 @@ fn build_tab_view(
         .with_new_window_req_handler(move |target, _features| {
             guard("new-window", || {
                 if let Some(tx) = new_tab_tx.as_ref() {
-                    let _ = tx.send(target);
+                    let _ = tx.send(UiAction::Open(target));
                 }
             });
             wry::NewWindowResponse::Deny
