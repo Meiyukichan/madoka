@@ -1,0 +1,404 @@
+// //! 本地存储与基础设施：目录布局、日志轮转、DPAPI 加密、脱敏、token 缓存。
+// 本文件由 main.rs 拆分而来（纯搬移）；共享类型/常量/静态状态仍在 crate 根。
+use crate::*;
+
+/// 毫秒时间戳（LRU 用）。
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// 壳自己的状态目录：优先 `~/.dsh/storages/pwa`，不可写时退回 `%LOCALAPPDATA%\dsh-pwa`。
+///
+/// 两个都要试的原因：某些环境（受限令牌、沙箱、策略）会拒绝对 `~/.dsh` 的写入，
+/// 而进程记录只是运行时辅助数据，不该因为写不了它就让 dsh web 起不来。
+pub(crate) fn state_dir() -> Option<PathBuf> {
+    if let Some(x) = std::env::var_os("DSH_PWA_STATE_DIR") {
+        let d = PathBuf::from(x);
+        if std::fs::create_dir_all(&d).is_ok() {
+            return Some(d);
+        }
+    }
+    Some(config_dir())
+}
+
+/// 挑一个真的可写的运行期目录：优先 `%LOCALAPPDATA%\dsh-pwa`，否则 exe 目录。
+///
+/// 判据是**写一次探针文件**，不是「目录存在」——受限令牌下目录存在但写不进（实测 EACCES）。
+/// 数据目录：~/.dsh/storages/dsh-magica-pwa（不可写时退回 %LOCALAPPDATA%）。
+/// 数据目录：`%LOCALAPPDATA%\dsh-magica-pwa`（用户级标准位置，不随 exe 走）。
+pub(crate) fn user_data_dir() -> std::path::PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let d = base.join("dsh-magica-pwa");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// 配置目录：%LOCALAPPDATA%\dsh-magica-pwa\config（runtime/token/theme/tabs.json）
+pub(crate) fn config_dir() -> PathBuf {
+    let d = user_data_dir().join("config");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// 数据目录：%LOCALAPPDATA%\dsh-magica-pwa\data（downloads.json 等用户数据）
+pub(crate) fn data_dir() -> PathBuf {
+    let d = user_data_dir().join("data");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// 日志目录：%LOCALAPPDATA%\dsh-magica-pwa\logs（按日期轮转：shell-YYYY-MM-DD.log / dsh-web-YYYY-MM-DD.log）
+pub(crate) fn logs_dir() -> PathBuf {
+    let d = user_data_dir().join("logs");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+pub(crate) fn token_file() -> PathBuf {
+    config_dir().join("token.json")
+}
+
+pub(crate) fn local_date() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        let mut st: windows_sys::Win32::Foundation::SYSTEMTIME =
+            unsafe { std::mem::zeroed() };
+        unsafe { GetLocalTime(&mut st) };
+        return format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay);
+    }
+    #[cfg(not(windows))]
+    { "1970-01-01".to_string() }
+}
+
+pub(crate) fn local_timestamp() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        let mut st: windows_sys::Win32::Foundation::SYSTEMTIME =
+            unsafe { std::mem::zeroed() };
+        unsafe { GetLocalTime(&mut st) };
+        return format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds
+        );
+    }
+    #[cfg(not(windows))]
+    { "1970-01-01 00:00:00.000".to_string() }
+}
+
+pub(crate) fn move_if_exists(from: &Path, to: &Path) {
+    if from.exists() && !to.exists() {
+        let _ = std::fs::rename(from, to);
+    }
+}
+
+/// 把旧版散在数据目录顶层的配置/日志迁移到 config/ data/ logs/；并清理旧缓存日志。
+pub(crate) fn migrate_layout() {
+    let base = user_data_dir();
+    let config = config_dir();
+    let data = data_dir();
+    let logs = logs_dir();
+    for name in ["runtime.json", "theme.json", "tabs.json"] {
+        move_if_exists(&base.join(name), &config.join(name));
+    }
+    let legacy_token = cache_dir().join("token.json");
+    if legacy_token.exists() && !token_file().exists() {
+        let _ = std::fs::rename(&legacy_token, token_file());
+    }
+    move_if_exists(&base.join("token.json"), &token_file());
+    // 下载记录：旧位置 ~/.dsh/storages/dsh-pwa/downloads.json 或数据目录顶层 → data/
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        let old = PathBuf::from(home)
+            .join(".dsh")
+            .join("storages")
+            .join("dsh-pwa")
+            .join("downloads.json");
+        move_if_exists(&old, &data.join("downloads.json"));
+    }
+    move_if_exists(&base.join("downloads.json"), &data.join("downloads.json"));
+    // 旧日志（含明文 token）：脱敏后搬进 logs/legacy-*.log
+    for (name, legacy_name) in [
+        ("shell.log", "legacy-shell.log"),
+        ("dsh-web.log", "legacy-dsh-web.log"),
+    ] {
+        let old = base.join(name);
+        if old.exists() {
+            let target = logs.join(legacy_name);
+            if let Ok(text) = std::fs::read_to_string(&old) {
+                let _ = std::fs::write(&target, redact_url(&text));
+                let _ = std::fs::remove_file(&old);
+            }
+        }
+    }
+    // 旧的每进程日志副本（cache/shell-*.log）：直接清掉
+    if let Ok(entries) = std::fs::read_dir(cache_dir()) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("shell-") && name.ends_with(".log") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    prune_logs();
+}
+
+/// 日志按日期轮转，保留 14 天（按文件修改时间清理）。
+pub(crate) fn prune_logs() {
+    let Ok(entries) = std::fs::read_dir(logs_dir()) else { return };
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(14 * 24 * 3600);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("shell-") || name.starts_with("dsh-web-")) {
+            continue;
+        }
+        if !name.ends_with(".log") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(modified) = meta.modified() {
+                if modified < cutoff {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+}
+
+/// WebView2 profile 根目录：`%LOCALAPPDATA%\dsh-magica-pwa\WebView2`。
+pub(crate) fn local_profile_root() -> std::path::PathBuf {
+    user_data_dir().join("WebView2")
+}
+
+pub(crate) fn writable_dir() -> PathBuf {
+    let d = user_data_dir();
+    std::fs::create_dir_all(&d).ok();
+    d
+}
+
+/// 把 URL 里的 token 参数遮掉：日志里绝不出现明文 token。
+pub(crate) fn redact_url(url: &str) -> String {
+    let mut out = url.to_string();
+    for key in ["token=", "access_token="] {
+        let mut from = 0usize;
+        while let Some(at) = out[from..].find(key) {
+            let start = from + at;
+            let value_start = start + key.len();
+            let value_end = out[value_start..]
+                .find(|c| c == '&' || c == '#' || c == ' ')
+                .map(|offset| value_start + offset)
+                .unwrap_or(out.len());
+            if value_end > value_start {
+                out.replace_range(value_start..value_end, "***");
+                from = value_start + 3;
+            } else {
+                from = value_start;
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+pub(crate) fn hex_decode(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    if text.is_empty() || text.len() % 2 != 0 {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks(2) {
+        let hi = (pair[0] as char).to_digit(16)?;
+        let lo = (pair[1] as char).to_digit(16)?;
+        out.push((hi * 16 + lo) as u8);
+    }
+    Some(out)
+}
+
+/// DPAPI 加密（当前用户）。失败返回 None。
+#[cfg(windows)]
+pub(crate) fn encrypt_secret(plain: &str) -> Option<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let mut input = plain.as_bytes().to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: input.len() as u32,
+        pbData: input.as_mut_ptr(),
+    };
+    let mut out = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptProtectData(
+            &in_blob,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+    unsafe { LocalFree(out.pbData as *mut core::ffi::c_void) };
+    Some(hex_encode(&bytes))
+}
+
+/// DPAPI 解密（当前用户）。失败返回 None。
+#[cfg(windows)]
+pub(crate) fn decrypt_secret(hex: &str) -> Option<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let mut input = hex_decode(hex)?;
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: input.len() as u32,
+        pbData: input.as_mut_ptr(),
+    };
+    let mut out = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptUnprotectData(
+            &in_blob,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+    unsafe { LocalFree(out.pbData as *mut core::ffi::c_void) };
+    String::from_utf8(bytes).ok()
+}
+
+#[cfg(not(windows))]
+pub(crate) fn encrypt_secret(plain: &str) -> Option<String> {
+    Some(hex_encode(plain.as_bytes()))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn decrypt_secret(hex: &str) -> Option<String> {
+    hex_decode(hex).and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+/// 一次性清理历史遗留的明文密钥：token.json / runtime.json 迁成 DPAPI，dsh-web.log 遮掉 token。
+pub(crate) fn migrate_plaintext_secrets() {
+    let token_path = token_file();
+    if let Ok(text) = std::fs::read_to_string(&token_path) {
+        if text.contains("\"token\"") {
+            if let Some(token) = read_cached_token(&token_path) {
+                save_cached_token(&token_path, &token);
+                log("token.json 已迁移为加密格式");
+            }
+        }
+    }
+    let runtime = config_dir().join("runtime.json");
+    if let Ok(text) = std::fs::read_to_string(&runtime) {
+        if text.contains("\"url\":\"") {
+            if let Some(url) = json_field(&text, "url") {
+                let port = port_from_url(&url);
+                let pid = text
+                    .split("\"pid\":")
+                    .nth(1)
+                    .and_then(|r| r.split(',').next())
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
+                let started = text
+                    .split("\"startedAt\":")
+                    .nth(1)
+                    .and_then(|r| r.split(',').next())
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                if let Some(enc) = encrypt_secret(&url) {
+                    let record = format!(
+                        "{{\"pid\":{pid},\"port\":{port},\"urlEnc\":\"{enc}\",\"startedAt\":{started},\"cmd\":\"dsh web --port {port} --no-open\"}}\n"
+                    );
+                    let _ = std::fs::write(&runtime, record);
+                    log("runtime.json 已迁移为加密格式");
+                }
+            }
+        }
+
+    }
+}
+
+pub(crate) fn cache_dir() -> PathBuf {
+    let d = user_data_dir().join("cache");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+pub(crate) fn json_field(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":\"");
+    let start = text.find(&needle)? + needle.len();
+    let rest = &text[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+pub(crate) fn read_cached_token(path: &PathBuf) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    // 新格式：DPAPI 加密（tokenEnc）。旧格式（明文 token）兼容读取，下次保存自动迁移。
+    if let Some(enc) = json_field(&text, "tokenEnc") {
+        if let Some(token) = decrypt_secret(&enc) {
+            if token.len() >= 16 {
+                return Some(token);
+            }
+        }
+        return None;
+    }
+    let value = json_field(&text, "token")?;
+    if value.len() >= 16 { Some(value) } else { None }
+}
+
+pub(crate) fn save_cached_token(path: &PathBuf, token: &str) {
+    match encrypt_secret(token) {
+        Some(enc) => {
+            let _ = std::fs::write(path, format!("{{\"tokenEnc\":\"{enc}\"}}\n"));
+        }
+        None => log("token 加密失败，未写入 token.json"),
+    }
+}
+
+pub(crate) fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+// ── 日志 ───────────────────────────────────────────────────────────────────
