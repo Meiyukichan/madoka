@@ -31,7 +31,8 @@
     "build",
     "cordis.patch.yml",
     "locale",
-    "README.md"
+    "README.md",
+    "scripts/postinstall.mjs"
   ],
   "dsh": {
     "bundle": {
@@ -50,7 +51,8 @@
     "typecheck": "node scripts/typecheck.mjs",
     "test": "node --test --test-isolation=none \"tests/**/*.test.ts\"",
     "clean": "node scripts/clean.mjs",
-    "prepare": "node -e \"process.exit(0)\""
+    "prepare": "node -e \"process.exit(0)\"",
+    "postinstall": "node scripts/postinstall.mjs"
   },
   "dependencies": {
     "@meiyukichan/dsh-magica-spellbook": "link:../dsh-magica-spellbook"
