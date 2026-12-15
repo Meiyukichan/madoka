@@ -54,3 +54,21 @@ pnpm test
 - 新代码面向 DSH `0.2.0 ~ 0.2.2`（基线 `0.2.1-rc.5`）；不声明 `engines.dsh`。
 - 依赖真实 `@deepseek-ai/dsh-*` 类型，运行 `pnpm build` / `pnpm typecheck` 前需要先 `pnpm install`。
 - 构建后的插件未在 dev profile 实际安装验证（按仓库要求不自动安装、不改 `~/.dsh/profiles/web`）。
+
+## 安装后把 exe 放到桌面（postinstall）
+
+`package.json` 里有 `postinstall`（`node scripts/postinstall.mjs`）：安装完成后检查桌面是否已有
+`DeepSeek Harness Pwa.exe`，没有就从包内 `build/` 复制过去（已有则跳过、不覆盖）。
+
+注意：**pnpm 10+ 默认不运行依赖包的 build 脚本**（会报 `Ignored build scripts: @meiyukichan/dsh-magica-pwa`），
+所以 `dsh plugin --profile web add .` 往往看不到 postinstall 的输出。两种处理方式：
+
+- 在 profile 的 `pnpm-workspace.yaml` 里给 `allowBuilds` 加上本包：
+
+  ```yaml
+  allowBuilds:
+    '@meiyukichan/dsh-magica-pwa': true
+  ```
+
+  然后在 profile 目录执行 `pnpm rebuild @meiyukichan/dsh-magica-pwa`（或重新安装）让 postinstall 跑起来。
+- 不处理也可以：插件**加载时**宿主半侧（`src/index.ts`）会再做一次同样的检查与复制，效果一致。
