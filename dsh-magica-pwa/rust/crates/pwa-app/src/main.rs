@@ -1219,6 +1219,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
             let _ = view.zoom(1.0);
             // 主题可能在该 WebView 池里时变过：复用时重新对齐一次背景色（防白闪）。
             let _ = view.set_background_color(theme_rgba());
+            mark_history_reset(id);
             if is_placeholder {
                 let _ = view.load_url("about:blank");
                 show_placeholder(&view);
@@ -1764,6 +1765,33 @@ fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     native_frame::raise_child(shell.chrome_hwnd);
 }
 /// 把标签表推给标题栏页面（它只负责画，状态一直在 Rust 这边）。
+/// 活动标签的 WebView 历史状态（能否后退/前进），用于标题栏菜单项的启用状态。
+fn active_history_state(state: &Rc<RefCell<Shell>>) -> (bool, bool) {
+    #[cfg(windows)]
+    {
+        use wry::WebViewExtWindows;
+        let shell = state.borrow();
+        let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) else {
+            return (false, false);
+        };
+        let Some(view) = tab.view.as_ref() else {
+            return (false, false);
+        };
+        let core = view.webview();
+        let mut back = windows_core::BOOL(0);
+        let mut forward = windows_core::BOOL(0);
+        let back_ok = unsafe { core.CanGoBack(&mut back) }.is_ok() && back.as_bool();
+        let forward_ok = unsafe { core.CanGoForward(&mut forward) }.is_ok() && forward.as_bool();
+        (back_ok, forward_ok)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = state;
+        (false, false)
+    }
+}
+
+
 fn sync_chrome(state: &Rc<RefCell<Shell>>) {
     let shell = state.borrow();
     let Some(chrome) = shell.chrome.as_ref() else {
@@ -1783,7 +1811,11 @@ fn sync_chrome(state: &Rc<RefCell<Shell>>) {
         .collect::<Vec<_>>()
         .join(",");
     log(&format!("sync 标签表: {list} active={}", shell.active));
-    let script = format!("window.__sync([{list}], {});", shell.active);
+    let (can_back, can_forward) = active_history_state(state);
+    let script = format!(
+        "window.__sync([{list}], {}, {can_back}, {can_forward});",
+        shell.active
+    );
     let _ = chrome.evaluate_script(&script);
     persist_tabs(state);
 }
@@ -2003,6 +2035,49 @@ fn wake_event_loop(state: &Rc<RefCell<Shell>>) {
 
 #[cfg(not(windows))]
 fn wake_event_loop(_state: &Rc<RefCell<Shell>>) {}
+
+
+/// 活动标签后退/前进（⋯ 菜单、Alt+←/→、鼠标侧键都走这里）。
+fn navigate_history(state: &Rc<RefCell<Shell>>, back: bool) {
+    #[cfg(windows)]
+    {
+        use wry::WebViewExtWindows;
+        let label = if back { "后退" } else { "前进" };
+        {
+            let shell = state.borrow();
+            let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) else {
+                return;
+            };
+            let Some(view) = tab.view.as_ref() else {
+                return;
+            };
+            let core = view.webview();
+            let mut possible = windows_core::BOOL(0);
+            let checked = unsafe {
+                if back {
+                    core.CanGoBack(&mut possible)
+                } else {
+                    core.CanGoForward(&mut possible)
+                }
+            };
+            if checked.is_err() || !possible.as_bool() {
+                log(&format!("历史导航：{label}不可用（tab {}）", tab.id));
+                return;
+            }
+            let result = unsafe { if back { core.GoBack() } else { core.GoForward() } };
+            match result {
+                Ok(()) => log(&format!("历史导航：{label}（tab {}）", tab.id)),
+                Err(error) => log(&format!("历史导航失败（tab {}）：{error}", tab.id)),
+            }
+        }
+        // 历史状态可能变了（菜单灰显/可点）：立即同步一次，导航事件后还会再同步。
+        sync_chrome(state);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, back);
+    }
+}
 
 
 fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
@@ -2303,6 +2378,9 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             for tab in &state.borrow().tabs {
                 tab.reload_view();
             }
+        }
+        "back" | "forward" => {
+            navigate_history(state, name == "back");
         }
         "devtools" => {
             // 无参（标题栏菜单）→ 当前活动标签；带参（标签页里的 F12）→ 指定标签。
@@ -3396,6 +3474,66 @@ fn install_process_failed_handler(state: &Rc<RefCell<Shell>>, view: &WebView, ta
 #[cfg(not(windows))]
 fn install_process_failed_handler(_state: &Rc<RefCell<Shell>>, _view: &WebView, _tab_id: Option<u32>) {}
 
+/// 复用池/占位页签刚载入新页面后需要清空历史的标签 id（在 NavigationCompleted 时处理）。
+static PENDING_HISTORY_RESET: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+fn mark_history_reset(tab_id: u32) {
+    if let Ok(mut pending) = PENDING_HISTORY_RESET.lock() {
+        if !pending.contains(&tab_id) {
+            pending.push(tab_id);
+        }
+    }
+}
+
+fn take_history_reset(tab_id: u32) -> bool {
+    if let Ok(mut pending) = PENDING_HISTORY_RESET.lock() {
+        if let Some(index) = pending.iter().position(|id| *id == tab_id) {
+            pending.remove(index);
+            return true;
+        }
+    }
+    false
+}
+
+/// 复用池里的 WebView 会保留上一个页签的导航历史：新页签载入首帧后清空历史
+/// （Chrome 新标签没有「后退到已关闭页签」），用 CDP 的 Page.resetNavigationHistory。
+#[cfg(windows)]
+fn install_history_reset_handler(state: &Rc<RefCell<Shell>>, view: &WebView, tab_id: u32) {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use webview2_com::NavigationCompletedEventHandler;
+    use wry::WebViewExtWindows;
+    let core = view.webview();
+    let callback_state = Rc::clone(state);
+    let handler = NavigationCompletedEventHandler::create(Box::new(move |sender, _args| {
+        if !take_history_reset(tab_id) {
+            return Ok(());
+        }
+        let Some(webview) = sender else {
+            return Ok(());
+        };
+        let method = windows_core::HSTRING::from("Page.resetNavigationHistory");
+        let params = windows_core::HSTRING::from("{}");
+        let sync_state = Rc::clone(&callback_state);
+        let completed = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, _| {
+            log(&format!("已清空复用页签的历史（tab {tab_id}）"));
+            sync_chrome(&sync_state);
+            Ok(())
+        }));
+        if let Err(error) = unsafe { webview.CallDevToolsProtocolMethod(&method, &params, &completed) } {
+            log(&format!("清空页签历史失败（tab {tab_id}）：{error}"));
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    match unsafe { core.add_NavigationCompleted(&handler, &mut token) } {
+        Ok(()) => log("导航完成监听已注册（标签 WebView）"),
+        Err(error) => log(&format!("add_NavigationCompleted 失败：{error}")),
+    }
+}
+
+#[cfg(not(windows))]
+fn install_history_reset_handler(_state: &Rc<RefCell<Shell>>, _view: &WebView, _tab_id: u32) {}
+
 
 /// 「⋯」的原生弹出菜单。
 ///
@@ -4104,6 +4242,7 @@ fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
             "navigate_all_tabs: 导航标签 {} 到 dsh web",
             tab.id
         ));
+            mark_history_reset(tab.id);
         tab.load(url);
         // 无 --url 启动时首个标签是空的，它就是 DSH 主标签：补 home 标记。
         if !has_home {
@@ -5095,6 +5234,16 @@ fn build_tab_view(
   const post = (text) => {{ try {{ window.ipc.postMessage(text); }} catch (e) {{}} }};
   // 自检：脚本一跑就先报个到，用来判断注入是否生效（不依赖 DOM）。
   post('hello:'.concat('{id}'));
+        // Chrome 风格历史导航：Alt+←/→ 与鼠标侧键（wry 关闭了 WebView2 自带加速键，需要自己接）。
+        window.addEventListener('keydown', function (event) {{
+            if (!event.altKey || event.ctrlKey || event.metaKey) return;
+            if (event.key === 'ArrowLeft') {{ event.preventDefault(); post('back'); }}
+            else if (event.key === 'ArrowRight') {{ event.preventDefault(); post('forward'); }}
+        }}, true);
+        window.addEventListener('mouseup', function (event) {{
+            if (event.button === 3) {{ event.preventDefault(); post('back'); }}
+            else if (event.button === 4) {{ event.preventDefault(); post('forward'); }}
+        }}, true);
   const sendTitle = () => {{ post('title:{id}:' + (document.title || '')); }};
 
   // DSH 把主题写在三处：body[data-ds-dark-theme] 是明暗本身，
@@ -5195,5 +5344,6 @@ fn build_tab_view(
     // 下载：保存对话框 + 进度事件（每个标签单独注册，挂在这个 WebView 上）。
     install_download_handler(state, &view);
     install_process_failed_handler(state, &view, Some(id));
+    install_history_reset_handler(state, &view, id);
     Ok(view)
 }

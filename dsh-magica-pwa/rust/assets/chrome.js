@@ -55,6 +55,8 @@ const confirmEl = document.getElementById('confirm');
 
 let TABS = [];
 let activeId = 0;
+let canBack = false;
+let canForward = false;
 
 // 首个标签由 Rust 注入到 HTML 里：等 IPC 的 `__sync` 会有一帧空白。
 // 占位符没被替换时（直接打开文件调试）也不能让整段脚本抛错。
@@ -93,10 +95,12 @@ window.onerror = (message, source, line) => {
  * @param {{id:number,label:string}[]} list
  * @param {number} active
  */
-window.__sync = (list, active) => {
+window.__sync = (list, active, back, forward) => {
 	// Home 页签固定在第一位（像 Edge 的固定标签页），其余按 id 排。
 	TABS = (list || []).slice().sort((a, b) => (b.home ? 1 : 0) - (a.home ? 1 : 0) || a.id - b.id);
 	activeId = active;
+	canBack = !!back;
+	canForward = !!forward;
 	tabsEl.textContent = '';
 	for (const tab of TABS) {
 		const button = document.createElement('button');
@@ -176,6 +180,12 @@ document.addEventListener('keydown', (event) => {
 	}
 });
 
+document.addEventListener('keydown', (event) => {
+  if (!event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === 'ArrowLeft') { event.preventDefault(); ipc('back'); return; }
+  if (event.key === 'ArrowRight') { event.preventDefault(); ipc('forward'); return; }
+});
+
 // ── 下拉菜单（DSH 风格，HTML 自绘）──────────────────────────────────────────
 //
 // 标题栏 WebView 只有 32px 高，菜单位于其下会被裁掉：打开时用 `menu-h` 通知 Rust
@@ -188,6 +198,9 @@ const MENU_ITEMS = {
 		{ label: '重启 dsh web', cmd: 'restart-confirm' },
 	],
 	more: [
+		{ label: '后退', cmd: 'back' },
+		{ label: '前进', cmd: 'forward' },
+		{ sep: true },
 		{ label: '刷新当前页面', cmd: 'reload' },
 		{ label: '全部重新加载', cmd: 'reload-all' },
 		{ label: '重启 dsh web', cmd: 'restart-confirm' },
@@ -228,8 +241,10 @@ function openMenu(kind) {
 			row.textContent = item.label;
 			// disabled 的项外观与普通项完全一致，只是不绑 click —— 点了没有任何反应。
 			// 加个 class 只给自测识别（没有对应 CSS，不影响外观）。
-			if (item.disabled) row.classList.add('disabled');
-			if (!item.disabled) {
+			// 后退/前进按活动页签的真实历史启用（WebView2 CanGoBack/CanGoForward，由 Rust 同步）。
+			const disabled = !!item.disabled || (item.cmd === 'back' && !canBack) || (item.cmd === 'forward' && !canForward);
+			if (disabled) row.classList.add('disabled');
+			if (!disabled) {
 				row.addEventListener('click', () => {
 					closeMenu();
 					ipc(item.cmd);
