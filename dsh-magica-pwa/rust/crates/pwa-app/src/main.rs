@@ -1307,9 +1307,11 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         apply_memory_policy(tab, tab.id == id);
     }
     // 新标签也可能把总数顶过上限：这时同样要卸掉最久没看的那个。
+
     unload_excess_tabs(&mut shell);
     Ok(())
 }
+
 
 /// 「我的下载」页签：全 app 唯一（已存在就激活、关掉历史遗留的重复页签），没有才新建。
 fn open_downloads_tab(state: &Rc<RefCell<Shell>>) {
@@ -3395,6 +3397,7 @@ fn install_process_failed_handler(state: &Rc<RefCell<Shell>>, view: &WebView, ta
 #[cfg(not(windows))]
 fn install_process_failed_handler(_state: &Rc<RefCell<Shell>>, _view: &WebView, _tab_id: Option<u32>) {}
 
+
 /// 「⋯」的原生弹出菜单。
 ///
 /// 标题栏 WebView 只有 38px 高，HTML 下拉菜单会被这块区域裁掉；原生菜单画在窗口之外，
@@ -5013,7 +5016,6 @@ fn build_tab_view(
     let ipc_state = Rc::clone(state);
     let nw_state = Rc::clone(state);
     // 新窗口请求（target=_blank / window.open）：拒绝弹原生窗口，转成壳里的新标签页。
-    let new_tab_tx = state.borrow().new_tab_tx.clone();
     let is_placeholder = url.is_empty();
     // 新标签首帧是透明的：在页面画出来之前会透出**下面那个标签**（看起来像"先显示了 dsh web"）。
     // 给一个不透明的主题底色，过渡期就是纯色而不是别人的页面。
@@ -5042,23 +5044,51 @@ fn build_tab_view(
         .with_devtools(true)
         // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
         .with_url(if is_placeholder { "about:blank" } else { url })
-          .with_navigation_handler(move |target: String| {
-              log(&format!("导航：{}", redact_url(&target)));
-              true
-          })
+    .with_navigation_handler({
+        let nav_state = Rc::clone(state);
+        move |target: String| {
+            log(&format!("导航：{}", redact_url(&target)));
+            // 页内导航（含 window.open 后代对 location 的赋值）后同步标签 URL：
+            // 会话恢复、下载页判断都依赖 tab.url 准确。
+            let mut changed = false;
+            if !target.is_empty() && target != "about:blank" {
+                if let Ok(mut shell) = nav_state.try_borrow_mut() {
+                    if let Some(tab) = shell.tabs.iter_mut().find(|t| t.id == id) {
+                        if tab.url != target {
+                            tab.url = target.clone();
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if changed {
+                persist_tabs(&nav_state);
+            }
+            true
+        }
+    })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
             guard("ipc", || handle_command(&ipc_state, request.body()));
             wake_event_loop(&ipc_state);
         })
-        .with_new_window_req_handler(move |target, _features| {
-            guard("new-window", || {
-                if let Some(tx) = new_tab_tx.as_ref() {
-                    let _ = tx.send(UiAction::Open(target));
-                }
-                wake_event_loop(&nw_state);
-            });
-            wry::NewWindowResponse::Deny
-        })
+    .with_new_window_req_handler(move |target, _features| {
+        // 壳里每个页签都必须由壳自己创建（一个 WebView）：无法把一个由脚本 window.open('', '_blank')
+        // 占位的空白窗口代理原样交回页面。所以按浏览器“弹窗被拦截后转成标签页”的语义处理：
+        // - about:blank / 空目标的占位弹窗：不建页签、直接拒绝（页面拿不到窗口会走兜底
+        //   window.open(真实地址)，这样最终只会出现一个真实页签，不会多出空白幽灵页签）；
+        // - 有真实目标的弹窗（window.open(url) / target=_blank）：由壳开成一个页签。
+        let target = target.trim().to_string();
+        if target.is_empty() || target == "about:blank" {
+            return wry::NewWindowResponse::Deny;
+        }
+        guard("new-window", || {
+            if let Some(tx) = nw_state.borrow().new_tab_tx.as_ref() {
+                let _ = tx.send(UiAction::Open(target.clone()));
+            }
+            wake_event_loop(&nw_state);
+        });
+        wry::NewWindowResponse::Deny
+    })
         .with_bounds(bounds)
         // 标题跟页面走，不写死：普通浏览器标签也是这么来的。
         // 页面自己的 `<script>` 在 WebView2 里不一定执行，所以用宿主注入的初始化脚本：
