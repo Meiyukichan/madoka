@@ -6,13 +6,15 @@
 //!
 //! 约束（微软文档 + 实测）：
 //! - 只有**不可见**的 WebView 才能挂起，可见的会返回 `E_INVALIDARG`；
-//! - `TrySuspend` 是异步的，结果通过 `TrySuspendCompletedHandler` 回调给出，
-//!   回调回来之前再次调用可能拿到 `E_PENDING`，所以这里用原子标志去重；
-//! - `Resume` 是同步的，切回前台时立刻调用。
+//! - `TrySuspend` 是异步的，结果通过 `TrySuspendCompletedHandler` 回调给出；
+//! - `Resume` 是同步的，切回前台时立刻调用；
+//! - 回调在任意线程执行，所以状态用 `Arc<AtomicBool>`（Tab 会在 Vec/复用池之间移动，
+//!   裸指针会失效，实测会导致「WebView 已挂起但标志是 false」的幽灵状态）。
 
 #[cfg(windows)]
 mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
 
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
     use webview2_com::TrySuspendCompletedHandler;
@@ -21,9 +23,9 @@ mod imp {
 
     /// 挂起：调用后 WebView 进入挂起流程，内存回收由 WebView2 自己完成。
     ///
-    /// 返回 `false` 表示这次没发起（已经在挂起中、或者接口不可用），调用方据此决定
-    /// 是否要重试；返回 `true` 只代表请求已提交，不代表已挂起。
-    pub fn suspend(view: &WebView, busy: &AtomicBool) -> bool {
+    /// `busy` 的真值含义：`true` = 挂起请求进行中或已挂起；`false` = 活跃。
+    /// 返回 `false` 表示这次没发起（已经在挂起中、或者接口不可用）。
+    pub fn suspend(view: &WebView, busy: &Arc<AtomicBool>) -> bool {
         if busy.swap(true, Ordering::SeqCst) {
             return false;
         }
@@ -32,10 +34,10 @@ mod imp {
             busy.store(false, Ordering::SeqCst);
             return false;
         };
-        let flag = busy as *const AtomicBool;
-        let handler = TrySuspendCompletedHandler::create(Box::new(move |_hr, _suspended| {
-            // 回调可能在任意线程：只复位标志，不做 UI 操作。
-            unsafe { (*flag).store(false, Ordering::SeqCst) };
+        let flag = Arc::clone(busy);
+        let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
+            // 真正进入挂起态才保持 true（直到 Resume 成功）；失败/未挂起则复位允许重试。
+            flag.store(result.is_ok() && suspended, Ordering::SeqCst);
             Ok(())
         }));
         let submitted = unsafe { core3.TrySuspend(&handler) }.is_ok();
@@ -45,8 +47,9 @@ mod imp {
         submitted
     }
 
-    /// 唤醒：同步生效，失败说明这个 WebView 本来就没挂起。
-    pub fn resume(view: &WebView, busy: &AtomicBool) -> bool {
+    /// 唤醒：同步生效。失败说明这个 WebView 本来就没挂起（或仍在挂起请求中）。
+    /// 成功才清标志；失败时保留标志，由后续激活/定时策略再试。
+    pub fn resume(view: &WebView, busy: &Arc<AtomicBool>) -> bool {
         let core = view.webview();
         let Ok(core3) = core.cast::<ICoreWebView2_3>() else {
             return false;
@@ -62,14 +65,15 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
 
     use wry::{WebView, WebViewExtWindows};
 
-    pub fn suspend(_view: &WebView, _busy: &AtomicBool) -> bool {
+    pub fn suspend(_view: &WebView, _busy: &Arc<AtomicBool>) -> bool {
         false
     }
 
-    pub fn resume(_view: &WebView, _busy: &AtomicBool) -> bool {
+    pub fn resume(_view: &WebView, _busy: &Arc<AtomicBool>) -> bool {
         false
     }
 }

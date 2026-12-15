@@ -909,6 +909,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                   }
               }
               apply_suspend_policy(&theme_state);
+            poll_cancelled_downloads(&theme_state);
             while let Ok(probe) = theme_rx.try_recv() {
                 handle_theme_probe(&theme_state, probe.0, &probe.1);
             }
@@ -1088,7 +1089,7 @@ struct Tab {
     /// 最近一次被激活的时刻（毫秒），给 LRU 卸载与挂起策略共用。
     last_active: u64,
     /// 是否已提交过挂起请求（后台标签省内存，方案 B）。
-    suspended: std::sync::atomic::AtomicBool,
+    suspended: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// 这个标签是不是「启动时那个 DSH 主标签」——关掉它等于退出整个 app。
     home: bool,
     /// 是否还是占位标签（还没被导航到 dsh web）。启动就绪时只导航这些。
@@ -1215,6 +1216,14 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         Some(mut tab) => {
             let id = tab.id;
             let view = tab.view.take().expect("池中标签必有 WebView");
+            // 复用的 WebView 可能还处于隐藏/挂起态：隐藏态下 WebView2 会以
+            // E_INVALID_STATE 拒绝 Navigate（实测复用池页停在旧页面）。先显示，再 Resume，再导航。
+            let was_suspended = tab.suspended.load(std::sync::atomic::Ordering::SeqCst);
+            let _ = view.set_visible(true);
+            let _ = suspend::resume(&view, &tab.suspended);
+            if was_suspended {
+                log(&format!("复用池中 WebView 之前处于挂起，已先唤醒（标签 {id}）"));
+            }
             let _ = view.set_bounds(bounds);
             let _ = view.zoom(1.0);
             // 主题可能在该 WebView 池里时变过：复用时重新对齐一次背景色（防白闪）。
@@ -1224,7 +1233,10 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
                 let _ = view.load_url("about:blank");
                 show_placeholder(&view);
             } else {
-                let _ = view.load_url(url);
+                // 记录 load_url 的失败：WebView2 偶发 Navigate 被拒（E_INVALID_STATE）会让复用页停在旧页面。
+                if let Err(error) = view.load_url(url) {
+                    log(&format!("复用池 WebView 导航失败（标签 {id}）：{error}"));
+                }
             }
             log(&format!("复用池中 WebView（标签 {id}）：{}", redact_url(url)));
             (id, view)
@@ -1286,7 +1298,7 @@ fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::er
         label,
         view: Some(view),
         last_active: now_ms(),
-        suspended: std::sync::atomic::AtomicBool::new(false),
+        suspended: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         // home = DSH 同源的那个标签；主标签被关掉后下一个同源 DSH 标签接任。
         home: is_dsh && (is_first_tab || !has_home),
         placeholder: is_placeholder,
@@ -1349,6 +1361,14 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// WebView2 在挂起/状态切换/下载过渡期会以 ERROR_INVALID_STATE(0x8007139F) 拒绝设置内存档位：
+/// 属于瞬时状态，调用方回退标志等待重试即可，不应当作错误日志。
+#[cfg(windows)]
+fn is_invalid_state(error: &wry::Error) -> bool {
+    matches!(error, wry::Error::WebView2Error(webview2_com::Error::WindowsError(e)) if e.code().0 == 0x8007139Fu32 as i32)
+}
+
+
 /// 按可见性给 WebView 降档/升档。
 ///
 /// 内存的大头是渲染进程（实测单个 dsh web 页面 private ≈ 172 MB），不是壳本身。
@@ -1358,10 +1378,16 @@ fn apply_memory_policy(tab: &Tab, visible: bool) {
     {
         use wry::{MemoryUsageLevel, WebViewExtWindows};
         // 只在档位真的变了才设：每次切标签对所有标签都调一遍会触发重绘（视觉上就是闪）。
+    // 挂起中的 WebView 不接受 SetMemoryUsageTargetLevel（E_INVALID_STATE 0x8007139F）；
+    // 保持现状，等 Resume 后由激活路径按可见性重设。
+    if tab.suspended.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
         let want_low = !visible;
         if tab.low_memory.get() == want_low {
             return;
         }
+        let previous = tab.low_memory.get();
         tab.low_memory.set(want_low);
         let level = if visible {
             MemoryUsageLevel::Normal
@@ -1374,7 +1400,11 @@ fn apply_memory_policy(tab: &Tab, visible: bool) {
             .map(|view| view.set_memory_usage_level(level))
             .unwrap_or(Ok(()));
         if let Err(error) = set {
-            log(&format!("设置内存档位失败（tab {}）：{error}", tab.id));
+            // 瞬时拒绝（挂起/状态切换）不是错误：回退标志，等下次可见性变化再试。
+            tab.low_memory.set(previous);
+            if !is_invalid_state(&error) {
+                log(&format!("设置内存档位失败（tab {}）：{error}", tab.id));
+            }
         }
     }
     #[cfg(not(windows))]
@@ -1406,6 +1436,8 @@ fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     for tab in &shell.tabs {
         if tab.id == id {
             tab.set_visible(true);
+                // 后台挂起过的标签切回前台必须立刻 Resume，之后才能重设内存档位。
+                resume_tab(tab);
         }
     }
     for tab in &shell.tabs {
@@ -1987,7 +2019,7 @@ fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
                 label,
                 view: None,
                 last_active: now_ms(),
-                suspended: std::sync::atomic::AtomicBool::new(false),
+        suspended: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 home: false,
                 placeholder: false,
                 url: url.clone(),
@@ -3190,6 +3222,7 @@ thread_local! {
             webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation,
         >,
     > = RefCell::new(std::collections::HashMap::new());
+static CANCEL_RETRIES: RefCell<Vec<(u32, std::time::Instant, u8)>> = RefCell::new(Vec::new());
 }
 
 #[cfg(windows)]
@@ -3218,9 +3251,12 @@ fn cancel_download(id: u32) {
         match operation {
             Some(operation) => {
                 log(&format!("downloads-cancel: id={id}"));
-                if let Err(error) = unsafe { operation.Cancel() } {
-                    log(&format!("取消下载失败（id={id}）：{error}"));
-                }
+            if let Err(error) = unsafe { operation.Cancel() } {
+                log(&format!("取消下载失败（id={id}）：{error}"));
+            } else {
+                // WebView2 偶发 Cancel() 成功但 StateChanged 不来：登记兜底轮询。
+                schedule_cancel_retry(id);
+            }
             }
             None => log(&format!("downloads-cancel: 没有进行中的下载 {id}")),
         }
@@ -3228,6 +3264,73 @@ fn cancel_download(id: u32) {
     #[cfg(not(windows))]
     let _ = id;
 }
+
+/// 登记一个取消下载的兜底检查（见 poll_cancelled_downloads）。
+#[cfg(windows)]
+fn schedule_cancel_retry(id: u32) {
+    CANCEL_RETRIES.with(|slot| {
+        let mut list = slot.borrow_mut();
+        let next = std::time::Instant::now() + std::time::Duration::from_millis(350);
+        if let Some(item) = list.iter_mut().find(|item| item.0 == id) {
+            item.1 = next;
+            item.2 = 1;
+        } else {
+            list.push((id, next, 1));
+        }
+    });
+}
+
+/// 取消下载的兜底轮询：WebView2 偶发 Cancel() 返回成功但 StateChanged 不推送
+/// （实测连续测试里约 1/5 概率卡在 running）。事件循环每 1.2s 检查：
+/// 状态已结束就主动刷新记录；仍在进行就再发一次 Cancel，最多 4 次。
+#[cfg(windows)]
+fn poll_cancelled_downloads(state: &Rc<RefCell<Shell>>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
+        COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+    };
+    let due: Vec<u32> = CANCEL_RETRIES.with(|slot| {
+        let list = slot.borrow();
+        let now = std::time::Instant::now();
+        list.iter().filter(|item| now >= item.1).map(|item| item.0).collect()
+    });
+    for id in due {
+        let Some(operation) = DOWNLOAD_OPERATIONS.with(|map| map.borrow().get(&id).cloned()) else {
+            CANCEL_RETRIES.with(|slot| slot.borrow_mut().retain(|item| item.0 != id));
+            continue;
+        };
+        let mut download_state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+        let _ = unsafe { operation.State(&mut download_state) };
+        if download_state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED
+            || download_state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED
+        {
+            refresh_download(state, id, &operation);
+            CANCEL_RETRIES.with(|slot| slot.borrow_mut().retain(|item| item.0 != id));
+            continue;
+        }
+        let retried = CANCEL_RETRIES.with(|slot| {
+            let mut list = slot.borrow_mut();
+            let Some(item) = list.iter_mut().find(|item| item.0 == id) else {
+                return false;
+            };
+            if item.2 >= 4 {
+                log(&format!("取消下载重试 4 次仍未中断（id={id}）"));
+                return false;
+            }
+            let _ = unsafe { operation.Cancel() };
+            item.2 += 1;
+            item.1 = std::time::Instant::now() + std::time::Duration::from_millis(350);
+            true
+        });
+        if !retried {
+            CANCEL_RETRIES.with(|slot| slot.borrow_mut().retain(|item| item.0 != id));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn poll_cancelled_downloads(_state: &Rc<RefCell<Shell>>) {}
+
 
 /// 从 DownloadOperation 读当前状态并写回记录 + 通知标题栏。
 #[cfg(windows)]
@@ -4184,7 +4287,7 @@ fn respawn_shell() {
 
 
 /// 地址就绪后导航所有占位标签，并记下地址供「新建标签」复用。
-/// 后台标签省内存（方案 B）：非活动标签空闲 30s 后挂起，切回时立刻唤醒。
+/// 后台标签省内存（方案 B）：非活动标签空闲 120s 后挂起，切回时立刻唤醒。
 ///
 /// 为什么不用销毁重建：重建会丢滚动位置与输入框内容，还要等整页重载；
 /// `TrySuspend` 是 WebView2 官方给的路子，挂起后渲染进程内存大幅回收。
@@ -4203,7 +4306,10 @@ fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
     for (_index, tab) in shell.tabs.iter().enumerate() {
         // `active` 是标签 id，不是下标——这里按 id 比较。
         if tab.id == active {
-            // 前台标签必须保持运行，挂起的立刻唤醒（否则切回来是一片空白）。
+            // 前台标签必须保持运行：若挂起标志还在（含异步挂起刚完成的情况），立刻唤醒。
+            if tab.suspended.load(std::sync::atomic::Ordering::SeqCst) {
+                resume_tab(tab);
+            }
             continue;
         }
         // **DSH 页签不挂起**：它上面挂着 WebSocket，挂起会断线，切回来就变成
@@ -4213,7 +4319,9 @@ fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
         }
         if now.saturating_sub(tab.last_active) >= IDLE_BEFORE_SUSPEND_MS {
             if let Some(view) = tab.view.as_ref() {
-                let _ = suspend::suspend(view, &tab.suspended);
+                if suspend::suspend(view, &tab.suspended) {
+                    log(&format!("后台挂起提交：{}（tab {}）", tab.label, tab.id));
+                }
             }
         }
     }
@@ -4222,7 +4330,11 @@ fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
 /// 切到某个标签时唤醒它。
 fn resume_tab(tab: &Tab) {
     if let Some(view) = tab.view.as_ref() {
-        let _ = suspend::resume(view, &tab.suspended);
+        let was = tab.suspended.load(std::sync::atomic::Ordering::SeqCst);
+        let ok = suspend::resume(view, &tab.suspended);
+        if ok && was {
+            log(&format!("后台唤醒：{}（tab {}）", tab.label, tab.id));
+        }
     }
 }
 

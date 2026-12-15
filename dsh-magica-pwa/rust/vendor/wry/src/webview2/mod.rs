@@ -739,11 +739,9 @@ impl InnerWebView {
     env: &ICoreWebView2Environment,
   ) -> Result<()> {
     unsafe {
-      // Close container HWND when `window.close` is called in JS
-      webview.add_WindowCloseRequested(
-        &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| DestroyWindow(hwnd))),
-        token,
-      )?;
+    // [dsh-pwa 补丁] 不注册默认的 WindowCloseRequested → DestroyWindow(hwnd)：
+    // 页面 window.close() 不应销毁 WebView 宿主子窗口（普通标签按 Chrome 语义忽略；
+    // 否则壳还留着标签，但 WebView 已毁，之后 Navigate 永远 E_INVALID_STATE）。
 
       // Document title changed handler
       if let Some(document_title_changed_handler) = attributes.document_title_changed_handler.take()
