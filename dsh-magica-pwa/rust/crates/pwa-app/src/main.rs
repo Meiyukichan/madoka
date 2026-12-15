@@ -757,6 +757,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let hook_state = Rc::clone(&state);
         native_frame::set_relayout_hook(Rc::new(move || {
             // 先取尺寸，借用立刻结束；relayout 内部会再 borrow。
+            if IN_WEBVIEW_CREATE.load(std::sync::atomic::Ordering::SeqCst) {
+                PENDING_RELAYOUT.store(true, std::sync::atomic::Ordering::SeqCst);
+                return;
+            }
             let size = { hook_state.borrow().window.inner_size() };
             relayout(&hook_state, size);
         }));
@@ -877,7 +881,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                   }
               }
               // 标签页里点了 target=_blank / window.open：在这里变成壳里的新标签页。
-                while let Ok(action) = new_tab_rx.try_recv() {
+                // 一次事件循环只处理一个 UI 动作（相邻动作至少隔 40ms 再处理）：实测「刚销毁 WebView 立刻再建一个」
+                // 会让 WebView2 的 CreateCoreWebView2Controller 进嵌套消息循环卡死（标题栏还在但 IPC 全哑）。
+                let mut had_action = false;
+                if let Ok(action) = new_tab_rx.try_recv() {
+                    had_action = true;
                     match action {
                         UiAction::Open(target) => {
                             crate::log(&format!("新标签请求：{target}"));
@@ -913,7 +921,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             while let Ok(probe) = theme_rx.try_recv() {
                 handle_theme_probe(&theme_state, probe.0, &probe.1);
             }
-            *control_flow = ControlFlow::WaitUntil(next_theme_poll.get());
+            let mut wake = next_theme_poll.get();
+            if had_action {
+                let soon = std::time::Instant::now() + Duration::from_millis(40);
+                if soon < wake {
+                    wake = soon;
+                }
+            }
+            *control_flow = ControlFlow::WaitUntil(wake);
         }
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
@@ -1615,6 +1630,35 @@ fn sync_chrome(state: &Rc<RefCell<Shell>>) {
 // （不建 WebView，点开才加载），既像 Chrome 一样接续会话，又不会拖慢启动/爆内存。
 
 static SESSION_RESTORED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 正在创建 WebView2（build_as_child 会阻塞并嵌套泵消息）的标记。
+/// 这期间必须跳过 relayout（set_bounds 重入 WebView2 会死锁——压力测试实测卡死）。
+static IN_WEBVIEW_CREATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PENDING_RELAYOUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct CreateGuard;
+impl CreateGuard {
+    fn new() -> Self {
+        IN_WEBVIEW_CREATE.store(true, std::sync::atomic::Ordering::SeqCst);
+        CreateGuard
+    }
+}
+impl Drop for CreateGuard {
+    fn drop(&mut self) {
+        IN_WEBVIEW_CREATE.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn flush_pending_relayout(state: &Rc<RefCell<Shell>>) {
+    if IN_WEBVIEW_CREATE.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    if PENDING_RELAYOUT.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        let size = { state.borrow().window.inner_size() };
+        relayout(state, size);
+    }
+}
+
+
 static CLOSED_TABS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn tabs_file() -> PathBuf {
@@ -4676,6 +4720,7 @@ fn build_tab_view(
     // 给一个不透明的主题底色，过渡期就是纯色而不是别人的页面。
       // 首帧底色用当前（或上次持久化）的主题底色：刷新/新标签不会白一下黑一下。
       let backdrop: wry::RGBA = theme_rgba();
+    let _create_guard = CreateGuard::new();
     let view = WebViewBuilder::new()
         .with_background_color(backdrop)
         // release 下 wry 默认关闭 devtools（SetAreDevToolsEnabled(false)）；「开发者工具」
@@ -4800,6 +4845,8 @@ fn build_tab_view(
         // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
         .with_initialization_script(EDGE_JS)
         .build_as_child(window.as_ref())?;
+      drop(_create_guard);
+      flush_pending_relayout(state);
     // 下载：保存对话框 + 进度事件（每个标签单独注册，挂在这个 WebView 上）。
     install_download_handler(state, &view);
     Ok(view)
