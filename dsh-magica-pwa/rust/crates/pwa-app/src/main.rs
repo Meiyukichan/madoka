@@ -1693,6 +1693,20 @@ fn start_create_watchdog() {
     });
 }
 
+/// WebView 创建期间到达的 IPC 命令：创建时 wry 会嵌套泵消息，这时重入调用 WebView2 API
+/// （reload/evaluate_script/window 操作等）可能死锁；先暂存，等 build_as_child 返回后再处理。
+static DEFERRED_COMMANDS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn flush_deferred_commands(state: &Rc<RefCell<Shell>>) {
+    let items = match DEFERRED_COMMANDS.lock() {
+        Ok(mut queue) => std::mem::take(&mut *queue),
+        Err(_) => return,
+    };
+    for raw in items {
+        handle_command(state, &raw);
+    }
+}
+
 fn flush_pending_relayout(state: &Rc<RefCell<Shell>>) {
     if IN_WEBVIEW_CREATE.load(std::sync::atomic::Ordering::SeqCst) {
         return;
@@ -1855,6 +1869,15 @@ fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
 // ── 标题栏命令 ─────────────────────────────────────────────────────────────
 
 fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
+    // 正在创建 WebView（嵌套泵消息）→ 所有命令先排队，创建返回后再处理（避免重入 WebView2 死锁）。
+    if IN_WEBVIEW_CREATE.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Ok(mut queue) = DEFERRED_COMMANDS.lock() {
+            if queue.len() < 256 {
+                queue.push(raw.to_string());
+            }
+        }
+        return;
+    }
     let command = raw.trim();
     let (name, argument) = match command.split_once(':') {
         Some((head, tail)) => (head, Some(tail)),
@@ -4807,7 +4830,7 @@ fn build_tab_view(
         // 标题跟页面走，不写死：普通浏览器标签也是这么来的。
         // 页面自己的 `<script>` 在 WebView2 里不一定执行，所以用宿主注入的初始化脚本：
         // 盯 `<title>` 回推标签名，盯主题属性回推明暗。
-        .with_initialization_script(&format!(
+        .with_initialization_script(&if std::env::var_os("DSH_PWA_NO_INIT").is_some() { String::new() } else { format!(
             r#"(function () {{
   const post = (text) => {{ try {{ window.ipc.postMessage(text); }} catch (e) {{}} }};
   // 自检：脚本一跑就先报个到，用来判断注入是否生效（不依赖 DOM）。
@@ -4901,12 +4924,13 @@ fn build_tab_view(
     sendTitle(); readTheme();
   }}, 2000);
 }})();"#
-        ))
+        ) })
         // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
-        .with_initialization_script(EDGE_JS)
+        .with_initialization_script(if std::env::var_os("DSH_PWA_NO_INIT").is_some() { "" } else { EDGE_JS })
         .build_as_child(window.as_ref())?;
       log(&format!("WebView 创建完成：id={id}"));
       drop(_create_guard);
+      flush_deferred_commands(state);
       flush_pending_relayout(state);
     // 下载：保存对话框 + 进度事件（每个标签单独注册，挂在这个 WebView 上）。
     install_download_handler(state, &view);
