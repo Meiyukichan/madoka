@@ -114,6 +114,16 @@ window.__sync = (list, active) => {
 			if (event.target.closest('.close')) return;
 			ipc('activate:' + tab.id);
 		});
+		// Chrome 风格：中键点标签直接关闭（不触发自动滚动/拖拽）。
+		button.addEventListener('mousedown', (event) => {
+			if (event.button === 1) event.preventDefault();
+		});
+		button.addEventListener('auxclick', (event) => {
+			if (event.button === 1) {
+				event.preventDefault();
+				ipc('closetab:' + tab.id);
+			}
+		});
 		button.querySelector('.close').addEventListener('click', (event) => {
 			event.stopPropagation();
 			ipc('closetab:' + tab.id);
@@ -130,7 +140,12 @@ bar.addEventListener('mousedown', (event) => {
 	if (event.button !== 0 || !draggable(event.target)) return;
 	ipc('drag');
 });
-dragEl.addEventListener('dblclick', () => ipc('max'));
+	for (const el of [dragEl, bar, tabsEl]) {
+		el.addEventListener('dblclick', (event) => {
+			if (event.target.closest && event.target.closest('button')) return;
+			ipc('max');
+		});
+	}
 
 // 三个窗口按钮：点击实际由 native_frame 的 WM_NCHITTEST（HTMIN/HTMAX/HTCLOSE）接管，
 // 这里保留绑定只是兜底（比如热区判定被改动时仍能点）。
@@ -146,6 +161,14 @@ if (githubBtn) {
 
 document.addEventListener('keydown', (event) => {
 	if (!event.ctrlKey || event.altKey || event.metaKey) return;
+	// Chrome 风格：Ctrl+T 新标签、Ctrl+W 关当前标签、Ctrl+Tab / Ctrl+Shift+Tab 切换标签。
+	if (!event.shiftKey && (event.key === 't' || event.key === 'T')) { event.preventDefault(); ipc('new'); return; }
+	if (!event.shiftKey && (event.key === 'w' || event.key === 'W')) {
+		event.preventDefault();
+		if (activeId) ipc('closetab:' + activeId);
+		return;
+	}
+	if (event.key === 'Tab') { event.preventDefault(); ipc(event.shiftKey ? 'tab-prev' : 'tab-next'); return; }
 	const index = Number(event.key) - 1;
 	if (Number.isInteger(index) && TABS[index] !== undefined) {
 		event.preventDefault();

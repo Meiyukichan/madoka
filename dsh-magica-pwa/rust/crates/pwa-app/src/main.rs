@@ -1817,7 +1817,34 @@ fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                 }
             }
         }
-        "reload" => {
+        // Chrome 风格：Ctrl+Tab / Ctrl+Shift+Tab 切换标签（循环）。
+        "tab-next" | "tab-prev" => {
+            let step: i32 = if name == "tab-next" { 1 } else { -1 };
+            let next = {
+                let shell = state.borrow();
+                let len = shell.tabs.len();
+                if len == 0 {
+                    None
+                } else {
+                    let pos = shell
+                        .tabs
+                        .iter()
+                        .position(|tab| tab.id == shell.active)
+                        .unwrap_or(0) as i32;
+                    let index = (pos + step).rem_euclid(len as i32) as usize;
+                    Some(shell.tabs[index].id)
+                }
+            };
+            if let Some(id) = next {
+                let queued = match state.borrow().new_tab_tx.as_ref() {
+                    Some(tx) => tx.send(UiAction::Activate(id)).is_ok(),
+                    None => false,
+                };
+                if !queued {
+                    crate::log("切换标签通道不可用");
+                }
+            }
+        }        "reload" => {
             let shell = state.borrow();
             if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == shell.active) {
                 tab.reload_view();
@@ -4142,6 +4169,14 @@ fn build_tab_view(
     e.preventDefault();
     e.stopPropagation();
     post('devtools:{id}');
+  }}, true);
+  // Chrome 风格快捷键：Ctrl+T 新标签 / Ctrl+W 关当前标签 / Ctrl+Tab（Shift 反向）切换标签。
+  document.addEventListener('keydown', (e) => {{
+    if (!e.ctrlKey || e.altKey || e.metaKey) return;
+    const k = e.key;
+    if (!e.shiftKey && (k === 't' || k === 'T')) {{ e.preventDefault(); post('new'); }}
+    else if (!e.shiftKey && (k === 'w' || k === 'W')) {{ e.preventDefault(); post('closetab:{id}'); }}
+    else if (k === 'Tab') {{ e.preventDefault(); post(e.shiftKey ? 'tab-prev' : 'tab-next'); }}
   }}, true);
 
   // 初始化脚本执行时 window.ipc 可能还没挂上，前 10 秒补几次（幂等，服务端只取最后值）。
