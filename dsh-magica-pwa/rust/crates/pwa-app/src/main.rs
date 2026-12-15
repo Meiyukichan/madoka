@@ -23,7 +23,7 @@
 use std::cell::RefCell;
 use std::io::BufRead;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -490,7 +490,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let backtrace = std::backtrace::Backtrace::force_capture();
         crate::log(&format!("PANIC at {location}: {message}\n{backtrace}"));
     }));
-    migrate_plaintext_secrets();    // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
+    migrate_layout();
+    migrate_plaintext_secrets();
+    load_persisted_theme();
+    log(&format!("==== dsh-magica-pwa 启动 v{} pid={} ====", env!("CARGO_PKG_VERSION"), std::process::id()));
+    log(&format!("数据目录：{}", user_data_dir().display()));
+    log(&format!("配置目录：{}", config_dir().display()));
+    log(&format!("日志目录：{}", logs_dir().display()));
+    log(&format!("主题：{} 标题栏底色：{}", theme_mode(), theme_bar()));
+    // WebView2 初始默认背景色必须在创建任何 WebView 之前设置，否则加载前会白闪。
+    {
+        let (r, g, b, _) = theme_rgba();
+        let hex = format!("#{r:02x}{g:02x}{b:02x}");
+        unsafe {
+            std::env::set_var("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", hex);
+        }
+    }
+    // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
     // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
     let dir = writable_dir();
     // 启动就读回下载记录（上次退出时还在进行中的会被标成已中断），并立刻回写一次。
@@ -514,7 +530,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|w| w[1].clone())
     {
         if let Some(t) = token_from_url(&u) {
-            save_cached_token(&cache_dir().join("token.json"), &t);
+            save_cached_token(&token_file(), &t);
             crate::log("已缓存 --url 里的 token");
         }
     }
@@ -617,6 +633,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 边缘缩放：无边框窗口默认没有可拖拽的边框，手动补 WS_THICKFRAME 让系统提供。
     native_frame::enable_resize_border(&window);
     native_frame::install(&window);
+    // 启动瞬间就把窗口/边框底色设成上次的主题色：第一帧不会露默认白底/黑底。
+    native_frame::set_background(&window, &theme_bar());
+    native_frame::set_border_color(&window, &theme_bar());
 
     let state = Rc::new(RefCell::new(Shell {
         window: Arc::clone(&window),
@@ -652,6 +671,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .replace("__TABS__", "[{\"id\":1,\"label\":\"DSH\"}]")
         .replace("__ACTIVE__", "1")
+          .replace("__THEME__", &theme_mode())
+          .replace("__BAR_BG__", &theme_bar())
         .replace("__BAR_HEIGHT__", &bar_height().to_string());
     let ipc_state = Rc::clone(&state);
     // 标题栏页面走 loopback HTTP；页面里的 JS 改由**初始化脚本**注入。
@@ -705,6 +726,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // 按最新窗口尺寸重排一次：open_tab 里的初始边界铺满整个客户区，
         // 那 1px 的边缘热区就归 WebView 了，系统显示不出缩放光标、也拖不动边缘。
         relayout(&state, window.inner_size());
+        // 直接给了 --url（无后台解析）时也要恢复上次会话；后台解析路径在 url_rx 处调用。
+        if url_rx.is_none() {
+            restore_saved_tabs(&state);
+        }
     }
 
     // 边缘按下 → 交给 tao 走系统缩放。方向码是 HT* 常量，这里映射成 ResizeDirection。
@@ -783,6 +808,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(rx) = url_rx.as_ref() {
                 while let Ok(url) = rx.try_recv() {
                     navigate_all_tabs(&theme_state, &url);
+                    restore_saved_tabs(&theme_state);
                 }
             }
             // 把上一次探针的结果在主线程序上应用（更新标签名 / 主题）。
@@ -891,6 +917,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                log("窗口关闭请求 → 退出");
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
@@ -1290,8 +1317,8 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
 /// 外部站点最多 2 个在线；其余一律**真丢弃**——销毁 WebView，内存和渲染进程一起回收。
 /// 页签本身保留（标题、url、home 标记都不变），切回时由 ensure_view 重建。
 fn unload_excess_tabs(shell: &mut Shell) {
-    const MAX_LIVE_DSH: usize = 4;
-    const MAX_LIVE_OTHER: usize = 3;
+    const MAX_LIVE_DSH: usize = 12;
+    const MAX_LIVE_OTHER: usize = 8;
     let active = shell.active;
     loop {
         let live_dsh = shell
@@ -1343,6 +1370,16 @@ fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     // 之前关掉 DSH 主标签会直接 exit，即使旁边还开着 GitHub / 我的下载，很反直觉。
     // 主标签关掉而还有别的标签时，把 home 身份交给下一个 DSH 标签（页面里的鲸鱼图标/免丢弃）。
     let was_home = shell.tabs[index].home;
+    // 记下关闭的 URL，Ctrl+Shift+T 可以重新打开（最多 10 个）。
+    let closed_url = shell.tabs[index].url.clone();
+    if !closed_url.is_empty() && closed_url != "about:blank" {
+        if let Ok(mut stack) = CLOSED_TABS.lock() {
+            stack.push(closed_url);
+            if stack.len() > 10 {
+                stack.remove(0);
+            }
+        }
+    }
     let removed = shell.tabs.remove(index);
     removed.set_visible(false);
     if was_home {
@@ -1569,7 +1606,162 @@ fn sync_chrome(state: &Rc<RefCell<Shell>>) {
     log(&format!("sync 标签表: {list} active={}", shell.active));
     let script = format!("window.__sync([{list}], {});", shell.active);
     let _ = chrome.evaluate_script(&script);
+    persist_tabs(state);
 }
+
+// ── 会话恢复（Chrome 式）──────────────────────────────────────────────────
+//
+// 把「非 home 标签的 URL + 当前激活位置」加密写进 tabs.json；重启时恢复成**懒加载标签**
+// （不建 WebView，点开才加载），既像 Chrome 一样接续会话，又不会拖慢启动/爆内存。
+
+static SESSION_RESTORED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CLOSED_TABS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn tabs_file() -> PathBuf {
+    config_dir().join("tabs.json")
+}
+
+fn parse_string_array(json: &str, key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let needle = format!("\"{key}\":[");
+    let Some((_, mut rest)) = json.split_once(&needle) else {
+        return out;
+    };
+    loop {
+        let Some(start) = rest.find('"') else { break };
+        rest = &rest[start + 1..];
+        let Some(end) = rest.find('"') else { break };
+        out.push(rest[..end].to_string());
+        rest = &rest[end + 1..];
+        if rest.trim_start().starts_with(']') {
+            break;
+        }
+    }
+    out
+}
+
+fn tabs_snapshot(state: &Rc<RefCell<Shell>>) -> String {
+    let shell = state.borrow();
+    let mut list = Vec::new();
+    for tab in &shell.tabs {
+        if tab.home || tab.url.is_empty() || tab.url == "about:blank" {
+            continue;
+        }
+        list.push(json_string(&tab.url));
+    }
+    let active = shell
+        .tabs
+        .iter()
+        .position(|tab| tab.id == shell.active)
+        .unwrap_or(0);
+    format!("{{\"active\":{active},\"tabs\":[{}]}}", list.join(","))
+}
+
+fn persist_tabs(state: &Rc<RefCell<Shell>>) {
+    if !SESSION_RESTORED.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let snapshot = tabs_snapshot(state);
+    {
+        let Ok(mut last) = LAST.lock() else { return };
+        if last.as_deref() == Some(snapshot.as_str()) {
+            return;
+        }
+        *last = Some(snapshot.clone());
+    }
+    let Some(enc) = encrypt_secret(&snapshot) else { return };
+    let payload = format!("{{\"tabsEnc\":\"{enc}\"}}\n");
+    let path = tabs_file();
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, payload).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// 地址就绪后调用一次：把上次会话里的其他标签恢复成「懒加载标签」。
+fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
+    SESSION_RESTORED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let Ok(text) = std::fs::read_to_string(tabs_file()) else {
+        return;
+    };
+    let Some(enc) = json_field(&text, "tabsEnc") else {
+        return;
+    };
+    let Some(json) = decrypt_secret(&enc) else {
+        return;
+    };
+    let active = json
+        .split("\"active\":")
+        .nth(1)
+        .and_then(|rest| {
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            digits.parse::<usize>().ok()
+        })
+        .unwrap_or(0);
+    let urls = parse_string_array(&json, "tabs");
+    if urls.is_empty() {
+        return;
+    }
+    let (restored, active_id) = {
+        let mut shell = state.borrow_mut();
+        // 只在「刚启动、只有一个主标签」时恢复，避免运行中误恢复。
+        if shell.tabs.len() != 1 {
+            return;
+        }
+        let mut count = 0usize;
+        for url in &urls {
+            // 「我的下载」只保留一个。
+            if is_downloads_url(url) && shell.tabs.iter().any(|tab| is_downloads_url(&tab.url)) {
+                continue;
+            }
+            let id = shell.next_id;
+            shell.next_id += 1;
+            let label = url
+                .split("://")
+                .nth(1)
+                .and_then(|rest| rest.split(['/', '?']).next())
+                .filter(|host| !host.is_empty())
+                .unwrap_or("标签")
+                .to_string();
+            let base = dsh_url_base(&shell.dsh_url);
+            let is_dsh = !base.is_empty() && url.starts_with(&base) && base == dsh_url_base(url);
+            shell.tabs.push(Tab {
+                id,
+                label,
+                view: None,
+                last_active: now_ms(),
+                suspended: std::sync::atomic::AtomicBool::new(false),
+                home: false,
+                placeholder: false,
+                url: url.clone(),
+                discarded: true,
+                has_title: false,
+                is_dsh,
+                low_memory: std::cell::Cell::new(true),
+                zoom: 1.0,
+            });
+            count += 1;
+        }
+        if count == 0 {
+            return;
+        }
+        let target = if active > 0 && active < shell.tabs.len() {
+            shell.tabs[active].id
+        } else {
+            shell.tabs[0].id
+        };
+        shell.active = target;
+        log(&format!("已恢复上次的 {count} 个标签（懒加载）"));
+        (count, target)
+    };
+    if restored == 0 {
+        return;
+    }
+    sync_chrome(state);
+    activate_tab(state, active_id);
+}
+
 
 // ── 标题栏命令 ─────────────────────────────────────────────────────────────
 
@@ -2020,16 +2212,7 @@ fn downloads_lock() -> std::sync::MutexGuard<'static, DownloadsStore> {
 /// 下载记录的落盘路径：`~/.dsh/storages/dsh-pwa/downloads.json`（与 settings 同目录），
 /// 不可写时退回 `%LOCALAPPDATA%\dsh-magica-pwa\downloads.json`。
 fn downloads_store_path() -> PathBuf {
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        let dir = PathBuf::from(home)
-            .join(".dsh")
-            .join("storages")
-            .join("dsh-pwa");
-        if std::fs::create_dir_all(&dir).is_ok() {
-            return dir.join("downloads.json");
-        }
-    }
-    user_data_dir().join("downloads.json")
+    data_dir().join("downloads.json")
 }
 
 fn write_downloads_atomic(path: &PathBuf, text: &str) -> std::io::Result<()> {
@@ -2068,7 +2251,7 @@ fn persist_downloads() -> std::io::Result<()> {
     match write_downloads_atomic(&path, &text) {
         Ok(()) => Ok(()),
         Err(error) => {
-            let fallback = user_data_dir().join("downloads.json");
+            let fallback = data_dir().join("downloads.json");
             if fallback != path {
                 write_downloads_atomic(&fallback, &text)?;
                 log(&format!("下载记录已改写到回退路径：{}", fallback.display()));
@@ -2102,7 +2285,7 @@ fn load_downloads_into(store: &mut DownloadsStore) {
         let primary = downloads_store_path();
         let mut found = std::fs::read_to_string(&primary).ok().map(|text| (primary.clone(), text));
         if found.is_none() {
-            let fallback = user_data_dir().join("downloads.json");
+            let fallback = data_dir().join("downloads.json");
             if fallback != primary {
                 found = std::fs::read_to_string(&fallback)
                     .ok()
@@ -2409,6 +2592,98 @@ fn set_theme_bar(color: &str) {
     if guard.as_str() != color {
         *guard = color.to_string();
     }
+}
+
+/// 主题持久化：重启时标题栏/占位页/新标签首帧直接用上次的明暗与底色，避免白一下黑一下。
+fn theme_file() -> PathBuf {
+    config_dir().join("theme.json")
+}
+
+fn sanitize_css_color(color: &str) -> Option<String> {
+    let cleaned: String = color
+        .trim()
+        .chars()
+        .filter(|c| {
+            c.is_ascii_alphanumeric()
+                || *c == '#'
+                || *c == '('
+                || *c == ')'
+                || *c == ','
+                || *c == ' '
+                || *c == '.'
+                || *c == '%'
+        })
+        .collect();
+    let cleaned = cleaned.trim().to_string();
+    if cleaned.is_empty() || cleaned.len() > 40 {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+fn load_persisted_theme() {
+    let Ok(text) = std::fs::read_to_string(theme_file()) else {
+        return;
+    };
+    let mode = json_field(&text, "mode").unwrap_or_default();
+    if mode == "light" || mode == "dark" {
+        let store = THEME_MODE.get_or_init(|| Mutex::new("dark".to_string()));
+        *store.lock().unwrap_or_else(|error| error.into_inner()) = mode;
+    }
+    if let Some(bar) = json_field(&text, "bar").and_then(|bar| sanitize_css_color(&bar)) {
+        set_theme_bar(&bar);
+    }
+}
+
+fn persist_theme() {
+    let payload = format!(
+        "{{\"mode\":{},\"bar\":{}}}\n",
+        json_string(&theme_mode()),
+        json_string(&theme_bar())
+    );
+    let path = theme_file();
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, payload).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// 解析 #rgb / #rrggbb / rgb(r, g, b) 成 wry 要的 RGBA（解析不了返回 None）。
+fn parse_css_color(text: &str) -> Option<(u8, u8, u8)> {
+    let text = text.trim();
+    if let Some(hex) = text.strip_prefix('#') {
+        if hex.len() == 6 {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            return Some((r, g, b));
+        }
+        if hex.len() == 3 {
+            let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+            let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+            let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+            return Some((r, g, b));
+        }
+        return None;
+    }
+    let inner = text.strip_prefix("rgb(")?.strip_suffix(')')?.trim();
+    let parts: Vec<&str> = inner.split(',').map(|part| part.trim()).collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    Some((
+        parts[0].parse::<f32>().ok()?.round().clamp(0.0, 255.0) as u8,
+        parts[1].parse::<f32>().ok()?.round().clamp(0.0, 255.0) as u8,
+        parts[2].parse::<f32>().ok()?.round().clamp(0.0, 255.0) as u8,
+    ))
+}
+
+fn theme_rgba() -> (u8, u8, u8, u8) {
+    let dark = theme_mode() == "dark";
+    let (r, g, b) = parse_css_color(&theme_bar())
+        .unwrap_or(if dark { (22, 24, 29) } else { (255, 255, 255) });
+    (r, g, b, 255)
 }
 
 fn push_download_overlay(state: &Rc<RefCell<Shell>>, record: &DownloadRecord) {
@@ -3133,7 +3408,7 @@ fn state_dir() -> Option<PathBuf> {
             return Some(d);
         }
     }
-    Some(user_data_dir())
+    Some(config_dir())
 }
 
 /// 记录「我们拉起的那个 dsh web」：pid、端口、带 token 的地址。
@@ -3334,8 +3609,22 @@ fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
     };
     set_theme_mode(mode_norm);
     set_theme_bar(&bar_bg);
+      persist_theme();
     log(&format!("主题同步：{mode} {color}"));
     let shell = state.borrow();
+      // WebView2 的默认背景色跟主题走：页面重载/未绘制前露出的是主题底色而不是白色。
+      #[cfg(windows)]
+      {
+          let rgba = theme_rgba();
+          if let Some(chrome) = shell.chrome.as_ref() {
+              let _ = chrome.set_background_color(rgba);
+          }
+          for tab in &shell.tabs {
+              if let Some(view) = tab.view.as_ref() {
+                  let _ = view.set_background_color(rgba);
+              }
+          }
+      }
     if let Some(chrome) = shell.chrome.as_ref() {
         // 颜色必须转义成 JS 字符串字面量；拿不到就只切模式（CSS 变量兜底）。
         let _ = chrome.evaluate_script(&format!(
@@ -3426,7 +3715,7 @@ fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
 /// 为什么不用销毁重建：重建会丢滚动位置与输入框内容，还要等整页重载；
 /// `TrySuspend` 是 WebView2 官方给的路子，挂起后渲染进程内存大幅回收。
 fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
-    const IDLE_BEFORE_SUSPEND_MS: u64 = 30_000;
+    const IDLE_BEFORE_SUSPEND_MS: u64 = 120_000;
 
     let shell = state.borrow();
     let now = now_ms();
@@ -3485,11 +3774,17 @@ fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
 
 /// 载入等待页：窗口已经出来了，但 dsh web 还在准备。
 fn show_placeholder(view: &WebView) {
-    let _ = view.evaluate_script(concat!(
-        "document.body.innerHTML = '<div style=\"margin:0;height:100vh;display:grid;place-items:center;",
-        "background:#16181d;color:#9aa0a6;font:13px system-ui\">正在启动 dsh web…</div>';",
-        "document.body.style.margin='0';"
-    ));
+    let dark = theme_mode() == "dark";
+    let bg = if dark {
+        theme_bar()
+    } else {
+        "#ffffff".to_string()
+    };
+    let fg = if dark { "#9aa0a6" } else { "#5f6774" };
+    let script = format!(
+        "document.documentElement.style.background='{bg}';document.body.style.margin='0';document.body.innerHTML = '<div style=\"margin:0;height:100vh;display:grid;place-items:center;background:{bg};color:{fg};font:13px system-ui\">正在启动 dsh web…</div>';"
+    );
+    let _ = view.evaluate_script(&script);
 }
 
 /// 后台解析 `dsh web` 的地址，解析完把 URL 通过 channel 送回主线程。
@@ -3557,7 +3852,7 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
 
     // ② 3080 上已有实例：有缓存 token 就用它拼地址；没 token 就重启拿一个新的。
     if port_open(dsh_port()) {
-        if let Some(cached) = read_cached_token(&dir.join("token.json")) {
+        if let Some(cached) = read_cached_token(&token_file()) {
             let token = cached.trim().to_string();
             if !token.is_empty() {
                 let url = format!("http://127.0.0.1:{}/?token={token}", dsh_port());
@@ -3582,7 +3877,7 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
         Some(url) => {
             log(&format!("拿到 dsh web 地址：{}", redact_url(&url)));
             if let Some(token) = token_from_url(&url) {
-                save_cached_token(&dir.join("token.json"), &token);
+                save_cached_token(&token_file(), &token);
             }
             let pid = LAST_SPAWN_PID.load(std::sync::atomic::Ordering::SeqCst);
             if pid != 0 {
@@ -3681,6 +3976,138 @@ fn user_data_dir() -> std::path::PathBuf {
     d
 }
 
+/// 配置目录：%LOCALAPPDATA%\dsh-magica-pwa\config（runtime/token/theme/tabs.json）
+fn config_dir() -> PathBuf {
+    let d = user_data_dir().join("config");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// 数据目录：%LOCALAPPDATA%\dsh-magica-pwa\data（downloads.json 等用户数据）
+fn data_dir() -> PathBuf {
+    let d = user_data_dir().join("data");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// 日志目录：%LOCALAPPDATA%\dsh-magica-pwa\logs（按日期轮转：shell-YYYY-MM-DD.log / dsh-web-YYYY-MM-DD.log）
+fn logs_dir() -> PathBuf {
+    let d = user_data_dir().join("logs");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+fn token_file() -> PathBuf {
+    config_dir().join("token.json")
+}
+
+fn local_date() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        let mut st: windows_sys::Win32::Foundation::SYSTEMTIME =
+            unsafe { std::mem::zeroed() };
+        unsafe { GetLocalTime(&mut st) };
+        return format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay);
+    }
+    #[cfg(not(windows))]
+    { "1970-01-01".to_string() }
+}
+
+fn local_timestamp() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        let mut st: windows_sys::Win32::Foundation::SYSTEMTIME =
+            unsafe { std::mem::zeroed() };
+        unsafe { GetLocalTime(&mut st) };
+        return format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds
+        );
+    }
+    #[cfg(not(windows))]
+    { "1970-01-01 00:00:00.000".to_string() }
+}
+
+fn move_if_exists(from: &Path, to: &Path) {
+    if from.exists() && !to.exists() {
+        let _ = std::fs::rename(from, to);
+    }
+}
+
+/// 把旧版散在数据目录顶层的配置/日志迁移到 config/ data/ logs/；并清理旧缓存日志。
+fn migrate_layout() {
+    let base = user_data_dir();
+    let config = config_dir();
+    let data = data_dir();
+    let logs = logs_dir();
+    for name in ["runtime.json", "theme.json", "tabs.json"] {
+        move_if_exists(&base.join(name), &config.join(name));
+    }
+    let legacy_token = cache_dir().join("token.json");
+    if legacy_token.exists() && !token_file().exists() {
+        let _ = std::fs::rename(&legacy_token, token_file());
+    }
+    move_if_exists(&base.join("token.json"), &token_file());
+    // 下载记录：旧位置 ~/.dsh/storages/dsh-pwa/downloads.json 或数据目录顶层 → data/
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        let old = PathBuf::from(home)
+            .join(".dsh")
+            .join("storages")
+            .join("dsh-pwa")
+            .join("downloads.json");
+        move_if_exists(&old, &data.join("downloads.json"));
+    }
+    move_if_exists(&base.join("downloads.json"), &data.join("downloads.json"));
+    // 旧日志（含明文 token）：脱敏后搬进 logs/legacy-*.log
+    for (name, legacy_name) in [
+        ("shell.log", "legacy-shell.log"),
+        ("dsh-web.log", "legacy-dsh-web.log"),
+    ] {
+        let old = base.join(name);
+        if old.exists() {
+            let target = logs.join(legacy_name);
+            if let Ok(text) = std::fs::read_to_string(&old) {
+                let _ = std::fs::write(&target, redact_url(&text));
+                let _ = std::fs::remove_file(&old);
+            }
+        }
+    }
+    // 旧的每进程日志副本（cache/shell-*.log）：直接清掉
+    if let Ok(entries) = std::fs::read_dir(cache_dir()) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("shell-") && name.ends_with(".log") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    prune_logs();
+}
+
+/// 日志按日期轮转，保留 14 天（按文件修改时间清理）。
+fn prune_logs() {
+    let Ok(entries) = std::fs::read_dir(logs_dir()) else { return };
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(14 * 24 * 3600);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("shell-") || name.starts_with("dsh-web-")) {
+            continue;
+        }
+        if !name.ends_with(".log") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(modified) = meta.modified() {
+                if modified < cutoff {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+}
+
 /// WebView2 profile 根目录：`%LOCALAPPDATA%\dsh-magica-pwa\WebView2`。
 fn local_profile_root() -> std::path::PathBuf {
     user_data_dir().join("WebView2")
@@ -3713,9 +4140,9 @@ fn resolve_dsh() -> Option<PathBuf> {
 /// 用原子量而不是改返回值：调用链上只有记录进程信息这一处需要它。
 static LAST_SPAWN_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Error>> {
+fn spawn_dsh_web(_dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Error>> {
     // 日志固定写到 exe 旁边：这是唯一保证可写的位置（用户目录可能被策略/沙箱拦住）。
-    let web_log = dir.join("dsh-web.log");
+    let web_log = logs_dir().join(format!("dsh-web-{}.log", local_date()));
     let dsh = resolve_dsh();
     let custom_command = settings().launch_command.clone();
     let mut command = if let Some(custom) = custom_command {
@@ -3794,7 +4221,7 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
     let stdout = child.stdout.take().ok_or("拿不到 dsh web 的 stdout")?;
     let found: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&found);
-    let web_log = dir.join("dsh-web.log");
+    let web_log = logs_dir().join(format!("dsh-web-{}.log", local_date()));
 
     thread::spawn(move || {
         use std::io::Write;
@@ -3983,8 +4410,7 @@ fn decrypt_secret(hex: &str) -> Option<String> {
 }
 /// 一次性清理历史遗留的明文密钥：token.json / runtime.json 迁成 DPAPI，dsh-web.log 遮掉 token。
 fn migrate_plaintext_secrets() {
-    let Some(dir) = state_dir() else { return };
-    let token_path = cache_dir().join("token.json");
+    let token_path = token_file();
     if let Ok(text) = std::fs::read_to_string(&token_path) {
         if text.contains("\"token\"") {
             if let Some(token) = read_cached_token(&token_path) {
@@ -3993,7 +4419,7 @@ fn migrate_plaintext_secrets() {
             }
         }
     }
-    let runtime = dir.join("runtime.json");
+    let runtime = config_dir().join("runtime.json");
     if let Ok(text) = std::fs::read_to_string(&runtime) {
         if text.contains("\"url\":\"") {
             if let Some(url) = json_field(&text, "url") {
@@ -4019,14 +4445,7 @@ fn migrate_plaintext_secrets() {
                 }
             }
         }
-    }
-    let web_log = dir.join("dsh-web.log");
-    if let Ok(text) = std::fs::read_to_string(&web_log) {
-        let redacted = redact_url(&text);
-        if redacted != text {
-            let _ = std::fs::write(&web_log, redacted);
-            log("dsh-web.log 已清除历史明文 token");
-        }
+
     }
 }
 fn cache_dir() -> PathBuf {
@@ -4212,26 +4631,18 @@ fn focus_existing_window() {
 #[cfg(not(windows))]
 fn focus_existing_window() {}
 
+/// 主日志：logs/shell-YYYY-MM-DD.log（按本地日期轮转；每行带本地时间）。
 fn log(message: &str) {
     use std::io::Write;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let line = format!("{stamp} {message}\n");
-    // 日志写到数据目录，不放在 exe 旁边。
-    let mut targets = Vec::new();
-    targets.push(user_data_dir().join("shell.log"));
-    targets.push(cache_dir().join(format!("shell-{}.log", std::process::id())));
-    for path in targets {
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-        {
-            let _ = file.write_all(line.as_bytes());
-            let _ = file.flush();
-        }
+    let line = format!("{} {}\n", local_timestamp(), message);
+    let path = logs_dir().join(format!("shell-{}.log", local_date()));
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = file.write_all(line.as_bytes());
+        let _ = file.flush();
     }
 }
 
@@ -4263,16 +4674,8 @@ fn build_tab_view(
     let is_placeholder = url.is_empty();
     // 新标签首帧是透明的：在页面画出来之前会透出**下面那个标签**（看起来像"先显示了 dsh web"）。
     // 给一个不透明的主题底色，过渡期就是纯色而不是别人的页面。
-    let backdrop: wry::RGBA = {
-        let shell = state.borrow();
-        match shell.applied_theme.as_deref() {
-            Some(theme) if theme.starts_with("dark") => (22, 24, 29, 255),
-            Some(_) => (255, 255, 255, 255),
-            // 主题还不知道时**按浅色**兜底：DSH 默认是浅色，如果这里用深色，
-            // 新标签会先黑一下再变白。
-            None => (255, 255, 255, 255),
-        }
-    };
+      // 首帧底色用当前（或上次持久化）的主题底色：刷新/新标签不会白一下黑一下。
+      let backdrop: wry::RGBA = theme_rgba();
     let view = WebViewBuilder::new()
         .with_background_color(backdrop)
         // release 下 wry 默认关闭 devtools（SetAreDevToolsEnabled(false)）；「开发者工具」
@@ -4280,6 +4683,10 @@ fn build_tab_view(
         .with_devtools(true)
         // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
         .with_url(if is_placeholder { "about:blank" } else { url })
+          .with_navigation_handler(move |target: String| {
+              log(&format!("导航：{}", redact_url(&target)));
+              true
+          })
         .with_ipc_handler(move |request: wry::http::Request<String>| {
             guard("ipc", || handle_command(&ipc_state, request.body()));
         })
