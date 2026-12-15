@@ -866,7 +866,9 @@ impl Default for WebViewAttributes<'_> {
       ipc_handler: None,
       drag_drop_handler: None,
       navigation_handler: None,
-      download_started_handler: Some(Box::new(|_, _| true)),
+      // 本地补丁（dsh-magica-pwa）：默认不再由 wry 注册 DownloadStarting 处理器 —— 它先于我们自己的
+            // 处理器运行并设置 Handled=true，实测会让我们的原生 DownloadStarting 监听收不到事件。
+            download_started_handler: None,
       download_completed_handler: None,
       new_window_req_handler: None,
       clipboard: false,

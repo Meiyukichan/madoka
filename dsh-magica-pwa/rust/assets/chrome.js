@@ -281,9 +281,15 @@ for (const kind of ['mousedown', 'mouseup', 'click']) {
 window.__setTheme = (mode, background) => {
 	const root = document.documentElement;
 	root.dataset.theme = mode === 'light' ? 'light' : 'dark';
-	// 页面报告了确切底色就用它，标题栏与内容无缝衔接。
-	if (background) root.style.setProperty('--bar', background);
-	else root.style.removeProperty('--bar');
+	// body 上有模板注入的内联 --bar（优先级高于 html 上的继承值），所以必须写到 body 上，
+	// 否则切换明暗主题后标题栏底色仍停留在启动时的旧颜色。
+	if (background) {
+		document.body.style.setProperty('--bar', background);
+		root.style.removeProperty('--bar');
+	} else {
+		document.body.style.removeProperty('--bar');
+		root.style.removeProperty('--bar');
+	}
 };
 
 // ── 重启确认条 ─────────────────────────────────────────────────────────────

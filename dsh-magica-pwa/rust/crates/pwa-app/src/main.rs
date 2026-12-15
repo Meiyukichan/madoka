@@ -3816,9 +3816,8 @@ fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
       #[cfg(windows)]
       {
           let rgba = theme_rgba();
-          if let Some(chrome) = shell.chrome.as_ref() {
-              let _ = chrome.set_background_color(rgba);
-          }
+        // 标题栏 WebView 是透明的（菜单/tooltip 增高时下方要透出页面），不能设不透明底色；
+        // 只给标签页（整屏显示内容）设主题底色，避免加载前白闪。
           for tab in &shell.tabs {
               if let Some(view) = tab.view.as_ref() {
                   let _ = view.set_background_color(rgba);
