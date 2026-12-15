@@ -489,7 +489,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let backtrace = std::backtrace::Backtrace::force_capture();
         crate::log(&format!("PANIC at {location}: {message}\n{backtrace}"));
-    }));    // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
+    }));
+    migrate_plaintext_secrets();    // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
     // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
     let dir = writable_dir();
     // 启动就读回下载记录（上次退出时还在进行中的会被标成已中断），并立刻回写一次。
@@ -1263,7 +1264,7 @@ fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
         (tab.url.clone(), bounds)
     };    match build_tab_view(state, id, &url, bounds) {
         Ok(view) => {
-            log(&format!("重建被丢弃的标签 {id}：{url}"));
+            log(&format!("重建被丢弃的标签 {id}：{}", redact_url(&url)));
             // 缩放比是标签级状态：重建 WebView 后重新应用，避免 discard 后回到 100%。
             let zoom = state
                 .borrow()
@@ -3146,13 +3147,21 @@ fn record_runtime(pid: u32, url: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_millis())
         .unwrap_or(0);
+    // url 带 token：加密后写 urlEnc（DPAPI），不落明文。
+    let Some(url_enc) = encrypt_secret(url) else {
+        log("runtime.json：地址加密失败，未写进程记录");
+        return;
+    };
     let record = format!(
-        "{{\"pid\":{pid},\"port\":{port},\"url\":\"{url}\",\"startedAt\":{started},\"cmd\":\"dsh web --port {port} --no-open\"}}\n"
+        "{{\"pid\":{pid},\"port\":{port},\"urlEnc\":\"{url_enc}\",\"startedAt\":{started},\"cmd\":\"dsh web --port {port} --no-open\"}}\n"
     );
     if let Err(error) = std::fs::write(dir.join("runtime.json"), record) {
         log(&format!("写进程记录失败：{error}"));
     } else {
-        log(&format!("dsh web 已登记：pid={pid} port={port} url={url}"));
+        log(&format!(
+            "dsh web 已登记：pid={pid} port={port} url={}",
+            redact_url(url)
+        ));
     }
 }
 
@@ -3160,14 +3169,15 @@ fn record_runtime(pid: u32, url: &str) {
 fn read_recorded_url() -> Option<String> {
     let dir = state_dir()?;
     let text = std::fs::read_to_string(dir.join("runtime.json")).ok()?;
-    let start = text.find("\"url\":\"")? + 7;
-    let rest = &text[start..];
-    let end = rest.find('"')?;
-    let url = &rest[..end];
+    if let Some(enc) = json_field(&text, "urlEnc") {
+        return decrypt_secret(&enc).filter(|url| !url.is_empty());
+    }
+    // 旧格式兼容（明文 url）；下次记录时会迁移成 urlEnc。
+    let url = json_field(&text, "url")?;
     if url.is_empty() {
         None
     } else {
-        Some(url.to_string())
+        Some(url)
     }
 }
 
@@ -3448,7 +3458,7 @@ fn resume_tab(tab: &Tab) {
 }
 
 fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
-    log(&format!("dsh web 就绪：{url}"));
+    log(&format!("dsh web 就绪：{}", redact_url(&url)));
     let mut shell = state.borrow_mut();
     shell.dsh_url = url.to_string();
     // 只导航**占位**标签：启动就绪前用户可能已经打开了别的站点，
@@ -3538,7 +3548,7 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
     if !RESTARTED.load(std::sync::atomic::Ordering::SeqCst) {
         if let Some(recorded) = read_recorded_url() {
             if url_authenticated(&recorded) {
-                log(&format!("复用上次登记的地址：{recorded}"));
+                log(&format!("复用上次登记的地址：{}", redact_url(&recorded)));
                 return recorded;
             }
             log("上次登记的地址已失效，重新解析");
@@ -3570,7 +3580,7 @@ fn resolve_dsh_url(dir: &PathBuf) -> String {
     // ③ 拉起并等它打印「带 token 的地址」：整条地址直接用（端口以打印的为准）。
     match spawn_dsh_web(dir).ok().flatten() {
         Some(url) => {
-            log(&format!("拿到 dsh web 地址：{url}"));
+            log(&format!("拿到 dsh web 地址：{}", redact_url(&url)));
             if let Some(token) = token_from_url(&url) {
                 save_cached_token(&dir.join("token.json"), &token);
             }
@@ -3805,7 +3815,7 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
                 }
             }
             if let Some(f) = file.as_mut() {
-                let _ = writeln!(f, "{line}");
+                let _ = writeln!(f, "{}", redact_url(&line));
             }
         }
     });
@@ -3841,27 +3851,220 @@ fn spawn_dsh_web(dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Er
 
 // ── token 缓存 ─────────────────────────────────────────────────────────────
 
+// ── 密钥保护（token / 带 token 的地址不能明文落盘，也不能进日志）──────────────
+//
+// 落盘用 Windows DPAPI（当前用户）加密后存 hex；`runtime.json` 的 urlEnc、`token.json` 的
+// tokenEnc。解密只在本机当前用户下有效，复制走文件也解不开。日志里统一走 redact_url。
+
+/// 把 URL 里的 token 参数遮掉：日志里绝不出现明文 token。
+fn redact_url(url: &str) -> String {
+    let mut out = url.to_string();
+    for key in ["token=", "access_token="] {
+        let mut from = 0usize;
+        while let Some(at) = out[from..].find(key) {
+            let start = from + at;
+            let value_start = start + key.len();
+            let value_end = out[value_start..]
+                .find(|c| c == '&' || c == '#' || c == ' ')
+                .map(|offset| value_start + offset)
+                .unwrap_or(out.len());
+            if value_end > value_start {
+                out.replace_range(value_start..value_end, "***");
+                from = value_start + 3;
+            } else {
+                from = value_start;
+            }
+        }
+    }
+    out
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn hex_decode(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    if text.is_empty() || text.len() % 2 != 0 {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks(2) {
+        let hi = (pair[0] as char).to_digit(16)?;
+        let lo = (pair[1] as char).to_digit(16)?;
+        out.push((hi * 16 + lo) as u8);
+    }
+    Some(out)
+}
+
+/// DPAPI 加密（当前用户）。失败返回 None。
+#[cfg(windows)]
+fn encrypt_secret(plain: &str) -> Option<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let mut input = plain.as_bytes().to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: input.len() as u32,
+        pbData: input.as_mut_ptr(),
+    };
+    let mut out = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptProtectData(
+            &in_blob,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+    unsafe { LocalFree(out.pbData as *mut core::ffi::c_void) };
+    Some(hex_encode(&bytes))
+}
+
+/// DPAPI 解密（当前用户）。失败返回 None。
+#[cfg(windows)]
+fn decrypt_secret(hex: &str) -> Option<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let mut input = hex_decode(hex)?;
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: input.len() as u32,
+        pbData: input.as_mut_ptr(),
+    };
+    let mut out = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptUnprotectData(
+            &in_blob,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+    unsafe { LocalFree(out.pbData as *mut core::ffi::c_void) };
+    String::from_utf8(bytes).ok()
+}
+
+#[cfg(not(windows))]
+fn encrypt_secret(plain: &str) -> Option<String> {
+    Some(hex_encode(plain.as_bytes()))
+}
+
+#[cfg(not(windows))]
+fn decrypt_secret(hex: &str) -> Option<String> {
+    hex_decode(hex).and_then(|bytes| String::from_utf8(bytes).ok())
+}
+/// 一次性清理历史遗留的明文密钥：token.json / runtime.json 迁成 DPAPI，dsh-web.log 遮掉 token。
+fn migrate_plaintext_secrets() {
+    let Some(dir) = state_dir() else { return };
+    let token_path = cache_dir().join("token.json");
+    if let Ok(text) = std::fs::read_to_string(&token_path) {
+        if text.contains("\"token\"") {
+            if let Some(token) = read_cached_token(&token_path) {
+                save_cached_token(&token_path, &token);
+                log("token.json 已迁移为加密格式");
+            }
+        }
+    }
+    let runtime = dir.join("runtime.json");
+    if let Ok(text) = std::fs::read_to_string(&runtime) {
+        if text.contains("\"url\":\"") {
+            if let Some(url) = json_field(&text, "url") {
+                let port = port_from_url(&url);
+                let pid = text
+                    .split("\"pid\":")
+                    .nth(1)
+                    .and_then(|r| r.split(',').next())
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
+                let started = text
+                    .split("\"startedAt\":")
+                    .nth(1)
+                    .and_then(|r| r.split(',').next())
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                if let Some(enc) = encrypt_secret(&url) {
+                    let record = format!(
+                        "{{\"pid\":{pid},\"port\":{port},\"urlEnc\":\"{enc}\",\"startedAt\":{started},\"cmd\":\"dsh web --port {port} --no-open\"}}\n"
+                    );
+                    let _ = std::fs::write(&runtime, record);
+                    log("runtime.json 已迁移为加密格式");
+                }
+            }
+        }
+    }
+    let web_log = dir.join("dsh-web.log");
+    if let Ok(text) = std::fs::read_to_string(&web_log) {
+        let redacted = redact_url(&text);
+        if redacted != text {
+            let _ = std::fs::write(&web_log, redacted);
+            log("dsh-web.log 已清除历史明文 token");
+        }
+    }
+}
 fn cache_dir() -> PathBuf {
     let d = user_data_dir().join("cache");
     let _ = std::fs::create_dir_all(&d);
     d
 }
 
+fn json_field(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":\"");
+    let start = text.find(&needle)? + needle.len();
+    let rest = &text[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
 fn read_cached_token(path: &PathBuf) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
-    let rest = text.split("\"token\"").nth(1)?;
-    let rest = rest.split(':').nth(1)?;
-    let value: String = rest
-        .trim_start()
-        .trim_start_matches('"')
-        .chars()
-        .take_while(|c| *c != '"')
-        .collect();
+    // 新格式：DPAPI 加密（tokenEnc）。旧格式（明文 token）兼容读取，下次保存自动迁移。
+    if let Some(enc) = json_field(&text, "tokenEnc") {
+        if let Some(token) = decrypt_secret(&enc) {
+            if token.len() >= 16 {
+                return Some(token);
+            }
+        }
+        return None;
+    }
+    let value = json_field(&text, "token")?;
     if value.len() >= 16 { Some(value) } else { None }
 }
 
 fn save_cached_token(path: &PathBuf, token: &str) {
-    let _ = std::fs::write(path, format!("{{\"token\":\"{token}\"}}\n"));
+    match encrypt_secret(token) {
+        Some(enc) => {
+            let _ = std::fs::write(path, format!("{{\"tokenEnc\":\"{enc}\"}}\n"));
+        }
+        None => log("token 加密失败，未写入 token.json"),
+    }
 }
 
 fn json_string(value: &str) -> String {
