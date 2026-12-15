@@ -1681,7 +1681,7 @@ fn start_create_watchdog() {
         if started == 0 {
             continue;
         }
-        if now_ms().saturating_sub(started) < 8_000 {
+        let limit_ms = std::env::var("DSH_PWA_CREATE_TIMEOUT_MS")             .ok()             .and_then(|value| value.parse::<u64>().ok())             .unwrap_or(8_000);         if now_ms().saturating_sub(started) < limit_ms {
             continue;
         }
         CREATE_STARTED_MS.store(0, std::sync::atomic::Ordering::SeqCst);
