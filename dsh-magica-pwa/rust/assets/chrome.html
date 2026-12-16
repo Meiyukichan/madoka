@@ -86,9 +86,10 @@
 	#tabs::-webkit-scrollbar { display: none; }
 	/* Chrome 模型：页签贴标题栏底部、顶部圆角；基准宽 180px，空间不够等比收缩（最小 48px），
 	   富余时最多 220px。宽度与标题长短无关，增删标签时位置不会乱跳。 */
-	.tab { --tab-fill: var(--tab-bg); position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 6px;
-		height: calc(var(--bar-h, 32px) - 6px); padding: 0 5px 0 12px; border: 0; border-radius: 6px 6px 0 0;
-		background: var(--tab-bg); color: var(--fg); font-family: var(--dsw-font-family); font-size: 14px; line-height: 1.2; cursor: default;
+	.tab { --tab-fill: var(--tab-bg); position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr) 18px;
+		align-items: center; column-gap: 4px;
+		height: calc(var(--bar-h, 32px) - 6px); padding: 0 5px; border: 0; border-radius: 6px 6px 0 0;
+		background: var(--tab-bg); color: var(--fg); font-family: var(--dsw-font-family); font-size: var(--tab-font-size, 14px); line-height: 1.2; cursor: default;
 		width: 180px; flex: 1 1 auto; min-width: 48px; max-width: 220px;
 		transition: width 140ms ease, background-color 120ms ease; }
 	/* 页签底部左右各 10px 的向外小坡度（Chrome tab 底角曲线）：用径向渐变在页签外侧补两个角，
@@ -107,12 +108,12 @@
 	   露出一条竖线/底边（用户反馈的「中间矩形竖线」）。 */
 	.tab[aria-selected="true"] { --tab-fill: var(--tab-active-bg); background: var(--tab-active-bg); color: var(--fg); z-index: 1;
 		box-shadow: inset 0 .5px 0 var(--tab-active-ring); }
-	/* Home 页签的鲸鱼图标：放在标题左侧当 favicon（Chrome 页签是图标/标题/关闭三段式）。 */
-	.tab .icon { flex: 0 0 auto; width: 13px; height: 13px; pointer-events: none; opacity: .85; }
+	/* Home 页签的鲸鱼图标：放在标题左侧当 favicon；其它页签保留同宽空槽，保证标题在页签正中间。 */
+	.tab .icon { width: 13px; height: 13px; justify-self: center; display: block; pointer-events: none; opacity: .85; }
 	.tab .icon svg { width: 13px; height: 13px; fill: currentColor; display: block; }
-	/* 标题只占中间可收缩区；关闭按钮固定在页签最右侧，不跟着标题走。 */
-	.tab .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-	.tab .close { flex: 0 0 auto; margin-left: auto; width: 18px; height: 18px; display: grid; place-items: center;
+	/* 标题占中间列并水平居中；关闭按钮固定在页签最右侧，不跟着标题走。 */
+	.tab .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+	.tab .close { width: 18px; height: 18px; justify-self: end; display: grid; place-items: center;
 		border-radius: 50%; opacity: .7; }
 	.tab:hover .close, .tab[aria-selected="true"] .close { opacity: .8; }
 	.tab .close:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); opacity: 1; color: var(--fg); }
@@ -154,7 +155,7 @@
 	#win #close:hover { background: var(--danger); color: #fff; }
 
 	/* ── 下拉菜单：对齐 DSH 的 MenuSurface / MenuItemButton ─────────────────── */
-	#menu { position: absolute; top: 34px; right: 96px; min-width: 186px; padding: 4px;
+	#menu { position: absolute; top: calc(var(--bar-h, 32px) + 2px); right: 96px; min-width: 186px; padding: 4px;
 		background: var(--menu-fill); border: .5px solid var(--menu-border); border-radius: 10px;
 		box-shadow: 0 8px 28px rgba(0, 0, 0, .28), 0 2px 6px rgba(0, 0, 0, .18);
 		display: none; }
@@ -163,9 +164,11 @@
 		font-size: 13px; color: var(--fg); cursor: default; white-space: nowrap; }
 	.mi:hover { background: var(--hover); }
 		/* 自绘 tooltip：系统 title 的样式跟 DSH 不搭，这里全用 data-tip + 自绘面板。 */
-	#tip { position: absolute; top: 34px; padding: 4px 8px; border-radius: 6px; font-size: 12px;
+	/* 与刷新按钮同一个 #tip；页签长标题允许换行并限制宽度，样式（底色/圆角/阴影/字号）保持一致。 */
+	#tip { position: absolute; top: calc(var(--bar-h, 32px) + 2px); padding: 4px 8px; border-radius: 6px; font-size: 12px;
 		background: var(--menu-fill); color: var(--fg); border: .5px solid var(--menu-border);
-		box-shadow: 0 4px 14px rgba(0,0,0,.24); white-space: nowrap; display: none; pointer-events: none; }
+		box-shadow: 0 4px 14px rgba(0,0,0,.24); white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
+		max-width: min(520px, calc(100vw - 12px)); display: none; pointer-events: none; }
 	#tip.show { display: block; }
 	.mi.sep { height: .5px; padding: 0; margin: 4px 6px; background: var(--menu-border); pointer-events: none; }
 	/* 缩放百分比提示：Ctrl+滚轮 / Ctrl+± / Ctrl+0 时短暂显示，仿浏览器/PWA 的缩放浮层。 */

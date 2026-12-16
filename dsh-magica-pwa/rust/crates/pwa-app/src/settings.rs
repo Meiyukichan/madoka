@@ -125,10 +125,10 @@ pub(crate) fn load_settings() -> Settings {
         }
     }
     if let Some(v) = json_number(&text, &["barHeight", "bar_height"]) {
-        if (22.0..=64.0).contains(&v) {
+        if (21.0..=64.0).contains(&v) {
             settings.bar_height = v;
         } else {
-            log(&format!("标题栏高度 {v} 超出范围 [22, 64]，用默认 {BAR_HEIGHT}"));
+            log(&format!("标题栏高度 {v} 超出范围 [21, 64]，用默认 {BAR_HEIGHT}"));
         }
     }
     // logo：字符串 = 深浅共用一张；对象 { "light": ..., "dark": ... } = 按主题分别取。

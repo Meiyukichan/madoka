@@ -160,7 +160,7 @@ test('字段校验拒绝非法值，失败时磁盘保持不变', (t) => {
     null,
     [],
     'settings',
-    { barHeight: 21 },
+    { barHeight: 20 },
     { barHeight: 65 },
     { barHeight: '32' },
     { port: 0 },
@@ -176,8 +176,8 @@ test('字段校验拒绝非法值，失败时磁盘保持不变', (t) => {
   }
   assert.equal(readFileSync(file, 'utf8'), before)
 
-  assert.deepEqual(validateSettingsPatch({ barHeight: 22, port: 1, logoLight: '  C:/a.png ', launchCommand: '  ' }), {
-    barHeight: 22,
+  assert.deepEqual(validateSettingsPatch({ barHeight: 21, port: 1, logoLight: '  C:/a.png ', launchCommand: '  ' }), {
+    barHeight: 21,
     port: 1,
     logoLight: 'C:/a.png',
     launchCommand: '',

@@ -10,7 +10,7 @@
 
 /** 前端 / HTTP / Rust 设置文件的统一语义形状。 */
 export interface PwaSettings {
-  /** 标题栏高度（逻辑像素），Rust 接受 [22, 64]。 */
+  /** 标题栏高度（逻辑像素），Rust 接受 [21, 64]。 */
   barHeight: number
   /** dsh web 端口，Rust 接受 [1, 65535]。 */
   port: number
@@ -25,7 +25,7 @@ export interface PwaSettings {
 /** 设置路由（无前缀；exact 注册）。客户端与宿主共用，避免路径漂移。 */
 export const PWA_ROUTE = '/pwa-desktop/settings'
 
-export const PWA_MIN_BAR_HEIGHT = 22
+export const PWA_MIN_BAR_HEIGHT = 21
 export const PWA_MAX_BAR_HEIGHT = 64
 export const PWA_MIN_PORT = 1
 export const PWA_MAX_PORT = 65535

@@ -53,6 +53,21 @@ const githubBtn = document.getElementById('github');
 const menuEl = document.getElementById('menu');
 const confirmEl = document.getElementById('confirm');
 
+// 页签字体随标题栏高度分档：21-25 → 12px，26-30 → 13px，31+ → 14px（最大 14px；默认 32 → 14px）。
+function tabFontForBar(height) {
+	if (height <= 25) return 12;
+	if (height <= 30) return 13;
+	return 14;
+}
+function updateTabFontSize() {
+	if (!bar) return;
+	const height = bar.getBoundingClientRect().height || BAR_PX;
+	document.documentElement.style.setProperty('--tab-font-size', tabFontForBar(height) + 'px');
+}
+updateTabFontSize();
+if (bar && typeof ResizeObserver !== 'undefined') new ResizeObserver(updateTabFontSize).observe(bar);
+window.addEventListener('resize', updateTabFontSize);
+
 let TABS = [];
 let activeId = 0;
 let canBack = false;
@@ -96,6 +111,7 @@ window.onerror = (message, source, line) => {
  * @param {number} active
  */
 window.__sync = (list, active, back, forward) => {
+	if (window.__tabTipHide) window.__tabTipHide();
 	// Home 页签固定在第一位（像 Edge 的固定标签页），其余按 id 排。
 	TABS = (list || []).slice().sort((a, b) => (b.home ? 1 : 0) - (a.home ? 1 : 0) || a.id - b.id);
 	activeId = active;
@@ -107,11 +123,11 @@ window.__sync = (list, active, back, forward) => {
 		button.className = tab.home ? 'tab has-pin' : 'tab';
 		button.setAttribute('role', 'tab');
 		button.setAttribute('aria-selected', String(tab.id === active));
-		// 只有 Home 页签带鲸鱼图标（标题栏原来那个独立 logo 已并入它）。
+		// Home 页签带鲸鱼图标；其它页签保留同宽空槽，标题才能稳定居中。
 		button.innerHTML =
-			(tab.home ? '<span class="icon"><svg viewBox="0 0 16 16"><path d="M10.6 1.6a1 1 0 0 1 1.4 0l2.4 2.4a1 1 0 0 1 0 1.4l-1.7 1.7.5 3.3a1 1 0 0 1-.3.9l-.9.9a1 1 0 0 1-1.4 0L8 9.5l-4.2 4.2a.7.7 0 1 1-1-1L7 8.5 4.3 5.8a1 1 0 0 1 0-1.4l.9-.9a1 1 0 0 1 .9-.3l3.3.5 1.2-1.2z"/></svg></span>' : '') +
+			'<span class="icon">' + (tab.home ? '<svg viewBox="0 0 16 16"><path d="M10.6 1.6a1 1 0 0 1 1.4 0l2.4 2.4a1 1 0 0 1 0 1.4l-1.7 1.7.5 3.3a1 1 0 0 1-.3.9l-.9.9a1 1 0 0 1-1.4 0L8 9.5l-4.2 4.2a.7.7 0 1 1-1-1L7 8.5 4.3 5.8a1 1 0 0 1 0-1.4l.9-.9a1 1 0 0 1 .9-.3l3.3.5 1.2-1.2z"/></svg>' : '') + '</span>' +
 			'<span class="label"></span>' +
-			'<span class="close" title="关闭标签页"><svg viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg></span>' +
+			'<span class="close" aria-label="关闭标签页"><svg viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg></span>' +
 			'<span class="curve left"></span><span class="curve right"></span>';
 		// label 兜底：Rust 那边偶尔会给空串（页面标题还没到），不能让它渲染成空白标签。
 		button.querySelector('.label').textContent = tab.label || 'DSH';
@@ -350,12 +366,11 @@ ipc('log:chrome ready');
 	// 按下按钮后（菜单/操作已触发）不再弹提示，直到鼠标离开再重置。
 	let suppressed = false;
 
-	function showTip(anchor) {
+	function showTipText(anchor, text) {
 		// 菜单开着的时候不弹 tooltip：tooltip 会把 WebView 高度设成 72，
 		// 正在显示的菜单（需要 145）会被裁成只剩第一行（用户反馈过）。
 		if (menuOpen) return;
 		if (suppressed) return;
-		const text = anchor.getAttribute('data-tip');
 		if (!text) return;
 		clearTimeout(hideTimer);
 		tip.textContent = text;
@@ -366,12 +381,16 @@ ipc('log:chrome ready');
 		const box = anchor.getBoundingClientRect();
 		const width = tip.getBoundingClientRect().width;
 		// 放在锚点**左侧**，避免盖住被悬停的按钮（盖住会让 hover 抖动）；
-		// 左边放不下就放到右侧。
+		// 左边放不下就放到右侧；超长标题再夹回窗口内。
 		let left = box.left - width - 6;
-		if (left < 6) left = Math.min(box.right + 6, window.innerWidth - width - 6);
+		if (left < 6) left = box.right + 6;
+		left = Math.max(6, Math.min(left, window.innerWidth - width - 6));
 		tip.style.left = left + 'px';
 		// 按提示条**真实底边 + 阴影**要高度：阴影 0 4px 14px，再多 2px 余量。
 		ensureHeight(tip.getBoundingClientRect().bottom + 4 + 14 + 2);
+	}
+	function showTip(anchor) {
+		showTipText(anchor, anchor.getAttribute('data-tip'));
 	}
 
 	// 供菜单/命令调用：立即收起提示，并在本次悬停内不再弹出。
@@ -401,6 +420,55 @@ ipc('log:chrome ready');
 			clearTimeout(hideTimer);
 			hideTip();
 		});
+	}
+
+	function hideTabTip() {
+		clearTimeout(hideTimer);
+		hideTip();
+	}
+	window.__tabTipHide = hideTabTip;
+	// 页签标题被截断时，悬停显示完整标题；关闭小 × 悬停显示「关闭标签页」。
+	// 两者与刷新按钮共用同一个 #tip（样式一致），不使用原生 title。
+	if (tabsEl) {
+		const schedule = (fn) => {
+			if (menuOpen) return;
+			suppressed = false;
+			clearTimeout(hideTimer);
+			hideTimer = setTimeout(fn, 300);
+		};
+		tabsEl.addEventListener('mouseover', (event) => {
+			const closeEl = event.target.closest && event.target.closest('.close');
+			if (closeEl) {
+				if (event.relatedTarget && closeEl.contains(event.relatedTarget)) return;
+				hideTabTip();
+				schedule(() => showTipText(closeEl, '关闭标签页'));
+				return;
+			}
+			const tabEl = event.target.closest && event.target.closest('.tab');
+			if (!tabEl) return;
+			const fromClose = !!(event.relatedTarget && event.relatedTarget.closest && event.relatedTarget.closest('.close'));
+			if (event.relatedTarget && tabEl.contains(event.relatedTarget) && !fromClose) return;
+			hideTabTip();
+			const label = tabEl.querySelector('.label');
+			const text = label ? label.textContent : '';
+			schedule(() => {
+				const current = tabEl.querySelector('.label');
+				if (current && current.scrollWidth > current.clientWidth + 1) showTipText(tabEl, text);
+			});
+		});
+		tabsEl.addEventListener('mouseout', (event) => {
+			const closeEl = event.target.closest && event.target.closest('.close');
+			if (closeEl) {
+				if (event.relatedTarget && closeEl.contains(event.relatedTarget)) return;
+				hideTabTip();
+				return;
+			}
+			const tabEl = event.target.closest && event.target.closest('.tab');
+			if (!tabEl) return;
+			if (event.relatedTarget && tabEl.contains(event.relatedTarget)) return;
+			hideTabTip();
+		});
+		tabsEl.addEventListener('mousedown', () => hideTabTip(), true);
 	}
 })();
 

@@ -57,7 +57,7 @@ function invalid(message: string): never {
 
 /**
  * 校验 POST 补丁（只认扁平规范字段；未知字段忽略）。
- * 与任务约定一致：barHeight 为 22~64 的数字，port 为 1~65535 的整数，文本字段必须是字符串。
+ * 与任务约定一致：barHeight 为 21~64 的数字，port 为 1~65535 的整数，文本字段必须是字符串。
  */
 export function validateSettingsPatch(raw: unknown): Partial<PwaSettings> {
   if (!isPlainRecord(raw)) invalid('body must be a JSON object')
