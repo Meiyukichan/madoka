@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
 import { CommentDeliverer, commentsXml, type CommentContextEntry } from '../src/host/pipeline/deliver.ts'
+import { CommentAnnotations } from '../src/host/context/comment-annotation.ts'
 import { RUNTIME_RESULT_SYSTEM_KEY } from '../src/host/runtime-contract.ts'
 import { IssueCommentInbox, COMMENT_PAGE_LIMIT } from '../src/host/pipeline/inbox.ts'
 import { CommentPublisher } from '../src/host/pipeline/publish.ts'
@@ -78,6 +79,57 @@ test('直推：push 成功即清欠账，消息体带 issue id 且转义正文',
   assert.equal(entry?.form, 'notice')
   assert.equal(entry?.summary, 'New comments on the issue')
   assert.equal(links.get(ISSUE)?.assignerPendingSince, undefined)
+})
+
+test('附注：随评论注入后清理；投递失败时保留给重试', async (t) => {
+  const root = tempRoot(t)
+  const links = new LinkStore({ dir: root })
+  await links.patch(ISSUE, { assigneeSessionId: 'session-1' })
+  const live = liveSession(true)
+  const annotations = new CommentAnnotations()
+  annotations.annotate('c-ann', { tag: 'reminder', text: 'keep <this>\nsecond line' })
+  const cleared: string[][] = []
+  const deliverer = new CommentDeliverer({
+    links,
+    liveSession: () => live.live,
+    mergeWindowMs: 0,
+    annotationsOf: commentId => annotations.get(commentId),
+    clearAnnotations: ids => {
+      cleared.push([...ids])
+      annotations.clear(ids)
+    },
+  })
+  await deliverer.deliver('local', ISSUE, [threadComment({ id: 'c-ann' })])
+  const text = live.pushed[0]?.[0]?.text ?? ''
+  assert.ok(text.includes(
+    '\n  <reminder>\n    keep &lt;this&gt;\n    second line\n  </reminder>\n',
+  ))
+  assert.deepEqual(cleared, [['c-ann']])
+  assert.deepEqual(annotations.get('c-ann'), [])
+
+  const failedIssue = '22222222-2222-4222-8222-222222222222'
+  const failedLinks = new LinkStore({ dir: root })
+  await failedLinks.patch(failedIssue, { assigneeSessionId: 'session-2' })
+  const failing = liveSession(true)
+  failing.live.push = () => false
+  failing.live.steer = () => false
+  failing.live.followUp = () => false
+  const pending = new CommentAnnotations()
+  pending.annotate('c-pending', { tag: 'reminder', text: 'retry me' })
+  const clearedPending: string[][] = []
+  const failingDeliverer = new CommentDeliverer({
+    links: failedLinks,
+    liveSession: () => failing.live,
+    mergeWindowMs: 0,
+    annotationsOf: commentId => pending.get(commentId),
+    clearAnnotations: ids => {
+      clearedPending.push([...ids])
+      pending.clear(ids)
+    },
+  })
+  await failingDeliverer.deliver('local', failedIssue, [threadComment({ id: 'c-pending' })])
+  assert.deepEqual(clearedPending, [])
+  assert.equal(pending.get('c-pending').length, 1)
 })
 
 test('直推：评论附件路径进入 <comment> 的 <attachments> 块', async (t) => {

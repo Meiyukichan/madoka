@@ -1,5 +1,5 @@
 /**
- * Periodic reminder appended to a user message's comment.
+ * Periodic reminder attached to a user message's comment (as a structured annotation).
  *
  * A long assistant conversation drifts: the model starts answering complex read-only
  * questions inline, does mixed read-write work in the main session, and replies by writing
@@ -22,10 +22,10 @@
 /**
  * Default cadence: the first user message, then every {@link REMINDER_EVERY} after it.
  *
- * That is messages 1, 6, 11, …: a new conversation is told the rules immediately, before the
+ * That is messages 1, 11, 21, …: a new conversation is told the rules immediately, before the
  * model has a chance to settle into the wrong habits, and the restatement is spaced from there.
  */
-export const REMINDER_EVERY = 5
+export const REMINDER_EVERY = 10
 
 /** The default reminder body, without the surrounding `<reminder>` tag. */
 export const ASSISTANT_REMINDER_BODY = [
@@ -33,14 +33,6 @@ export const ASSISTANT_REMINDER_BODY = [
   'Dispatch a child issue for mixed read-write work — editing files, running shell commands, driving a browser with Playwright etc.',
   'Answer the user only with imp_response; reply to a child issue with castboard_comment (add, assigner).',
 ].join('\n')
-
-/** Wrap a reminder body in its XML tag (newlines are part of the shape). */
-export function reminderXml(text: string = ASSISTANT_REMINDER_BODY): string {
-  return `<reminder>\n${text}\n</reminder>`
-}
-
-/** The default reminder block. */
-export const ASSISTANT_REMINDER = reminderXml()
 
 /** A reminder resolved against the defaults: always concrete. */
 export interface ResolvedReminder {
@@ -62,11 +54,6 @@ export function resolveReminder(setting?: { readonly every?: number; readonly te
     every: every === undefined || !Number.isFinite(every) || every < 0 ? REMINDER_EVERY : Math.floor(every),
     text: text === undefined || text === '' ? ASSISTANT_REMINDER_BODY : text,
   }
-}
-
-/** Append the reminder to the end of a comment body, separated by a blank line. */
-export function withReminder(body: string, reminder: string = ASSISTANT_REMINDER): string {
-  return `${body}\n\n${reminder}`
 }
 
 /** Per-channel counter deciding when a reminder is due. */

@@ -8,6 +8,7 @@
  *
  * @module dsh-magica-castboard/host/exec/interaction-face
  */
+import type { CommentAnnotationsFace } from '../context/comment-annotation.ts'
 import type { InteractionService, PendingInteraction } from './interactions.ts'
 
 /** Service name other plugins read with `ctx.get('castboard')`. */
@@ -42,6 +43,8 @@ export interface CastboardInteractionsFace {
 
 export interface CastboardService {
   readonly interactions: CastboardInteractionsFace
+  /** 插件给评论挂结构化附注的窄面；渲染时作为 `<comment>` 的同级节点。 */
+  readonly comments?: CommentAnnotationsFace
 }
 
 /** Project spellbook pending items onto the flat shape consumers act on. */

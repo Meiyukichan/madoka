@@ -47,6 +47,7 @@ import { InteractionBridge } from './host/exec/interaction-bridge.ts'
 import { InteractionProjection } from './host/exec/interaction-projection.ts'
 import { InteractionReporter } from './host/exec/interaction-reporter.ts'
 import { InteractionService, type ExternalInteractionSource, type InteractionFace, type InteractionOutcome, type PendingInteraction } from './host/exec/interactions.ts'
+import { CommentAnnotations } from './host/context/comment-annotation.ts'
 import { CASTBOARD_SERVICE, createInteractionsFace } from './host/exec/interaction-face.ts'
 import { backfillTaskSources } from './host/exec/source-backfill.ts'
 import { createRouter, type ConnectionGuard, type Route } from './host/http/router.ts'
@@ -451,6 +452,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   // 同一份内容再挂一条「系统提示词 section」：系统提示词重建（压缩等）后它自动回来，
   // 而首轮的具名上下文只活在历史里，重建后就不见了——这就是 castboard work-session 的双腿设计。
   const taskSections = new TaskSectionRegistry((level, event, detail) => note(level, event, detail))
+  /** 进程内的评论附注（imp 的 reminder 等）；按 commentId 挂，送达后清理。 */
+  const commentAnnotations = new CommentAnnotations()
 
   // In-process surface for other host plugins: an IM bridge reads and answers
   // pending interactions here instead of polling our HTTP routes (no host, no
@@ -462,7 +465,12 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   } | undefined
   if (ctxFace !== undefined && typeof ctxFace.provide === 'function' && typeof ctxFace.effect === 'function') {
     const host = ctxFace as Required<typeof ctxFace>
-    const service = { interactions: createInteractionsFace(interactionsRef), contexts: taskContexts.face(), sections: taskSections.face() }
+    const service = {
+      interactions: createInteractionsFace(interactionsRef),
+      contexts: taskContexts.face(),
+      sections: taskSections.face(),
+      comments: commentAnnotations.face(),
+    }
     try {
       host.effect(() => host.provide(CASTBOARD_SERVICE, service), 'dsh-magica-castboard: interactions service')
     } catch (error) {
@@ -677,6 +685,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     commentAttachments: (issueId, commentId) => attachments.list(issueId)
       .filter(row => row.targetType === 'comment' && row.targetId === commentId && row.state !== 'pending')
       .map(row => ({ name: row.name, path: row.path })),
+    annotationsOf: commentId => commentAnnotations.get(commentId),
+    clearAnnotations: commentIds => commentAnnotations.clear(commentIds),
     coveredUntil: anchorId => executionRef.current?.commentsSeededUntil(anchorId) ?? 0,
     liveSession: sessionId => {
       const live = executionRef.current?.liveAgentOf(sessionId)

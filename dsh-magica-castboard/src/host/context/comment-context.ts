@@ -8,12 +8,14 @@
  * <issue_comments count="N" issue_id="...">
  *   <reply role="assignee">...</reply>
  *   <comment role="..." by="..." at="..." author="...">body</comment>
+ *   <!-- 插件注册的附注节点（例如 <reminder>），与 comment 同级 -->
  * </issue_comments>
  * ```
  *
  * @module dsh-magica-castboard/host/context/comment-context
  */
 import type { ThreadComment } from '../model.ts'
+import { commentAnnotationLines, type CommentAnnotation } from './comment-annotation.ts'
 import { interactionLinesForComment } from './interaction-context.ts'
 import { escapeXml, escapeXmlAttr } from './xml-escape.ts'
 import { authorOf } from './speaker.ts'
@@ -58,12 +60,15 @@ export interface CommentsXmlWindow {
   readonly historyCount?: number
 }
 
+export type CommentAnnotationsOf = (commentId: string) => readonly CommentAnnotation[]
+
 export function commentsXml(
   anchorId: string,
   comments: readonly ThreadComment[],
   side: CommentReplySide = 'assignee',
   attachmentsOf?: CommentAttachmentsOf,
   window?: CommentsXmlWindow,
+  annotationsOf?: CommentAnnotationsOf,
 ): string {
   const anchor = escapeXmlAttr(anchorId)
   // 三个计数分工（只写 count 时，读日志的人和模型都会把 `count="7"` 读成「7 条新消息」）：
@@ -101,11 +106,13 @@ export function commentsXml(
     const attachments = attachmentsOf?.(comment.id) ?? []
     if (attachments.length === 0) {
       lines.push(`  <comment ${attrs}>${escapeXml(comment.body)}</comment>`)
-      continue
+    } else {
+      lines.push(`  <comment ${attrs}>${escapeXml(comment.body)}`)
+      lines.push(...commentAttachmentLines(attachments))
+      lines.push('  </comment>')
     }
-    lines.push(`  <comment ${attrs}>${escapeXml(comment.body)}`)
-    lines.push(...commentAttachmentLines(attachments))
-    lines.push('  </comment>')
+    const annotations = annotationsOf?.(comment.id) ?? []
+    if (annotations.length > 0) lines.push(...commentAnnotationLines(annotations))
   }
   lines.push('</issue_comments>')
   return lines.join('\n')

@@ -32,6 +32,7 @@ import {
 } from '../src/host/context/index.ts'
 import { effectivePrompt } from '../src/host/ledger/task-derive.ts'
 import type { AcceptanceStrategy } from '../src/host/model.ts'
+import { CommentAnnotations } from '../src/host/context/comment-annotation.ts'
 import { checklistItem, issueRecord, taskRecord, threadComment } from './helpers.ts'
 
 test('常驻系统段：单行、开头说明看板工具与用户边界', () => {
@@ -196,6 +197,34 @@ test('comments：有附件时在 comment 内输出附件绝对路径', () => {
   assert.ok(xml.includes('name="miku.txt"'))
   assert.ok(xml.includes('path="C:\\work\\attachments\\issue\\comments\\c-att\\miku.txt"'))
   assert.ok(xml.indexOf('</attachments>') < xml.indexOf('</comment>'))
+})
+
+test('comments：插件附注作为 comment 的同级节点输出，正文与附注内容都转义', () => {
+  const annotations = new CommentAnnotations()
+  annotations.annotate('c-rem', { tag: 'reminder', text: 'Rule <one> & two\nRule two' })
+  const xml = commentsXml(
+    '11111111-1111-4111-8111-111111111111',
+    [threadComment({ id: 'c-rem', body: '用户消息' })],
+    'assignee',
+    undefined,
+    undefined,
+    commentId => annotations.get(commentId),
+  )
+  assert.ok(xml.includes('<comment '))
+  assert.ok(xml.includes('用户消息</comment>'))
+  assert.ok(xml.includes(
+    '\n  <reminder>\n    Rule &lt;one&gt; &amp; two\n    Rule two\n  </reminder>\n',
+  ))
+  // 与 <reply> 同级：在 </comment> 之后、</issue_comments> 之前。
+  assert.ok(xml.indexOf('</comment>') < xml.indexOf('<reminder>'))
+  assert.ok(xml.indexOf('</reminder>') < xml.indexOf('</issue_comments>'))
+
+  // 没有附注的评论不会凭空多出节点；正文里的同名标签仍是普通文本。
+  const plain = commentsXml('11111111-1111-4111-8111-111111111111', [
+    threadComment({ id: 'c-plain', body: '普通正文 <reminder>不是结构</reminder>' }),
+  ], 'assignee', undefined, undefined, commentId => annotations.get(commentId))
+  assert.ok(!plain.includes('\n  <reminder>'))
+  assert.ok(plain.includes('&lt;reminder&gt;不是结构&lt;/reminder&gt;'))
 })
 
 test('comments：渲染器严格按传入条数输出，去重留在读取边界', () => {

@@ -67,6 +67,17 @@ export interface ImpOutboundMessage {
   readonly remember?: boolean
 }
 
+/** 评论附注：渲染时作为该评论的同级 XML 节点（如 reminder）。 */
+export interface ImpCommentAnnotation {
+  readonly tag: string
+  readonly text: string
+}
+
+export type ImpCommentAnnotator = (
+  commentId: string,
+  annotation: ImpCommentAnnotation,
+) => (() => void) | void
+
 export interface ImpDeliveryResult {
   readonly ok: boolean
   readonly deliveredTo?: string
@@ -102,6 +113,11 @@ export interface MessageGateway extends IssueGateway {
     /** 必须是 `assigner`：这样评论才会被投给 assignee 会话。 */
     readonly role: 'assigner'
     readonly authorType: 'agent'
+    /**
+     * 可选：客户端预分配的评论 id。传了必须按它写，便于在评论发布前挂结构化附注，
+     * 避免 inbox 先拉到评论时附注还没生效。
+     */
+    readonly commentId?: string
     /**
      * 先挂到「即将写入」的评论 id 上的本地文件。
      *

@@ -112,15 +112,15 @@ describe('LarkService', () => {
       outbound: { sendText: async () => ['om_out'] } as never,
       attachments: async () => ({ path: '/tmp/a' }),
       allowlistAcknowledged: () => true,
-      // 群消息密：20 条提醒一次；单聊 5 条。
-      reminder: chatType => ({ every: chatType === 'p2p' ? 5 : 20, text: 'nudge' }),
+      // 群消息密：20 条提醒一次；单聊 10 条。
+      reminder: chatType => ({ every: chatType === 'p2p' ? 10 : 20, text: 'nudge' }),
     })
     await service.ingest(message({ chatType: 'group', chatId: 'oc_group' }))
     assert.equal(written.length, 1)
     assert.equal(written[0]?.every, 20)
     assert.equal(written[0]?.text, 'nudge')
     await service.ingest(message({ chatType: 'p2p', chatId: 'oc_p2p', messageId: 'om_2' }))
-    assert.equal(written[1]?.every, 5)
+    assert.equal(written[1]?.every, 10)
   })
 
   it('refuses an empty allowlist until the open mode is acknowledged', async () => {

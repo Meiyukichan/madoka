@@ -30,7 +30,7 @@ export interface LarkConfig {
   /** 重连后按 track 的时间游标补历史消息；缺省开启。 */
   readonly historyBackfill?: boolean
   /**
-   * 单聊的提醒周期：每 N 条用户消息在评论末尾追一次 `<reminder>`；`0` 关闭。缺省 5。
+   * 单聊的提醒周期：每 N 条用户消息给评论挂一次 `<reminder>` 附注；`0` 关闭。缺省 10。
    *
    * 单聊消息稀，按条数提醒不会显得吵。
    */
@@ -67,7 +67,7 @@ export const DEFAULT_LABEL = 'lark'
 export const DEFAULT_EVENT_PATH = '/plugins/dsh-magica-imp-lark'
 export const DEFAULT_MAX_ATTACHMENTS = 10
 export const DEFAULT_MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
-export const DEFAULT_REMINDER_P2P_EVERY = 5
+export const DEFAULT_REMINDER_P2P_EVERY = 10
 export const DEFAULT_REMINDER_GROUP_EVERY = 20
 
 export function resolveConfig(config: LarkConfig = {}): ResolvedLarkConfig {

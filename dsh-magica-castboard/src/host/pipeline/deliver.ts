@@ -32,7 +32,7 @@
  *
  * @module dsh-magica-castboard/host/pipeline/deliver
  */
-import { commentsXml, type CommentAttachmentRef } from '../context/comment-context.ts'
+import { commentsXml, type CommentAnnotationsOf, type CommentAttachmentRef } from '../context/comment-context.ts'
 import { ISSUE_COMMENTS_SECTION } from '../context/sections.ts'
 import { ASSIGNER_WAKE_INSTRUCTION, WAKE_INSTRUCTION } from '../context/comment-instruction.ts'
 import type { CommentOrigin, ThreadComment } from '../ledger/comment-store.ts'
@@ -121,6 +121,10 @@ export interface CommentDelivererDeps {
   readonly syncCommentAttachments?: (issueId: string, commentId: string) => Promise<unknown>
   /** Read already-synced comment attachments for the XML body; only `ready` rows should be returned. */
   readonly commentAttachments?: (issueId: string, commentId: string) => readonly CommentAttachmentRef[]
+  /** Plugin-provided structured annotations for a comment (rendered as siblings of `<comment>`). */
+  readonly annotationsOf?: CommentAnnotationsOf
+  /** Clear annotations once their comments were delivered successfully. */
+  readonly clearAnnotations?: (commentIds: readonly string[]) => void
   /** Live sessions in this process; `undefined` means the session was unloaded from memory. */
   readonly liveSession?: (sessionId: string) => LiveCommentSession | undefined
   /**
@@ -480,6 +484,7 @@ export class CommentDeliverer {
           ...(history.since === undefined ? {} : { since: history.since }),
           ...(history.omitted === undefined ? {} : { omitted: history.omitted }),
         },
+        this.deps.annotationsOf,
       ),
       form: 'notice',
       summary: history.window.length === 0 ? 'New comments on the issue' : 'Recent comments, then the new ones',
@@ -491,6 +496,7 @@ export class CommentDeliverer {
       const mode = dispatchToSession(live, entry)
       if (mode !== false) {
         await this.clear(side, anchorId)
+        this.clearAnnotationsOf(batch)
         this.log('info', 'deliver.pushed', { source, anchorId, side, sessionId, mode, count: batch.length })
         return true
       }
@@ -506,6 +512,7 @@ export class CommentDeliverer {
       const resumed = await this.tryResume(sessionId, { instruction, context: [entry] })
       if (resumed) {
         await this.clear(side, anchorId)
+        this.clearAnnotationsOf(batch)
         this.log('info', 'deliver.resumed', { source, anchorId, side, sessionId })
         return true
       }
@@ -560,6 +567,15 @@ export class CommentDeliverer {
       await this.deps.links.patch(anchorId, pendingPatch(side, since))
     } catch (error) {
       this.log('warn', 'deliver.pending-write-failed', { anchorId, side, error: errorText(error) })
+    }
+  }
+
+  /** 评论已经送进会话，附注使命完成；失败/待重投的批次不清理，重试时还能带上。 */
+  private clearAnnotationsOf(comments: readonly ThreadComment[]): void {
+    try {
+      this.deps.clearAnnotations?.(comments.map(comment => comment.id))
+    } catch (error) {
+      this.log('warn', 'deliver.clear-annotations-failed', errorText(error))
     }
   }
 

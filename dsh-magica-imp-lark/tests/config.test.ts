@@ -15,6 +15,12 @@ describe('resolveConfig', () => {
     assert.equal(config.maxAttachments, 10)
   })
 
+  it('defaults periodic reminders to 10 in direct chats and 20 in groups', () => {
+    const config = resolveConfig({ root: 'D:\\tmp\\lark' })
+    assert.equal(config.reminderP2pEvery, 10)
+    assert.equal(config.reminderGroupEvery, 20)
+  })
+
   it('switches domain for lark', () => {
     const config = resolveConfig({ root: 'D:\\tmp\\lark', domain: 'lark' })
     assert.equal(config.baseUrl, 'https://open.larksuite.com')

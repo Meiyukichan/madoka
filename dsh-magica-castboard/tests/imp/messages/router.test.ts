@@ -16,8 +16,9 @@ import { buildImpResponseSpec, sessionIdOf } from '../../../src/host/imp/tools/i
 let root: string
 let tracks: TrackRegistry
 let router: MessageRouter
-let comments: Array<{ issueId: string; body: string; role: string; authorType: string }> = []
+let comments: Array<{ issueId: string; body: string; role: string; authorType: string; commentId: string }> = []
 let uploads: Array<{ issueId: string; commentId: string; path: string }> = []
+let annotations: Array<{ commentId: string; tag: string; text: string }> = []
 let failComment = false
 
 const app = {
@@ -43,12 +44,13 @@ const gateway: MessageGateway = {
   },
   async addComment(input) {
     if (failComment) return { ok: false, error: 'boom' }
-    comments.push({ ...input })
+    const commentId = input.commentId ?? `comment-${String(comments.length + 1)}`
+    comments.push({ ...input, commentId })
     // 附件随评论一起传进来：gateway 内部「先挂附件、再写评论」（与 castboard 评论工具同序）。
     for (const path of input.attachments ?? []) {
-      uploads.push({ issueId: input.issueId, commentId: `comment-${String(comments.length)}`, path })
+      uploads.push({ issueId: input.issueId, commentId, path })
     }
-    return { ok: true, commentId: `comment-${String(comments.length)}` }
+    return { ok: true, commentId }
   },
   async uploadAttachment(input) {
     uploads.push({ ...input })
@@ -67,6 +69,14 @@ function make(): { router: MessageRouter; trackId: string } {
   const trackId = tracks.createTrack('app-1', { label: '测试群' }).trackId
   const router = new MessageRouter({ apps: appsOf, tracks, maxAttachments: 3 })
   router.setGateway(gateway)
+  router.setCommentAnnotator((commentId, annotation) => {
+    const item = { commentId, tag: annotation.tag, text: annotation.text }
+    annotations.push(item)
+    return () => {
+      const index = annotations.indexOf(item)
+      if (index >= 0) annotations.splice(index, 1)
+    }
+  })
   return { router, trackId }
 }
 
@@ -74,6 +84,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'imp-messages-'))
   comments = []
   uploads = []
+  annotations = []
   failComment = false
 })
 
@@ -103,28 +114,23 @@ describe('send', () => {
     assert.ok(comments[0]?.body.startsWith('[r1 (老板) '))
   })
 
-  it('reminds on the first user message and every fifth after it', async () => {
+  it('reminds on the first user message and every tenth after it', async () => {
     const { router, trackId } = make()
-    // 第 1、6、11… 条带提醒：新对话马上被告知规则，而不是等五条之后才纠正。
-    await router.send(inbound(trackId, { text: '第1条', msgId: 'm1' }))
-    const first = comments[0]?.body ?? ''
-    assert.ok(first.endsWith('</reminder>'), '第一条就该带提醒，且贴在正文末尾')
-    assert.ok(first.includes('\n\n<reminder>\n'), '提醒前要空一行，块内要换行')
-    assert.ok(first.includes('Dispatch complex read-only investigation to a subagent'))
-    assert.ok(first.includes('Dispatch a child issue for mixed read-write work'))
-    assert.ok(first.includes('Answer the user only with imp_response'))
-    assert.ok(first.includes('castboard_comment (add, assigner)'))
-    for (let index = 2; index <= 5; index += 1) {
-      await router.send(inbound(trackId, { text: `第${String(index)}条`, msgId: `m${String(index)}` }))
-      assert.ok(!(comments[index - 1]?.body ?? '').includes('<reminder>'), `第 ${String(index)} 条不该带提醒`)
-    }
-    for (let index = 6; index <= 10; index += 1) {
+    // 第 1、11、21… 条带提醒：新对话马上被告知规则，之后每 10 条重述一次。
+    for (let index = 1; index <= 25; index += 1) {
       await router.send(inbound(trackId, { text: `第${String(index)}条`, msgId: `m${String(index)}` }))
     }
-    assert.ok((comments[5]?.body ?? '').endsWith('</reminder>'), '第 6 条带提醒')
-    assert.ok(!(comments[9]?.body ?? '').includes('<reminder>'), '第 10 条不带')
-    await router.send(inbound(trackId, { text: '第11条', msgId: 'm11' }))
-    assert.ok((comments[10]?.body ?? '').endsWith('</reminder>'), '第 11 条带提醒')
+    assert.ok(comments.every(comment => !comment.body.includes('<reminder>')), '提醒不写进评论正文')
+    const reminded = comments
+      .map((comment, index) => (annotations.some(item => item.commentId === comment.commentId) ? index + 1 : 0))
+      .filter(position => position > 0)
+    assert.deepEqual(reminded, [1, 11, 21])
+    assert.equal(annotations.length, 3)
+    assert.ok(annotations.every(item => item.tag === 'reminder'))
+    assert.ok(annotations.every(item => item.text.includes('Dispatch complex read-only investigation to a subagent')))
+    assert.ok(annotations.every(item => item.text.includes('Dispatch a child issue for mixed read-write work')))
+    assert.ok(annotations.every(item => item.text.includes('Answer the user only with imp_response')))
+    assert.ok(annotations.every(item => item.text.includes('castboard_comment (add, assigner)')))
   })
 
   it('counts reminders per channel, not per assistant', async () => {
@@ -148,11 +154,15 @@ describe('send', () => {
     assert.deepEqual(tracks.reminderOf('app-1', trackId), { every: 2, text: 'Custom nudge.' })
 
     await router.send(inbound(trackId, { text: '第一条', msgId: 'c1' }))
-    assert.ok((comments[0]?.body ?? '').endsWith('<reminder>\nCustom nudge.\n</reminder>'), '第一条带自定义文案')
+    assert.equal(annotations.length, 1)
+    assert.equal(annotations[0]?.commentId, comments[0]?.commentId)
+    assert.equal(annotations[0]?.text, 'Custom nudge.')
+    assert.ok(!(comments[0]?.body ?? '').includes('<reminder>'))
     await router.send(inbound(trackId, { text: '第二条', msgId: 'c2' }))
-    assert.ok(!(comments[1]?.body ?? '').includes('<reminder>'), '周期 2：第二条不带')
+    assert.equal(annotations.length, 1, '周期 2：第二条不挂附注')
     await router.send(inbound(trackId, { text: '第三条', msgId: 'c3' }))
-    assert.ok((comments[2]?.body ?? '').includes('Custom nudge.'), '第三条又到点')
+    assert.equal(annotations.length, 2, '第三条又到点')
+    assert.equal(annotations[1]?.commentId, comments[2]?.commentId)
   })
 
   it('turns the reminder off with every: 0', async () => {
@@ -161,8 +171,26 @@ describe('send', () => {
     tracks.setReminder('app-1', trackId, { every: 0 })
     for (let index = 1; index <= 3; index += 1) {
       await router.send(inbound(trackId, { text: `第${String(index)}条`, msgId: `o${String(index)}` }))
-      assert.ok(!(comments[index - 1]?.body ?? '').includes('<reminder>'), '关掉之后一条都不带')
+      assert.ok(!(comments[index - 1]?.body ?? '').includes('<reminder>'), '关掉之后正文不带提醒')
     }
+    assert.equal(annotations.length, 0, '关掉之后也不挂附注')
+  })
+
+  it('skips the reminder without touching the comment body when the host has no annotation face', async () => {
+    const { router, trackId } = make()
+    router.setCommentAnnotator(undefined)
+    const result = await router.send(inbound(trackId, { text: '第一条', msgId: 'na1' }))
+    assert.equal(result.ok, true)
+    assert.ok(!(comments[0]?.body ?? '').includes('<reminder>'))
+    assert.equal(annotations.length, 0)
+  })
+
+  it('undoes the pre-registered annotation when the comment write fails', async () => {
+    const { router, trackId } = make()
+    failComment = true
+    const result = await router.send(inbound(trackId, { text: '写失败', msgId: 'fail-1' }))
+    assert.equal(result.ok, false)
+    assert.equal(annotations.length, 0)
   })
 
   it('dedupes by msgId', async () => {
@@ -185,7 +213,7 @@ describe('send', () => {
     }))
     assert.equal(result.ok, true)
     assert.equal(uploads.length, 1)
-    assert.equal(uploads[0]?.commentId, 'comment-1')
+    assert.equal(uploads[0]?.commentId, comments[0]?.commentId)
     assert.match(comments[0]?.body ?? '', /发送了 1 个附件/)
   })
 
@@ -256,7 +284,7 @@ describe('send', () => {
     assert.equal(result.ok, true)
     assert.deepEqual(seen, ['b.png'])
     assert.equal(uploads[0]?.path, 'D:\\tmp\\downloaded.png')
-    assert.equal(uploads[0]?.commentId, 'comment-1')
+    assert.equal(uploads[0]?.commentId, comments[0]?.commentId)
   })
 
   it('resolves the downloader by template label, not by track label', async () => {

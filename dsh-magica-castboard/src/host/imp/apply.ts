@@ -249,6 +249,9 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
       | {
           contexts?: { register: (provider: (input: { issueId?: string }) => readonly unknown[]) => () => void }
           sections?: { register: (provider: (input: { issueId?: string }) => readonly unknown[]) => () => void }
+          comments?: {
+            annotate: (commentId: string, annotation: { readonly tag: string; readonly text: string }) => () => void
+          }
         }
       | undefined
     if (castboard?.contexts === undefined && castboard?.sections === undefined) return false
@@ -272,8 +275,24 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
       `contexts=${String(castboard.contexts !== undefined)} sections=${String(castboard.sections !== undefined)}`)
     return true
   }
+  // 给评论挂 reminder 等结构化附注；castboard 不认识 imp，只暴露通用的 comments.annotate。
+  const registerCommentAnnotator = (): boolean => {
+    const castboard = (ctx as { get?: (key: string) => unknown }).get?.(CASTBOARD_SERVICE) as
+      | {
+          comments?: {
+            annotate: (commentId: string, annotation: { readonly tag: string; readonly text: string }) => () => void
+          }
+        }
+      | undefined
+    if (castboard?.comments?.annotate === undefined) return false
+    const comments = castboard.comments
+    handle.service.messages.setCommentAnnotator((commentId, annotation) => comments.annotate(commentId, annotation))
+    log.logEvent('info', 'imp-comment-annotator-registered', 'comments')
+    return true
+  }
   // 卸载时注销（`face.effect` 在 apply 阶段就能建，不必等服务出现）。
   face.effect?.(() => () => {
+    handle.service.messages.setCommentAnnotator(undefined)
     for (const off of providerOffs.splice(0)) {
       try {
         off()
@@ -282,6 +301,18 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
       }
     }
   }, 'dsh-magica-imp: context-provider-disposers')
+
+  if (!registerCommentAnnotator()) {
+    if (typeof inject === 'function') {
+      inject.call(ctx, [CASTBOARD_SERVICE], () => {
+        if (!registerCommentAnnotator()) {
+          log.logEvent('info', 'imp-comment-annotator-missing', 'castboard 服务没有 comments 面，提醒附注将跳过')
+        }
+      })
+    } else {
+      log.logEvent('info', 'imp-comment-annotator-missing', '宿主不支持 ctx.inject，提醒附注将跳过')
+    }
+  }
 
   if (!registerProviders()) {
     if (typeof inject === 'function') {

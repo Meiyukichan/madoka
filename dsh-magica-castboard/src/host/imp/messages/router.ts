@@ -6,11 +6,14 @@
  *
  * @module dsh-magica-castboard/host/imp/messages/router
  */
+import { randomUUID } from 'node:crypto'
+
 import type { AppRegistry } from '../apps/registry.ts'
 import type { TrackRegistry } from '../tracks/registry.ts'
-import { ReminderTally, reminderXml, resolveReminder, withReminder } from './reminder.ts'
+import { ReminderTally, resolveReminder } from './reminder.ts'
 import type {
   ImpAttachmentDownloader,
+  ImpCommentAnnotator,
   ImpDeliveryResult,
   ImpInboundMessage,
   ImpOutboundMessage,
@@ -52,7 +55,8 @@ export class MessageRouter {
   private resolver: ((sessionId: string) => ImpRoute | undefined) | undefined
   private labelOfResolver: ((appId: string) => string | undefined) | undefined
   private gateway: MessageGateway | undefined
-  /** 每 5 条用户消息提醒一次「子代理 / 子 issue / imp_response」；按助手分开计数。 */
+  private commentAnnotator: ImpCommentAnnotator | undefined
+  /** 第 1 条，之后每 10 条用户消息提醒一次「子代理 / 子 issue / imp_response」；按频道分开计数。 */
   private readonly reminders = new ReminderTally()
 
   constructor(options: MessageRouterOptions) {
@@ -65,6 +69,14 @@ export class MessageRouter {
 
   setGateway(gateway: MessageGateway): void {
     this.gateway = gateway
+  }
+
+  /**
+   * 由宿主注入「给评论挂附注」的能力（castboard 的 `comments.annotate`）。
+   * 没注入时提醒跳过，不往评论正文里塞任何标记。
+   */
+  setCommentAnnotator(annotator: ImpCommentAnnotator | undefined): void {
+    this.commentAnnotator = annotator
   }
 
   /** 出向投递器：一个 label 一个；重复注册报错。 */
@@ -178,16 +190,30 @@ export class MessageRouter {
 
     const body = composeBody(input, this.now())
     const chunks = splitBody(body)
-    // 在**最后一段**正文末尾追提醒：长篇对话里模型的习惯会漂移，隔几条重述一次成本很低。
-    // 周期与文案按频道取（单聊稀、群聊密，同一个周期在群里会刷屏），没设过用默认值。
+    // 提醒不写进评论正文（共享库评论协议固定）：以附注挂在最后一段评论上，
+    // 由 castboard 注入时渲染成与 `<comment>` 同级的节点。周期与文案按频道取，
     // 计数只覆盖用户消息——执行报告与 handler 写的评论不走这里。
     const setting = resolveReminder(this.tracks.reminderOf(input.appId, input.trackId))
     const channelKey = `${input.appId}/${input.trackId}`
-    if (this.reminders.due(channelKey, setting.every)) {
-      const lastIndex = chunks.length - 1
-      chunks[lastIndex] = withReminder(chunks[lastIndex] ?? '', reminderXml(setting.text))
+    const reminderDue = this.reminders.due(channelKey, setting.every)
+    const reminderText = reminderDue ? setting.text : undefined
+    let reminderCommentId: string | undefined
+    let undoAnnotation: (() => void) | undefined
+    if (reminderDue) {
       this.log('info', 'assistant-reminder',
         `${channelKey} every=${String(setting.every)} after ${String(this.reminders.countOf(channelKey))}`)
+      if (this.commentAnnotator === undefined) {
+        this.log('warn', 'assistant-reminder-unavailable', `${channelKey}: castboard comments.annotate 不可用`)
+      } else {
+        reminderCommentId = randomUUID()
+        try {
+          undoAnnotation = this.commentAnnotator(reminderCommentId, { tag: 'reminder', text: setting.text }) ?? undefined
+        } catch (error) {
+          reminderCommentId = undefined
+          this.log('warn', 'assistant-reminder-unavailable',
+            `${channelKey}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
     }
     // 附件先下载到本地：写评论时把它们一起传进去（gateway 会**先挂附件、再写评论**，
     // 与 castboard 的评论工具同序；评论一旦可见，castboard 的 inbox 就能同步到附件）。
@@ -199,19 +225,36 @@ export class MessageRouter {
       if (path !== undefined) attachmentPaths.push(path)
     }
     let commentId: string | undefined
-    for (const chunk of chunks) {
-      const last = chunk === chunks[chunks.length - 1]
+    for (const [index, chunk] of chunks.entries()) {
+      const last = index === chunks.length - 1
       const comment = await gateway.addComment({
         issueId,
         body: chunk,
         role: 'assigner',
         authorType: 'agent',
+        // 预分配 id 只给最后一段：附注在评论发布前挂好，避免 inbox 先拉到没附注的评论。
+        ...(last && reminderCommentId !== undefined ? { commentId: reminderCommentId } : {}),
         // 附件挂在最后一段评论上：gateway 先挂附件、再写评论。
         ...(last && attachmentPaths.length > 0 ? { attachments: attachmentPaths } : {}),
       })
       if (!comment.ok) {
+        undoAnnotation?.()
         this.log('warn', 'message-ingest-failed', `${input.appId}/${input.trackId} comment: ${comment.error}`)
         return { ok: false, error: 'comment-failed', detail: comment.error }
+      }
+      // 极端情况下 gateway 没采用预分配 id：撤销旧附注，补挂到真实评论 id 上。
+      if (
+        last
+        && reminderCommentId !== undefined
+        && comment.commentId !== reminderCommentId
+        && reminderText !== undefined
+      ) {
+        undoAnnotation?.()
+        try {
+          this.commentAnnotator?.(comment.commentId, { tag: 'reminder', text: reminderText })
+        } catch {
+          // 评论已经发出；附注失败只影响提醒，不影响评论。
+        }
       }
       commentId = comment.commentId
     }

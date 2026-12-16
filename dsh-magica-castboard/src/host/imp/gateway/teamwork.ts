@@ -112,8 +112,8 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
     },
 
     async addComment(input) {
-      // commentId 必须是我们自己生成的那一个：附件要挂到「同一条评论」上。
-      const commentId = randomUUID()
+      // commentId 优先用调用方预分配的（附注要先于发布挂好）；没有就自己生成。
+      const commentId = input.commentId ?? randomUUID()
       // 顺序与 castboard 的评论工具一致：**附件先就绪，评论后可见**。
       // 服务端允许先给一个还不存在的 commentId 挂附件（实测 200），
       // 这样 castboard 的 inbox 一发现评论就能同步到附件；反过来就会漏（真机踩过）。
