@@ -14,8 +14,8 @@
 //! ```
 //!
 //! 为什么每个标签一个 WebView，而不是一个页面套 iframe：iframe 是**嵌套浏览上下文**，
-//! 焦点、剪贴板、快捷键、`SameSite` cookie 都要为「父页面不是它自己」付出代价（老壳就是
-//! 为了 cookie 才在 3084 起一个同 site 的父页）。每标签一个 WebView 之后，每个页面都是
+//! 焦点、剪贴板、快捷键、`SameSite` cookie 都要为「父页面不是它自己」付出代价（老壳为了
+//! cookie 曾起一个同 site 的父页）。每标签一个 WebView 之后，每个页面都是
 //! 顶层文档，cookie 天然成立，也不需要那个静态服务。
 //!
 //! 壳只做两件额外的事：启动 `dsh web`（拿 `?token=` 换一次会话 cookie），以及画那条标题栏。
@@ -62,11 +62,12 @@ use wry::{Rect, WebView, WebViewBuilder};
 
 /// `dsh web` 的端口：正式环境直接用 3080。
 const DSH_PORT: u16 = 3080;
-/// 壳自己的页面端口：只发标题栏那张 HTML 和图标，不转发任何数据。
+/// 壳自己的本地页面服务：只发标题栏、下载页和图标，不转发任何数据。
+/// 端口不写死，启动时绑定 127.0.0.1:0 由系统分配空闲端口，避免与 dsh（3080）
+/// 或本机其它固定端口冲突。
 ///
 /// 为什么不用 `with_html`：WebView2 把 `NavigateToString` 的文档当无来源文档，页面里的内联
 /// 脚本在这个环境下不执行（同一份 HTML 在 Chromium 里正常）。走一次 loopback HTTP 就正常。
-const SHELL_PORT: u16 = 3084;
 /// 标题栏高度（逻辑像素）的默认值。
 const BAR_HEIGHT: f64 = 32.0;
 /// 启动时从 `~/.dsh/storages/dsh-pwa/settings.json` 读到的配置（缺省用默认值）。

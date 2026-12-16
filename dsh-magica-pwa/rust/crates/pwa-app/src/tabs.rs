@@ -606,8 +606,15 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
         }
         let mut count = 0usize;
         for url in &urls {
+            // 壳端口每次启动由系统分配（旧版本固定 3084）：恢复时把保存的「我的下载」页
+            // 重新指向当前壳 origin；DSH 自己的同路径页面不动。
+            let url = if looks_like_downloads_url(url) && !same_origin(url, &shell.dsh_url) {
+                format!("{}/downloads", shell_origin())
+            } else {
+                url.clone()
+            };
             // 「我的下载」只保留一个。
-            if is_downloads_url(url) && shell.tabs.iter().any(|tab| is_downloads_url(&tab.url)) {
+            if is_downloads_url(&url) && shell.tabs.iter().any(|tab| is_downloads_url(&tab.url)) {
                 continue;
             }
             let id = shell.next_id;
@@ -615,18 +622,18 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
             let label = url
                 .split("://")
                 .nth(1)
-            .and_then(|rest| rest.split(['/', '?']).next())
+                .and_then(|rest| rest.split(['/', '?']).next())
                 .filter(|host| !host.is_empty())
                 .unwrap_or("标签")
                 .to_string();
             let base = dsh_url_base(&shell.dsh_url);
-            let is_dsh = !base.is_empty() && url.starts_with(&base) && base == dsh_url_base(url);
+            let is_dsh = !base.is_empty() && url.starts_with(&base) && base == dsh_url_base(&url);
             shell.tabs.push(Tab {
                 id,
                 label,
                 view: None,
                 last_active: now_ms(),
-        suspended: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                suspended: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 home: false,
                 placeholder: false,
                 url: url.clone(),
@@ -634,7 +641,7 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
                 has_title: false,
                 is_dsh,
                 low_memory: std::cell::Cell::new(true),
-        reveal_on_load: false,
+                reveal_on_load: false,
                 zoom: 1.0,
             });
             count += 1;

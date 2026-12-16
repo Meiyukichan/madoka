@@ -3,16 +3,13 @@
 use crate::*;
 
 pub(crate) fn shell_origin() -> String {
-    SHELL_ORIGIN
-        .get()
-        .cloned()
-        .unwrap_or_else(|| format!("http://127.0.0.1:{SHELL_PORT}"))
+    SHELL_ORIGIN.get().cloned().unwrap_or_default()
 }
 
-/// 是不是壳自己的「我的下载」页（`http://127.0.0.1:<shell_port>/downloads`）。
+/// 是不是壳自己的「我的下载」页（当前壳 origin + `/downloads`）。
 pub(crate) fn is_downloads_url(url: &str) -> bool {
     let origin = shell_origin();
-    if !url.starts_with(&origin) {
+    if origin.is_empty() || !url.starts_with(&origin) {
         return false;
     }
     let path = url[origin.len()..]
@@ -22,20 +19,32 @@ pub(crate) fn is_downloads_url(url: &str) -> bool {
     path.trim_end_matches('/') == "/downloads"
 }
 
+/// 识别会话里保存过的壳「我的下载」地址（壳端口每次启动由系统分配，旧版本还用过 3084）。
+/// 只认 `http://127.0.0.1:<端口>/downloads`；DSH 自己的同路径页面由调用方按 origin 排除。
+pub(crate) fn looks_like_downloads_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    let Some((port, path)) = rest.split_once('/') else {
+        return false;
+    };
+    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    path.split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('/')
+        == "downloads"
+}
+
 /// 只发壳自己的静态页：标题栏 HTML/JS、鲸鱼图标、下载页（/downloads + /downloads.json）。
-/// 端口被占时自动换一个空闲端口。
+/// 绑定 127.0.0.1:0 由系统分派空闲端口，避免与 dsh（3080）或其它进程的固定端口冲突。
 pub(crate) fn serve_shell_pages(page: String) -> Result<String, Box<dyn std::error::Error>> {
-    let mut port = SHELL_PORT;
-    let server = loop {
-        match tiny_http::Server::http(SocketAddr::from((Ipv4Addr::LOCALHOST, port))) {
-            Ok(server) => break server,
-            Err(error) => {
-                if port >= SHELL_PORT + 20 {
-                    return Err(format!("壳页面端口全都起不来（最后 {port}: {error}）").into());
-                }
-                port += 1;
-            }
-        }
+    let server = tiny_http::Server::http(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+        .map_err(|error| format!("壳页面服务启动失败：{error}"))?;
+    let Some(port) = server.server_addr().to_ip().map(|addr| addr.port()) else {
+        return Err("壳页面服务端口解析失败".into());
     };
 
     let whale = WHALE_SVG.to_string();
