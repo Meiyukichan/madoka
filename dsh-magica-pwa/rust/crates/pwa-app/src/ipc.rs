@@ -536,6 +536,9 @@ pub(crate) fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
                                 "window.__showZoom && window.__showZoom({pct})"
                             ));
                         }
+                        drop(shell);
+                        // 缩放是标签级状态，改了立刻落盘；重启后按页签恢复。
+                        persist_tabs(state);
                     }
                 }
             }

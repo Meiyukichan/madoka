@@ -812,6 +812,13 @@ struct Tab {
     reveal_on_load: bool,
     /// 页面缩放比例（1.0 = 100%）。由 Ctrl+滚轮 / Ctrl+± / Ctrl+0 调整。
     zoom: f64,
+    /// 页签内浏览历史（URL 列表）与当前位置下标；用于重启后重建前进/后退栈。
+    history: Vec<String>,
+    history_index: usize,
+    /// 正在按恢复的历史重放导航（此时 NavigationStarting 不改写 history）。
+    replaying_history: bool,
+    /// 从 tabs.json 恢复的历史还没在 WebView 里重建。
+    restore_history_pending: bool,
 }
 
 struct Shell {

@@ -133,6 +133,10 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
         low_memory: std::cell::Cell::new(false),
         reveal_on_load,
         zoom: 1.0,
+        history: if is_placeholder { Vec::new() } else { vec![url.to_string()] },
+        history_index: 0,
+        replaying_history: false,
+        restore_history_pending: false,
     });
     shell.active = id;
         for tab in &shell.tabs {
@@ -289,7 +293,7 @@ pub(crate) fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
     if !needs {
         return;
     }
-    let (url, bounds) = {
+    let (url, bounds, replay_chain) = {
         let shell = state.borrow();
         let tab = match shell.tabs.iter().find(|t| t.id == id) {
             Some(tab) => tab,
@@ -309,8 +313,16 @@ pub(crate) fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
                 (vh - bar_phys).max(0.0) as u32,
             )),
         };
-        (tab.url.clone(), bounds)
-    };    match build_tab_view(state, id, &url, bounds) {
+        // 重启恢复的标签：从历史第一页开始，依次重放到当前位置，重建前进/后退栈。
+        if tab.restore_history_pending && tab.history.len() > 1 && tab.history_index > 0 {
+            let end = tab.history_index.min(tab.history.len() - 1);
+            let chain: Vec<String> = tab.history[..=end].to_vec();
+            (chain[0].clone(), bounds, Some(chain))
+        } else {
+            (tab.url.clone(), bounds, None)
+        }
+    };
+    match build_tab_view(state, id, &url, bounds) {
         Ok(view) => {
             log(&format!("重建被丢弃的标签 {id}：{}", redact_url(&url)));
             // 缩放比是标签级状态：重建 WebView 后重新应用，避免 discard 后回到 100%。
@@ -324,9 +336,27 @@ pub(crate) fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
             if zoom != 1.0 {
                 let _ = view.zoom(zoom);
             }
+            let replaying = replay_chain.is_some();
+            if let Some(chain) = replay_chain {
+                replay_register(id, chain);
+            }
             if let Some(tab) = state.borrow_mut().tabs.iter_mut().find(|t| t.id == id) {
                 tab.view = Some(view);
                 tab.discarded = false;
+                if replaying {
+                    tab.replaying_history = true;
+                    tab.reveal_on_load = true;
+                    tab.restore_history_pending = false;
+                } else if tab.restore_history_pending {
+                    tab.restore_history_pending = false;
+                    tab.replaying_history = false;
+                    tab.history = if tab.url.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![tab.url.clone()]
+                    };
+                    tab.history_index = 0;
+                }
             }
             native_frame::raise_child(state.borrow().chrome_hwnd);
         }
@@ -377,6 +407,9 @@ pub(crate) fn unload_excess_tabs(shell: &mut Shell) {
             shell.tabs[index].view = None;
             shell.tabs[index].discarded = true;
             shell.tabs[index].low_memory.set(true);
+            // 重建时按历史重放，内存丢弃后切回也保留后退/前进栈。
+            shell.tabs[index].restore_history_pending =
+                shell.tabs[index].history.len() > 1 && shell.tabs[index].history_index > 0;
             log(&format!("丢弃标签 {}（{label}）以省内存", victim));
         }
     }
@@ -402,6 +435,7 @@ pub(crate) fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
         }
     }
     let removed = shell.tabs.remove(index);
+    cancel_history_replay(removed.id);
     removed.set_visible(false);
     // Chrome 式复用：关闭的标签不销毁 WebView，留在池里（隐藏），新标签优先复用；
     // 这样不再反复创建/销毁 WebView2（创建期间浏览器进程抖动会拖慢整个窗口）。
@@ -516,6 +550,70 @@ pub(crate) fn tabs_file() -> PathBuf {
     config_dir().join("tabs.json")
 }
 
+/// tabs.json 里同一页签多条历史 URL 之间的分隔符（URL 不会出现该符号）。
+const HISTORY_SEP: char = '\u{241F}';
+/// 单标签保留的历史上限，避免 tabs.json 与重放成本无限增长。
+const HISTORY_MAX: usize = 50;
+
+/// 把一个导航目标并入标签历史；前进/后退命中相邻项时只移动下标。
+/// 返回历史是否变化（用于决定是否落盘）。
+pub(crate) fn push_history(history: &mut Vec<String>, index: &mut usize, target: &str) -> bool {
+    if target.is_empty() || target == "about:blank" {
+        return false;
+    }
+    if history.is_empty() {
+        history.push(target.to_string());
+        *index = 0;
+        return true;
+    }
+    let idx = (*index).min(history.len() - 1);
+    *index = idx;
+    if history[idx] == target {
+        return false;
+    }
+    if idx > 0 && history[idx - 1] == target {
+        *index = idx - 1;
+        return true;
+    }
+    if idx + 1 < history.len() && history[idx + 1] == target {
+        *index = idx + 1;
+        return true;
+    }
+    history.truncate(idx + 1);
+    history.push(target.to_string());
+    *index = history.len() - 1;
+    if history.len() > HISTORY_MAX {
+        let overflow = history.len() - HISTORY_MAX;
+        history.drain(0..overflow);
+        *index = index.saturating_sub(overflow);
+    }
+    true
+}
+
+pub(crate) fn parse_number_array(json: &str, key: &str) -> Vec<f64> {
+    let needle = format!("\"{key}\":[");
+    let Some((_, rest)) = json.split_once(&needle) else {
+        return Vec::new();
+    };
+    let Some(end) = rest.find(']') else {
+        return Vec::new();
+    };
+    rest[..end]
+        .split(',')
+        .filter_map(|part| part.trim().parse::<f64>().ok())
+        .collect()
+}
+
+pub(crate) fn parse_number_field(json: &str, key: &str) -> Option<f64> {
+    let needle = format!("\"{key}\":");
+    let (_, rest) = json.split_once(&needle)?;
+    let digits: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
+        .collect();
+    digits.parse::<f64>().ok()
+}
+
 pub(crate) fn parse_string_array(json: &str, key: &str) -> Vec<String> {
     let mut out = Vec::new();
     let needle = format!("\"{key}\":[");
@@ -538,18 +636,43 @@ pub(crate) fn parse_string_array(json: &str, key: &str) -> Vec<String> {
 pub(crate) fn tabs_snapshot(state: &Rc<RefCell<Shell>>) -> String {
     let shell = state.borrow();
     let mut list = Vec::new();
+    let mut zooms = Vec::new();
+    let mut histories = Vec::new();
+    let mut history_indexes = Vec::new();
     for tab in &shell.tabs {
         if tab.home || tab.url.is_empty() || tab.url == "about:blank" {
             continue;
         }
         list.push(json_string(&tab.url));
+        zooms.push(format!("{}", tab.zoom.clamp(0.5, 3.0)));
+        let history = if tab.history.is_empty() {
+            vec![tab.url.clone()]
+        } else {
+            tab.history.clone()
+        };
+        let index = tab.history_index.min(history.len().saturating_sub(1));
+        let encoded = history.join(&HISTORY_SEP.to_string());
+        histories.push(json_string(&encoded));
+        history_indexes.push(index.to_string());
     }
     let active = shell
         .tabs
         .iter()
         .position(|tab| tab.id == shell.active)
         .unwrap_or(0);
-    format!("{{\"active\":{active},\"tabs\":[{}]}}", list.join(","))
+    let home_zoom = shell
+        .tabs
+        .iter()
+        .find(|tab| tab.home)
+        .map(|tab| tab.zoom.clamp(0.5, 3.0))
+        .unwrap_or(1.0);
+    format!(
+        "{{\"active\":{active},\"tabs\":[{}],\"zooms\":[{}],\"histories\":[{}],\"historyIndexes\":[{}],\"homeZoom\":{home_zoom}}}",
+        list.join(","),
+        zooms.join(","),
+        histories.join(","),
+        history_indexes.join(",")
+    )
 }
 
 pub(crate) fn persist_tabs(state: &Rc<RefCell<Shell>>) {
@@ -598,21 +721,37 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
     if urls.is_empty() {
         return;
     }
+    let zooms = parse_number_array(&json, "zooms");
+    let histories = parse_string_array(&json, "histories");
+    let history_indexes = parse_number_array(&json, "historyIndexes");
+    let home_zoom = parse_number_field(&json, "homeZoom").unwrap_or(1.0).clamp(0.5, 3.0);
     let (restored, active_id) = {
         let mut shell = state.borrow_mut();
         // 只在「刚启动、只有一个主标签」时恢复，避免运行中误恢复。
         if shell.tabs.len() != 1 {
             return;
         }
-        let mut count = 0usize;
-        for url in &urls {
+        let dsh_url_now = shell.dsh_url.clone();
+        let normalize = |u: &str| -> String {
             // 壳端口每次启动由系统分配（旧版本固定 3084）：恢复时把保存的「我的下载」页
             // 重新指向当前壳 origin；DSH 自己的同路径页面不动。
-            let url = if looks_like_downloads_url(url) && !same_origin(url, &shell.dsh_url) {
+            if looks_like_downloads_url(u) && !same_origin(u, &dsh_url_now) {
                 format!("{}/downloads", shell_origin())
             } else {
-                url.clone()
-            };
+                u.to_string()
+            }
+        };
+        if let Some(home) = shell.tabs.first_mut() {
+            home.zoom = home_zoom;
+            if home_zoom != 1.0 {
+                if let Some(view) = home.view.as_ref() {
+                    let _ = view.zoom(home_zoom);
+                }
+            }
+        }
+        let mut count = 0usize;
+        for (i, raw_url) in urls.iter().enumerate() {
+            let url = normalize(raw_url);
             // 「我的下载」只保留一个。
             if is_downloads_url(&url) && shell.tabs.iter().any(|tab| is_downloads_url(&tab.url)) {
                 continue;
@@ -628,6 +767,29 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
                 .to_string();
             let base = dsh_url_base(&shell.dsh_url);
             let is_dsh = !base.is_empty() && url.starts_with(&base) && base == dsh_url_base(&url);
+            let mut history: Vec<String> = histories
+                .get(i)
+                .map(|encoded| {
+                    encoded
+                        .split(HISTORY_SEP)
+                        .filter(|part| !part.is_empty())
+                        .map(|part| normalize(part))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if history.is_empty() {
+                history.push(url.clone());
+            }
+            let mut index = history_indexes
+                .get(i)
+                .map(|value| (*value).max(0.0) as usize)
+                .unwrap_or(history.len().saturating_sub(1));
+            if index >= history.len() || history.get(index) != Some(&url) {
+                // 历史与当前 URL 对不上（旧格式/页面改写了 URL）就只恢复当前页，避免错位导航。
+                history = vec![url.clone()];
+                index = 0;
+            }
+            let restore_history_pending = history.len() > 1 && index > 0;
             shell.tabs.push(Tab {
                 id,
                 label,
@@ -642,7 +804,11 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
                 is_dsh,
                 low_memory: std::cell::Cell::new(true),
                 reveal_on_load: false,
-                zoom: 1.0,
+                zoom: zooms.get(i).copied().unwrap_or(1.0).clamp(0.5, 3.0),
+                history,
+                history_index: index,
+                replaying_history: false,
+                restore_history_pending,
             });
             count += 1;
         }
@@ -707,6 +873,58 @@ pub(crate) fn navigate_history(state: &Rc<RefCell<Shell>>, back: bool) {
     #[cfg(not(windows))]
     {
         let _ = (state, back);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_history_tracks_back_forward_and_truncates_forward() {
+        let mut history = Vec::new();
+        let mut index = 0usize;
+        assert!(push_history(&mut history, &mut index, "https://a"));
+        assert!(push_history(&mut history, &mut index, "https://b"));
+        assert!(push_history(&mut history, &mut index, "https://c"));
+        assert_eq!((history.len(), index), (3, 2));
+        // 后退到 b、再到 a；重复/刷新不新增。
+        assert!(push_history(&mut history, &mut index, "https://b"));
+        assert_eq!((history.len(), index), (3, 1));
+        assert!(push_history(&mut history, &mut index, "https://a"));
+        assert_eq!((history.len(), index), (3, 0));
+        assert!(!push_history(&mut history, &mut index, "https://a"));
+        // 从 a 打开新页会截断 b/c 的前进历史。
+        assert!(push_history(&mut history, &mut index, "https://d"));
+        assert_eq!(history, vec!["https://a", "https://d"]);
+        assert_eq!(index, 1);
+        // 旧的前进项已丢弃，再访问 b 会作为新导航记录。
+        assert!(push_history(&mut history, &mut index, "https://b"));
+        assert_eq!(history, vec!["https://a", "https://d", "https://b"]);
+        assert_eq!(index, 2);
+    }
+
+    #[test]
+    fn push_history_caps_length() {
+        let mut history = Vec::new();
+        let mut index = 0usize;
+        for n in 0..(HISTORY_MAX + 10) {
+            let url = format!("https://e/{n}");
+            assert!(push_history(&mut history, &mut index, &url));
+        }
+        assert_eq!(history.len(), HISTORY_MAX);
+        assert_eq!(index, HISTORY_MAX - 1);
+        assert_eq!(history.first().map(String::as_str), Some("https://e/10"));
+        assert_eq!(history.last().map(String::as_str), Some(format!("https://e/{}", HISTORY_MAX + 9).as_str()));
+    }
+
+    #[test]
+    fn parses_zoom_and_history_arrays() {
+        let json = "{\"tabs\":[\"https://a\",\"https://b\"],\"zooms\":[1,1.2],\"histories\":[\"https://a\",\"https://b\"],\"historyIndexes\":[0,1],\"homeZoom\":1.1}";
+        assert_eq!(parse_number_array(json, "zooms"), vec![1.0, 1.2]);
+        assert_eq!(parse_number_array(json, "historyIndexes"), vec![0.0, 1.0]);
+        assert_eq!(parse_number_field(json, "homeZoom"), Some(1.1));
+        assert_eq!(parse_string_array(json, "tabs"), vec!["https://a", "https://b"]);
     }
 }
 
@@ -781,6 +999,99 @@ pub(crate) fn take_history_reset(tab_id: u32) -> bool {
     false
 }
 
+struct HistoryReplay {
+    queue: std::collections::VecDeque<String>,
+    history: Vec<String>,
+    index: usize,
+}
+
+enum ReplayStep {
+    NotReplaying,
+    Next(String),
+    Finished(Vec<String>, usize),
+}
+
+static HISTORY_REPLAYS: std::sync::Mutex<Vec<(u32, HistoryReplay)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn replay_register(tab_id: u32, chain: Vec<String>) {
+    if chain.len() < 2 {
+        return;
+    }
+    let queue = chain[1..].iter().cloned().collect();
+    let entry = HistoryReplay {
+        queue,
+        index: chain.len() - 1,
+        history: chain,
+    };
+    if let Ok(mut list) = HISTORY_REPLAYS.lock() {
+        list.retain(|(id, _)| *id != tab_id);
+        list.push((tab_id, entry));
+    }
+}
+
+fn replay_step(tab_id: u32) -> ReplayStep {
+    let Ok(mut list) = HISTORY_REPLAYS.lock() else {
+        return ReplayStep::NotReplaying;
+    };
+    let Some(pos) = list.iter().position(|(id, _)| *id == tab_id) else {
+        return ReplayStep::NotReplaying;
+    };
+    if let Some(next) = list[pos].1.queue.pop_front() {
+        return ReplayStep::Next(next);
+    }
+    let (_, entry) = list.remove(pos);
+    ReplayStep::Finished(entry.history, entry.index)
+}
+
+fn cancel_history_replay(tab_id: u32) -> Option<(Vec<String>, usize)> {
+    let Ok(mut list) = HISTORY_REPLAYS.lock() else {
+        return None;
+    };
+    let pos = list.iter().position(|(id, _)| *id == tab_id)?;
+    let (_, entry) = list.remove(pos);
+    Some((entry.history, entry.index))
+}
+
+/// 历史重放结束：写回最终 URL / 历史位置，重新应用缩放，并显示活动标签。
+fn finish_history_replay(
+    state: &Rc<RefCell<Shell>>,
+    tab_id: u32,
+    history: Vec<String>,
+    index: usize,
+) {
+    let final_url = history
+        .get(index)
+        .cloned()
+        .or_else(|| history.last().cloned())
+        .unwrap_or_default();
+    let count = history.len();
+    {
+        let mut shell = state.borrow_mut();
+        let active = shell.active;
+        if let Some(tab) = shell.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.url = final_url.clone();
+            tab.history = history;
+            tab.history_index = index;
+            tab.replaying_history = false;
+            tab.restore_history_pending = false;
+            tab.reveal_on_load = false;
+            if let Some(view) = tab.view.as_ref() {
+                let _ = view.zoom(tab.zoom);
+                if tab.id == active {
+                    let _ = view.set_visible(true);
+                    tab.focus_view();
+                }
+            }
+        }
+    }
+    log(&format!(
+        "已恢复标签历史（tab {tab_id}）：{count} 条，位于第 {} 条",
+        index + 1
+    ));
+    sync_chrome(state);
+}
+
 /// 复用池里的 WebView 会保留上一个页签的导航历史：新页签载入首帧后清空历史
 /// （Chrome 新标签没有「后退到已关闭页签」），用 CDP 的 Page.resetNavigationHistory。
 #[cfg(windows)]
@@ -792,6 +1103,26 @@ pub(crate) fn install_history_reset_handler(state: &Rc<RefCell<Shell>>, view: &W
     let reveal_state = Rc::clone(state);
     let callback_state = Rc::clone(state);
     let handler = NavigationCompletedEventHandler::create(Box::new(move |sender, _args| {
+        // 恢复的页签历史：逐条重放中间页；最后一条完成后再收尾并显示。
+        match replay_step(tab_id) {
+            ReplayStep::Next(next) => {
+                if let Some(webview) = sender {
+                    let uri = windows_core::HSTRING::from(next);
+                    if let Err(error) = unsafe { webview.Navigate(&uri) } {
+                        log(&format!("恢复历史导航失败（tab {tab_id}）：{error}"));
+                        if let Some((history, index)) = cancel_history_replay(tab_id) {
+                            finish_history_replay(&callback_state, tab_id, history, index);
+                        }
+                    }
+                }
+                return Ok(());
+            }
+            ReplayStep::Finished(history, index) => {
+                finish_history_replay(&callback_state, tab_id, history, index);
+                return Ok(());
+            }
+            ReplayStep::NotReplaying => {}
+        }
         // 复用池页签：新页面加载完成后才显示（加载期间保持隐藏，避免露出旧页签内容）。
         if let Ok(mut shell) = reveal_state.try_borrow_mut() {
             let active = shell.active;
@@ -912,6 +1243,10 @@ pub(crate) fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
             has_home = true;
         }
         tab.url = url.to_string();
+        tab.history = vec![url.to_string()];
+        tab.history_index = 0;
+        tab.replaying_history = false;
+        tab.restore_history_pending = false;
     }
 }
 
@@ -983,6 +1318,9 @@ pub(crate) fn build_tab_view(
                     if let Some(tab) = shell.tabs.iter_mut().find(|t| t.id == id) {
                         if tab.url != target {
                             tab.url = target.clone();
+                            changed = !tab.replaying_history;
+                        }
+                        if !tab.replaying_history && push_history(&mut tab.history, &mut tab.history_index, &target) {
                             changed = true;
                         }
                     }
