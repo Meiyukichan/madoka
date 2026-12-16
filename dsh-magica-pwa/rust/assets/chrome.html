@@ -12,11 +12,12 @@
 		--dim: #9aa0a6;
 		--chip: #2f3339;
 		--hover: rgba(255, 255, 255, .07);
-		/* 页签：非激活也要有底，激活要明显区分（深色主题）。 */
-		--tab-bg: rgba(255, 255, 255, .045);
+		/* 页签（Chrome 风格）：非激活与标题栏同色、激活上浮；分隔线走 --tab-separator。 */
+		--tab-bg: transparent;
 		--tab-active-bg: #454a53;
 		--tab-active-ring: rgba(255, 255, 255, .10);
 		--tab-active-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+		--tab-separator: rgba(255, 255, 255, .14);
 		--danger: #c42b1c;
 		--menu-fill: #232324;
 		--menu-border: rgba(255, 255, 255, .08);
@@ -43,11 +44,12 @@
 		--dim: #5f6774;
 		--chip: #f5f6f8;
 		--hover: rgba(38, 49, 72, .06);
-		/* 页签：非激活也要有底，激活要明显区分（浅色主题）。 */
-		--tab-bg: rgba(38, 49, 72, .035);
-		--tab-active-bg: #e6eaf0;
+		/* 页签（Chrome 风格）：非激活略深于标题栏、激活与标题栏同色并带阴影上浮。 */
+		--tab-bg: color-mix(in srgb, var(--fg) 4%, var(--bar));
+		--tab-active-bg: var(--bar);
 		--tab-active-ring: rgba(38, 49, 72, .12);
 		--tab-active-shadow: 0 1px 2px rgba(16, 24, 40, .16);
+		--tab-separator: rgba(38, 49, 72, .14);
 		--menu-fill: #ffffff;
 		--menu-border: rgba(0, 0, 0, .08);
 		--logo-ink: #0f1115;
@@ -79,35 +81,39 @@
 		background: var(--logo) center / contain no-repeat; }
 
 	/* 标签多的时候要**能收缩**，否则超出部分被裁掉、也点不到（12 个标签只显示 3 个）。 */
-	#tabs { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden;
-		scrollbar-width: none; }
+	#tabs { display: flex; align-items: flex-end; align-self: stretch; gap: 0; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden;
+		padding: 0 6px; scrollbar-width: none; }
 	#tabs::-webkit-scrollbar { display: none; }
-	/* Chrome 的等宽模型：基准宽 180px，空间不够时所有标签等比收缩（最小 48px），
-	   富余时最多长到 220px。宽度与标题长短无关，所以增删标签时位置不会乱跳。 */
-	.tab { display: flex; align-items: center; gap: 6px; height: calc(var(--bar-h, 32px) - 8px); padding: 0 4px 0 10px; border: 0; border-radius: 8px;
-		/* 非激活页签也用正文色（灰字看起来发脏、很怪）；区分只靠底色。 */
-		/* 标题在页签内**居中**（Chrome 也是这样），短标题不会贴左。 */
-		justify-content: center;
+	/* Chrome 模型：页签贴标题栏底部、顶部圆角；基准宽 180px，空间不够等比收缩（最小 48px），
+	   富余时最多 220px。宽度与标题长短无关，增删标签时位置不会乱跳。 */
+	.tab { --tab-fill: var(--tab-bg); position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 6px;
+		height: calc(var(--bar-h, 32px) - 6px); padding: 0 5px 0 12px; border: 0; border-radius: 8px 8px 0 0;
 		background: var(--tab-bg); color: var(--fg); font-family: var(--dsw-font-family); font-size: 14px; line-height: 1.2; cursor: default;
 		width: 180px; flex: 1 1 auto; min-width: 48px; max-width: 220px;
 		transition: width 140ms ease, background-color 120ms ease; }
-	.tab:hover { background: var(--hover); color: var(--fg); }
-	/* 激活页签：实心底 + 细描边 + 阴影，浅色/深色主题下都能一眼看出选中。 */
-	.tab[aria-selected="true"] { background: var(--tab-active-bg); color: var(--fg);
+	/* 页签底部左右各 6px 的向外小坡度（Chrome tab 底角曲线）：用径向渐变在页签外侧补两个角，
+	   颜色跟随当前页签底色（--tab-fill），未激活透明底时自然不可见。 */
+	.tab .curve { position: absolute; bottom: 0; width: 6px; height: 6px; pointer-events: none; }
+	.tab .curve.left { left: -6px; background: radial-gradient(circle at 0 0, transparent 5.5px, var(--tab-fill) 6px); }
+	.tab .curve.right { right: -6px; background: radial-gradient(circle at 100% 0, transparent 5.5px, var(--tab-fill) 6px); }
+	/* 非激活页签之间的细分隔线（Chrome 的 tab separator）；激活/悬停时让位。 */
+	.tab + .tab::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px;
+		background: var(--tab-separator); pointer-events: none; }
+	.tab[aria-selected="true"]::before, .tab:hover::before,
+	.tab[aria-selected="true"] + .tab::before, .tab:hover + .tab::before { opacity: 0; }
+	.tab:hover { --tab-fill: var(--hover); background: var(--hover); color: var(--fg); }
+	/* 激活页签：实心/同色底 + 细描边 + 阴影，深色与浅色主题都能一眼看出选中。 */
+	.tab[aria-selected="true"] { --tab-fill: var(--tab-active-bg); background: var(--tab-active-bg); color: var(--fg); z-index: 1;
 		box-shadow: inset 0 0 0 .5px var(--tab-active-ring), var(--tab-active-shadow); }
-	/* Home 页签的鲸鱼图标（其它页签这个 span 是空的，只占位保持对齐一致）。 */
-	/* Home 页签的 pin：绝对定位在右上角当角标，**不占布局宽度**，
-	   这样它和普通页签的标题起点完全对齐。颜色跟随页签文字色。 */
-	.tab { position: relative; }
-	.tab .icon { position: absolute; top: 2px; right: 2px; width: 9px; height: 9px;
-		pointer-events: none; opacity: .75; }
-	.tab .icon svg { width: 9px; height: 9px; fill: currentColor; display: block; }
-	/* 有角标的页签右侧多留一点，避免和关闭按钮叠在一起。 */
-	.tab.has-pin { padding-right: 12px; }
-	.tab .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.tab .close { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; opacity: .6; }
-	.tab:hover .close, .tab[aria-selected="true"] .close { opacity: .65; }
-	.tab .close:hover { background: rgba(255, 255, 255, .18); opacity: 1; color: var(--fg); }
+	/* Home 页签的鲸鱼图标：放在标题左侧当 favicon（Chrome 页签是图标/标题/关闭三段式）。 */
+	.tab .icon { flex: 0 0 auto; width: 13px; height: 13px; pointer-events: none; opacity: .85; }
+	.tab .icon svg { width: 13px; height: 13px; fill: currentColor; display: block; }
+	/* 标题只占中间可收缩区；关闭按钮固定在页签最右侧，不跟着标题走。 */
+	.tab .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+	.tab .close { flex: 0 0 auto; margin-left: auto; width: 18px; height: 18px; display: grid; place-items: center;
+		border-radius: 50%; opacity: .7; }
+	.tab:hover .close, .tab[aria-selected="true"] .close { opacity: .8; }
+	.tab .close:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); opacity: 1; color: var(--fg); }
 	.tab .close svg { width: 9px; height: 9px; stroke: currentColor; stroke-width: 1.5; fill: none; }
 
 	#plus { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; border: 0;
@@ -235,7 +241,7 @@
 	<button id="more" data-tip="更多"><svg viewBox="0 0 16 16"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button>
 	<!-- 三个窗口按钮由 native_frame.rs 的 WM_NCHITTEST 接管点击，这里只负责画字形。 -->
 	<div id="confirm" hidden>
-		<span class="text">重启会结束所有 dsh web 实例（含 3080）</span>
+		<span class="text">重启会结束所有 dsh web 进程（不限端口，含 3080）</span>
 		<button class="ok">重启</button>
 		<button class="cancel">取消</button>
 	</div>
