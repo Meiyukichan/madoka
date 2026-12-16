@@ -53,20 +53,25 @@ const githubBtn = document.getElementById('github');
 const menuEl = document.getElementById('menu');
 const confirmEl = document.getElementById('confirm');
 
-// 页签字体随标题栏高度分档：21-25 → 12px，26-30 → 13px，31+ → 14px（最大 14px；默认 32 → 14px）。
-function tabFontForBar(height) {
-	if (height <= 25) return 12;
-	if (height <= 30) return 13;
-	return 14;
+// 页签字体与圆角随标题栏高度分档（同一组区间，避免小标题栏下圆角叠在一起）：
+// 21-25 → 字号 12px / 顶角 4px / 底角 6px；26-30 → 13px / 5px / 8px；31+ → 14px / 6px / 10px。
+function tabMetricsForBar(height) {
+	if (height <= 25) return { font: 12, top: 4, curve: 6 };
+	if (height <= 30) return { font: 13, top: 5, curve: 8 };
+	return { font: 14, top: 6, curve: 10 };
 }
-function updateTabFontSize() {
+function updateTabMetrics() {
 	if (!bar) return;
 	const height = bar.getBoundingClientRect().height || BAR_PX;
-	document.documentElement.style.setProperty('--tab-font-size', tabFontForBar(height) + 'px');
+	const metrics = tabMetricsForBar(height);
+	const root = document.documentElement.style;
+	root.setProperty('--tab-font-size', metrics.font + 'px');
+	root.setProperty('--tab-top-radius', metrics.top + 'px');
+	root.setProperty('--tab-curve', metrics.curve + 'px');
 }
-updateTabFontSize();
-if (bar && typeof ResizeObserver !== 'undefined') new ResizeObserver(updateTabFontSize).observe(bar);
-window.addEventListener('resize', updateTabFontSize);
+updateTabMetrics();
+if (bar && typeof ResizeObserver !== 'undefined') new ResizeObserver(updateTabMetrics).observe(bar);
+window.addEventListener('resize', updateTabMetrics);
 
 let TABS = [];
 let activeId = 0;

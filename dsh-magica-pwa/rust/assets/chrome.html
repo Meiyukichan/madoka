@@ -82,22 +82,22 @@
 
 	/* 标签多的时候要**能收缩**，否则超出部分被裁掉、也点不到（12 个标签只显示 3 个）。 */
 	#tabs { display: flex; align-items: flex-end; align-self: stretch; gap: 0; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden;
-		padding: 0 10px; scrollbar-width: none; }
+		padding: 0 var(--tab-curve, 10px); scrollbar-width: none; }
 	#tabs::-webkit-scrollbar { display: none; }
 	/* Chrome 模型：页签贴标题栏底部、顶部圆角；基准宽 180px，空间不够等比收缩（最小 48px），
 	   富余时最多 220px。宽度与标题长短无关，增删标签时位置不会乱跳。 */
 	.tab { --tab-fill: var(--tab-bg); position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr) 18px;
 		align-items: center; column-gap: 4px;
-		height: calc(var(--bar-h, 32px) - 6px); padding: 0 5px; border: 0; border-radius: 6px 6px 0 0;
+		height: calc(var(--bar-h, 32px) - 6px); padding: 0 5px; border: 0; border-radius: var(--tab-top-radius, 6px) var(--tab-top-radius, 6px) 0 0;
 		background: var(--tab-bg); color: var(--fg); font-family: var(--dsw-font-family); font-size: var(--tab-font-size, 14px); line-height: 1.2; cursor: default;
 		width: 180px; flex: 1 1 auto; min-width: 48px; max-width: 220px;
 		transition: width 140ms ease, background-color 120ms ease; }
-	/* 页签底部左右各 10px 的向外小坡度（Chrome tab 底角曲线）：用径向渐变在页签外侧补两个角，
+	/* 页签底部左右的向外小坡度（Chrome tab 底角曲线）：用径向渐变在页签外侧补两个角，
 	   颜色跟随当前页签底色（--tab-fill），未激活透明底时自然不可见。渐变末端留 1px 羽化，
-	   避免硬边和矩形边线感。 */
-	.tab .curve { position: absolute; bottom: 0; width: 10px; height: 10px; pointer-events: none; }
-	.tab .curve.left { left: -10px; background: radial-gradient(circle at 0 0, transparent 9px, var(--tab-fill) 10px); }
-	.tab .curve.right { right: -10px; background: radial-gradient(circle at 100% 0, transparent 9px, var(--tab-fill) 10px); }
+	   避免硬边和矩形边线感。半径与顶部圆角一样随标题栏高度分档（--tab-curve）。 */
+	.tab .curve { position: absolute; bottom: 0; width: var(--tab-curve, 10px); height: var(--tab-curve, 10px); pointer-events: none; }
+	.tab .curve.left { left: calc(var(--tab-curve, 10px) * -1); background: radial-gradient(circle at 0 0, transparent calc(var(--tab-curve, 10px) - 1px), var(--tab-fill) var(--tab-curve, 10px)); }
+	.tab .curve.right { right: calc(var(--tab-curve, 10px) * -1); background: radial-gradient(circle at 100% 0, transparent calc(var(--tab-curve, 10px) - 1px), var(--tab-fill) var(--tab-curve, 10px)); }
 	/* 非激活页签之间的细分隔线（Chrome 的 tab separator）；激活/悬停时让位。 */
 	.tab + .tab::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px;
 		background: var(--tab-separator); pointer-events: none; }
