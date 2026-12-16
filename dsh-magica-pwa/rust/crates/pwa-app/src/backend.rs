@@ -290,23 +290,22 @@ pub(crate) fn ask_restart_confirmation(state: &Rc<RefCell<Shell>>) {
     if let Some(chrome) = shell.chrome.as_ref() {
         // 只在页面就绪时调用；失败就退化成直接确认，不让功能卡死。
         let _ = chrome.evaluate_script(
-            "window.__confirmRestart && window.__confirmRestart('重启会结束所有 dsh web 实例（含 3080）')",
+            "window.__confirmRestart && window.__confirmRestart('重启会结束所有 dsh web 进程（不限端口，含 3080）')",
         );
         log("已弹出重启确认条");
     }
 }
 
-/// 重启 dsh web：先停（尽量优雅），再重新拉起壳。
-///
-/// **默认跳过宿主**：3080 那个实例就是用户正在用的 DSH（也是本会话的宿主），
-/// 停掉它会把当前界面一起关掉。要连它一起停必须显式设
-/// `DSH_PWA_RESTART_INCLUDE_HOST=1`。
+/// 重启 dsh web：按命令行结束**所有** dsh web 进程（不限端口，含当前 3080/3081 与其它端口），
+/// 再重新拉起壳（新壳会按配置端口启动新的 dsh web）。
 pub(crate) fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
     let _ = state;
-    // 正式环境：**所有 dsh web 端口一起停**（含 3080），不再有「保留宿主」的特例。
-    log(&format!("重启 dsh web：停止 {} / 3081 上的所有实例", dsh_port()));
+    log(&format!(
+        "重启 dsh web：结束所有 dsh web 进程（不限端口；兜底端口 {} / 3081）",
+        dsh_port()
+    ));
     let started = std::time::Instant::now();
-    let killed = kill_ports(&[dsh_port(), 3081]);
+    let killed = kill_all_dsh_web(&[dsh_port(), 3081]);
     log(&format!("停止结果：killed={killed} 用时 {:?}", started.elapsed()));
     // 拉起新壳：带 DSH_PWA_RESTARTED，跳过「上次登记地址」的验证（刚亲手杀掉，必然失效）。
     match std::env::current_exe() {
@@ -455,7 +454,6 @@ pub(crate) fn resolve_dsh_url(dir: &PathBuf) -> String {
     }
 }
 
-/// 结束正在监听 3080 的 dsh web（重启用）。
 /// 一次性列出若干本地端口上的监听进程（`netstat -ano`，比每次起 PowerShell 快一个数量级）。
 pub(crate) fn listening_pids(ports: &[u16]) -> Vec<u32> {
     let Ok(output) = Command::new("netstat").args(["-ano", "-p", "tcp"]).output() else {
@@ -486,37 +484,230 @@ pub(crate) fn listening_pids(ports: &[u16]) -> Vec<u32> {
     pids
 }
 
-/// 结束这些端口上的监听进程（连同子进程树），并等端口真正没有监听者。返回结束的进程数。
-pub(crate) fn kill_ports(ports: &[u16]) -> usize {
-    let t0 = std::time::Instant::now();
-    let pids = listening_pids(ports);
-    let found = t0.elapsed();
-    for pid in &pids {
-        // /T 连子进程一起杀：node 可能派生子进程继承监听句柄，只杀主进程端口不会立刻释放。
-        let _ = Command::new("taskkill")
-            .args(["/F", "/T", "/PID", &pid.to_string()])
-            .output();
+/// 一条进程快照（只保留识别 dsh web 需要的字段）。
+#[derive(Debug, Clone)]
+struct ProcessRow {
+    pid: u32,
+    name: String,
+    cmdline: String,
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
     }
-    let killed = t0.elapsed();
+    out
+}
+
+/// PowerShell 的 `-EncodedCommand` 需要 UTF-16LE 字节的 Base64。
+fn encode_powershell(script: &str) -> String {
+    let bytes: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    base64(&bytes)
+}
+
+fn process_snapshot() -> Vec<ProcessRow> {
+    // 用 -EncodedCommand 而不是 -Command/-File：
+    // -Command 把带引号的脚本传给 Windows 命令行时会被转义规则拆坏（实测只返回部分进程）；
+    // -File 要写 .ps1 临时文件，测试/受限环境下写 %TEMP% 被拒（os error 5），也容易被安全软件盯。
+    const SCRIPT: &str = r#"$OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | ForEach-Object { "$($_.ProcessId)`t$($_.Name)`t$($_.CommandLine)" }
+"#;
+    let encoded = encode_powershell(SCRIPT);
+    let mut command = Command::new("powershell");
+    command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = match command.output() {
+        Ok(output) => output,
+        Err(error) => {
+            log(&format!("枚举进程失败（无法启动 PowerShell）：{error}"));
+            return Vec::new();
+        }
+    };
+    if !output.status.success() {
+        log(&format!("枚举进程失败：PowerShell 退出码 {:?}", output.status.code()));
+        return Vec::new();
+    }
+    parse_process_snapshot(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_process_snapshot(text: &str) -> Vec<ProcessRow> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let pid = parts.next()?.trim().parse::<u32>().ok()?;
+            let name = parts.next()?.trim().to_string();
+            let cmdline = parts.next()?.to_string();
+            if name.is_empty() || cmdline.is_empty() {
+                return None;
+            }
+            Some(ProcessRow { pid, name, cmdline })
+        })
+        .collect()
+}
+
+/// 按命令行判断是不是 dsh web 进程（不限端口）。
+///
+/// 认两种入口：node 执行 DSH 的 CLI（`@deepseek-ai/dsh/lib/bin.js web ...` 或
+/// `dsh/lib/bin.js web ...`），以及 cmd 包装器（`dsh.cmd web ...` / `dsh web ...`）。
+/// 只认独立的 `web` 子命令参数，避免误杀 teamwork 服务、web 构建脚本或 dsh 的子进程 runner。
+pub(crate) fn is_dsh_web_process(name: &str, cmdline: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    let lower = cmdline.replace('/', "\\").to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split_whitespace()
+        .map(|token| token.trim_matches('"').trim_matches('\''))
+        .collect();
+    let has_web = tokens.iter().any(|token| *token == "web");
+    if !has_web {
+        return false;
+    }
+    if name == "node.exe" || name == "node" {
+        return lower.contains("\\@deepseek-ai\\dsh\\lib\\bin.js")
+            || lower.contains("\\dsh\\lib\\bin.js");
+    }
+    if name == "dsh.exe" || name == "dsh.cmd" {
+        return true;
+    }
+    if name == "cmd.exe" || name == "cmd" {
+        return lower.contains("dsh.cmd")
+            || lower.contains("\\@deepseek-ai\\dsh")
+            || lower.contains("\\dsh\\lib\\bin.js")
+            || tokens.iter().any(|token| *token == "dsh" || *token == "dsh.exe");
+    }
+    false
+}
+
+fn dsh_web_targets(extra_ports: &[u16]) -> Vec<(u32, String)> {
+    let mut targets: Vec<(u32, String)> = Vec::new();
+    for row in process_snapshot()
+        .into_iter()
+        .filter(|row| is_dsh_web_process(&row.name, &row.cmdline))
+    {
+        targets.push((row.pid, format!("{} {}", row.name, truncate(&row.cmdline, 150))));
+    }
+    // 兜底：命令行识别不到的监听者（自定义启动包装器等）；旧行为保留。
+    for pid in listening_pids(extra_ports) {
+        if !targets.iter().any(|(seen, _)| *seen == pid) {
+            targets.push((pid, format!("端口监听进程（{extra_ports:?}）")));
+        }
+    }
+    targets.sort_by_key(|(pid, _)| *pid);
+    targets
+}
+
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        let mut out: String = text.chars().take(max).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn terminate_process_tree(pid: u32) -> bool {
+    match Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .output()
+    {
+        Ok(output) => output.status.success(),
+        Err(error) => {
+            log(&format!("taskkill {pid} 失败：{error}"));
+            false
+        }
+    }
+}
+
+/// 结束**所有** dsh web 进程（按命令行识别，不限端口）+ 指定端口的监听者兜底。
+/// 连同子进程树一起结束；等监听端口释放，并复查是否还有残留。返回结束的进程数。
+pub(crate) fn kill_all_dsh_web(extra_ports: &[u16]) -> usize {
+    let t0 = std::time::Instant::now();
+    let targets = dsh_web_targets(extra_ports);
+    let found = t0.elapsed();
+    if targets.is_empty() {
+        log(&format!("没有发现 dsh web 进程（兜底端口 {extra_ports:?}）"));
+        return 0;
+    }
+    let mut taskkill_ok = 0usize;
+    for (pid, label) in &targets {
+        log(&format!("结束 dsh web 进程：{label}（PID {pid}）"));
+        if terminate_process_tree(*pid) {
+            taskkill_ok += 1;
+        }
+    }
+    let killed_at = t0.elapsed();
+    // 兜底端口等到没有监听者（taskkill /F 是同步的，一般 0~100ms 就释放）。
     for _ in 0..20 {
-        // 用 netstat 判断「还有没有监听进程」，不用 TCP connect（连接超时会白等 400ms×N）。
-        if listening_pids(ports).is_empty() {
+        if listening_pids(extra_ports).is_empty() {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    // 复查一次：确保不限端口的 dsh web 进程确实都没了；有残留（权限/竞态）再补杀一次。
+    std::thread::sleep(Duration::from_millis(80));
+    let mut leftover: Vec<ProcessRow> = process_snapshot()
+        .into_iter()
+        .filter(|row| is_dsh_web_process(&row.name, &row.cmdline))
+        .collect();
+    if !leftover.is_empty() {
+        let pids: Vec<u32> = leftover.iter().map(|row| row.pid).collect();
+        log(&format!("复查仍有 dsh web 进程残留，补杀：{pids:?}"));
+        for row in &leftover {
+            let _ = terminate_process_tree(row.pid);
+        }
+        std::thread::sleep(Duration::from_millis(120));
+        leftover = process_snapshot()
+            .into_iter()
+            .filter(|row| is_dsh_web_process(&row.name, &row.cmdline))
+            .collect();
+        if !leftover.is_empty() {
+            let pids: Vec<u32> = leftover.iter().map(|row| row.pid).collect();
+            log(&format!("仍有 dsh web 进程未退出（可能权限不足）：{pids:?}"));
+        }
+    }
+    let ended = targets.len().saturating_sub(leftover.len());
     log(&format!(
-        "停进程明细：pids={pids:?} 查找 {:?} 终止 {:?} 等释放 {:?}",
+        "停进程明细：找到 {} 个，结束 {} 个（taskkill 成功 {} 次），查找 {:?}，终止 {:?}，总耗时 {:?}，复查残留 {} 个，兜底端口 {extra_ports:?} 已释放={}",
+        targets.len(),
+        ended,
+        taskkill_ok,
         found,
-        killed - found,
-        t0.elapsed() - killed
+        killed_at - found,
+        t0.elapsed(),
+        leftover.len(),
+        listening_pids(extra_ports).is_empty()
     ));
-    pids.len()
+    ended
 }
 
 pub(crate) fn kill_dsh_web() {
-    let count = kill_ports(&[dsh_port()]);
-    log(&format!("已结束 {} 上的 dsh web（{count} 个进程）", dsh_port()));
+    let count = kill_all_dsh_web(&[dsh_port()]);
+    log(&format!("已结束 dsh web 进程（{count} 个）"));
 }
 
 pub(crate) fn port_open(port: u16) -> bool {
@@ -811,3 +1002,98 @@ pub(crate) fn focus_existing_window() {
 
 #[cfg(not(windows))]
 pub(crate) fn focus_existing_window() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_all_dsh_web_processes() {
+        // 真实安装路径（任意端口）+ 各种写法
+        assert!(is_dsh_web_process(
+            "node.exe",
+            r#""node" "D:\project-tools\nodejs\node24\node_global\node_modules\@deepseek-ai\dsh\lib\bin.js" web --port 3080 --no-open"#
+        ));
+        assert!(is_dsh_web_process(
+            "node.exe",
+            r#"node D:\x\dsh\lib\bin.js web --port 4567"#
+        ));
+        assert!(is_dsh_web_process(
+            "node.exe",
+            r#""node" "C:/Program Files/Node/node_modules/@deepseek-ai/dsh/lib/bin.js" "web" --port 5000"#
+        ));
+        assert!(is_dsh_web_process(
+            "cmd.exe",
+            r#""cmd" /C D:\x\dsh.cmd web --port 3080 --no-open"#
+        ));
+        assert!(is_dsh_web_process("cmd.exe", r#"cmd /C dsh web --port 5000"#));
+        assert!(is_dsh_web_process(
+            "cmd.exe",
+            r#"cmd /C "D:\x\@deepseek-ai\dsh\lib\bin.js" web --port 4090"#
+        ));
+    }
+
+    #[test]
+    fn ignores_unrelated_processes() {
+        // dsh 插件服务 / 子进程 runner / 其它 web 脚本 / 构建命令，不能误杀
+        assert!(!is_dsh_web_process(
+            "node.exe",
+            r#"D:\project-tools\nodejs\node24\node.exe D:\project-code\llm\madoka\dsh-magica-teamwork\lib\index.js --port 3939 --data-dir C:\Users\x\.dsh\storages\teamwork"#
+        ));
+        assert!(!is_dsh_web_process(
+            "node.exe",
+            r#"node D:\x\@deepseek-ai\dsh-subprocess-local\lib\runner.js -- powershell"#
+        ));
+        assert!(!is_dsh_web_process("node.exe", r#"node C:\tool\web-server.js web"#));
+        assert!(!is_dsh_web_process("node.exe", r#"node D:\x\web\build.js"#));
+        assert!(!is_dsh_web_process("node.exe", r#"node D:\x\@deepseek-ai\dsh\lib\bin.js --help"#));
+        assert!(!is_dsh_web_process("cmd.exe", r#"cmd /c npm run web"#));
+        assert!(!is_dsh_web_process(
+            "cmd.exe",
+            r#"cmd /c pnpm --dir dsh-magica-pwa build"#
+        ));
+    }
+
+    #[test]
+    fn encodes_powershell_command() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(encode_powershell("Get-Date"), "RwBlAHQALQBEAGEAdABlAA==");
+    }
+
+    #[test]
+    fn parses_process_snapshot_lines() {
+        let text = "\u{feff}123\tcmd.exe\tcmd /C dsh.cmd web --port 3080 --no-open\r\n456\tnode.exe\t\"node\" \"D:\\x\\bin.js\" web --port 3080\nbad line\n";
+        let rows = parse_process_snapshot(text);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].pid, 123);
+        assert_eq!(rows[0].name, "cmd.exe");
+        assert_eq!(rows[0].cmdline, "cmd /C dsh.cmd web --port 3080 --no-open");
+        assert_eq!(rows[1].pid, 456);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn terminate_process_tree_kills_child() {
+        use std::os::windows::process::CommandExt;
+        let child = Command::new("cmd")
+            .args(["/C", "ping", "-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .expect("spawn ping");
+        let pid = child.id();
+        assert!(terminate_process_tree(pid), "taskkill 应成功结束进程树");
+        let mut child = child;
+        for _ in 0..20 {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("被结束的进程仍存活：{pid}");
+    }
+}
