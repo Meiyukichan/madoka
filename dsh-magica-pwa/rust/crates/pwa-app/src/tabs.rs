@@ -621,11 +621,43 @@ pub(crate) fn parse_string_array(json: &str, key: &str) -> Vec<String> {
         return out;
     };
     loop {
+        rest = rest.trim_start();
+        if rest.starts_with(']') {
+            break;
+        }
         let Some(start) = rest.find('"') else { break };
+        if rest[..start].contains(']') {
+            break;
+        }
         rest = &rest[start + 1..];
-        let Some(end) = rest.find('"') else { break };
-        out.push(rest[..end].to_string());
-        rest = &rest[end + 1..];
+        let mut value = String::new();
+        let mut escaped = false;
+        let mut consumed = rest.len();
+        for (idx, ch) in rest.char_indices() {
+            if escaped {
+                match ch {
+                    '"' => value.push('"'),
+                    '\\' => value.push('\\'),
+                    'n' => value.push('\n'),
+                    'r' => value.push('\r'),
+                    't' => value.push('\t'),
+                    other => {
+                        value.push('\\');
+                        value.push(other);
+                    }
+                }
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                consumed = idx + 1;
+                break;
+            } else {
+                value.push(ch);
+            }
+        }
+        out.push(value);
+        rest = &rest[consumed..];
         if rest.trim_start().starts_with(']') {
             break;
         }
@@ -636,6 +668,7 @@ pub(crate) fn parse_string_array(json: &str, key: &str) -> Vec<String> {
 pub(crate) fn tabs_snapshot(state: &Rc<RefCell<Shell>>) -> String {
     let shell = state.borrow();
     let mut list = Vec::new();
+    let mut labels = Vec::new();
     let mut zooms = Vec::new();
     let mut histories = Vec::new();
     let mut history_indexes = Vec::new();
@@ -644,6 +677,7 @@ pub(crate) fn tabs_snapshot(state: &Rc<RefCell<Shell>>) -> String {
             continue;
         }
         list.push(json_string(&tab.url));
+        labels.push(json_string(&tab.label));
         zooms.push(format!("{}", tab.zoom.clamp(0.5, 3.0)));
         let history = if tab.history.is_empty() {
             vec![tab.url.clone()]
@@ -667,8 +701,9 @@ pub(crate) fn tabs_snapshot(state: &Rc<RefCell<Shell>>) -> String {
         .map(|tab| tab.zoom.clamp(0.5, 3.0))
         .unwrap_or(1.0);
     format!(
-        "{{\"active\":{active},\"tabs\":[{}],\"zooms\":[{}],\"histories\":[{}],\"historyIndexes\":[{}],\"homeZoom\":{home_zoom}}}",
+        "{{\"active\":{active},\"tabs\":[{}],\"labels\":[{}],\"zooms\":[{}],\"histories\":[{}],\"historyIndexes\":[{}],\"homeZoom\":{home_zoom}}}",
         list.join(","),
+        labels.join(","),
         zooms.join(","),
         histories.join(","),
         history_indexes.join(",")
@@ -721,6 +756,7 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
     if urls.is_empty() {
         return;
     }
+    let labels = parse_string_array(&json, "labels");
     let zooms = parse_number_array(&json, "zooms");
     let histories = parse_string_array(&json, "histories");
     let history_indexes = parse_number_array(&json, "historyIndexes");
@@ -758,13 +794,20 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
             }
             let id = shell.next_id;
             shell.next_id += 1;
-            let label = url
+            let fallback_label = url
                 .split("://")
                 .nth(1)
                 .and_then(|rest| rest.split(['/', '?']).next())
                 .filter(|host| !host.is_empty())
                 .unwrap_or("标签")
                 .to_string();
+            // 优先沿用上次实际页面标题（懒加载页签在真正打开前也能显示正确标题）。
+            let label = labels
+                .get(i)
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty())
+                .map(|value| value.to_string())
+                .unwrap_or(fallback_label);
             let base = dsh_url_base(&shell.dsh_url);
             let is_dsh = !base.is_empty() && url.starts_with(&base) && base == dsh_url_base(&url);
             let mut history: Vec<String> = histories
@@ -925,6 +968,14 @@ mod tests {
         assert_eq!(parse_number_array(json, "historyIndexes"), vec![0.0, 1.0]);
         assert_eq!(parse_number_field(json, "homeZoom"), Some(1.1));
         assert_eq!(parse_string_array(json, "tabs"), vec!["https://a", "https://b"]);
+
+        // 标题里的引号/反斜杠转义要正确还原；空数组不能被后续字段误解析。
+        let escaped = "{\"labels\":[\"A \\\"quoted\\\" title\",\"C:\\\\path\\\\page\"],\"tabs\":[]}";
+        assert_eq!(
+            parse_string_array(escaped, "labels"),
+            vec!["A \"quoted\" title", "C:\\path\\page"]
+        );
+        assert!(parse_string_array(escaped, "tabs").is_empty());
     }
 }
 
