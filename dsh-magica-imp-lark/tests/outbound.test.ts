@@ -47,6 +47,28 @@ describe('LarkOutbound', () => {
     assert.ok(content.text.includes('hello'))
   })
 
+  it('mentions only once when long text is split into several messages', async () => {
+    const texts: string[] = []
+    const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+      if (String(url).endsWith('/tenant_access_token/internal')) {
+        return { json: async () => ({ code: 0, msg: 'ok', tenant_access_token: 't', expire: 3600 }) } as Response
+      }
+      const body = typeof init?.body === 'string' ? init.body : '{}'
+      const parsed = JSON.parse(body) as { content?: string }
+      if (parsed.content !== undefined) {
+        texts.push((JSON.parse(parsed.content) as { text: string }).text)
+      }
+      return { json: async () => ({ code: 0, msg: 'ok', data: { message_id: `om_${String(texts.length)}` } }) } as Response
+    }) as unknown as typeof fetch
+    const outbound = new LarkOutbound({ client: clientWithFake(fetchImpl), baseUrl: 'https://example.test', fetchImpl })
+    const long = 'x'.repeat(MAX_TEXT_CHARS + 10)
+    await outbound.sendText({ chatId: 'oc_1', at: ['ou_a'] }, long)
+    assert.equal(texts.length, 2)
+    assert.ok(texts[0]?.includes('<at user_id="ou_a"></at>'))
+    assert.ok(!texts[1]?.includes('<at '))
+    assert.equal(texts.join(''), `<at user_id="ou_a"></at> ${long}`)
+  })
+
   it('replies to a message when replyTo is set', async () => {
     const urls: string[] = []
     const fetchImpl = (async (url: string | URL) => {

@@ -263,7 +263,8 @@ export interface AssemblyHandle {
   routeOfSession(sessionId: string): { readonly appId: string; readonly trackId: string } | undefined
   /**
    * 会话当前的具名上下文（每次现算，供重投用，§6.5）。
-   * `afterCompaction: true` 时额外带上助手用 `imp_response remember:true` 留下的回复。
+   * `afterCompaction: true` 时额外带上助手用 `imp_response remember:true` 留下的回复，
+   * 并在渲染时消费、归档当前 remember 窗口。
    */
   contextsOfSession(sessionId: string, options?: { readonly afterCompaction?: boolean }): readonly {
     name: string

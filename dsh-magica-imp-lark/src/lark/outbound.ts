@@ -67,8 +67,9 @@ export class LarkOutbound {
   async sendText(target: SendTarget, text: string): Promise<readonly string[]> {
     const ids: string[] = []
     const prefix = atPrefix(target.at)
-    for (const chunk of splitText(text)) {
-      const content = JSON.stringify({ text: `${prefix}${chunk}` })
+    for (const [index, chunk] of splitText(text).entries()) {
+      // @ 只放在第一片：长回复分成多条消息时，重复 @ 只会反复提醒/刷屏。
+      const content = JSON.stringify({ text: `${index === 0 ? prefix : ''}${chunk}` })
       const id = target.replyTo === undefined
         ? await this.create(target.chatId, 'text', content)
         : await this.reply(target.replyTo, 'text', content)

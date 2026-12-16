@@ -4,7 +4,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -167,6 +167,28 @@ test('persona lists the remember library after memory with an on-demand search h
   ))
   assert.ok(xml.includes('<doc path="now.json">Current window: replies remembered since the last compaction</doc>'))
   assert.ok(xml.includes('<doc path="archive/">History: one JSON per compaction day, under archive/YYYY-MM/DD.json</doc>'))
+})
+
+test('RememberedStore skips malformed timestamps instead of throwing during compaction', () => {
+  const libraryDir = mkdtempSync(join(tmpdir(), 'imp-remember-bad-'))
+  try {
+    const trackDir = join(libraryDir, 'remember', 'bad')
+    mkdirSync(trackDir, { recursive: true })
+    writeFileSync(join(trackDir, 'now.json'), JSON.stringify({
+      version: 1,
+      trackId: 'bad',
+      messages: [
+        { at: 1e20, text: 'out of Date range' },
+        { at: 1_000, text: 'ok' },
+      ],
+    }), 'utf8')
+    const store = new RememberedStore()
+    assert.deepEqual(store.read(libraryDir, 'bad').map(message => message.text), ['ok'])
+    const entry = rememberedContextEntry({ label: 'lark', bot: 'cli_bot', messages: store.read(libraryDir, 'bad') })
+    assert.ok(entry?.text.includes('>ok</message>'))
+  } finally {
+    rmSync(libraryDir, { recursive: true, force: true })
+  }
 })
 
 test('remembered context uses bot identity, chronological indices and no role attribute', () => {

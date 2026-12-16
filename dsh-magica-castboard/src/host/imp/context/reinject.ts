@@ -252,9 +252,11 @@ export class ContextReinjector {
 
   private reinject(sessionId: string, reason: string): boolean {
     const delivery = this.sessions.get(sessionId)
+    // 先确认投递器已挂上再渲染：`afterCompaction` 的渲染会消费 remember 窗口，
+    // 不能消费完才发现没地方投。
+    if (delivery === undefined) return this.attach(sessionId)
     const entries = this.options.render(sessionId, { afterCompaction: true })
     if (entries.length === 0) return false
-    if (delivery === undefined) return this.attach(sessionId)
     delivery.handle.push(entries)
     this.options.log('info', 'imp-context-reinjected',
       `${sessionId}: ${reason} → ${entries.map(entry => entry.name).join('、')}`)

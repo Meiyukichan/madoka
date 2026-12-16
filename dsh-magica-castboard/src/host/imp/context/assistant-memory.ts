@@ -158,7 +158,7 @@ export class RememberedStore {
     for (const batch of batches) {
       if (typeof batch !== 'object' || batch === null) continue
       const compactedAt = (batch as { compactedAt?: unknown }).compactedAt
-      if (typeof compactedAt !== 'number' || !Number.isFinite(compactedAt)) continue
+      if (typeof compactedAt !== 'number' || !isValidTimestamp(compactedAt)) continue
       const messages = normalizeMessages(batch)
       if (messages.length === 0) continue
       out.push({ compactedAt, messages })
@@ -168,7 +168,7 @@ export class RememberedStore {
 }
 
 /**
- * 渲染成一条与 `castboard_task_context` 同风格的快照数据上下文：
+ * 渲染成一条与 `castboard_task_context` 同风格的具名数据上下文：
  * 根标签 `<imp_<label>_context_remembered count="N">`，每条形如
  * `<message bot="<assistant bot>" index="1" at="ISO">正文</message>`。
  */
@@ -219,7 +219,7 @@ function normalizeMessages(value: unknown): RememberedMessage[] {
     if (typeof item !== 'object' || item === null) continue
     const at = (item as { at?: unknown }).at
     const text = (item as { text?: unknown }).text
-    if (typeof at !== 'number' || !Number.isFinite(at)) continue
+    if (typeof at !== 'number' || !isValidTimestamp(at)) continue
     if (typeof text !== 'string' || text.trim() === '') continue
     out.push({ at, text: text.trim() })
   }
@@ -252,6 +252,11 @@ function localDateKey(at: number): string {
 
 function charCount(text: string): number {
   return Array.from(text).length
+}
+
+/** `Date` 能表示的范围；坏时间戳会让 `toISOString()` 抛错，渲染前必须先挡住。 */
+function isValidTimestamp(at: number): boolean {
+  return Number.isFinite(at) && Math.abs(at) <= 8_640_000_000_000_000
 }
 
 function isEnoent(error: unknown): boolean {
