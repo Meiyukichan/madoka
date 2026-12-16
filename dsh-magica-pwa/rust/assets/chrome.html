@@ -87,7 +87,7 @@
 	/* Chrome 模型：页签贴标题栏底部、顶部圆角；基准宽 180px，空间不够等比收缩（最小 48px），
 	   富余时最多 220px。宽度与标题长短无关，增删标签时位置不会乱跳。 */
 	.tab { --tab-fill: var(--tab-bg); position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 6px;
-		height: calc(var(--bar-h, 32px) - 6px); padding: 0 5px 0 12px; border: 0; border-radius: 8px 8px 0 0;
+		height: calc(var(--bar-h, 32px) - 6px); padding: 0 5px 0 12px; border: 0; border-radius: 6px 6px 0 0;
 		background: var(--tab-bg); color: var(--fg); font-family: var(--dsw-font-family); font-size: 14px; line-height: 1.2; cursor: default;
 		width: 180px; flex: 1 1 auto; min-width: 48px; max-width: 220px;
 		transition: width 140ms ease, background-color 120ms ease; }

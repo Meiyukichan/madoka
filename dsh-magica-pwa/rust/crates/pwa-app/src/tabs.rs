@@ -1090,17 +1090,19 @@ pub(crate) fn build_tab_view(
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
   // 浏览器式缩放：Ctrl+滚轮 / Ctrl+= / Ctrl+- / Ctrl+0，由 Rust 侧记缩放比并刷新标题栏百分比。
-  document.addEventListener('wheel', (e) => {{
+  // 走 window 捕获阶段：DSH 页面自己的 keydown/wheel 处理可能 stopPropagation，
+  // 冒泡阶段的监听会被拦掉（Ctrl+± 偶发不生效）。
+  window.addEventListener('wheel', (e) => {{
     if (!e.ctrlKey) return;
     e.preventDefault();
     post('zoom:{id}:' + (e.deltaY < 0 ? 1 : -1));
-  }}, {{ passive: false }});
-  document.addEventListener('keydown', (e) => {{
+  }}, {{ passive: false, capture: true }});
+  window.addEventListener('keydown', (e) => {{
     if (!e.ctrlKey || e.altKey) return;
     if (e.key === '=' || e.key === '+') {{ e.preventDefault(); post('zoom:{id}:1'); }}
     else if (e.key === '-') {{ e.preventDefault(); post('zoom:{id}:-1'); }}
     else if (e.key === '0') {{ e.preventDefault(); post('zoom:{id}:0'); }}
-  }});
+  }}, true);
   // F12 打开 DevTools（capture 阶段先拿到，输入框里也能生效）。
   document.addEventListener('keydown', (e) => {{
     if (e.key !== 'F12') return;
