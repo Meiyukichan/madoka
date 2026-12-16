@@ -82,7 +82,7 @@
 
 	/* 标签多的时候要**能收缩**，否则超出部分被裁掉、也点不到（12 个标签只显示 3 个）。 */
 	#tabs { display: flex; align-items: flex-end; align-self: stretch; gap: 0; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden;
-		padding: 0 6px; scrollbar-width: none; }
+		padding: 0 10px; scrollbar-width: none; }
 	#tabs::-webkit-scrollbar { display: none; }
 	/* Chrome 模型：页签贴标题栏底部、顶部圆角；基准宽 180px，空间不够等比收缩（最小 48px），
 	   富余时最多 220px。宽度与标题长短无关，增删标签时位置不会乱跳。 */
@@ -91,20 +91,22 @@
 		background: var(--tab-bg); color: var(--fg); font-family: var(--dsw-font-family); font-size: 14px; line-height: 1.2; cursor: default;
 		width: 180px; flex: 1 1 auto; min-width: 48px; max-width: 220px;
 		transition: width 140ms ease, background-color 120ms ease; }
-	/* 页签底部左右各 6px 的向外小坡度（Chrome tab 底角曲线）：用径向渐变在页签外侧补两个角，
-	   颜色跟随当前页签底色（--tab-fill），未激活透明底时自然不可见。 */
-	.tab .curve { position: absolute; bottom: 0; width: 6px; height: 6px; pointer-events: none; }
-	.tab .curve.left { left: -6px; background: radial-gradient(circle at 0 0, transparent 5.5px, var(--tab-fill) 6px); }
-	.tab .curve.right { right: -6px; background: radial-gradient(circle at 100% 0, transparent 5.5px, var(--tab-fill) 6px); }
+	/* 页签底部左右各 10px 的向外小坡度（Chrome tab 底角曲线）：用径向渐变在页签外侧补两个角，
+	   颜色跟随当前页签底色（--tab-fill），未激活透明底时自然不可见。渐变末端留 1px 羽化，
+	   避免硬边和矩形边线感。 */
+	.tab .curve { position: absolute; bottom: 0; width: 10px; height: 10px; pointer-events: none; }
+	.tab .curve.left { left: -10px; background: radial-gradient(circle at 0 0, transparent 9px, var(--tab-fill) 10px); }
+	.tab .curve.right { right: -10px; background: radial-gradient(circle at 100% 0, transparent 9px, var(--tab-fill) 10px); }
 	/* 非激活页签之间的细分隔线（Chrome 的 tab separator）；激活/悬停时让位。 */
 	.tab + .tab::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px;
 		background: var(--tab-separator); pointer-events: none; }
 	.tab[aria-selected="true"]::before, .tab:hover::before,
 	.tab[aria-selected="true"] + .tab::before, .tab:hover + .tab::before { opacity: 0; }
 	.tab:hover { --tab-fill: var(--hover); background: var(--hover); color: var(--fg); }
-	/* 激活页签：实心/同色底 + 细描边 + 阴影，深色与浅色主题都能一眼看出选中。 */
+	/* 激活页签：实心/同色底 + 顶部高光；不用整圈 inset 描边，否则矩形边框会在底部曲线外侧
+	   露出一条竖线/底边（用户反馈的「中间矩形竖线」）。 */
 	.tab[aria-selected="true"] { --tab-fill: var(--tab-active-bg); background: var(--tab-active-bg); color: var(--fg); z-index: 1;
-		box-shadow: inset 0 0 0 .5px var(--tab-active-ring), var(--tab-active-shadow); }
+		box-shadow: inset 0 .5px 0 var(--tab-active-ring); }
 	/* Home 页签的鲸鱼图标：放在标题左侧当 favicon（Chrome 页签是图标/标题/关闭三段式）。 */
 	.tab .icon { flex: 0 0 auto; width: 13px; height: 13px; pointer-events: none; opacity: .85; }
 	.tab .icon svg { width: 13px; height: 13px; fill: currentColor; display: block; }
