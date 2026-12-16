@@ -70,8 +70,15 @@ export interface ReinjectOptions {
   readonly routeOf: (sessionId: string) => { readonly appId: string; readonly trackId: string } | undefined
   /** 关系表还没写入时的重试节奏；缺省 `DEFAULT_RETRY_DELAYS_MS`。 */
   readonly retryDelaysMs?: readonly number[]
-  /** 按会话渲染上下文（每次重算，含 bot/owner/issueId/群名等动态值）。 */
-  readonly render: (sessionId: string) => readonly DeliveryEntry[]
+  /**
+   * 按会话渲染上下文（每次重算，含 bot/owner/issueId/群名等动态值）。
+   * `afterCompaction` 只在压缩完成后的重投时为 true：此时额外带上助手用
+   * imp_response remember:true 记住的回复（首次注入 / 恢复不需要，历史里已有）。
+   */
+  readonly render: (
+    sessionId: string,
+    options?: { readonly afterCompaction?: boolean },
+  ) => readonly DeliveryEntry[]
   /** 宿主 agent（`agents.get(sessionId)`）。 */
   readonly agentOf: (sessionId: string) => AgentWithHistory | undefined
   readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
@@ -245,7 +252,7 @@ export class ContextReinjector {
 
   private reinject(sessionId: string, reason: string): boolean {
     const delivery = this.sessions.get(sessionId)
-    const entries = this.options.render(sessionId)
+    const entries = this.options.render(sessionId, { afterCompaction: true })
     if (entries.length === 0) return false
     if (delivery === undefined) return this.attach(sessionId)
     delivery.handle.push(entries)

@@ -1,12 +1,13 @@
 /**
  * 装配层的单测：服务/工具注册、会话上下文构建、馆长可关、dispose 收口。
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
+import { RememberedStore } from '../../src/host/imp/context/assistant-memory.ts'
 import { assemble } from '../../src/host/imp/assembly.ts'
 import { resolveConfig } from '../../src/host/imp/config.ts'
 import { syncScaffold } from '../../src/host/imp/scaffold.ts'
@@ -131,6 +132,91 @@ describe('assemble', () => {
     assert.deepEqual(handle.taskContextsOf(undefined), [])
     assert.deepEqual(handle.taskContextsOf('issue-unknown'), [])
     handle.dispose()
+  })
+
+  it('re-injects persona/protocol/custom contexts and only the current remember window after compaction', async () => {
+    const { ctx } = fakeCtx()
+    const handle = assemble({ ctx, config: resolveConfig({ root }), log, curator: false })
+    try {
+      await handle.service.templates.publish({
+        templateId: 'qq-butler',
+        label: 'qq',
+        name: { zh: '知识管家' },
+        description: '整理资料',
+        plugin: '@acme/plugin',
+      })
+      const created = await handle.service.apps.create({
+        name: 'Butler',
+        templateId: 'qq-butler',
+        account: { bot: 'bot', owner: 'r1' },
+      })
+      assert.equal(created.ok, true)
+      if (!created.ok) return
+      const trackId = handle.service.tracks.createTrack(created.app.appId, { label: '测试群' }).trackId
+      handle.sessions.rebuild({ revision: 1, links: { 'issue-1': { assigneeSessionId: 's1' } } })
+      handle.service.useGateway({
+        ownerAccount: () => 'yukino',
+        async submit() {
+          return { ok: true, issueId: 'issue-1' }
+        },
+        async status() {
+          return { status: 'running' }
+        },
+        async addComment() {
+          return { ok: true, commentId: 'c1' }
+        },
+        async uploadAttachment() {
+          return { ok: true }
+        },
+      })
+      await handle.service.tracks.ensureIssue(created.app.appId, trackId)
+      handle.sessions.rebuild({ revision: 1, links: { 'issue-1': { assigneeSessionId: 's1' } } })
+      assert.equal(handle.sessions.isOurs('s1'), true)
+
+      const offContext = handle.service.contexts.register({
+        id: 'demo',
+        position: 'after',
+        render: () => [{ tag: 'demo', text: 'custom context' }],
+      })
+      const store = new RememberedStore()
+      store.remember(created.app.libraryDir, trackId, 'first <remembered> & more', 1_700_000_000_000)
+
+      // 正常注入：persona 里列出 remember 库，但没有 remember 上下文。
+      const initial = handle.contextsOfSession('s1')
+      assert.deepEqual(initial.map(entry => entry.name), [
+        'imp-qq-persona',
+        'imp-qq-protocol',
+        'imp-qq-context-demo',
+      ])
+      assert.ok(initial[0]?.text.includes(`<library name="remember" path="remember/${trackId}/"`))
+
+      // 压缩后：persona / protocol / 自定义上下文 / remember 全部重投，
+      // remember 紧跟 protocol、位于 after 自定义上下文之前。
+      const compacted = handle.contextsOfSession('s1', { afterCompaction: true })
+      assert.deepEqual(compacted.map(entry => entry.name), [
+        'imp-qq-persona',
+        'imp-qq-protocol',
+        'imp-qq-context-remembered',
+        'imp-qq-context-demo',
+      ])
+      const remembered = compacted[2]
+      assert.ok(remembered?.text.includes(
+        '<message bot="bot" index="1" at="2023-11-14T22:13:20.000Z">first &lt;remembered&gt; &amp; more</message>',
+      ))
+      assert.equal(existsSync(join(created.app.libraryDir, 'remember', trackId, 'now.json')), false)
+      assert.equal(existsSync(join(created.app.libraryDir, 'remember', trackId, 'archive')), true)
+
+      // 下一次压缩没有新 remember：旧区间不会被重复携带。
+      const next = handle.contextsOfSession('s1', { afterCompaction: true })
+      assert.deepEqual(next.map(entry => entry.name), [
+        'imp-qq-persona',
+        'imp-qq-protocol',
+        'imp-qq-context-demo',
+      ])
+      offContext()
+    } finally {
+      handle.dispose()
+    }
   })
 
   it('starts and stops the curator timer', () => {

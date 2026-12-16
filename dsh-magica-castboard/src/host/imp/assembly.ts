@@ -12,6 +12,11 @@ import { join } from 'node:path'
 import type { EventLogger } from '@meiyukichan/dsh-magica-spellbook'
 
 import type { ResolvedConfig } from './config.ts'
+import {
+  RememberedStore,
+  insertAfterProtocol,
+  rememberedContextEntry,
+} from './context/assistant-memory.ts'
 import { buildPersonaXml } from './context/persona-context.ts'
 import { loadPersonaContext, readDisciplineRules } from './context/persona-source.ts'
 import { buildProtocolXml } from './context/protocol-context.ts'
@@ -35,7 +40,7 @@ import { appendNote } from './notes/queue.ts'
 import { readLinkTable } from './sessions/link.ts'
 import { LinkWatcher } from './sessions/watcher.ts'
 import { SessionRegistry } from './sessions/registry.ts'
-import { castboardLinkFile, partnerRoot } from './storage/paths.ts'
+import { castboardLinkFile, partnerRoot, rememberTrackRelative } from './storage/paths.ts'
 import { ImpService } from './service.ts'
 import { isStaleIssue } from './tracks/schema.ts'
 import { buildImpNoteSpec, type ImpNoteSpec } from './tools/imp-note.ts'
@@ -256,8 +261,11 @@ export interface AssemblyHandle {
 
   /** 会话 → 我们的路由（助手 + 频道）；不是我们的会话返回 undefined。 */
   routeOfSession(sessionId: string): { readonly appId: string; readonly trackId: string } | undefined
-  /** 会话当前的具名上下文（每次现算，供重投用，§6.5）。 */
-  contextsOfSession(sessionId: string): readonly {
+  /**
+   * 会话当前的具名上下文（每次现算，供重投用，§6.5）。
+   * `afterCompaction: true` 时额外带上助手用 `imp_response remember:true` 留下的回复。
+   */
+  contextsOfSession(sessionId: string, options?: { readonly afterCompaction?: boolean }): readonly {
     name: string
     text: string
     form?: 'instructions'
@@ -282,6 +290,9 @@ export interface AssemblyHandle {
 export function assemble(options: AssemblyOptions): AssemblyHandle {
   const { config, log } = options
   const service = new ImpService(config, log)
+  const remembered = new RememberedStore({
+    log: (level, event, detail) => { log.logEvent(level, event, detail) },
+  })
   service.apps.ready()
   service.tracks.ready()
 
@@ -366,7 +377,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
 
-  registerTools(options, service, sessions, log)
+  registerTools(options, service, sessions, log, remembered)
 
   /** 装配期注册的监听器，卸载时统一注销。 */
   const disposers: Array<() => void> = []
@@ -381,7 +392,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
         // 已卸载
       }
     }
-    toolDisposers = registerTools(options, service, sessions, log)
+    toolDisposers = registerTools(options, service, sessions, log, remembered)
     log.logEvent('info', 'imp-note-rebuilt', `channels=${String(service.channels.size)}`)
   }
   const offChannels = service.channels.onChange(rebuildTools)
@@ -591,8 +602,26 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       const route = sessions.resolve(sessionId)
       return route === undefined ? undefined : { appId: route.appId, trackId: route.trackId }
     },
-    contextsOfSession: (sessionId) =>
-      sectionsOfSession(service, sessions, sessionId).map(item => ({ name: item.name, text: item.text, form: 'instructions' as const })),
+    contextsOfSession: (sessionId, contextOptions) => {
+      const entries = sectionsOfSession(service, sessions, sessionId)
+        .map(item => ({ name: item.name, text: item.text, form: 'instructions' as const }))
+      if (contextOptions?.afterCompaction !== true) return entries
+      const route = sessions.resolve(sessionId)
+      if (route === undefined) return entries
+      const app = service.apps.get(route.appId)
+      if (app === undefined) return entries
+      // 只取「上一次压缩 → 这一次压缩」之间的记录，取完即清空本区间；历史进归档。
+      const messages = remembered.consume(app.libraryDir, route.trackId)
+      if (messages.length === 0) return entries
+      // `imp_response` 只会是 bot 自己发的：bot 用 persona 里 <assistant bot="..."> 的值；
+      // 极端情况下助手表读不到 bot 时退回 appId，至少仍能辨认是哪条助手线。
+      const bot = app.account.bot.trim() || route.appId
+      const entry = rememberedContextEntry({ label: route.label, bot, messages })
+      if (entry === undefined) return entries
+      log.logEvent('info', 'imp-context-remembered',
+        `${route.appId}/${route.trackId}: ${String(messages.length)} messages`)
+      return insertAfterProtocol(entries, protocolSectionOf(route.label), entry)
+    },
     /**
      * **助手（IM）会话**的 id：由 imp 自己的 track 反查，而不是 link 表全量。
      *
@@ -672,6 +701,7 @@ function sectionsFor(
   })
   const persona = buildPersonaXml({
     ...personaInput,
+    rememberPath: rememberTrackRelative(track.trackId),
     channels: service.channels.summariesFor(labelCtx),
     blocks: service.channels.blocksFor(labelCtx),
   })
@@ -740,6 +770,7 @@ function registerTools(
   service: ImpService,
   sessions: SessionRegistry,
   log: EventLogger,
+  remembered: RememberedStore,
 ): Array<() => void> {
   const register = options.registerTool ?? defaultRegister(options.ctx)
   const wrap = options.wrapTool ?? (spec => spec)
@@ -756,7 +787,19 @@ function registerTools(
       // §7.2：换代后的旧 issue 不再接收回复，宁可不发也不发错地方。
       const track = service.tracks.getTrack(route.appId, route.trackId)
       if (isStaleIssue(track, route.issueId)) return { ok: false, error: 'issue-rotated' }
-      return await service.messages.deliverTo(route.label, message, route)
+      const result = await service.messages.deliverTo(route.label, message, route)
+      // 只有真的送出去了才记：没送到的回复不该在压缩后冒充「已经告诉过用户」。
+      if (result.ok && message.remember === true && message.silent !== true) {
+        const app = service.apps.get(route.appId)
+        if (app === undefined) {
+          log.logEvent('warn', 'remembered-app-missing', `${route.appId}/${route.trackId}`)
+        } else {
+          remembered.remember(app.libraryDir, route.trackId, message.text)
+          log.logEvent('info', 'imp-response-remembered',
+            `${route.trackId}: ${String(message.text.length)} chars`)
+        }
+      }
+      return result
     },
   })
   add(wrap(response))

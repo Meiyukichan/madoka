@@ -338,7 +338,12 @@ export interface ImpSendResult {
 
 /** 出向投递：把会话的回复送到平台。 */
 export type ImpResponseDeliver = (
-  message: { readonly text: string; readonly attachments?: readonly string[] },
+  message: {
+    readonly text: string
+    readonly attachments?: readonly string[]
+    /** 群聊里要 @ 的目标（open_id 或 `all`）；平台适配器按自己的协议转成 mention。 */
+    readonly at?: string
+  },
   route?: { readonly label: string; readonly appId: string; readonly trackId: string },
 ) => Promise<{ readonly ok: boolean; readonly deliveredTo?: string; readonly error?: string }>
   | { readonly ok: boolean; readonly deliveredTo?: string; readonly error?: string }

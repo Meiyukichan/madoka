@@ -19,6 +19,11 @@ export function protocolSectionOf(label: string): string {
   return `imp-${label}-protocol`
 }
 
+/** 助手用 imp_response remember:true 留下的回复（压缩后重投）的 section 名。 */
+export function rememberedSectionOf(label: string): string {
+  return `imp-${label}-context-remembered`
+}
+
 /** 接入插件自定义上下文的 section 名。 */
 export function customContextSectionOf(label: string, id: string): string {
   return `imp-${label}-context-${id}`

@@ -39,6 +39,20 @@ function atPrefix(at: readonly string[] | undefined): string {
   return `${at.map(id => (id === 'all' ? '<at user_id="all"></at>' : `<at user_id="${id}"></at>`)).join(' ')} `
 }
 
+/**
+ * `imp_response` 的 `at` 参数只在**群聊**里转成真正的飞书 @ 前缀；私聊忽略。
+ * 飞书文本消息用 `<at user_id="ou_xxx"></at>`（`all` 表示 @所有人）。
+ */
+export function targetForReply(input: {
+  readonly chatId: string
+  readonly chatType: 'p2p' | 'group'
+  readonly at?: string
+}): SendTarget {
+  const at = input.at?.trim() ?? ''
+  if (input.chatType !== 'group' || at === '') return { chatId: input.chatId }
+  return { chatId: input.chatId, at: [at] }
+}
+
 export class LarkOutbound {
   private readonly client: LarkClient
   private readonly fetchImpl: typeof fetch

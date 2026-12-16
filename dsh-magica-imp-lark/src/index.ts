@@ -16,7 +16,7 @@ import { listChatHistory } from './lark/history.ts'
 import { analyzeArrival, backfillArrival, markDelayed } from './lark/arrival.ts'
 import { IMP_SDK_VERSION } from '@meiyukichan/dsh-magica-imp'
 
-import { LarkOutbound } from './lark/outbound.ts'
+import { LarkOutbound, targetForReply } from './lark/outbound.ts'
 import { SessionStore } from './store/sessions.ts'
 import { ensureDir } from './store/atomic.ts'
 import { LarkService, type ImpFace } from './service.ts'
@@ -407,7 +407,11 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         log.logEvent('warn', 'lark-response-no-client', `${session.appId}`)
         return { ok: false, error: 'no-client' }
       }
-      const target = { chatId: session.chatId }
+      const target = targetForReply({
+        chatId: session.chatId,
+        chatType: session.chatType,
+        ...(message.at === undefined ? {} : { at: message.at }),
+      })
       if (message.text !== '') await outbound.sendText(target, message.text)
       for (const path of message.attachments ?? []) {
         if (/\.(png|jpe?g|gif|webp)$/i.test(path)) await outbound.sendImage(target, path)

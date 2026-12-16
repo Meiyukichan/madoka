@@ -72,6 +72,8 @@ export interface PersonaContextInput {
   readonly skills: readonly PersonaSkillRef[]
   readonly channels: readonly PersonaChannelView[]
   readonly blocks: readonly PersonaBlockView[]
+  /** 当前 track 的 remember 库相对路径（`remember/<trackId>/`）；缺省不渲染该库。 */
+  readonly rememberPath?: string
 }
 
 /**
@@ -157,8 +159,21 @@ export function librariesXml(input: PersonaContextInput): string | undefined {
   if (input.memoryDocs.length > 0) {
     parts.push(libraryXml('memory', 'memory/', 'Read here to recall how you did something last time, what a thing is, what a repository contains, or to check past mistakes before acting; if unsure where to look, read index.md first.', input.memoryDocs, MEMORY_MAX))
   }
+  if (input.rememberPath !== undefined && input.rememberPath !== '') {
+    parts.push(rememberLibraryXml(input.rememberPath))
+  }
   if (parts.length === 0) return undefined
   return `<libraries>\n${parts.join('\n')}\n</libraries>`
+}
+
+/** 重要回复库：只给路径与用途，按需搜索，不主动通读。 */
+function rememberLibraryXml(path: string): string {
+  return [
+    `<library name="remember" path="${escapeXmlAttr(path)}" hint="Your own important replies (remember:true); search here only when you need to recall what you told the user.">`,
+    '<doc path="now.json">Current window: replies remembered since the last compaction</doc>',
+    '<doc path="archive/">History: one JSON per compaction day, under archive/YYYY-MM/DD.json</doc>',
+    '</library>',
+  ].join('\n')
 }
 
 function libraryXml(

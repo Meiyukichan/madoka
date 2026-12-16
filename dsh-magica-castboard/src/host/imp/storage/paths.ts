@@ -63,6 +63,39 @@ export function settingsFile(root: string): string {
   return join(root, 'imp.settings.json')
 }
 
+/** 助手库根下的 remember 目录：与 persona/、memory/、queue/ 同级。 */
+export function rememberedDir(libraryDir: string): string {
+  return join(libraryDir, 'remember')
+}
+
+/** 单个 track 的 remember 目录（trackId 永不变；issueId 不参与）。 */
+export function rememberTrackDir(libraryDir: string, trackId: string): string {
+  return join(rememberedDir(libraryDir), safeFilePart(trackId))
+}
+
+/** 某个 track 相对助手库根的路径（正斜杠、带尾斜杠，供 persona 的文档路径使用）。 */
+export function rememberTrackRelative(trackId: string): string {
+  return `remember/${safeFilePart(trackId)}/`
+}
+
+/** 当前压缩区间（尚未被压缩消费）的文件。 */
+export function rememberNowFile(libraryDir: string, trackId: string): string {
+  return join(rememberTrackDir(libraryDir, trackId), 'now.json')
+}
+
+/** 压缩历史归档：按压缩当天本地日期 `archive/YYYY-MM/DD.json`。 */
+export function rememberArchiveFile(libraryDir: string, trackId: string, at: number): string {
+  const date = new Date(at)
+  const month = `${String(date.getFullYear())}-${String(date.getMonth() + 1).padStart(2, '0')}`
+  const day = `${String(date.getDate()).padStart(2, '0')}.json`
+  return join(rememberTrackDir(libraryDir, trackId), 'archive', month, day)
+}
+
+function safeFilePart(value: string): string {
+  const cleaned = value.replace(/[^A-Za-z0-9._-]/g, '_')
+  return cleaned === '' || cleaned === '.' || cleaned === '..' ? '_' : cleaned
+}
+
 /** 某助手的待蒸馏队列目录。 */
 export function queueDir(root: string, appId: string): string {
   return join(appDir(root, appId), 'queue')

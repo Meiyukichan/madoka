@@ -166,7 +166,7 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
   }
   const reinjector = new ContextReinjector({
     routeOf: sessionId => handle.routeOfSession(sessionId),
-    render: sessionId => handle.contextsOfSession(sessionId),
+    render: (sessionId, options) => handle.contextsOfSession(sessionId, options),
     agentOf: sessionId => (runtime.get?.('agents') as AgentsFace | undefined)?.get(sessionId),
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })

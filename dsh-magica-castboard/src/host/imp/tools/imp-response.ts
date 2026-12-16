@@ -24,7 +24,10 @@ export interface ImpResponseSpec {
     render(args: unknown, value: unknown): Array<{ type: 'text'; text: string }>
   }
   readonly timeoutMs: number
-  execute(args: { text: string; attachments?: string[]; silent?: boolean }, exec: unknown): Promise<ImpDeliveryResult>
+  execute(
+    args: { text: string; attachments?: string[]; silent?: boolean; remember?: boolean; at?: string },
+    exec: unknown,
+  ): Promise<ImpDeliveryResult>
 }
 
 /** 从工具执行上下文里取 sessionId（与 castboard 同一个约定）。 */
@@ -53,6 +56,14 @@ export function buildImpResponseSpec(deps: ImpResponseToolDeps): ImpResponseSpec
         description: 'Absolute paths of images or files to send, at most 10; must stay inside your library directory.',
       },
       silent: { type: 'boolean', description: 'true = send nothing this turn.' },
+      remember: {
+        type: 'boolean',
+        description: 'true = keep this reply: after a context compaction it is re-injected into this session so you still know what you told the user (default false). This is session memory, not a library note.',
+      },
+      at: {
+        type: 'string',
+        description: 'Optional @ target for group chats: an open_id or "all"; the platform adapter turns it into a mention. Usually omit.',
+      },
     },
     output: {
       schema: { type: 'json' },
@@ -68,10 +79,13 @@ export function buildImpResponseSpec(deps: ImpResponseToolDeps): ImpResponseSpec
         : []
       if (attachments.length > 10) return { ok: false, error: 'attachment-limited' }
 
+      const at = typeof args.at === 'string' ? args.at.trim() : ''
       return await deps.respond(sessionId, {
         text: args.text,
         ...(attachments.length > 0 ? { attachments } : {}),
         ...(args.silent === true ? { silent: true } : {}),
+        ...(args.remember === true ? { remember: true } : {}),
+        ...(at === '' ? {} : { at }),
       })
     },
   }

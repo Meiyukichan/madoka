@@ -61,6 +61,10 @@ export interface ImpOutboundMessage {
   readonly text: string
   readonly attachments?: readonly string[]
   readonly silent?: boolean
+  /** 群聊里要 @ 的目标（open_id，或 `all`）；由平台适配器转成真正的 mention。 */
+  readonly at?: string
+  /** 成功送达后记住这条助手回复，上下文压缩后重新注入；默认 false。 */
+  readonly remember?: boolean
 }
 
 export interface ImpDeliveryResult {
