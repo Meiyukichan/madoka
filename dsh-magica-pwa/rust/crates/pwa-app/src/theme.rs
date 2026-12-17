@@ -128,6 +128,20 @@ pub(crate) fn theme_rgba() -> (u8, u8, u8, u8) {
     (r, g, b, 255)
 }
 
+/// 当前允许决定标题栏/窗口主题的页签：活动页是 DSH 就用它，否则回退 home 页签
+/// （外部站点如 GitHub 没有 DSH 主题标记，不能让它控制标题栏）。
+pub(crate) fn theme_owner_id(shell: &Shell) -> Option<u32> {
+    match shell.tabs.iter().find(|tab| tab.id == shell.active) {
+        Some(tab) if tab.is_dsh => Some(tab.id),
+        _ => shell
+            .tabs
+            .iter()
+            .find(|tab| tab.home)
+            .map(|tab| tab.id)
+            .or_else(|| shell.tabs.iter().find(|tab| tab.id == shell.active).map(|tab| tab.id)),
+    }
+}
+
 pub(crate) fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<(u32, String)>) {
     // 回调必须 Send（wry 在 webview 线程上执行），所以不能把 Rc 带进去：
     // 用 channel 把结果送回来，由主线程处理。
@@ -135,15 +149,8 @@ pub(crate) fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sende
     let shell = state.borrow();
     // 主题探测对象：当前标签是 DSH 页面就跟随它，否则回退到 home 标签。
     // 外部站点（如 GitHub）没有 DSH 的主题标记，跟着它会把标题栏带成深色。
-    let is_dsh_tab = |tab: &Tab| tab.is_dsh;
-    let probe_id = match shell.tabs.iter().find(|tab| tab.id == shell.active) {
-        Some(tab) if is_dsh_tab(tab) => tab.id,
-        _ => shell
-            .tabs
-            .iter()
-            .find(|tab| tab.home)
-            .map(|tab| tab.id)
-            .unwrap_or(shell.active),
+    let Some(probe_id) = theme_owner_id(&shell) else {
+        return;
     };
     let Some(tab) = shell.tabs.iter().find(|tab| tab.id == probe_id) else {
         return;
@@ -158,7 +165,14 @@ pub(crate) fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sende
 }
 
 /// 处理探针结果：更新标签名与主题（只在真的变了时才动）。
-pub(crate) fn handle_theme_probe(state: &Rc<RefCell<Shell>>, _probe_id: u32, result: &str) {
+pub(crate) fn handle_theme_probe(state: &Rc<RefCell<Shell>>, probe_id: u32, result: &str) {
+    // 切换页签后旧页签的异步探测可能才回来；只有当前主题所属页签的结果能生效。
+    {
+        let shell = state.borrow();
+        if theme_owner_id(&shell) != Some(probe_id) {
+            return;
+        }
+    }
     let text = result.trim_matches('"').replace("\\\"", "\"");
     let dark = text.contains("\"dark\":true");
     let color = extract_field(&text, "color");

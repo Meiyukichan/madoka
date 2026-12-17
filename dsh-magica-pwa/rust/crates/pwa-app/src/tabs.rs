@@ -279,6 +279,19 @@ pub(crate) fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
         }
     }
     unload_excess_tabs(&mut shell);
+    drop(shell);
+    refresh_theme_owner(state);
+}
+
+/// 切换标签后让当前主题所属页签立刻上报一次主题（避免等 1.2s 轮询才开始换肤）。
+pub(crate) fn refresh_theme_owner(state: &Rc<RefCell<Shell>>) {
+    let shell = state.borrow();
+    let Some(id) = theme_owner_id(&shell) else {
+        return;
+    };
+    if let Some(tab) = shell.tabs.iter().find(|tab| tab.id == id) {
+        tab.eval("window.__reportTheme && window.__reportTheme()");
+    }
 }
 
 /// 按需重建被丢弃的标签：用同一条构建链新建 WebView，再按当前布局摆好。
@@ -464,6 +477,10 @@ pub(crate) fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
             tab.set_visible(tab.id == next);
         }
     }
+    drop(shell);
+    // 关闭的页签进了复用池仍在跑 JS（会继续上报主题）；立刻让新活动页签上报一次，
+    // 避免短时间内沿用被关页签的主题。
+    refresh_theme_owner(state);
 }
 
 /// 把标签表推给标题栏页面（它只负责画，状态一直在 Rust 这边）。
@@ -1455,8 +1472,10 @@ pub(crate) fn build_tab_view(
       post('dsh:{id}:' + (isDsh ? '1' : '0'));
     }}
     if (!isDsh) return;
-    post('theme:' + (dark ? 'dark' : 'light') + ':' + color);
+    post('theme:{id}:' + (dark ? 'dark' : 'light') + ':' + color);
   }};
+  // 供 Rust 在切换标签后立刻请求一次主题上报（不用等 1.2s 轮询）。
+  window.__reportTheme = readTheme;
   const watchTheme = () => {{
     readTheme();
     if (document.body) {{

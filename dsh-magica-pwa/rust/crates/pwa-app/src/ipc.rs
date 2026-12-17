@@ -205,8 +205,26 @@ pub(crate) fn handle_command(state: &Rc<RefCell<Shell>>, raw: &str) {
             }
         }
         "theme" => {
-            // theme:<dark|light>:<#rrggbb?>
+            // theme:<tabId>:<dark|light>:<#rrggbb?>（旧格式 theme:<mode>:<color> 兼容）。
+            // 只允许当前主题所属页签（活动 DSH 页签，否则 home）改全局主题：关闭后进入
+            // 复用池的页签仍在跑 JS，未过滤时浅色池页签会和深色活动页签每秒互相覆盖，导致闪烁。
             let rest = argument.unwrap_or("");
+            let (scope, rest) = match rest.split_once(':') {
+                Some((id_text, tail)) => match id_text.parse::<u32>() {
+                    Ok(id) => (Some(id), tail),
+                    Err(_) => (None, rest),
+                },
+                None => (None, rest),
+            };
+            if let Some(tab_id) = scope {
+                let owner = {
+                    let shell = state.borrow();
+                    theme_owner_id(&shell)
+                };
+                if owner != Some(tab_id) {
+                    return;
+                }
+            }
             let (mode, color) = rest.split_once(':').unwrap_or((rest, ""));
             apply_theme(state, mode, color);
         }
