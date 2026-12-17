@@ -10,6 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { PwaSettings } from '../shared.ts'
 import { PwaDesktopController } from './controller.ts'
 import { en, NS, zh } from './locales.ts'
+import { setupNavIcon } from './nav-icon.ts'
 import { PwaDesktopSection } from './PwaDesktopSection.tsx'
 import { installStyles } from './styles.ts'
 
@@ -34,6 +35,7 @@ export function apply(ctx: Context): void {
   const controller = new PwaDesktopController()
 
   client.effect(() => client.locale.register(NS, { zh, en }), 'dsh-magica-pwa: dictionaries')
+  client.effect(() => setupNavIcon(() => t('nav')), 'dsh-magica-pwa: nav icon')
   client.effect(() => installStyles(), 'dsh-magica-pwa: styles')
   client.effect(() => () => { controller.dispose() }, 'dsh-magica-pwa: controller')
 
