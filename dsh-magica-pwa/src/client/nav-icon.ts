@@ -12,9 +12,9 @@
 const MARKER = 'data-dsh-magica-pwa-nav'
 const STYLE_ID = 'dsh-magica-pwa-nav-icon'
 
-/** 16×16 desktop/PWA window glyph, percent-encoded for CSS url() (single quotes, no base64). */
+/** 16×16 desktop monitor with an app window glyph, percent-encoded for CSS url() (single quotes, no base64). */
 const APP_WINDOW_SVG =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='1.5' y='2.2' width='13' height='11.6' rx='2'/%3E%3Cpath d='M1.5 5.6h13'/%3E%3Cpath d='M3.6 3.9h.01M5.4 3.9h.01M7.2 3.9h.01'/%3E%3Cpath d='M4.5 8.3h7M4.5 10.6h4.2'/%3E%3C/svg%3E"
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='1.5' y='2.2' width='13' height='9.2' rx='1.6'/%3E%3Cpath d='M8 11.4v2.1'/%3E%3Cpath d='M5.4 13.5h5.2'/%3E%3Crect x='4.2' y='4.3' width='7.6' height='5' rx='1'/%3E%3C/svg%3E"
 
 const NAV_CSS =
   `[${MARKER}] > svg:first-child{display:none}` +
