@@ -1,21 +1,27 @@
-// 标题栏页面的全部脚本。契约：Rust 是状态的唯一持有人，这里只负责画 + 把点击变成 IPC。
+// All scripts for the title bar page. Contract: Rust is the sole owner of state; this only draws
+// and turns clicks into IPC.
 //
-// IPC 命令名必须与 `crates/pwa-app/src/main.rs` 的 handle_command 完全一致。
+// IPC command names must exactly match handle_command in `crates/pwa-app/src/main.rs`.
 
-// 与 Rust 的 CHROME_SLACK 保持一致：标题栏 WebView 比 #bar 多留 4px 余量，
-// 否则高 DPI 下视口短几像素会裁掉 #bar 底部的留白和分隔线。
+// Keep in sync with Rust's CHROME_SLACK: the title bar WebView gets 4px extra slack beyond #bar,
+// otherwise at high DPI the viewport is a few pixels short and clips #bar's bottom padding and
+// separator.
 const CHROME_SLACK = 4;
-// 标题栏高度（CSS px）：Rust 从 ~/.dsh/storages/dsh-pwa/settings.json 读后注入此占位符。
+// Title bar height (CSS px): Rust reads it from ~/.dsh/storages/dsh-pwa/settings.json and
+// injects this placeholder.
 const BAR_PX = Number(__BAR_HEIGHT__) > 0 ? Number(__BAR_HEIGHT__) : 32;
 document.documentElement.style.setProperty('--bar-h', BAR_PX + 'px');
 const BAR_REST_HEIGHT = BAR_PX + CHROME_SLACK;
 
-// 高度自适应：页面按 CSS 像素算需求，乘以 devicePixelRatio 换成**物理像素**再发给 Rust；
-// Rust 按物理像素设 WebView 大小。不能把 CSS px 当窗口逻辑像素用：两者在高 DPI 下比例不一致。
+// Adaptive height: the page computes its need in CSS pixels, multiplies by devicePixelRatio to
+// get **physical pixels** and sends them to Rust;
+// Rust sets the WebView size in physical pixels. CSS px cannot be used as window logical px:
+// the ratio differs at high DPI.
 let heightNeed = 0;
 
-// 当前所有浮层（菜单 / tooltip / 下载 toast）需要的总高度：取各自底边最大值。
-// 多个浮层同时存在时不能被其中一个收起就压回 32px（会裁掉另一个）。
+// Total height needed by all current overlays (menu / tooltip / download toast): the max of
+// their bottom edges.
+// When several overlays exist, collapsing one must not shrink back to 32px (it would clip another).
 function currentChromeNeed() {
 	const barEl = document.getElementById('bar');
 	let need = barEl ? barEl.getBoundingClientRect().bottom : BAR_PX + CHROME_SLACK;
@@ -46,15 +52,17 @@ function reportBar() {
 const tabsEl = document.getElementById('tabs');
 const bar = document.getElementById('bar');
 const dragEl = document.getElementById('drag');
-// 加号已移除：标签只由 app 打开的链接产生（点击 + 本来就打不开，用户要求去掉）。
+// The plus button was removed: tabs are only created by links opened in the app (clicking +
+// never worked anyway; removed at user request).
 const moreButton = document.getElementById('more');
 const refreshBtn = document.getElementById('refresh');
 const githubBtn = document.getElementById('github');
 const menuEl = document.getElementById('menu');
 const confirmEl = document.getElementById('confirm');
 
-// 页签字体与圆角随标题栏高度分档（同一组区间，避免小标题栏下圆角叠在一起）：
-// 21-25 → 字号 12px / 顶角 4px / 底角 6px；26-30 → 13px / 5px / 8px；31+ → 14px / 6px / 10px。
+// Tab font size and corner radii step with the title bar height (same ranges, avoiding
+// overlapping corners in a short title bar):
+// 21-25 → font 12px / top radius 4px / bottom radius 6px; 26-30 → 13px / 5px / 8px; 31+ → 14px / 6px / 10px.
 function tabMetricsForBar(height) {
 	if (height <= 25) return { font: 12, top: 4, curve: 6 };
 	if (height <= 30) return { font: 13, top: 5, curve: 8 };
@@ -78,8 +86,10 @@ let activeId = 0;
 let canBack = false;
 let canForward = false;
 
-// 首个标签由 Rust 注入到 HTML 里：等 IPC 的 `__sync` 会有一帧空白。
-// 占位符没被替换时（直接打开文件调试）也不能让整段脚本抛错。
+// The first tab is injected into the HTML by Rust: waiting for IPC `__sync` would leave one
+// blank frame.
+// If placeholders were not replaced (opening the file directly for debugging), the whole
+// script must not throw.
 const INITIAL = (() => {
 	try {
 		return { tabs: __TABS__, active: __ACTIVE__ };
@@ -92,12 +102,13 @@ function ipc(command) {
 	try {
 		window.ipc.postMessage(command);
 	} catch (e) {
-		/* 浏览器里预览时没有壳 */
+		/* No shell when previewing in a browser */
 	}
 }
 
-// WebView2 里看不到控制台，把错误送回 Rust 落进 shell.log。
-// F12 里出现的错误也送回 shell.log：console.error/warn 本来只留在控制台里。
+// WebView2 has no visible console; send errors back to Rust to land in shell.log.
+// Errors seen in F12 are also sent to shell.log: console.error/warn normally stay in the
+// console only.
 for (const level of ['error', 'warn']) {
 	const original = console[level].bind(console);
 	console[level] = (...args) => {
@@ -110,14 +121,18 @@ window.onerror = (message, source, line) => {
 	ipc('log:' + message + ' @' + line);
 };
 
+// Pin icon for the home tab (same position/style as the previous pin icon); favorite tabs use a hollow star.
+const PIN_SVG = '<svg viewBox="0 0 16 16"><path d="M10.6 1.6a1 1 0 0 1 1.4 0l2.4 2.4a1 1 0 0 1 0 1.4l-1.7 1.7.5 3.3a1 1 0 0 1-.3.9l-.9.9a1 1 0 0 1-1.4 0L8 9.5l-4.2 4.2a.7.7 0 1 1-1-1L7 8.5 4.3 5.8a1 1 0 0 1 0-1.4l.9-.9a1 1 0 0 1 .9-.3l3.3.5 1.2-1.2z"/></svg>';
+const STAR_SVG = '<svg class="star" viewBox="0 0 16 16"><path d="M8 1.8l1.85 4.05 4.42.55-3.27 3.02.86 4.36L8 11.5l-3.86 2.28.86-4.36L1.73 6.4l4.42-.55z"/></svg>';
+
 /**
- * Rust 每次标签变化都会调一次。
- * @param {{id:number,label:string}[]} list
+ * Rust calls this after every tab change.
+ * @param {{id:number,label:string,home?:boolean,favorite?:boolean}[]} list
  * @param {number} active
  */
 window.__sync = (list, active, back, forward) => {
 	if (window.__tabTipHide) window.__tabTipHide();
-	// Home 页签固定在第一位（像 Edge 的固定标签页），其余按 id 排。
+	// Home tab is fixed first (like Edge's pinned tab); the rest sort by id.
 	TABS = (list || []).slice().sort((a, b) => (b.home ? 1 : 0) - (a.home ? 1 : 0) || a.id - b.id);
 	activeId = active;
 	canBack = !!back;
@@ -126,21 +141,32 @@ window.__sync = (list, active, back, forward) => {
 	for (const tab of TABS) {
 		const button = document.createElement('button');
 		button.className = tab.home ? 'tab has-pin' : 'tab';
+		button.classList.toggle('favorite', !!tab.favorite && !tab.home);
 		button.setAttribute('role', 'tab');
 		button.setAttribute('aria-selected', String(tab.id === active));
-		// Home 页签带鲸鱼图标；其它页签保留同宽空槽，标题才能稳定居中。
+		button.setAttribute('data-favorite', String(!!tab.favorite));
+		// Home tab is always pinned; favorited tabs show a hollow star in the equal-width icon
+		// slot left of the title. Other tabs keep the slot empty so titles stay centered.
 		button.innerHTML =
-			'<span class="icon">' + (tab.home ? '<svg viewBox="0 0 16 16"><path d="M10.6 1.6a1 1 0 0 1 1.4 0l2.4 2.4a1 1 0 0 1 0 1.4l-1.7 1.7.5 3.3a1 1 0 0 1-.3.9l-.9.9a1 1 0 0 1-1.4 0L8 9.5l-4.2 4.2a.7.7 0 1 1-1-1L7 8.5 4.3 5.8a1 1 0 0 1 0-1.4l.9-.9a1 1 0 0 1 .9-.3l3.3.5 1.2-1.2z"/></svg>' : '') + '</span>' +
+			'<span class="icon">' + (tab.home ? PIN_SVG : (tab.favorite ? STAR_SVG : '')) + '</span>' +
 			'<span class="label"></span>' +
 			'<span class="close" aria-label="关闭标签页"><svg viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg></span>' +
 			'<span class="curve left"></span><span class="curve right"></span>';
-		// label 兜底：Rust 那边偶尔会给空串（页面标题还没到），不能让它渲染成空白标签。
+		// Label fallback: Rust occasionally sends an empty string (page title not yet
+		// arrived); it must not render a blank tab.
 		button.querySelector('.label').textContent = tab.label || 'DSH';
 		button.addEventListener('click', (event) => {
 			if (event.target.closest('.close')) return;
 			ipc('activate:' + tab.id);
 		});
-		// Chrome 风格：中键点标签直接关闭（不触发自动滚动/拖拽）。
+		// Double-click a tab to toggle favorite (the home tab is permanently pinned and does not toggle).
+		button.addEventListener('dblclick', (event) => {
+			if (tab.home || (event.target.closest && event.target.closest('.close'))) return;
+			event.preventDefault();
+			ipc('favorite:' + tab.id);
+		});
+		// Chrome style: middle-click a tab closes it directly (without triggering
+		// auto-scroll/drag).
 		button.addEventListener('mousedown', (event) => {
 			if (event.button === 1) event.preventDefault();
 		});
@@ -158,7 +184,8 @@ window.__sync = (list, active, back, forward) => {
 	}
 };
 
-// 只在这几个空白元素上触发拖窗，否则点标签/按钮会被当成拖动。
+// Only these blank elements start a window drag; otherwise clicking tabs/buttons would be
+// treated as dragging.
 function draggable(target) {
 	return target === dragEl || target === bar || target === tabsEl;
 }
@@ -173,14 +200,16 @@ bar.addEventListener('mousedown', (event) => {
 		});
 	}
 
-// 三个窗口按钮：点击实际由 native_frame 的 WM_NCHITTEST（HTMIN/HTMAX/HTCLOSE）接管，
-// 这里保留绑定只是兜底（比如热区判定被改动时仍能点）。
+// Three window buttons: clicks are actually taken over by native_frame's WM_NCHITTEST
+// (HTMIN/HTMAX/HTCLOSE);
+// the bindings here are only a fallback (e.g. still clickable if hot-zone detection changes).
 for (const [id, command] of [['min', 'min'], ['max', 'max'], ['close', 'close']]) {
 	const el = document.getElementById(id);
 	if (el) el.addEventListener('click', () => ipc(command));
 }
 
-// 最大化/还原图标与 tooltip：Rust 在窗口状态变化、以及标题栏页面 ready 时同步。
+// Maximize/restore icon and tooltip: Rust syncs on window state change and when the title bar
+// page is ready.
 window.__setMaximized = function (maximized) {
 	const btn = document.getElementById('max');
 	if (!btn) return;
@@ -196,7 +225,7 @@ if (githubBtn) {
 
 document.addEventListener('keydown', (event) => {
 	if (!event.ctrlKey || event.altKey || event.metaKey) return;
-	// Chrome 风格：Ctrl+T 新标签、Ctrl+W 关当前标签、Ctrl+Tab / Ctrl+Shift+Tab 切换标签。
+	// Chrome style: Ctrl+T new tab, Ctrl+W close current tab, Ctrl+Tab / Ctrl+Shift+Tab switch tabs.
 	if (!event.shiftKey && (event.key === 't' || event.key === 'T')) { event.preventDefault(); ipc('new'); return; }
 	if (!event.shiftKey && (event.key === 'w' || event.key === 'W')) {
 		event.preventDefault();
@@ -217,10 +246,11 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'ArrowRight') { event.preventDefault(); ipc('forward'); return; }
 });
 
-// ── 下拉菜单（DSH 风格，HTML 自绘）──────────────────────────────────────────
+// ── Dropdown menu (DSH style, HTML-drawn) ───────────────────────────────────
 //
-// 标题栏 WebView 只有 32px 高，菜单位于其下会被裁掉：打开时用 `menu-h` 通知 Rust
-// 把 WebView 临时增高到菜单底部，关闭时缩回 32px。
+// The title bar WebView is only 32px tall, so a menu below it would be clipped: on open use
+// `menu-h` to tell Rust
+// to temporarily grow the WebView to the menu bottom; shrink back to 32px on close.
 const MENU_ITEMS = {
 	refresh: [
 		{ label: '刷新当前页面', cmd: 'reload' },
@@ -254,7 +284,8 @@ function closeMenu() {
 }
 
 function openMenu(kind) {
-	// 打开菜单前先收掉 tooltip，否则两者会在同一块区域叠加（用户反馈过）。
+	// Collapse the tooltip before opening the menu, otherwise the two overlap in the same area
+	// (user-reported).
 	if (window.__suppressTip) window.__suppressTip();
 	ipc('log:menu-open ' + kind + ' el=' + (!!menuEl));
 	const items = MENU_ITEMS[kind];
@@ -266,13 +297,16 @@ function openMenu(kind) {
 	menuEl.textContent = '';
 	for (const item of items) {
 		const row = document.createElement('div');
-		// 禁用项外观与普通项完全一致，只是不绑点击（用户要求：保持不变，只是点不动）。
+		// Disabled items look exactly like normal items, just without a click handler (user
+		// request: keep appearance, just not clickable).
 		row.className = item.sep ? 'mi sep' : 'mi';
 		if (!item.sep) {
 			row.textContent = item.label;
-			// disabled 的项外观与普通项完全一致，只是不绑 click —— 点了没有任何反应。
-			// 加个 class 只给自测识别（没有对应 CSS，不影响外观）。
-			// 后退/前进按活动页签的真实历史启用（WebView2 CanGoBack/CanGoForward，由 Rust 同步）。
+			// Disabled items look exactly like normal items, just without a click handler —
+			// clicking does nothing.
+			// Add a class only for self-test detection (no CSS, no visual effect).
+			// Back/forward are enabled based on the active tab's real history (WebView2
+			// CanGoBack/CanGoForward, synced by Rust).
 			const disabled = !!item.disabled || (item.cmd === 'back' && !canBack) || (item.cmd === 'forward' && !canForward);
 			if (disabled) row.classList.add('disabled');
 			if (!disabled) {
@@ -287,18 +321,22 @@ function openMenu(kind) {
 	menuEl.classList.add('open');
 	menuOpen = true;
 	if (moreButton) moreButton.setAttribute('aria-expanded', String(kind === 'more'));
-	// 先加 .open 再量底边，否则量到 0；阴影是 0 8px 28px → 底部再留 8+28+2。
+	// Add .open before measuring the bottom edge, otherwise it measures 0; shadow is
+	// 0 8px 28px → reserve another 8+28+2 at the bottom.
 	const need = Math.ceil(menuEl.getBoundingClientRect().bottom + 8 + 28 + 2);
 	ipc('log:menu-h ' + need);
 	ensureHeight(need);
 }
 
-// 暴露给宿主：自测/宿主脚本按名字打开菜单（闭包里的函数全局看不到）。
+// Exposed to the host: self-tests/host scripts open menus by name (functions in the closure
+// are not globally visible).
 window.__openMenu = openMenu;
 window.__closeMenu = closeMenu;
 
-// 刷新按钮：单击展开下拉；连续点击两下（第二次 click detail>=2）直接刷新当前页。
-// 第一次点击仍会先弹出菜单，第二下立即收起菜单并执行 reload，不会误触标题栏双击最大化。
+// Refresh button: single click opens the dropdown; two quick clicks (second click detail>=2)
+// refresh the current page directly.
+// The first click still opens the menu, the second immediately closes it and reloads, without
+// triggering title-bar double-click maximize.
 if (refreshBtn) refreshBtn.addEventListener('click', (event) => {
 	if (event.detail >= 2) {
 		if (menuOpen) closeMenu();
@@ -309,14 +347,15 @@ if (refreshBtn) refreshBtn.addEventListener('click', (event) => {
 });
 if (moreButton) moreButton.addEventListener('click', () => openMenu('more'));
 
-// 鼠标移出整个标题栏（进入页面）时关掉菜单。
+// Close the menu when the mouse leaves the whole title bar (enters the page).
 document.addEventListener('mouseleave', () => { if (menuOpen) closeMenu(); });
 
-// 鼠标移出整个标题栏（进入页面）时关掉菜单。
+// Close the menu when the mouse leaves the whole title bar (enters the page).
 document.addEventListener('mouseleave', () => { if (menuOpen) closeMenu(); });
 
-// 点菜单以外的地方关闭。注意：**不要**在 window 上挂 blur 关闭 ——
-// 打开菜单会增高 WebView，增高本身会触发 blur，菜单会被自己立刻关掉（实测）。
+// Close when clicking outside the menu. Note: do **not** attach blur on window to close —
+// opening the menu grows the WebView, and growing itself triggers blur, so the menu would
+// close itself immediately (measured).
 document.addEventListener('mousedown', (event) => {
 	if (!menuOpen) return;
 	if (menuEl.contains(event.target)) return;
@@ -324,7 +363,7 @@ document.addEventListener('mousedown', (event) => {
 	closeMenu();
 });
 
-// 探针：确认鼠标事件是否真的进到页面（capture 阶段，不受任何 UI 逻辑影响）。
+// Probe: confirm mouse events actually reach the page (capture phase, unaffected by any UI logic).
 for (const kind of ['mousedown', 'mouseup', 'click']) {
 	document.addEventListener(kind, (event) => {
 		const t = event.target;
@@ -332,12 +371,13 @@ for (const kind of ['mousedown', 'mouseup', 'click']) {
 	}, true);
 }
 
-// ── 主题 ───────────────────────────────────────────────────────────────────
+// ── Theme ───────────────────────────────────────────────────────────────────
 window.__setTheme = (mode, background) => {
 	const root = document.documentElement;
 	root.dataset.theme = mode === 'light' ? 'light' : 'dark';
-	// body 上有模板注入的内联 --bar（优先级高于 html 上的继承值），所以必须写到 body 上，
-	// 否则切换明暗主题后标题栏底色仍停留在启动时的旧颜色。
+	// body has the template-injected inline --bar (higher priority than the inherited value
+	// on html), so it must be set on body,
+	// otherwise after toggling theme the title bar background stays at the old startup color.
 	if (background) {
 		document.body.style.setProperty('--bar', background);
 		root.style.removeProperty('--bar');
@@ -347,7 +387,7 @@ window.__setTheme = (mode, background) => {
 	}
 };
 
-// ── 重启确认条 ─────────────────────────────────────────────────────────────
+// ── Restart confirmation bar ────────────────────────────────────────────────
 window.__confirmRestart = (message) => {
 	if (!confirmEl) return;
 	const text = confirmEl.querySelector('.text');
@@ -370,28 +410,35 @@ if (confirmEl) {
 	});
 }
 
-// 首屏：定义完 `__sync` 之后立刻画一次，不等 Rust 回推。
+// First paint: draw once right after defining `__sync`, without waiting for Rust to push.
 window.__sync(INITIAL.tabs, INITIAL.active);
 ipc('log:chrome ready');
 
-// 边缘缩放/拉伸光标由 Rust 注入的 EDGE_JS 统一处理（标题栏只负责窗口上/左/右边缘，
-// 标签页负责左/右/下边缘，并用顶层透明覆盖层承载光标）。这里不能保留旧的按视口四边
-// 判定：标题栏视口底边会被误认为窗口下边缘，光标状态也会与统一逻辑互相覆盖。
+// Edge resize/stretch cursors are handled uniformly by Rust-injected EDGE_JS (the title bar
+// handles only the top/left/right edges of the window,
+// tabs handle left/right/bottom edges, with a top-level transparent overlay carrying the
+// cursor). Do not keep the old four-viewport-edge
+// decision here: the title bar viewport's bottom edge would be mistaken for the window's
+// bottom edge, and cursor states would overwrite the unified logic.
 
-// ── 自绘 tooltip（替代系统 title）─────────────────────────────────────────────
-// 系统 title 的字体/圆角/阴影跟 DSH 完全不搭；这里用同一个 data-tip 属性自绘。
-// 标题栏 WebView 只有 32px 高，提示条画在下方会被裁掉 —— 悬停时临时增高到 64px。
+// ── Self-drawn tooltip (replaces system title) ──────────────────────────────
+// System title's font/radius/shadow do not match DSH at all; draw it here with the same
+// data-tip attribute.
+// The title bar WebView is only 32px tall, so a tooltip below would be clipped — grow
+// temporarily to 64px on hover.
 (function () {
 	const tip = document.getElementById('tip');
 	if (!tip) return;
 	let hideTimer = 0;
 	let grown = false;
-	// 按下按钮后（菜单/操作已触发）不再弹提示，直到鼠标离开再重置。
+	// After pressing a button (menu/action triggered), do not show tips until the mouse leaves
+	// and resets.
 	let suppressed = false;
 
 	function showTipText(anchor, text) {
-		// 菜单开着的时候不弹 tooltip：tooltip 会把 WebView 高度设成 72，
-		// 正在显示的菜单（需要 145）会被裁成只剩第一行（用户反馈过）。
+		// Do not show the tooltip while a menu is open: the tooltip would set the WebView
+		// height to 72,
+		// clipping the showing menu (needs 145) down to its first row (user-reported).
 		if (menuOpen) return;
 		if (suppressed) return;
 		if (!text) return;
@@ -403,20 +450,23 @@ ipc('log:chrome ready');
 		}
 		const box = anchor.getBoundingClientRect();
 		const width = tip.getBoundingClientRect().width;
-		// 放在锚点**左侧**，避免盖住被悬停的按钮（盖住会让 hover 抖动）；
-		// 左边放不下就放到右侧；超长标题再夹回窗口内。
+		// Place it to the **left** of the anchor to avoid covering the hovered button (covering
+		// causes hover jitter);
+		// if it does not fit on the left, put it on the right; clamp overly long titles back
+		// inside the window.
 		let left = box.left - width - 6;
 		if (left < 6) left = box.right + 6;
 		left = Math.max(6, Math.min(left, window.innerWidth - width - 6));
 		tip.style.left = left + 'px';
-		// 按提示条**真实底边 + 阴影**要高度：阴影 0 4px 14px，再多 2px 余量。
+		// Request height based on the tooltip's **real bottom edge + shadow**: shadow
+		// 0 4px 14px, plus 2px extra.
 		ensureHeight(tip.getBoundingClientRect().bottom + 4 + 14 + 2);
 	}
 	function showTip(anchor) {
 		showTipText(anchor, anchor.getAttribute('data-tip'));
 	}
 
-	// 供菜单/命令调用：立即收起提示，并在本次悬停内不再弹出。
+	// Used by menu/commands: hide the tip immediately and keep it hidden for this hover.
 	function suppressTip() {
 		suppressed = true;
 		clearTimeout(hideTimer);
@@ -434,7 +484,8 @@ ipc('log:chrome ready');
 
 	for (const el of document.querySelectorAll('[data-tip]')) {
 		el.addEventListener('mouseenter', () => {
-			// 进入另一个按钮就恢复提示（否则点过一次后，整次悬停都不再显示）。
+			// Entering another button restores tips (otherwise after one click, the whole
+			// hover shows none).
 			suppressed = false;
 			hideTimer = setTimeout(() => showTip(el), 300);
 		});
@@ -450,8 +501,9 @@ ipc('log:chrome ready');
 		hideTip();
 	}
 	window.__tabTipHide = hideTabTip;
-	// 页签标题被截断时，悬停显示完整标题；关闭小 × 悬停显示「关闭标签页」。
-	// 两者与刷新按钮共用同一个 #tip（样式一致），不使用原生 title。
+	// When a tab title is truncated, show the full title on hover; hovering the small × shows
+	// "Close tab".
+	// Both share #tip with the refresh button (same style) and do not use the native title.
 	if (tabsEl) {
 		const schedule = (fn) => {
 			if (menuOpen) return;
@@ -495,7 +547,8 @@ ipc('log:chrome ready');
 	}
 })();
 
-// 标签过多时（宽度不够）支持滚轮横向滚动，否则被裁掉的标签点不到。
+// When there are many tabs (not enough width), support horizontal wheel scrolling, otherwise
+// clipped tabs cannot be clicked.
 (function () {
 	const el = document.getElementById('tabs');
 	if (!el) return;
@@ -506,7 +559,7 @@ ipc('log:chrome ready');
 	}, { passive: false });
 	window.__tabsWheel = true;
 })();
-// ── 新建标签：＋ → 地址输入框 → 回车加载 ─────────────────────────────────────
+// ── New tab: ＋ → address input → Enter to load ─────────────────────────────
 (function () {
 	const plus = document.getElementById('plus');
 	const input = document.getElementById('address');
@@ -516,7 +569,7 @@ ipc('log:chrome ready');
 	function normalize(text) {
 		let value = (text || '').trim();
 		if (!value) return '';
-		if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) return value;      // 已有协议
+		if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) return value;      // already has a scheme
 		if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(value)) return 'http://' + value;
 		return 'https://' + value;
 	}
@@ -549,7 +602,7 @@ ipc('log:chrome ready');
 	window.__submitAddressBar = submit;
 })();
 
-// ── 缩放百分比提示（Ctrl+滚轮 / Ctrl+± / Ctrl+0 时由 Rust 调用）───────────────
+// ── Zoom percentage tip (called by Rust on Ctrl+wheel / Ctrl+± / Ctrl+0) ─────
 (function () {
 	const el = document.getElementById('zoomtip');
 	if (!el) return;
@@ -562,10 +615,13 @@ ipc('log:chrome ready');
 	};
 })();
 
-// ── 下载提示（toast，由 Rust 调 window.__download）────────────────────────────
-// 画在标题栏下方：显示时临时撑高 chrome WebView（ensureHeight），几秒后收回。
-// 进行中的下载只在开始时弹一次（避免长时间挡住页面顶部），后续进度更新文字与进度条；
-// 完成 / 失败时再弹一次，6 秒后自动消失。完整进度在「我的下载」页里看。
+// ── Download toast (Rust calls window.__download) ───────────────────────────
+// Drawn below the title bar: grows the chrome WebView temporarily while shown
+// (ensureHeight), shrinks back after a few seconds.
+// An in-progress download pops only once at start (to avoid covering the page top for long);
+// later progress updates update text and the progress bar;
+// completed / failed pops again and auto-hides after 6 seconds. Full progress is on the
+// "My Downloads" page.
 (function () {
 	const el = document.getElementById('download');
 	if (!el) return;
@@ -593,7 +649,7 @@ ipc('log:chrome ready');
 	function hide() {
 		if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
 		el.classList.remove('show');
-		// 收回增高前重新量一次：菜单 / tooltip 还开着的话不能压到它们。
+		// Re-measure before shrinking: if a menu / tooltip is still open, do not squeeze them.
 		ensureHeight(currentChromeNeed());
 	}
 
@@ -663,12 +719,13 @@ ipc('log:chrome ready');
 		hideTimer = setTimeout(hide, 6000);
 	};
 
-	// 点 toast（进行中 / 已完成都行）→ 打开「我的下载」页并收起提示。
+	// Clicking the toast (running or completed) → open the "My Downloads" page and hide the tip.
 	el.addEventListener('click', () => {
 		ipc('open-downloads');
 		hide();
 	});
 })();
 
-// 启动时把 #bar 的物理底边报给 Rust（标签 WebView 从这里开始），并按需校准标题栏高度。
+// At startup report #bar's physical bottom edge to Rust (tab WebViews start there), and
+// calibrate the title bar height as needed.
 if (bar) { ensureHeight(bar.getBoundingClientRect().bottom); reportBar(); window.addEventListener('resize', reportBar); }

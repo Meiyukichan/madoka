@@ -12,7 +12,7 @@
 		--dim: #9aa0a6;
 		--chip: #2f3339;
 		--hover: rgba(255, 255, 255, .07);
-		/* 页签（Chrome 风格）：非激活与标题栏同色、激活上浮；分隔线走 --tab-separator。 */
+		/* Tabs (Chrome style): inactive matches the title bar, active floats up; separators use --tab-separator. */
 		--tab-bg: transparent;
 		--tab-active-bg: #454a53;
 		--tab-active-ring: rgba(255, 255, 255, .10);
@@ -21,21 +21,21 @@
 		--danger: #c42b1c;
 		--menu-fill: #232324;
 		--menu-border: rgba(255, 255, 255, .08);
-		/* 鲸鱼 logo 的墨色：与 DSH 的 FishLogo 同义（它用 fill=currentColor，即主文字色）。 */
+		/* Whale logo ink: same meaning as DSH's FishLogo (it uses fill=currentColor, i.e. the primary text color). */
 		--logo-ink: #f9fafb;
 		--logo: url("__LOGO_URI_DARK__");
-		/* 地址输入框（DSH Input 风格）：深浅两套底色/边框/聚焦主色。 */
+		/* Address input (DSH Input style): light/dark background/border/focus accent. */
 		--input-bg: rgba(255, 255, 255, .06);
 		--input-bg-focus: rgba(255, 255, 255, .10);
 		--input-border: rgba(255, 255, 255, .20);
 		--accent: rgb(122, 170, 255);
-		/* DSH 字体 token：标题栏页签走 DSH 的正文字体栈。 */
+		/* DSH font token: title bar tabs use DSH's body font stack. */
 		--dsh-font-family-text-default: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
 		--dsw-font-family: var(--dsh-font-family-text-default);
 		--dsw-font-family-brand: "Montserrat", var(--dsh-font-family-text-default);
 		--dsh-font-family-code-default: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei";
 	}
-	/* 浅色：值取自 DSH 的 alias token（design-platform.css），不是我们自造的灰。 */
+	/* Light: values come from DSH alias tokens (design-platform.css), not grays we invented. */
 	:root[data-theme="light"] {
 		color-scheme: light;
 		--bar: #ffffff;
@@ -44,7 +44,7 @@
 		--dim: #5f6774;
 		--chip: #f5f6f8;
 		--hover: rgba(38, 49, 72, .06);
-		/* 页签（Chrome 风格）：非激活略深于标题栏、激活与标题栏同色并带阴影上浮。 */
+		/* Tabs (Chrome style): inactive slightly darker than the title bar, active matches the title bar with shadow lift. */
 		--tab-bg: transparent;
 		--tab-active-bg: color-mix(in srgb, var(--fg) 8%, var(--bar));
 		--tab-active-ring: rgba(38, 49, 72, .12);
@@ -61,8 +61,9 @@
 	}
 
 	* { box-sizing: border-box; }
-	/* 页面铺满整个 WebView：菜单打开时这个 WebView 会被临时增高，
-	   只有 body 足够高、且背景透明，菜单下方才能透出页面而不是一块实色。 */
+	/* Page fills the whole WebView: when a menu opens this WebView is temporarily taller;
+	   only if body is tall enough and the background transparent can the page show through below
+	   the menu rather than a solid color. */
 	html, body { height: 100vh; margin: 0; overflow: hidden; background: transparent; color: var(--fg);
 		font: 12.5px/1.4 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; user-select: none; }
 
@@ -72,46 +73,54 @@
 	#logo {
 		width: 18px; height: 18px; flex: 0 0 auto; margin-right: 8px;
 		background-color: var(--logo-ink);
-		/* mask 让同一份 SVG 跟随主题变色，而不是被 SVG 内部的 fill 写死。 */
+		/* mask makes the same SVG follow the theme color instead of being fixed by the SVG's internal fill. */
 		-webkit-mask: var(--logo) center / contain no-repeat;
 		mask: var(--logo) center / contain no-repeat;
 	}
-	/* 自定义 logo：保留原图颜色（不走 mask 着色），深浅主题各取一张。 */
+	/* Custom logo: keep the image's original colors (no mask coloring), one per light/dark theme. */
 	#logo.custom { background-color: transparent; -webkit-mask: none; mask: none;
 		background: var(--logo) center / contain no-repeat; }
 
-	/* 标签多的时候要**能收缩**，否则超出部分被裁掉、也点不到（12 个标签只显示 3 个）。 */
+	/* Tabs must be able to **shrink** when there are many, otherwise overflow is clipped and unclickable (12 tabs only show 3). */
 	#tabs { display: flex; align-items: flex-end; align-self: stretch; gap: 0; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden;
 		padding: 0 var(--tab-curve, 10px); scrollbar-width: none; }
 	#tabs::-webkit-scrollbar { display: none; }
-	/* Chrome 模型：页签贴标题栏底部、顶部圆角；基准宽 180px，空间不够等比收缩（最小 48px），
-	   富余时最多 220px。宽度与标题长短无关，增删标签时位置不会乱跳。 */
+	/* Chrome model: tabs sit at the title bar bottom with rounded top corners; base width
+	   180px, shrink proportionally when space is tight (min 48px),
+	   up to 220px when there is room. Width is independent of title length, so positions do not
+	   jump when adding/removing tabs. */
 	.tab { --tab-fill: var(--tab-bg); position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr) 18px;
 		align-items: center; column-gap: 4px;
 		height: calc(var(--bar-h, 32px) - 6px); padding: 0 5px; border: 0; border-radius: var(--tab-top-radius, 6px) var(--tab-top-radius, 6px) 0 0;
 		background: var(--tab-bg); color: var(--fg); font-family: var(--dsw-font-family); font-size: var(--tab-font-size, 14px); line-height: 1.2; cursor: default;
 		width: 180px; flex: 1 1 auto; min-width: 48px; max-width: 220px;
 		transition: width 140ms ease, background-color 120ms ease; }
-	/* 页签底部左右的向外小坡度（Chrome tab 底角曲线）：用径向渐变在页签外侧补两个角，
-	   颜色跟随当前页签底色（--tab-fill），未激活透明底时自然不可见。渐变末端留 1px 羽化，
-	   避免硬边和矩形边线感。半径与顶部圆角一样随标题栏高度分档（--tab-curve）。 */
+	/* Small outward curves at the bottom left/right of a tab (Chrome tab bottom-corner curve):
+	   radial gradients add two corners outside the tab,
+	   colored with the current tab fill (--tab-fill), naturally invisible when the inactive tab is
+	   transparent. Leave 1px feather at the gradient end,
+	   to avoid hard edges and a rectangular-outline feel. The radius steps with title bar height
+	   like the top radius (--tab-curve). */
 	.tab .curve { position: absolute; bottom: 0; width: var(--tab-curve, 10px); height: var(--tab-curve, 10px); pointer-events: none; }
 	.tab .curve.left { left: calc(var(--tab-curve, 10px) * -1); background: radial-gradient(circle at 0 0, transparent calc(var(--tab-curve, 10px) - 1px), var(--tab-fill) var(--tab-curve, 10px)); }
 	.tab .curve.right { right: calc(var(--tab-curve, 10px) * -1); background: radial-gradient(circle at 100% 0, transparent calc(var(--tab-curve, 10px) - 1px), var(--tab-fill) var(--tab-curve, 10px)); }
-	/* 非激活页签之间的细分隔线（Chrome 的 tab separator）；激活/悬停时让位。 */
+	/* Thin separator between inactive tabs (Chrome tab separator); yields on active/hover. */
 	.tab + .tab::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px;
 		background: var(--tab-separator); pointer-events: none; }
 	.tab[aria-selected="true"]::before, .tab:hover::before,
 	.tab[aria-selected="true"] + .tab::before, .tab:hover + .tab::before { opacity: 0; }
 	.tab:hover { --tab-fill: var(--hover); background: var(--hover); color: var(--fg); }
-	/* 激活页签：实心/同色底 + 顶部高光；不用整圈 inset 描边，否则矩形边框会在底部曲线外侧
-	   露出一条竖线/底边（用户反馈的「中间矩形竖线」）。 */
+	/* Active tab: solid/same-color fill + top highlight; do not use a full inset outline,
+	   otherwise the rectangular border shows a vertical line/bottom edge outside the bottom
+	   curves (user-reported "rectangle's vertical line in the middle"). */
 	.tab[aria-selected="true"] { --tab-fill: var(--tab-active-bg); background: var(--tab-active-bg); color: var(--fg); z-index: 1;
 		box-shadow: inset 0 .5px 0 var(--tab-active-ring); }
-	/* Home 页签的鲸鱼图标：放在标题左侧当 favicon；其它页签保留同宽空槽，保证标题在页签正中间。 */
+	/* Home tab whale icon: placed left of the title like a favicon; other tabs keep an equal-width empty slot so titles sit centered. */
 	.tab .icon { width: 13px; height: 13px; justify-self: center; display: block; pointer-events: none; opacity: .85; }
 	.tab .icon svg { width: 13px; height: 13px; fill: currentColor; display: block; }
-	/* 标题占中间列并水平居中；关闭按钮固定在页签最右侧，不跟着标题走。 */
+	/* Favorite tab: hollow five-point star (stroke, no fill) in the same icon slot/size as the home pin. */
+	.tab.favorite .icon svg { fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linejoin: round; }
+	/* Title occupies the middle column and is horizontally centered; close button stays fixed at the far right and does not follow the title. */
 	.tab .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
 	.tab .close { width: 18px; height: 18px; justify-self: end; display: grid; place-items: center;
 		border-radius: 50%; opacity: .7; }
@@ -129,13 +138,13 @@
 	#refresh, #github, #more { display: grid; place-items: center; width: 30px; height: 24px; border-radius: 8px; border: 0;
 		background: transparent; color: var(--dim); cursor: default; padding: 0; flex: 0 0 auto; }
 	#refresh:hover, #github:hover, #more:hover, #more[aria-expanded="true"] { background: var(--hover); color: var(--fg); }
-	/* 刷新图标来自用户提供的实心图标：只换 fill，不描边；
-	   它是满幅箭头圆环，视觉上比 GitHub mark 大，所以单独调小 1.5px。 */
+	/* Refresh icon from a user-provided solid icon: only fill, no stroke;
+	   it is a full-size arrow ring, visually larger than the GitHub mark, so shrink it 1.5px separately. */
 	#refresh svg { width: 11.5px; height: 11.5px; fill: currentColor; stroke: none; }
 	#github svg { width: 13px; height: 13px; fill: currentColor; stroke: none; }
 	#more svg { width: 14px; height: 14px; fill: currentColor; }
 
-	/* 内联确认条：占满标题栏中间区，风格与标签一致，不使用系统弹窗。 */
+	/* Inline confirmation bar: fills the title bar middle area, styled like tabs, no system dialog. */
 	#confirm { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; height: 100%; padding-left: 4px; }
 	#confirm[hidden] { display: none; }
 	#confirm .text { color: var(--fg); opacity: .86; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
@@ -149,16 +158,16 @@
 	#win button { display: grid; place-items: center; width: 46px; height: 100%; border: 0;
 		background: transparent; color: var(--dim); cursor: default; padding: 0; }
 	#win button:hover { background: var(--hover); }
-	/* 系统几何：10×10 字形、1px 描边（0.5 偏移保证清晰），不缩放变形。 */
+	/* System geometry: 10×10 glyph, 1px stroke (0.5 offset for crispness), no scaling distortion. */
 	#win button svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1;
 		shape-rendering: geometricPrecision; }
-	/* 最大化时切到“两个重叠窗口”的还原图标（与系统/Chrome 一致）。 */
+	/* When maximized switch to the "two overlapping windows" restore icon (matches system/Chrome). */
 	#max .restore-glyph { display: none; }
 	#max[data-maximized="true"] .max-glyph { display: none; }
 	#max[data-maximized="true"] .restore-glyph { display: block; }
 	#win #close:hover { background: var(--danger); color: #fff; }
 
-	/* ── 下拉菜单：对齐 DSH 的 MenuSurface / MenuItemButton ─────────────────── */
+	/* ── Dropdown menu: aligned with DSH's MenuSurface / MenuItemButton ─────── */
 	#menu { position: absolute; top: calc(var(--bar-h, 32px) + 2px); right: 96px; min-width: 186px; padding: 4px;
 		background: var(--menu-fill); border: .5px solid var(--menu-border); border-radius: 10px;
 		box-shadow: 0 8px 28px rgba(0, 0, 0, .28), 0 2px 6px rgba(0, 0, 0, .18);
@@ -167,15 +176,15 @@
 	.mi { display: flex; align-items: center; height: 28px; padding: 0 8px; border-radius: 6px;
 		font-size: 13px; color: var(--fg); cursor: default; white-space: nowrap; }
 	.mi:hover { background: var(--hover); }
-		/* 自绘 tooltip：系统 title 的样式跟 DSH 不搭，这里全用 data-tip + 自绘面板。 */
-	/* 与刷新按钮同一个 #tip；页签长标题允许换行并限制宽度，样式（底色/圆角/阴影/字号）保持一致。 */
+		/* Self-drawn tooltip: system title style does not match DSH; use data-tip + a self-drawn panel throughout. */
+	/* Same #tip as the refresh button; long tab titles may wrap with a width limit; styling (background/radius/shadow/font size) stays consistent. */
 	#tip { position: absolute; top: calc(var(--bar-h, 32px) + 2px); padding: 4px 8px; border-radius: 6px; font-size: 12px;
 		background: var(--menu-fill); color: var(--fg); border: .5px solid var(--menu-border);
 		box-shadow: 0 4px 14px rgba(0,0,0,.24); white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
 		max-width: min(520px, calc(100vw - 12px)); display: none; pointer-events: none; }
 	#tip.show { display: block; }
 	.mi.sep { height: .5px; padding: 0; margin: 4px 6px; background: var(--menu-border); pointer-events: none; }
-	/* 缩放百分比提示：Ctrl+滚轮 / Ctrl+± / Ctrl+0 时短暂显示，仿浏览器/PWA 的缩放浮层。 */
+	/* Zoom percentage tip: shown briefly on Ctrl+wheel / Ctrl+± / Ctrl+0, like a browser/PWA zoom overlay. */
 	#zoomtip { position: fixed; left: 50%; top: 4px; transform: translateX(-50%);
 		padding: 2px 8px; border-radius: 6px; font-size: 12px; line-height: 1.4;
 		background: var(--tab-active-bg); color: var(--fg);
@@ -183,8 +192,8 @@
 		opacity: 0; transition: opacity 120ms ease; pointer-events: none; }
 	#zoomtip.show { opacity: 1; }
 
-	/* 下载提示 toast：位于标题栏下方（显示时由 chrome.js 撑高 WebView）。
-	   菜单面板风格：--menu-fill / 12px 圆角 / 同 #menu 的阴影，14px 主文案 + 12px 次文案。 */
+	/* Download toast: below the title bar (chrome.js grows the WebView when shown).
+	   Menu panel style: --menu-fill / 12px radius / same shadow as #menu, 14px main text + 12px secondary text. */
 	#download { position: fixed; top: calc(var(--bar-h, 32px) + 8px); left: 50%;
 		transform: translateX(-50%); width: max-content; max-width: min(460px, calc(100vw - 24px));
 		display: none; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px;
@@ -215,7 +224,7 @@
 		0% { transform: translateX(-110%); }
 		100% { transform: translateX(310%); }
 	}
-	/* 地址输入框（点 ＋ 打开，替代页签行）：DSH Input 风格 —— 圆角、深浅底色、聚焦主色描边。 */
+	/* Address input (opened by clicking ＋, replaces the tab row): DSH Input style — rounded corners, light/dark background, focus accent outline. */
 	#address {
 		flex: 0 1 240px;
 		min-width: 120px;
@@ -248,7 +257,7 @@
 	<button id="refresh" data-tip="刷新 / 重启"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.083 9H0v5l1.481-1.361C2.932 14.673 5.311 16 8 16c4.08 0 7.446-3.054 7.938-7h-2.021c-.476 2.838-2.944 5-5.917 5-2.106 0-3.96-1.086-5.03-2.729L5.441 9H2.083z"/><path d="M8 0C3.92 0 .554 3.054.062 7h2.021C2.559 4.162 5.027 2 8 2c2.169 0 4.07 1.151 5.124 2.876L11 7h5V2l-1.432 1.432C13.123 1.357 10.72 0 8 0z"/></svg></button>
 	<button id="github" data-tip="GitHub 仓库"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .6a7.4 7.4 0 0 0-2.3 14.4c.4.1.5-.1.5-.3v-1.2c-2 .4-2.5-.5-2.7-1-.1-.3-.6-1-1-1.2-.3-.2-.8-.6 0-.6.7 0 1.2.7 1.4 1 .8 1.3 2 .9 2.5.7.1-.6.3-1 .6-1.2-1.8-.2-3.7-.9-3.7-4 0-.9.3-1.6.8-2.2-.1-.2-.4-1 .1-2.1 0 0 .7-.2 2.2.8a7.6 7.6 0 0 1 4 0c1.5-1 2.2-.8 2.2-.8.5 1.1.2 1.9.1 2.1.5.6.8 1.3.8 2.2 0 3.1-1.9 3.8-3.7 4 .3.3.6.8.6 1.6v2c0 .2.1.4.5.3A7.4 7.4 0 0 0 8 .6z"/></svg></button>
 	<button id="more" data-tip="更多"><svg viewBox="0 0 16 16"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button>
-	<!-- 三个窗口按钮由 native_frame.rs 的 WM_NCHITTEST 接管点击，这里只负责画字形。 -->
+	<!-- The three window buttons have their clicks taken over by native_frame.rs's WM_NCHITTEST; here only the glyphs are drawn. -->
 	<div id="confirm" hidden>
 		<span class="text">重启会结束所有 dsh web 进程（不限端口，含 3080）</span>
 		<button class="ok">重启</button>

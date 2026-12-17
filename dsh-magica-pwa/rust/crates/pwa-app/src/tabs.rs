@@ -1,8 +1,8 @@
-// //! 页签与 WebView：创建/复用池/挂载、可见性、挂起与内存档位、历史重置、会话恢复/落盘、崩溃恢复。
-// 本文件由 main.rs 拆分而来（纯搬移）；共享类型/常量/静态状态仍在 crate 根。
+// //! Tabs and WebViews: create/reuse pool/mount, visibility, suspend and memory tiers, history reset, session restore/persist, crash recovery.
+// This file was split out of main.rs (pure move); shared types/constants/static state remain at the crate root.
 use crate::*;
 
-/// 标签 WebView 的布局矩形（可见区去标题栏）。
+/// Layout rectangle for tab WebViews (visible area minus title bar).
 pub(crate) fn tab_bounds(state: &Rc<RefCell<Shell>>) -> Rect {
     let shell = state.borrow();
     let scale = shell.window.scale_factor();
@@ -22,8 +22,10 @@ pub(crate) fn tab_bounds(state: &Rc<RefCell<Shell>>) -> Rect {
 }
 
 pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<dyn std::error::Error>> {
-    // Chrome 式：关闭标签时 WebView 留在复用池（隐藏、保留原 tab id），新标签优先复用，
-    // 不反复创建/销毁 WebView2（创建期间浏览器进程抖动会拖慢整个窗口）。
+    // Chrome style: closing a tab keeps the WebView in the reuse pool (hidden, original tab id
+    // kept); new tabs prefer reuse,
+    // avoiding repeated create/destroy of WebView2 (browser process churn during creation slows
+    // the whole window).
     let is_placeholder = url.is_empty();
     let bounds = tab_bounds(state);
     let pooled = state
@@ -36,8 +38,9 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
         Some(mut tab) => {
             let id = tab.id;
             let view = tab.view.take().expect("池中标签必有 WebView");
-            // 复用的 WebView 可能处于挂起态：先 Resume 再导航。
-            // 真实 URL 在导航完成前保持隐藏（避免露出上一个页签的旧内容）；占位页直接显示。
+            // A reused WebView may be suspended: Resume before navigating.
+            // Keep hidden until a real URL finishes navigating (avoid showing the previous tab's
+            // old content); placeholder pages show immediately.
             let was_suspended = tab.suspended.load(std::sync::atomic::Ordering::SeqCst);
             let _ = view.set_visible(is_placeholder);
             reveal_on_load = !is_placeholder;
@@ -47,17 +50,19 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
             }
             let _ = view.set_bounds(bounds);
             let _ = view.zoom(1.0);
-            // 主题可能在该 WebView 池里时变过：复用时重新对齐一次背景色（防白闪）。
+            // The theme may have changed while this WebView was pooled: realign background color
+            // on reuse (avoid white flash).
             let _ = view.set_background_color(theme_rgba());
             mark_history_reset(id);
             if is_placeholder {
                 let _ = view.load_url("about:blank");
                 show_placeholder(&view);
             } else {
-                // 记录 load_url 的失败：WebView2 偶发 Navigate 被拒（E_INVALID_STATE）会让复用页停在旧页面。
+                // Record load_url failures: WebView2 occasionally rejects Navigate
+                // (E_INVALID_STATE), leaving a reused tab on the old page.
                 if let Err(error) = view.load_url(url) {
                     log(&format!("复用池 WebView 导航失败（标签 {id}）：{error}"));
-                    // 加载失败也要显示（否则新页签一直隐藏）；
+                    // Show even on load failure (otherwise the new tab stays hidden);
                     let _ = view.set_visible(true);
                     reveal_on_load = false;
                 }
@@ -79,10 +84,11 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
             (id, view)
         }
     };
-    // 新 WebView（或复用的旧 WebView）会在 z 序上盖住标题栏，把它放回去。
+    // A new (or reused) WebView sits above the title bar in z-order; put it back.
     native_frame::raise_child(state.borrow().chrome_hwnd);
     let mut shell = state.borrow_mut();
-    // 初始按地址猜一下（3080 的启动标签会立刻为 true），页面加载后以内容上报为准。
+    // Initial guess from the address (the 3080 startup tab becomes true immediately); page
+    // content reporting wins after load.
     let initial_is_dsh = {
         let base = dsh_url_base(if shell.dsh_url.is_empty() {
             url
@@ -91,7 +97,7 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
         });
         same_origin(url, &base)
     };
-    // 初始标签名用站点名（等网页上报标题后会被替换）。
+    // Initial tab label uses the site name (replaced once the page reports its title).
     let label = if shell.tabs.is_empty() {
         "DSH".to_string()
     } else {
@@ -106,7 +112,7 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
             host.to_string()
         }
     };
-    // 第一个创建的标签就是 home（启动时那个 DSH 主标签）。
+    // The first created tab is home (the DSH main tab at startup).
     let is_first_tab = shell.tabs.is_empty();
     let has_home = shell.tabs.iter().any(|tab| tab.home);
     let is_dsh = {
@@ -123,7 +129,8 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
         view: Some(view),
         last_active: now_ms(),
         suspended: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        // home = DSH 同源的那个标签；主标签被关掉后下一个同源 DSH 标签接任。
+        // home = the tab same-origin with DSH; after the main tab closes, the next
+        // same-origin DSH tab takes over.
         home: is_dsh && (is_first_tab || !has_home),
         placeholder: is_placeholder,
         url: url.to_string(),
@@ -137,28 +144,32 @@ pub(crate) fn open_tab(state: &Rc<RefCell<Shell>>, url: &str) -> Result<(), Box<
         history_index: 0,
         replaying_history: false,
         restore_history_pending: false,
+        favorite: false,
     });
     shell.active = id;
         for tab in &shell.tabs {
-            // 复用池页签在新页面加载完成前保持隐藏（reveal_on_load），由 NavigationCompleted 显示。
+            // Pooled tabs stay hidden until the new page finishes loading (reveal_on_load),
+            // shown by NavigationCompleted.
             if tab.id == id {
                 if !tab.reveal_on_load {
                     tab.set_visible(true);
                 }
-                // 切回前台：之前若被挂起，立刻唤醒（否则切回来是一片空白）。
+                // Back to foreground: resume immediately if it was suspended (otherwise it
+                // shows blank).
                 resume_tab(tab);
             } else {
                 tab.set_visible(false);
             }
             apply_memory_policy(tab, tab.id == id);
     }
-    // 新标签也可能把总数顶过上限：这时同样要卸掉最久没看的那个。
+    // A new tab may push the total over the limit: also unload the least recently viewed one.
 
     unload_excess_tabs(&mut shell);
     Ok(())
 }
 
-/// 「我的下载」页签：全 app 唯一（已存在就激活、关掉历史遗留的重复页签），没有才新建。
+/// "My Downloads" tab: one per app (activate if it exists and close legacy duplicates), create
+/// only if absent.
 pub(crate) fn open_downloads_tab(state: &Rc<RefCell<Shell>>) {
     let target = format!("{}/downloads", shell_origin());
     let existing: Vec<u32> = {
@@ -187,24 +198,29 @@ pub(crate) fn open_downloads_tab(state: &Rc<RefCell<Shell>>) {
     }
 }
 
-/// WebView2 在挂起/状态切换/下载过渡期会以 ERROR_INVALID_STATE(0x8007139F) 拒绝设置内存档位：
-/// 属于瞬时状态，调用方回退标志等待重试即可，不应当作错误日志。
+/// WebView2 rejects memory-tier changes with ERROR_INVALID_STATE(0x8007139F) during
+/// suspend/state transitions/download transitions:
+/// it is a transient state; callers roll back the flag and retry, so it should not be logged
+/// as an error.
 #[cfg(windows)]
 pub(crate) fn is_invalid_state(error: &wry::Error) -> bool {
     matches!(error, wry::Error::WebView2Error(webview2_com::Error::WindowsError(e)) if e.code().0 == 0x8007139Fu32 as i32)
 }
 
-/// 按可见性给 WebView 降档/升档。
+/// Downgrade/upgrade WebViews by visibility.
 ///
-/// 内存的大头是渲染进程（实测单个 dsh web 页面 private ≈ 172 MB），不是壳本身。
-/// 所以后台标签必须降档：WebView2 的 `MemoryUsageLevel::Low` 会主动回收一部分缓存。
+/// Memory is dominated by renderer processes (measured: one dsh web page private ≈ 172 MB),
+/// not the shell itself.
+/// So background tabs must be downgraded: WebView2's `MemoryUsageLevel::Low` actively reclaims
+/// some caches.
 pub(crate) fn apply_memory_policy(tab: &Tab, visible: bool) {
     #[cfg(windows)]
     {
         use wry::{MemoryUsageLevel, WebViewExtWindows};
-        // 只在档位真的变了才设：每次切标签对所有标签都调一遍会触发重绘（视觉上就是闪）。
-    // 挂起中的 WebView 不接受 SetMemoryUsageTargetLevel（E_INVALID_STATE 0x8007139F）；
-    // 保持现状，等 Resume 后由激活路径按可见性重设。
+        // Only set when the tier really changed: calling it on every tab for every tab switch
+        // triggers repaints (visible as flicker).
+    // A suspended WebView rejects SetMemoryUsageTargetLevel (E_INVALID_STATE 0x8007139F);
+    // keep the status quo and let the activation path reset by visibility after Resume.
     if tab.suspended.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
@@ -225,7 +241,8 @@ pub(crate) fn apply_memory_policy(tab: &Tab, visible: bool) {
             .map(|view| view.set_memory_usage_level(level))
             .unwrap_or(Ok(()));
         if let Err(error) = set {
-            // 瞬时拒绝（挂起/状态切换）不是错误：回退标志，等下次可见性变化再试。
+            // A transient rejection (suspend/state transition) is not an error: roll back the
+            // flag and retry on the next visibility change.
             tab.low_memory.set(previous);
             if !is_invalid_state(&error) {
                 log(&format!("设置内存档位失败（tab {}）：{error}", tab.id));
@@ -240,7 +257,7 @@ pub(crate) fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     if state.borrow().index_of(id).is_none() {
         return;
     }
-    // 被丢弃的标签先重建 WebView（view=None 表示已销毁）。
+    // If a tab was discarded, rebuild its WebView first (view=None means destroyed).
     ensure_view(state, id);
 
     let mut shell = state.borrow_mut();
@@ -257,13 +274,15 @@ pub(crate) fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
             tab.discarded = false;
         }
     }
-    // 先显示目标标签、再隐藏其它标签：反序会露一帧窗口背景（白闪/黑闪）。
+    // Show the target tab before hiding others: the reverse order reveals one frame of window
+    // background (white/black flash).
     for tab in &shell.tabs {
         if tab.id == id {
             if !tab.reveal_on_load {
                 tab.set_visible(true);
             }
-                // 后台挂起过的标签切回前台必须立刻 Resume，之后才能重设内存档位。
+                // A tab that was suspended in the background must Resume immediately when
+                // returning to the foreground, before memory tiers are reset.
                 resume_tab(tab);
         }
     }
@@ -283,7 +302,8 @@ pub(crate) fn activate_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     refresh_theme_owner(state);
 }
 
-/// 切换标签后让当前主题所属页签立刻上报一次主题（避免等 1.2s 轮询才开始换肤）。
+/// After switching tabs, make the theme-owning tab report theme immediately (avoid waiting
+/// 1.2s polling before reskinning).
 pub(crate) fn refresh_theme_owner(state: &Rc<RefCell<Shell>>) {
     let shell = state.borrow();
     let Some(id) = theme_owner_id(&shell) else {
@@ -294,7 +314,8 @@ pub(crate) fn refresh_theme_owner(state: &Rc<RefCell<Shell>>) {
     }
 }
 
-/// 按需重建被丢弃的标签：用同一条构建链新建 WebView，再按当前布局摆好。
+/// Rebuild a discarded tab on demand: create a WebView via the same build chain and place it in
+/// the current layout.
 pub(crate) fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
     let needs = {
         let shell = state.borrow();
@@ -326,7 +347,8 @@ pub(crate) fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
                 (vh - bar_phys).max(0.0) as u32,
             )),
         };
-        // 重启恢复的标签：从历史第一页开始，依次重放到当前位置，重建前进/后退栈。
+        // Tabs restored after restart: start from the first history page, replay up to the
+        // current position, rebuilding the back/forward stack.
         if tab.restore_history_pending && tab.history.len() > 1 && tab.history_index > 0 {
             let end = tab.history_index.min(tab.history.len() - 1);
             let chain: Vec<String> = tab.history[..=end].to_vec();
@@ -338,7 +360,8 @@ pub(crate) fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
     match build_tab_view(state, id, &url, bounds) {
         Ok(view) => {
             log(&format!("重建被丢弃的标签 {id}：{}", redact_url(&url)));
-            // 缩放比是标签级状态：重建 WebView 后重新应用，避免 discard 后回到 100%。
+            // Zoom is per-tab state: reapply after rebuilding the WebView so a discarded tab
+            // does not return to 100%.
             let zoom = state
                 .borrow()
                 .tabs
@@ -377,9 +400,10 @@ pub(crate) fn ensure_view(state: &Rc<RefCell<Shell>>, id: u32) {
     }
 }
 
-/// 驻留策略（用户要求）：DSH 标签最多 2 个在线（home + 最近用的那个），
-/// 外部站点最多 2 个在线；其余一律**真丢弃**——销毁 WebView，内存和渲染进程一起回收。
-/// 页签本身保留（标题、url、home 标记都不变），切回时由 ensure_view 重建。
+/// Residency policy (user request): at most 2 live DSH tabs (home + most recently used),
+/// at most 2 live external sites; all others are **truly discarded** — WebView destroyed,
+/// memory and renderer process reclaimed together.
+/// The tab itself is kept (title, url, home flag unchanged); ensure_view rebuilds it on switch back.
 pub(crate) fn unload_excess_tabs(shell: &mut Shell) {
     const MAX_LIVE_DSH: usize = 64;
     const MAX_LIVE_OTHER: usize = 64;
@@ -400,7 +424,8 @@ pub(crate) fn unload_excess_tabs(shell: &mut Shell) {
         if over_dsh == 0 && over_other == 0 {
             break;
         }
-        // 优先丢弃超额的那一类里最久没用的；home 和当前标签永不丢弃。
+        // Prefer discarding the least recently used tab in the over-limit category; home and
+        // the active tab are never discarded.
         let want_dsh = over_dsh > 0;
         let victim = shell
             .tabs
@@ -420,7 +445,8 @@ pub(crate) fn unload_excess_tabs(shell: &mut Shell) {
             shell.tabs[index].view = None;
             shell.tabs[index].discarded = true;
             shell.tabs[index].low_memory.set(true);
-            // 重建时按历史重放，内存丢弃后切回也保留后退/前进栈。
+            // Replay history when rebuilding, so the back/forward stack survives memory
+            // discard.
             shell.tabs[index].restore_history_pending =
                 shell.tabs[index].history.len() > 1 && shell.tabs[index].history_index > 0;
             log(&format!("丢弃标签 {}（{label}）以省内存", victim));
@@ -428,16 +454,61 @@ pub(crate) fn unload_excess_tabs(shell: &mut Shell) {
     }
 }
 
+fn favorite_from_tab(tab: &Tab) -> FavoriteTab {
+    let history = if tab.history.is_empty() {
+        vec![tab.url.clone()]
+    } else {
+        tab.history.clone()
+    };
+    let history_index = tab.history_index.min(history.len().saturating_sub(1));
+    FavoriteTab {
+        url: tab.url.clone(),
+        label: tab.label.clone(),
+        zoom: tab.zoom.clamp(0.5, 3.0),
+        history,
+        history_index,
+    }
+}
+
+/// Double-click a tab to toggle favorite; the home tab is permanently pinned and always
+/// present, and does not participate in favorite toggling.
+pub(crate) fn toggle_favorite(state: &Rc<RefCell<Shell>>, id: u32) {
+    let (favorite, url, label) = {
+        let mut shell = state.borrow_mut();
+        let Some(tab) = shell.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return;
+        };
+        if tab.home {
+            return;
+        }
+        tab.favorite = !tab.favorite;
+        (tab.favorite, tab.url.clone(), tab.label.clone())
+    };
+    {
+        let mut shell = state.borrow_mut();
+        // An old "closed favorite" entry with the same URL yields to the current state;
+        // closing a favorited tab registers it again.
+        shell.favorites.retain(|f| f.url != url);
+    }
+    log(&format!(
+        "{}页签：{label}",
+        if favorite { "收藏" } else { "取消收藏" }
+    ));
+    sync_chrome(state);
+}
+
 pub(crate) fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     let mut shell = state.borrow_mut();
     let Some(index) = shell.index_of(id) else {
         return;
     };
-    // 像 Chrome 一样：**只有关掉最后一个标签才退出 app**。
-    // 之前关掉 DSH 主标签会直接 exit，即使旁边还开着 GitHub / 我的下载，很反直觉。
-    // 主标签关掉而还有别的标签时，把 home 身份交给下一个 DSH 标签（页面里的鲸鱼图标/免丢弃）。
+    // Like Chrome: **only closing the last tab exits the app**.
+    // Previously closing the DSH main tab exited directly even with GitHub / My Downloads open
+    // beside it, very counterintuitive.
+    // When the main tab closes while other tabs remain, pass home to the next DSH tab
+    // (whale icon / never-discard in the page).
     let was_home = shell.tabs[index].home;
-    // 记下关闭的 URL，Ctrl+Shift+T 可以重新打开（最多 10 个）。
+    // Record the closed URL so Ctrl+Shift+T can reopen it (at most 10).
     let closed_url = shell.tabs[index].url.clone();
     if !closed_url.is_empty() && closed_url != "about:blank" {
         if let Ok(mut stack) = CLOSED_TABS.lock() {
@@ -449,9 +520,17 @@ pub(crate) fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
     }
     let removed = shell.tabs.remove(index);
     cancel_history_replay(removed.id);
+    // A favorited tab stays in the favorites list even after closing, and reopens on next start.
+    if removed.favorite && !removed.home && !removed.url.is_empty() && removed.url != "about:blank" {
+        let entry = favorite_from_tab(&removed);
+        shell.favorites.retain(|f| f.url != entry.url);
+        shell.favorites.push(entry);
+    }
     removed.set_visible(false);
-    // Chrome 式复用：关闭的标签不销毁 WebView，留在池里（隐藏），新标签优先复用；
-    // 这样不再反复创建/销毁 WebView2（创建期间浏览器进程抖动会拖慢整个窗口）。
+    // Chrome-style reuse: closing a tab does not destroy its WebView; it stays in the pool
+    // (hidden), and new tabs prefer reuse;
+    // this avoids repeated WebView2 create/destroy (browser process churn during creation slows
+    // the whole window).
     if removed.view.is_some() {
         if shell.pool.len() >= 4 {
             shell.pool.remove(0);
@@ -470,7 +549,7 @@ pub(crate) fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
         return;
     }
     if shell.active == id {
-        // 和 Chrome 一样选右边那个（被关的是最后一个就选左边）。
+        // Like Chrome, choose the one on the right (if the closed tab was last, choose the left).
         let next = shell.tabs[index.min(shell.tabs.len() - 1)].id;
         shell.active = next;
         for tab in &shell.tabs {
@@ -478,13 +557,14 @@ pub(crate) fn close_tab(state: &Rc<RefCell<Shell>>, id: u32) {
         }
     }
     drop(shell);
-    // 关闭的页签进了复用池仍在跑 JS（会继续上报主题）；立刻让新活动页签上报一次，
-    // 避免短时间内沿用被关页签的主题。
+    // A closed tab in the reuse pool still runs JS (and keeps reporting theme); immediately ask
+    // the new active tab to report,
+    // to avoid briefly keeping the closed tab's theme.
     refresh_theme_owner(state);
 }
 
-/// 把标签表推给标题栏页面（它只负责画，状态一直在 Rust 这边）。
-/// 活动标签的 WebView 历史状态（能否后退/前进），用于标题栏菜单项的启用状态。
+/// Push the tab list to the title bar page (it only draws; state always lives in Rust).
+/// The active tab's WebView history state (can go back/forward), used to enable title bar menu items.
 pub(crate) fn active_history_state(state: &Rc<RefCell<Shell>>) -> (bool, bool) {
     #[cfg(windows)]
     {
@@ -520,10 +600,11 @@ pub(crate) fn sync_chrome(state: &Rc<RefCell<Shell>>) {
         .iter()
         .map(|tab| {
             format!(
-                "{{\"id\":{},\"label\":{},\"home\":{}}}",
+                "{{\"id\":{},\"label\":{},\"home\":{},\"favorite\":{}}}",
                 tab.id,
                 json_string(&tab.label),
-                tab.home
+                tab.home,
+                tab.favorite
             )
         })
         .collect::<Vec<_>>()
@@ -538,10 +619,12 @@ pub(crate) fn sync_chrome(state: &Rc<RefCell<Shell>>) {
     persist_tabs(state);
 }
 
-// ── 会话恢复（Chrome 式）──────────────────────────────────────────────────
+// ── Session restore (Chrome style) ─────────────────────────────────────────
 //
-// 把「非 home 标签的 URL + 当前激活位置」加密写进 tabs.json；重启时恢复成**懒加载标签**
-// （不建 WebView，点开才加载），既像 Chrome 一样接续会话，又不会拖慢启动/爆内存。
+// Encrypt "non-home tab URLs + current active position" into tabs.json; on restart restore as
+// **lazy tabs**
+// (no WebView until clicked), matching Chrome's session continuity without slowing startup or
+// blowing up memory.
 
 pub(crate) fn flush_deferred_commands(state: &Rc<RefCell<Shell>>) {
     let items = match DEFERRED_COMMANDS.lock() {
@@ -567,13 +650,15 @@ pub(crate) fn tabs_file() -> PathBuf {
     config_dir().join("tabs.json")
 }
 
-/// tabs.json 里同一页签多条历史 URL 之间的分隔符（URL 不会出现该符号）。
+/// Separator between multiple history URLs of the same tab in tabs.json (URLs cannot contain
+/// this symbol).
 const HISTORY_SEP: char = '\u{241F}';
-/// 单标签保留的历史上限，避免 tabs.json 与重放成本无限增长。
+/// Per-tab history cap, preventing unbounded tabs.json and replay cost.
 const HISTORY_MAX: usize = 50;
 
-/// 把一个导航目标并入标签历史；前进/后退命中相邻项时只移动下标。
-/// 返回历史是否变化（用于决定是否落盘）。
+/// Merge a navigation target into tab history; moving to an adjacent entry via back/forward
+/// only moves the index.
+/// Returns whether history changed (used to decide whether to persist).
 pub(crate) fn push_history(history: &mut Vec<String>, index: &mut usize, target: &str) -> bool {
     if target.is_empty() || target == "about:blank" {
         return false;
@@ -682,6 +767,32 @@ pub(crate) fn parse_string_array(json: &str, key: &str) -> Vec<String> {
     out
 }
 
+fn push_favorite_entry(
+    entry: &FavoriteTab,
+    urls: &mut Vec<String>,
+    labels: &mut Vec<String>,
+    zooms: &mut Vec<String>,
+    histories: &mut Vec<String>,
+    indexes: &mut Vec<String>,
+    seen: &mut Vec<String>,
+) {
+    if entry.url.is_empty() || entry.url == "about:blank" || seen.iter().any(|u| u == &entry.url) {
+        return;
+    }
+    let history = if entry.history.is_empty() {
+        vec![entry.url.clone()]
+    } else {
+        entry.history.clone()
+    };
+    let index = entry.history_index.min(history.len().saturating_sub(1));
+    urls.push(json_string(&entry.url));
+    labels.push(json_string(&entry.label));
+    zooms.push(format!("{}", entry.zoom.clamp(0.5, 3.0)));
+    histories.push(json_string(&history.join(&HISTORY_SEP.to_string())));
+    indexes.push(index.to_string());
+    seen.push(entry.url.clone());
+}
+
 pub(crate) fn tabs_snapshot(state: &Rc<RefCell<Shell>>) -> String {
     let shell = state.borrow();
     let mut list = Vec::new();
@@ -706,6 +817,39 @@ pub(crate) fn tabs_snapshot(state: &Rc<RefCell<Shell>>) -> String {
         histories.push(json_string(&encoded));
         history_indexes.push(index.to_string());
     }
+    // Favorites list: currently open favorite tabs + closed favorite entries (deduped by URL,
+    // open ones win).
+    let mut fav_urls = Vec::new();
+    let mut fav_labels = Vec::new();
+    let mut fav_zooms = Vec::new();
+    let mut fav_histories = Vec::new();
+    let mut fav_indexes = Vec::new();
+    let mut fav_seen = Vec::new();
+    for tab in &shell.tabs {
+        if tab.home || !tab.favorite {
+            continue;
+        }
+        push_favorite_entry(
+            &favorite_from_tab(tab),
+            &mut fav_urls,
+            &mut fav_labels,
+            &mut fav_zooms,
+            &mut fav_histories,
+            &mut fav_indexes,
+            &mut fav_seen,
+        );
+    }
+    for entry in &shell.favorites {
+        push_favorite_entry(
+            entry,
+            &mut fav_urls,
+            &mut fav_labels,
+            &mut fav_zooms,
+            &mut fav_histories,
+            &mut fav_indexes,
+            &mut fav_seen,
+        );
+    }
     let active = shell
         .tabs
         .iter()
@@ -718,12 +862,17 @@ pub(crate) fn tabs_snapshot(state: &Rc<RefCell<Shell>>) -> String {
         .map(|tab| tab.zoom.clamp(0.5, 3.0))
         .unwrap_or(1.0);
     format!(
-        "{{\"active\":{active},\"tabs\":[{}],\"labels\":[{}],\"zooms\":[{}],\"histories\":[{}],\"historyIndexes\":[{}],\"homeZoom\":{home_zoom}}}",
+        "{{\"active\":{active},\"tabs\":[{}],\"labels\":[{}],\"zooms\":[{}],\"histories\":[{}],\"historyIndexes\":[{}],\"homeZoom\":{home_zoom},\"favoriteTabs\":[{}],\"favoriteLabels\":[{}],\"favoriteZooms\":[{}],\"favoriteHistories\":[{}],\"favoriteHistoryIndexes\":[{}]}}",
         list.join(","),
         labels.join(","),
         zooms.join(","),
         histories.join(","),
-        history_indexes.join(",")
+        history_indexes.join(","),
+        fav_urls.join(","),
+        fav_labels.join(","),
+        fav_zooms.join(","),
+        fav_histories.join(","),
+        fav_indexes.join(",")
     )
 }
 
@@ -749,7 +898,7 @@ pub(crate) fn persist_tabs(state: &Rc<RefCell<Shell>>) {
     }
 }
 
-/// 地址就绪后调用一次：把上次会话里的其他标签恢复成「懒加载标签」。
+/// Called once when the address is ready: restore other tabs from the last session as "lazy tabs".
 pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
     SESSION_RESTORED.store(true, std::sync::atomic::Ordering::SeqCst);
     let Ok(text) = std::fs::read_to_string(tabs_file()) else {
@@ -770,24 +919,31 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
         })
         .unwrap_or(0);
     let urls = parse_string_array(&json, "tabs");
-    if urls.is_empty() {
-        return;
-    }
     let labels = parse_string_array(&json, "labels");
     let zooms = parse_number_array(&json, "zooms");
     let histories = parse_string_array(&json, "histories");
     let history_indexes = parse_number_array(&json, "historyIndexes");
     let home_zoom = parse_number_field(&json, "homeZoom").unwrap_or(1.0).clamp(0.5, 3.0);
+    let fav_urls = parse_string_array(&json, "favoriteTabs");
+    let fav_labels = parse_string_array(&json, "favoriteLabels");
+    let fav_zooms = parse_number_array(&json, "favoriteZooms");
+    let fav_histories = parse_string_array(&json, "favoriteHistories");
+    let fav_indexes = parse_number_array(&json, "favoriteHistoryIndexes");
+    if urls.is_empty() && fav_urls.is_empty() {
+        return;
+    }
     let (restored, active_id) = {
         let mut shell = state.borrow_mut();
-        // 只在「刚启动、只有一个主标签」时恢复，避免运行中误恢复。
+        // Only restore when "just started, with only the main tab", to avoid accidental restore
+        // while running.
         if shell.tabs.len() != 1 {
             return;
         }
         let dsh_url_now = shell.dsh_url.clone();
         let normalize = |u: &str| -> String {
-            // 壳端口每次启动由系统分配（旧版本固定 3084）：恢复时把保存的「我的下载」页
-            // 重新指向当前壳 origin；DSH 自己的同路径页面不动。
+            // The shell port is assigned by the system on each launch (older versions used 3084):
+            // on restore, point a saved "My Downloads" page
+            // back at the current shell origin; DSH's own page at the same path is untouched.
             if looks_like_downloads_url(u) && !same_origin(u, &dsh_url_now) {
                 format!("{}/downloads", shell_origin())
             } else {
@@ -802,23 +958,69 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
                 }
             }
         }
+        let host_fallback = |url: &str| -> String {
+            url.split("://")
+                .nth(1)
+                .and_then(|rest| rest.split(['/', '?']).next())
+                .filter(|host| !host.is_empty())
+                .unwrap_or("标签")
+                .to_string()
+        };
+        // Parse the favorites list first (including closed favorite tabs); open tabs are also
+        // marked favorite by URL.
+        let mut favorite_entries: Vec<FavoriteTab> = Vec::new();
+        for (i, raw_url) in fav_urls.iter().enumerate() {
+            let url = normalize(raw_url);
+            if url.is_empty() || url == "about:blank" || favorite_entries.iter().any(|f| f.url == url) {
+                continue;
+            }
+            let mut history: Vec<String> = fav_histories
+                .get(i)
+                .map(|encoded| {
+                    encoded
+                        .split(HISTORY_SEP)
+                        .filter(|part| !part.is_empty())
+                        .map(|part| normalize(part))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if history.is_empty() {
+                history.push(url.clone());
+            }
+            let mut index = fav_indexes
+                .get(i)
+                .map(|value| (*value).max(0.0) as usize)
+                .unwrap_or(history.len().saturating_sub(1));
+            if index >= history.len() || history.get(index) != Some(&url) {
+                history = vec![url.clone()];
+                index = 0;
+            }
+            let label = fav_labels
+                .get(i)
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty())
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| host_fallback(&url));
+            favorite_entries.push(FavoriteTab {
+                url,
+                label,
+                zoom: fav_zooms.get(i).copied().unwrap_or(1.0).clamp(0.5, 3.0),
+                history,
+                history_index: index,
+            });
+        }
         let mut count = 0usize;
         for (i, raw_url) in urls.iter().enumerate() {
             let url = normalize(raw_url);
-            // 「我的下载」只保留一个。
+            // Keep only one "My Downloads".
             if is_downloads_url(&url) && shell.tabs.iter().any(|tab| is_downloads_url(&tab.url)) {
                 continue;
             }
             let id = shell.next_id;
             shell.next_id += 1;
-            let fallback_label = url
-                .split("://")
-                .nth(1)
-                .and_then(|rest| rest.split(['/', '?']).next())
-                .filter(|host| !host.is_empty())
-                .unwrap_or("标签")
-                .to_string();
-            // 优先沿用上次实际页面标题（懒加载页签在真正打开前也能显示正确标题）。
+            let fallback_label = host_fallback(&url);
+            // Prefer the last actual page title (lazy tabs can show the correct title before
+            // really opening).
             let label = labels
                 .get(i)
                 .map(|value| value.trim())
@@ -845,7 +1047,8 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
                 .map(|value| (*value).max(0.0) as usize)
                 .unwrap_or(history.len().saturating_sub(1));
             if index >= history.len() || history.get(index) != Some(&url) {
-                // 历史与当前 URL 对不上（旧格式/页面改写了 URL）就只恢复当前页，避免错位导航。
+                // History does not match the current URL (old format / page rewrote the URL):
+                // restore only the current page, avoiding misaligned navigation.
                 history = vec![url.clone()];
                 index = 0;
             }
@@ -869,10 +1072,49 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
                 history_index: index,
                 replaying_history: false,
                 restore_history_pending,
+                favorite: favorite_entries.iter().any(|f| f.url == url),
             });
             count += 1;
         }
-        if count == 0 {
+        // Closed favorite tabs also reopen automatically (skip URLs already present among the
+        // session tabs above).
+        let mut favorite_added = 0usize;
+        for fav in &favorite_entries {
+            if shell.tabs.iter().any(|tab| tab.url == fav.url) {
+                continue;
+            }
+            if is_downloads_url(&fav.url) && shell.tabs.iter().any(|tab| is_downloads_url(&tab.url)) {
+                continue;
+            }
+            let id = shell.next_id;
+            shell.next_id += 1;
+            let base = dsh_url_base(&shell.dsh_url);
+            let is_dsh = !base.is_empty() && fav.url.starts_with(&base) && base == dsh_url_base(&fav.url);
+            let restore_history_pending = fav.history.len() > 1 && fav.history_index > 0;
+            shell.tabs.push(Tab {
+                id,
+                label: fav.label.clone(),
+                view: None,
+                last_active: now_ms(),
+                suspended: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                home: false,
+                placeholder: false,
+                url: fav.url.clone(),
+                discarded: true,
+                has_title: false,
+                is_dsh,
+                low_memory: std::cell::Cell::new(true),
+                reveal_on_load: false,
+                zoom: fav.zoom,
+                history: fav.history.clone(),
+                history_index: fav.history_index,
+                replaying_history: false,
+                restore_history_pending,
+                favorite: true,
+            });
+            favorite_added += 1;
+        }
+        if count == 0 && favorite_added == 0 {
             return;
         }
         let target = if active > 0 && active < shell.tabs.len() {
@@ -881,8 +1123,13 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
             shell.tabs[0].id
         };
         shell.active = target;
-        log(&format!("已恢复上次的 {count} 个标签（懒加载）"));
-        (count, target)
+        if count > 0 {
+            log(&format!("已恢复上次的 {count} 个标签（懒加载）"));
+        }
+        if favorite_added > 0 {
+            log(&format!("已恢复收藏的 {favorite_added} 个页签（懒加载）"));
+        }
+        (count + favorite_added, target)
     };
     if restored == 0 {
         return;
@@ -892,9 +1139,9 @@ pub(crate) fn restore_saved_tabs(state: &Rc<RefCell<Shell>>) {
 }
 
 
-// ── 标题栏命令 ─────────────────────────────────────────────────────────────
+// ── Title bar commands ──────────────────────────────────────────────────────
 
-/// 活动标签后退/前进（⋯ 菜单、Alt+←/→、鼠标侧键都走这里）。
+/// Active tab back/forward (⋯ menu, Alt+←/→, mouse side buttons all go here).
 pub(crate) fn navigate_history(state: &Rc<RefCell<Shell>>, back: bool) {
     #[cfg(windows)]
     {
@@ -927,7 +1174,8 @@ pub(crate) fn navigate_history(state: &Rc<RefCell<Shell>>, back: bool) {
                 Err(error) => log(&format!("历史导航失败（tab {}）：{error}", tab.id)),
             }
         }
-        // 历史状态可能变了（菜单灰显/可点）：立即同步一次，导航事件后还会再同步。
+        // History state may have changed (menu disabled/enabled): sync immediately; it syncs
+        // again after navigation events.
         sync_chrome(state);
     }
     #[cfg(not(windows))]
@@ -948,17 +1196,17 @@ mod tests {
         assert!(push_history(&mut history, &mut index, "https://b"));
         assert!(push_history(&mut history, &mut index, "https://c"));
         assert_eq!((history.len(), index), (3, 2));
-        // 后退到 b、再到 a；重复/刷新不新增。
+        // Back to b, then a; repeats/refreshes do not add entries.
         assert!(push_history(&mut history, &mut index, "https://b"));
         assert_eq!((history.len(), index), (3, 1));
         assert!(push_history(&mut history, &mut index, "https://a"));
         assert_eq!((history.len(), index), (3, 0));
         assert!(!push_history(&mut history, &mut index, "https://a"));
-        // 从 a 打开新页会截断 b/c 的前进历史。
+        // Opening a new page from a truncates b/c's forward history.
         assert!(push_history(&mut history, &mut index, "https://d"));
         assert_eq!(history, vec!["https://a", "https://d"]);
         assert_eq!(index, 1);
-        // 旧的前进项已丢弃，再访问 b 会作为新导航记录。
+        // Old forward entry was discarded; visiting b again records it as a new navigation.
         assert!(push_history(&mut history, &mut index, "https://b"));
         assert_eq!(history, vec!["https://a", "https://d", "https://b"]);
         assert_eq!(index, 2);
@@ -986,7 +1234,8 @@ mod tests {
         assert_eq!(parse_number_field(json, "homeZoom"), Some(1.1));
         assert_eq!(parse_string_array(json, "tabs"), vec!["https://a", "https://b"]);
 
-        // 标题里的引号/反斜杠转义要正确还原；空数组不能被后续字段误解析。
+        // Quotes/backslashes in titles must be unescaped correctly; empty arrays must not
+        // mis-parse later fields.
         let escaped = "{\"labels\":[\"A \\\"quoted\\\" title\",\"C:\\\\path\\\\page\"],\"tabs\":[]}";
         assert_eq!(
             parse_string_array(escaped, "labels"),
@@ -996,8 +1245,10 @@ mod tests {
     }
 }
 
-/// 注册 WebView2 ProcessFailed（标准能力，等价于 Chrome 的 render-process-gone 处理）：
-/// 渲染进程崩溃/无响应时写日志，并排进 UI 队列自动恢复；浏览器进程退出时重建桌面壳。
+/// Register WebView2 ProcessFailed (standard capability, equivalent to Chrome's
+/// render-process-gone handling):
+/// log when the renderer crashes/hangs and queue auto-recovery; rebuild the desktop shell when
+/// the browser process exits.
 #[cfg(windows)]
 pub(crate) fn install_process_failed_handler(state: &Rc<RefCell<Shell>>, view: &WebView, tab_id: Option<u32>) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -1121,7 +1372,8 @@ fn cancel_history_replay(tab_id: u32) -> Option<(Vec<String>, usize)> {
     Some((entry.history, entry.index))
 }
 
-/// 历史重放结束：写回最终 URL / 历史位置，重新应用缩放，并显示活动标签。
+/// End of history replay: write back the final URL / history position, reapply zoom, and show
+/// the active tab.
 fn finish_history_replay(
     state: &Rc<RefCell<Shell>>,
     tab_id: u32,
@@ -1160,8 +1412,9 @@ fn finish_history_replay(
     sync_chrome(state);
 }
 
-/// 复用池里的 WebView 会保留上一个页签的导航历史：新页签载入首帧后清空历史
-/// （Chrome 新标签没有「后退到已关闭页签」），用 CDP 的 Page.resetNavigationHistory。
+/// A WebView in the reuse pool keeps the previous tab's navigation history: clear history after
+/// the new tab's first frame loads
+/// (Chrome's new tab has no "back to a closed tab"), using CDP Page.resetNavigationHistory.
 #[cfg(windows)]
 pub(crate) fn install_history_reset_handler(state: &Rc<RefCell<Shell>>, view: &WebView, tab_id: u32) {
     use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
@@ -1171,7 +1424,8 @@ pub(crate) fn install_history_reset_handler(state: &Rc<RefCell<Shell>>, view: &W
     let reveal_state = Rc::clone(state);
     let callback_state = Rc::clone(state);
     let handler = NavigationCompletedEventHandler::create(Box::new(move |sender, _args| {
-        // 恢复的页签历史：逐条重放中间页；最后一条完成后再收尾并显示。
+        // Restored tab history: replay intermediate pages one by one; finish and show after the
+        // last one completes.
         match replay_step(tab_id) {
             ReplayStep::Next(next) => {
                 if let Some(webview) = sender {
@@ -1191,7 +1445,8 @@ pub(crate) fn install_history_reset_handler(state: &Rc<RefCell<Shell>>, view: &W
             }
             ReplayStep::NotReplaying => {}
         }
-        // 复用池页签：新页面加载完成后才显示（加载期间保持隐藏，避免露出旧页签内容）。
+        // Pooled tabs: show only after the new page finishes loading (stay hidden during load,
+        // avoiding old tab content).
         if let Ok(mut shell) = reveal_state.try_borrow_mut() {
             let active = shell.active;
             if let Some(tab) = shell.tabs.iter_mut().find(|t| t.id == tab_id) {
@@ -1235,15 +1490,18 @@ pub(crate) fn install_history_reset_handler(state: &Rc<RefCell<Shell>>, view: &W
 #[cfg(not(windows))]
 pub(crate) fn install_history_reset_handler(_state: &Rc<RefCell<Shell>>, _view: &WebView, _tab_id: u32) {}
 
-/// 地址就绪后导航所有占位标签，并记下地址供「新建标签」复用。
-/// 后台标签省内存（方案 B）：非活动标签空闲 120s 后挂起，切回时立刻唤醒。
+/// Navigate all placeholder tabs once the address is ready, and record the address for "new tab" reuse.
+/// Background tabs save memory (approach B): inactive tabs suspend after 120s idle, resume
+/// immediately on switch back.
 ///
-/// 为什么不用销毁重建：重建会丢滚动位置与输入框内容，还要等整页重载；
-/// `TrySuspend` 是 WebView2 官方给的路子，挂起后渲染进程内存大幅回收。
+/// Why not destroy and recreate: that loses scroll position and input contents and waits for a
+/// full reload;
+/// `TrySuspend` is the official WebView2 route, and renderer memory is largely reclaimed after suspend.
 pub(crate) fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
     const IDLE_BEFORE_SUSPEND_MS: u64 = 120_000;
 
-    // 最小化期间不挂起后台标签：恢复时集中 Resume 一批 WebView 容易把合成器拖死。
+    // Do not suspend background tabs while minimized: resuming a batch of WebViews together on
+    // restore can stall the compositor.
     let minimized = state.borrow().window.is_minimized();
     if minimized {
         return;
@@ -1253,16 +1511,19 @@ pub(crate) fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
     let now = now_ms();
     let active = shell.active;
     for (_index, tab) in shell.tabs.iter().enumerate() {
-        // `active` 是标签 id，不是下标——这里按 id 比较。
+        // `active` is a tab id, not an index — compare by id here.
         if tab.id == active {
-            // 前台标签必须保持运行：若挂起标志还在（含异步挂起刚完成的情况），立刻唤醒。
+            // The foreground tab must stay running: if the suspend flag is still set (including
+            // when an async suspend just finished), resume immediately.
             if tab.suspended.load(std::sync::atomic::Ordering::SeqCst) {
                 resume_tab(tab);
             }
             continue;
         }
-        // **DSH 页签不挂起**：它上面挂着 WebSocket，挂起会断线，切回来就变成
-        // 「重新连接」（用户报过）。其他站点没有长连接，可以放心挂起。
+        // **DSH tabs are not suspended**: they hold a WebSocket, which drops on suspend, and
+        // switching back becomes
+        // "reconnect" (user-reported). Other sites have no long connections, so suspending them
+        // is safe.
         if tab.is_dsh {
             continue;
         }
@@ -1276,7 +1537,7 @@ pub(crate) fn apply_suspend_policy(state: &Rc<RefCell<Shell>>) {
     }
 }
 
-/// 切到某个标签时唤醒它。
+/// Wake the tab when switching to it.
 pub(crate) fn resume_tab(tab: &Tab) {
     if let Some(view) = tab.view.as_ref() {
         let was = tab.suspended.load(std::sync::atomic::Ordering::SeqCst);
@@ -1291,8 +1552,9 @@ pub(crate) fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
     log(&format!("dsh web 就绪：{}", redact_url(&url)));
     let mut shell = state.borrow_mut();
     shell.dsh_url = url.to_string();
-    // 只导航**占位**标签：启动就绪前用户可能已经打开了别的站点，
-    // 无差别 load_url 会把那些标签也带回 dsh web（实测过）。
+    // Navigate only **placeholder** tabs: the user may have opened other sites before startup
+    // is ready,
+    // and an indiscriminate load_url would drag those tabs back to dsh web too (measured).
     let mut has_home = shell.tabs.iter().any(|t| t.home);
     for tab in &mut shell.tabs {
         if !tab.placeholder {
@@ -1305,7 +1567,7 @@ pub(crate) fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
         ));
             mark_history_reset(tab.id);
         tab.load(url);
-        // 无 --url 启动时首个标签是空的，它就是 DSH 主标签：补 home 标记。
+        // Without --url the first tab starts empty and is the DSH main tab: set the home flag.
         if !has_home {
             tab.home = true;
             has_home = true;
@@ -1318,7 +1580,7 @@ pub(crate) fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
     }
 }
 
-/// 载入等待页：窗口已经出来了，但 dsh web 还在准备。
+/// Loading placeholder page: the window is up, but dsh web is still preparing.
 pub(crate) fn show_placeholder(view: &WebView) {
     let dark = theme_mode() == "dark";
     let bg = if dark {
@@ -1333,7 +1595,7 @@ pub(crate) fn show_placeholder(view: &WebView) {
     let _ = view.evaluate_script(&script);
 }
 
-/// 建一个标签 WebView。open_tab 与「重建被丢弃的标签」共用同一条构建链。
+/// Create a tab WebView. open_tab and "rebuild discarded tab" share the same build chain.
 pub(crate) fn build_tab_view(
     state: &Rc<RefCell<Shell>>,
     id: u32,
@@ -1341,15 +1603,19 @@ pub(crate) fn build_tab_view(
     bounds: Rect,
 ) -> Result<WebView, Box<dyn std::error::Error>> {
     let window = Arc::clone(&state.borrow().window);
-    // 每个标签都要有自己的 IPC handler：只有标题栏那个装了的话，
-    // 标签页 post 的 title/theme 消息会没有去处（实测主题一直不同步）。
+    // Every tab needs its own IPC handler: if only the title bar has one,
+    // title/theme messages posted by tabs would have nowhere to go (measured: theme never synced).
     let ipc_state = Rc::clone(state);
     let nw_state = Rc::clone(state);
-    // 新窗口请求（target=_blank / window.open）：拒绝弹原生窗口，转成壳里的新标签页。
+    // New-window requests (target=_blank / window.open): refuse native windows and turn them
+    // into tabs in the shell.
     let is_placeholder = url.is_empty();
-    // 新标签首帧是透明的：在页面画出来之前会透出**下面那个标签**（看起来像"先显示了 dsh web"）。
-    // 给一个不透明的主题底色，过渡期就是纯色而不是别人的页面。
-      // 首帧底色用当前（或上次持久化）的主题底色：刷新/新标签不会白一下黑一下。
+    // The new tab's first frame is transparent: before the page paints it shows **the tab
+    // underneath** (looks like "dsh web already showing").
+    // Give it an opaque theme background so the transition is solid color instead of someone
+    // else's page.
+      // First-frame background uses the current (or last persisted) theme background:
+      // refresh/new tab do not flash white/black.
       let backdrop: wry::RGBA = theme_rgba();
     let _create_guard = CreateGuard::new();
     log(&format!("WebView 创建开始：id={id} url={}", redact_url(url)));
@@ -1369,17 +1635,19 @@ pub(crate) fn build_tab_view(
         }
     }
         .with_background_color(backdrop)
-        // release 下 wry 默认关闭 devtools（SetAreDevToolsEnabled(false)）；「开发者工具」
-        // 菜单项与 F12 都依赖它，所以显式打开。
+        // In release, wry disables devtools by default (SetAreDevToolsEnabled(false));
+        // the "Developer Tools"
+        // menu item and F12 depend on it, so enable it explicitly.
         .with_devtools(true)
-        // 占位页：地址还没解析出来时先给一句提示，避免一片空白。
+        // Placeholder page: show a hint while the address is unresolved, avoiding a blank screen.
         .with_url(if is_placeholder { "about:blank" } else { url })
     .with_navigation_handler({
         let nav_state = Rc::clone(state);
         move |target: String| {
             log(&format!("导航：{}", redact_url(&target)));
-            // 页内导航（含 window.open 后代对 location 的赋值）后同步标签 URL：
-            // 会话恢复、下载页判断都依赖 tab.url 准确。
+            // After in-page navigation (including location assignments by window.open
+            // descendants), sync the tab URL:
+            // session restore and downloads-page detection depend on accurate tab.url.
             let mut changed = false;
             if !target.is_empty() && target != "about:blank" {
                 if let Ok(mut shell) = nav_state.try_borrow_mut() {
@@ -1405,11 +1673,16 @@ pub(crate) fn build_tab_view(
             wake_event_loop(&ipc_state);
         })
     .with_new_window_req_handler(move |target, _features| {
-        // 壳里每个页签都必须由壳自己创建（一个 WebView）：无法把一个由脚本 window.open('', '_blank')
-        // 占位的空白窗口代理原样交回页面。所以按浏览器“弹窗被拦截后转成标签页”的语义处理：
-        // - about:blank / 空目标的占位弹窗：不建页签、直接拒绝（页面拿不到窗口会走兜底
-        //   window.open(真实地址)，这样最终只会出现一个真实页签，不会多出空白幽灵页签）；
-        // - 有真实目标的弹窗（window.open(url) / target=_blank）：由壳开成一个页签。
+        // Every tab in the shell must be created by the shell itself (one WebView): a script
+        // window.open('', '_blank')
+        // placeholder cannot hand back a proxy blank window. So follow the browser semantics of
+        // "blocked popup becomes a tab":
+        // - about:blank / empty-target placeholder popups: do not create a tab, deny directly
+        //   (the page gets no window and falls back to
+        //   window.open(real address), so in the end only one real tab appears, no extra blank
+        //   ghost tab);
+        // - popups with a real target (window.open(url) / target=_blank): the shell opens them as
+        //   a tab.
         let target = target.trim().to_string();
         if target.is_empty() || target == "about:blank" {
             return wry::NewWindowResponse::Deny;
@@ -1423,15 +1696,18 @@ pub(crate) fn build_tab_view(
         wry::NewWindowResponse::Deny
     })
         .with_bounds(bounds)
-        // 标题跟页面走，不写死：普通浏览器标签也是这么来的。
-        // 页面自己的 `<script>` 在 WebView2 里不一定执行，所以用宿主注入的初始化脚本：
-        // 盯 `<title>` 回推标签名，盯主题属性回推明暗。
+        // Title follows the page, not hardcoded: that is how normal browser tabs work too.
+        // The page's own `<script>` may not run in WebView2, so use host-injected initialization
+        // scripts:
+        // watch `<title>` to report the tab name, watch theme attributes to report light/dark.
         .with_initialization_script(&format!(
             r#"(function () {{
   const post = (text) => {{ try {{ window.ipc.postMessage(text); }} catch (e) {{}} }};
-  // 自检：脚本一跑就先报个到，用来判断注入是否生效（不依赖 DOM）。
+  // Self-check: report in as soon as the script runs, to tell whether injection worked (no DOM
+  // dependency).
   post('hello:'.concat('{id}'));
-        // Chrome 风格历史导航：Alt+←/→ 与鼠标侧键（wry 关闭了 WebView2 自带加速键，需要自己接）。
+        // Chrome-style history navigation: Alt+←/→ and mouse side buttons (wry disables
+        // WebView2's built-in accelerators, so hook them ourselves).
         window.addEventListener('keydown', function (event) {{
             if (!event.altKey || event.ctrlKey || event.metaKey) return;
             if (event.key === 'ArrowLeft') {{ event.preventDefault(); post('back'); }}
@@ -1443,30 +1719,35 @@ pub(crate) fn build_tab_view(
         }}, true);
   const sendTitle = () => {{ post('title:{id}:' + (document.title || '')); }};
 
-  // DSH 把主题写在三处：body[data-ds-dark-theme] 是明暗本身，
-  // html[data-ds-theme-source] 是 light/dark/system，meta[theme-color] 是实际底色。
+  // DSH writes the theme in three places: body[data-ds-dark-theme] is the light/dark flag
+  // itself,
+  // html[data-ds-theme-source] is light/dark/system, meta[theme-color] is the actual background.
   //
-  // **只在 DSH 页面里上报**：外部站点（GitHub 等）也有 meta[theme-color]，
-  // 让它们参与会瞬间把标题栏刷成别的颜色（黑/白闪）。判断方法：本页面同源才算 DSH。
+  // **Only report in DSH pages**: external sites (GitHub etc.) also have meta[theme-color];
+  // letting them participate instantly repaints the title bar another color (black/white flash).
+  // Detection: same origin as this page means DSH.
   const readTheme = () => {{
     const dark = document.body ? document.body.hasAttribute('data-ds-dark-theme') : false;
     const meta = document.querySelector('meta[name="theme-color"]');
     const color = meta ? (meta.getAttribute('content') || '') : '';
-    // 只有具备 DSH 主题标记的页面才上报（外部站点没有 data-ds-dark-theme，
-    // 但可能有 meta[theme-color]，所以要求两者至少有一个 DSH 特征）。
-    // 判定「是不是 dsh web」只看**页面自己的标记**，不看端口：
-    //   1) html[data-ds-theme-source]：DSH 的主题引导脚本在 DOMContentLoaded 前就会写上
-    //      （源码 apps/desktop/src/preload-theme.ts 有说明），浅色深色都在；
-    //   2) body[data-ds-dark-theme]：深色时存在；
-    //   3) window.__ModuleLoader__：DSH 客户端模块加载器，任何 dsh web 页面都有。
-    // 三者满足任意一个即认为是 dsh web —— 3082 端口的 dsh web 同样命中，GitHub 不会命中。
+    // Only pages with DSH theme markers report (external sites have no data-ds-dark-theme,
+    // but may have meta[theme-color], so require at least one DSH feature).
+    // To decide "is this dsh web", look only at **the page's own markers**, not the port:
+    //   1) html[data-ds-theme-source]: DSH's theme bootstrap script writes it before
+    //      DOMContentLoaded
+    //      (explained in source apps/desktop/src/preload-theme.ts); present in both light and
+    //      dark;
+    //   2) body[data-ds-dark-theme]: present in dark mode;
+    //   3) window.__ModuleLoader__: DSH client module loader, present on any dsh web page.
+    // Any one of the three means dsh web — dsh web on port 3082 matches too; GitHub does not.
     const isDsh = !!(
       document.documentElement.hasAttribute('data-ds-theme-source') ||
       (document.body && document.body.hasAttribute('data-ds-dark-theme')) ||
       (typeof window.__ModuleLoader__ === 'object' && window.__ModuleLoader__ !== null)
     );
-    // **内容级判定**：只有真的 dsh web 才有这些标记（3082 端口的 dsh web 也有，
-    // 而 3080 上如果换成别的东西就没有）。结果上报给 Rust，用于驻留/挂起策略。
+    // **Content-level detection**: only real dsh web has these markers (dsh web on 3082 too,
+    // while 3080 has none if it is something else). Report the result to Rust for
+    // residency/suspend policy.
     if (window.__dshReported !== isDsh) {{
       window.__dshReported = isDsh;
       post('dsh:{id}:' + (isDsh ? '1' : '0'));
@@ -1474,7 +1755,8 @@ pub(crate) fn build_tab_view(
     if (!isDsh) return;
     post('theme:{id}:' + (dark ? 'dark' : 'light') + ':' + color);
   }};
-  // 供 Rust 在切换标签后立刻请求一次主题上报（不用等 1.2s 轮询）。
+  // Lets Rust request a theme report immediately after switching tabs (without waiting for
+  // 1.2s polling).
   window.__reportTheme = readTheme;
   const watchTheme = () => {{
     readTheme();
@@ -1497,9 +1779,10 @@ pub(crate) fn build_tab_view(
   }};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
-  // 浏览器式缩放：Ctrl+滚轮 / Ctrl+= / Ctrl+- / Ctrl+0，由 Rust 侧记缩放比并刷新标题栏百分比。
-  // 走 window 捕获阶段：DSH 页面自己的 keydown/wheel 处理可能 stopPropagation，
-  // 冒泡阶段的监听会被拦掉（Ctrl+± 偶发不生效）。
+  // Browser-style zoom: Ctrl+wheel / Ctrl+= / Ctrl+- / Ctrl+0; Rust records the zoom ratio and
+  // refreshes the title bar percentage.
+  // Use window capture phase: the DSH page's own keydown/wheel handlers may stopPropagation,
+  // blocking bubble-phase listeners (Ctrl+± occasionally does not work).
   window.addEventListener('wheel', (e) => {{
     if (!e.ctrlKey) return;
     e.preventDefault();
@@ -1511,14 +1794,15 @@ pub(crate) fn build_tab_view(
     else if (e.key === '-') {{ e.preventDefault(); post('zoom:{id}:-1'); }}
     else if (e.key === '0') {{ e.preventDefault(); post('zoom:{id}:0'); }}
   }}, true);
-  // F12 打开 DevTools（capture 阶段先拿到，输入框里也能生效）。
+  // F12 opens DevTools (captured first in capture phase, works even inside input fields).
   document.addEventListener('keydown', (e) => {{
     if (e.key !== 'F12') return;
     e.preventDefault();
     e.stopPropagation();
     post('devtools:{id}');
   }}, true);
-  // Chrome 风格快捷键：Ctrl+T 新标签 / Ctrl+W 关当前标签 / Ctrl+Tab（Shift 反向）切换标签。
+  // Chrome-style shortcuts: Ctrl+T new tab / Ctrl+W close current tab / Ctrl+Tab (Shift
+  // reverses) switch tabs.
   document.addEventListener('keydown', (e) => {{
     if (!e.ctrlKey || e.altKey || e.metaKey) return;
     const k = e.key;
@@ -1527,7 +1811,8 @@ pub(crate) fn build_tab_view(
     else if (k === 'Tab') {{ e.preventDefault(); post(e.shiftKey ? 'tab-prev' : 'tab-next'); }}
   }}, true);
 
-  // 初始化脚本执行时 window.ipc 可能还没挂上，前 10 秒补几次（幂等，服务端只取最后值）。
+  // window.ipc may not be attached yet when the initialization script runs; retry a few times
+  // in the first 10 seconds (idempotent, the server only takes the last value).
   let tries = 0;
   const retry = setInterval(() => {{
     if (++tries > 5) {{ clearInterval(retry); return; }}
@@ -1535,7 +1820,8 @@ pub(crate) fn build_tab_view(
   }}, 2000);
 }})();"#
         ))
-        // 边缘缩放探针：每次导航都会重新注入（evaluate_script 在导航前执行会丢）。
+        // Edge-resize probe: re-injected on every navigation (evaluate_script before navigation
+        // would be lost).
         .with_initialization_script("window.__dshEdgeKind = 'tab';")
         .with_initialization_script(EDGE_JS)
         .build_as_child(window.as_ref())?;
@@ -1543,7 +1829,8 @@ pub(crate) fn build_tab_view(
       drop(_create_guard);
       flush_deferred_commands(state);
       flush_pending_relayout(state);
-    // 下载：保存对话框 + 进度事件（每个标签单独注册，挂在这个 WebView 上）。
+    // Downloads: save dialog + progress events (registered separately per tab, attached to
+    // this WebView).
     install_download_handler(state, &view);
     install_process_failed_handler(state, &view, Some(id));
     install_history_reset_handler(state, &view, id);

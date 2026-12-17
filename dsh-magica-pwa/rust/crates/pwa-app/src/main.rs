@@ -1,24 +1,27 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-// Win32 FFI 集中在这几个 unsafe fn 里；Rust 2024 的 unsafe_op_in_unsafe_fn lint 要求每个调用
-// 再包一层 unsafe 块，这里统一豁免（unsafe 边界已在函数签名上）。
+// Win32 FFI lives in a few unsafe fns; Rust 2024's unsafe_op_in_unsafe_fn lint requires each call
+// to be wrapped in another unsafe block. This is waived uniformly here (the unsafe boundary is
+// already in the function signature).
 #![allow(unsafe_op_in_unsafe_fn)]
 
-//! DSH 桌面壳（Rust）。
+//! DSH desktop shell (Rust).
 //!
-//! 结构就是浏览器自己的结构，只是把「内容」换成 dsh web：
+//! Its structure is that of a browser itself; only the "content" is replaced with dsh web:
 //!
 //! ```text
-//! 窗口（无边框）
-//! ├─ chrome   WebView：38px 高的标题栏（鲸鱼 / 标签 / ⋯ / 窗口按钮），内联 HTML
-//! └─ tab×N    WebView：每个标签一个独立 WebView，直接加载 http://127.0.0.1:3080
+//! Window (borderless)
+//! ├─ chrome   WebView: 38px-tall title bar (whale / tabs / ⋯ / window buttons), inline HTML
+//! └─ tab×N    WebView: one independent WebView per tab, loading http://127.0.0.1:3080 directly
 //! ```
 //!
-//! 为什么每个标签一个 WebView，而不是一个页面套 iframe：iframe 是**嵌套浏览上下文**，
-//! 焦点、剪贴板、快捷键、`SameSite` cookie 都要为「父页面不是它自己」付出代价（老壳为了
-//! cookie 曾起一个同 site 的父页）。每标签一个 WebView 之后，每个页面都是
-//! 顶层文档，cookie 天然成立，也不需要那个静态服务。
+//! Why one WebView per tab instead of an iframe inside one page: an iframe is a **nested
+//! browsing context**, so focus, clipboard, shortcuts, and `SameSite` cookies all pay a price
+//! for "the parent page is not the page itself" (the old shell
+//! started a same-site parent page for cookies). With one WebView per tab, each page is a
+//! top-level document, cookies work naturally, and that static service is no longer needed.
 //!
-//! 壳只做两件额外的事：启动 `dsh web`（拿 `?token=` 换一次会话 cookie），以及画那条标题栏。
+//! The shell does only two extra things: start `dsh web` (exchange `?token=` for a session
+//! cookie once), and draw that title bar.
 
 use std::cell::RefCell;
 use std::io::BufRead;
@@ -60,25 +63,30 @@ use tao::window::{Window, WindowBuilder};
 use wry::dpi::{Position, Size};
 use wry::{Rect, WebView, WebViewBuilder};
 
-/// `dsh web` 的端口：正式环境直接用 3080。
+/// Port for `dsh web`: use 3080 in production.
 const DSH_PORT: u16 = 3080;
-/// 壳自己的本地页面服务：只发标题栏、下载页和图标，不转发任何数据。
-/// 端口不写死，启动时绑定 127.0.0.1:0 由系统分配空闲端口，避免与 dsh（3080）
-/// 或本机其它固定端口冲突。
+/// The shell's own local page service: serves only the title bar, downloads page, and icons,
+/// and forwards no data.
+/// The port is not fixed; on startup it binds 127.0.0.1:0 and lets the system assign a free
+/// port, avoiding conflicts with dsh (3080)
+/// or other fixed local ports.
 ///
-/// 为什么不用 `with_html`：WebView2 把 `NavigateToString` 的文档当无来源文档，页面里的内联
-/// 脚本在这个环境下不执行（同一份 HTML 在 Chromium 里正常）。走一次 loopback HTTP 就正常。
-/// 标题栏高度（逻辑像素）的默认值。
+/// Why not use `with_html`: WebView2 treats a `NavigateToString` document as an opaque-origin
+/// document, and inline
+/// scripts in that environment do not execute (the same HTML works in Chromium). Going
+/// through loopback HTTP works.
+/// Default title bar height (logical pixels).
 const BAR_HEIGHT: f64 = 32.0;
-/// 启动时从 `~/.dsh/storages/dsh-pwa/settings.json` 读到的配置（缺省用默认值）。
+/// Settings read at startup from `~/.dsh/storages/dsh-pwa/settings.json` (defaults used if absent).
 struct Settings {
     bar_height: f64,
-    /// `dsh web` 的端口（默认 3080）；也接受 launchCommand 里的 --port。
+    /// `dsh web` port (default 3080); also accepts --port in launchCommand.
     port: u16,
-    /// 自定义 logo（浅色/深色主题各一张）的绝对路径；都没有 = 用内置鲸鱼 SVG。
+    /// Absolute paths of custom logos (one each for light/dark themes); none = use the
+    /// built-in whale SVG.
     logo_light: Option<String>,
     logo_dark: Option<String>,
-    /// 拉起 dsh web 的命令（默认 `dsh web --port 3080 --no-open`）。
+    /// Command that launches dsh web (default `dsh web --port 3080 --no-open`).
     launch_command: Option<String>,
 }
 
@@ -90,14 +98,18 @@ struct Settings {
 
 
 
-/// 标题栏 WebView 比 `#bar` 多出来的余量（逻辑像素）。
+/// Extra slack the title bar WebView has beyond `#bar` (logical pixels).
 ///
-/// 高 DPI 下 WebView 的 CSS 视口会比设定的逻辑高度短几像素，裁掉的正好是标题栏
-/// 最下面的 4px 呼吸区和 1px 分隔线。多给 4px，WebView 下部是透明的，页面照常透出。
+/// At high DPI the WebView's CSS viewport is a few pixels shorter than the configured
+/// logical height, clipping exactly the title bar's
+/// bottom 4px breathing room and 1px separator. Give 4 extra px; the lower part of the
+/// WebView is transparent and the page shows through as usual.
 const CHROME_SLACK: f64 = 4.0;
-/// 本进程是不是被「重启 dsh web」拉起来的（用来跳过对刚被我们杀掉的旧地址的验证）。
+/// Whether this process was launched by "restart dsh web" (used to skip verifying the old
+/// address we just killed).
 static RESTARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// 等 `dsh web` 打印「带 token 的地址」的上限。窗口早就画出来了，等多久都不影响体验。
+/// Upper bound for waiting until `dsh web` prints the "URL with token". The window is already
+/// drawn, so the wait does not affect experience.
 const TOKEN_WAIT: Duration = Duration::from_secs(180);
 
 
@@ -109,16 +121,20 @@ const CHROME_JS: &str = include_str!("../../../assets/chrome.js");
 const DOWNLOADS_HTML: &str = include_str!("../../../assets/downloads.html");
 const WHALE_SVG: &str = include_str!("../../../icons/whale.svg");
 
-/// 注入到每个标签页的边缘缩放探针。
+/// Edge-resize probe injected into every tab page.
 ///
-/// 为什么要发到页面里：无边框窗口最外几像素既不属于 WebView、父窗口又收不到
-/// `WM_NCHITTEST`（实测恒为 HTCLIENT），只有页面能可靠拿到真实鼠标事件。
-/// 页面判断「贴着视口边缘按下」后发 `resize:<方向>`，由 Rust 调 tao 走系统缩放。
-/// 饱和自测脚本：按顺序触发标题栏与菜单里的**每一个**按钮。
+/// Why inject it into the page: the outermost few pixels of a borderless window belong
+/// neither to the WebView nor receive
+/// `WM_NCHITTEST` from the parent window (measured: always HTCLIENT); only the page can
+/// reliably receive real mouse events.
+/// After the page decides "pressed against the viewport edge" it sends `resize:<direction>`,
+/// and Rust has tao run system resizing.
+/// Saturation self-test script: triggers **every** button in the title bar and menu in order.
 ///
-/// 为什么要用 DOM 而不是合成鼠标：合成坐标依赖窗口位置与像素对齐，很不稳；
-/// `element.click()` 走的是同一套事件处理器，覆盖的是真正的业务路径。
-/// 每步都通过 ipc 打点，最后由 shell.log 断言。
+/// Why use the DOM instead of synthetic mouse events: synthetic coordinates depend on window
+/// position and pixel alignment and are very flaky;
+/// `element.click()` goes through the same event handlers and covers the real business paths.
+/// Each step logs via ipc, and shell.log asserts the result at the end.
 const SATURATE_JS: &str = r#"
 (function () {
   var steps = [];
@@ -193,12 +209,15 @@ const SATURATE_JS: &str = r#"
 const EDGE_JS: &str = r#"(function () {
   if (window.__dshEdgeResize) return;
   window.__dshEdgeResize = true;
-  // 壳有两类 WebView：标题栏 chrome 只负责窗口的上/左/右边缘；标签页负责左/右/下边缘。
-  // 不能按各自视口四边判断：标签页视口顶边在标题栏下面，会被误当成窗口上边缘；
-  // 标题栏视口底边（32px 左右）也会被误当成窗口下边缘。
+  // The shell has two kinds of WebView: the chrome title bar handles only the top/left/right
+  // window edges; tabs handle left/right/bottom edges.
+  // Do not judge by each viewport's four edges: the tab viewport's top edge sits below the
+  // title bar and would be mistaken for the window's top edge;
+  // the title bar viewport's bottom edge (~32px) would be mistaken for the window's bottom edge.
   var KIND = window.__dshEdgeKind === 'chrome' ? 'chrome' : 'tab';
   var EDGE = 6;
-  // 最大化时由 Rust 置为 true：最大化后不可缩放，四边不该出现拉伸光标。
+  // Set to true by Rust when maximized: maximized windows cannot resize, so no resize cursor
+  // on any edge.
   window.__noResize = false;
   var CURSORS = {
     left: 'ew-resize', right: 'ew-resize',
@@ -210,7 +229,8 @@ const EDGE_JS: &str = r#"(function () {
     if (window.__noResize) return '';
     var w = window.innerWidth, h = window.innerHeight;
     var dpr = window.devicePixelRatio || 1;
-    // WebView 比窗口可见区多 2 个物理像素（防 1px 漏底）；右边界的页面坐标要减掉它。
+    // The WebView has 2 more physical pixels than the window's visible area (to prevent 1px
+    // gaps); subtract it from the right boundary's page coordinate.
     var right = w - 2 / dpr;
     var l = x <= EDGE, r = x >= right - EDGE;
     var t = KIND === 'chrome' && y <= EDGE;
@@ -246,13 +266,14 @@ const EDGE_JS: &str = r#"(function () {
     if (!d) { hideCursor(); return; }
     var o = ensureOverlay();
     if (!o) return;
-    // 用顶层透明覆盖层承载光标：页面 link/按钮/滚动条自己的 cursor 盖不掉它；
-    // 移出边缘区立即隐藏，避免光标残留。
+    // Use a top-level transparent overlay to carry the cursor: the page's own
+    // link/button/scrollbar cursor cannot override it;
+    // hide immediately when leaving the edge area to avoid a lingering cursor.
     o.style.display = 'block';
     o.style.cursor = CURSORS[d];
   }
   function send(text) { try { window.ipc.postMessage(text); } catch (e) {} }
-  // 标签页里的 F12 报错也回传（只报 error/warn，避免刷屏）。
+  // F12 errors in a tab are reported back too (only error/warn, to avoid spam).
   ['error', 'warn'].forEach(function (level) {
     var original = console[level].bind(console);
     console[level] = function () {
@@ -271,7 +292,8 @@ const EDGE_JS: &str = r#"(function () {
   document.addEventListener('mousemove', function (e) {
     setCursor(dirAt(e.clientX, e.clientY));
   }, true);
-  // 光标离开 WebView / 窗口失焦时清掉覆盖层，防止拉伸光标残留。
+  // Clear the overlay when the cursor leaves the WebView / the window loses focus, preventing
+  // a lingering resize cursor.
   document.addEventListener('mouseout', function (e) {
     if (!e.relatedTarget) hideCursor();
   }, true);
@@ -279,8 +301,10 @@ const EDGE_JS: &str = r#"(function () {
 })();"#;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 崩溃诊断：release 配置 panic = "abort"，任何 panic 会直接终止进程且不留痕迹。
-    // 先写下 panic 位置、消息与回溯，方便从 shell.log 里定位（钩子本身不得再 panic）。
+    // Crash diagnostics: the release profile uses panic = "abort"; any panic terminates the
+    // process with no trace.
+    // Write the panic location, message, and backtrace first so they can be located in
+    // shell.log (the hook itself must not panic again).
     std::panic::set_hook(Box::new(|info| {
         let location = info
             .location()
@@ -304,7 +328,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     log(&format!("配置目录：{}", config_dir().display()));
     log(&format!("日志目录：{}", logs_dir().display()));
     log(&format!("主题：{} 标题栏底色：{}", theme_mode(), theme_bar()));
-    // WebView2 初始默认背景色必须在创建任何 WebView 之前设置，否则加载前会白闪。
+    // WebView2's initial default background color must be set before creating any WebView,
+    // otherwise there is a white flash before load.
     {
         let (r, g, b, _) = theme_rgba();
         let hex = format!("#{r:02x}{g:02x}{b:02x}");
@@ -312,16 +337,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::env::set_var("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", hex);
         }
     }
-    // 运行期文件（token 缓存、dsh-web.log、进程记录）必须落在**真的能写**的地方：
-    // `%LOCALAPPDATA%` 在受限令牌/沙箱下会 EACCES，exe 所在目录几乎总是可写，所以做探测后回退。
+    // Runtime files (token cache, dsh-web.log, process record) must land somewhere
+    // **truly writable**:
+    // `%LOCALAPPDATA%` gives EACCES under restricted tokens/sandboxes, while the exe's
+    // directory is almost always writable, so probe and fall back.
     let dir = writable_dir();
-    // 启动就读回下载记录（上次退出时还在进行中的会被标成已中断），并立刻回写一次。
+    // Load download records at startup (those still running on last exit are marked
+    // interrupted), and persist once immediately.
     let _ = downloads_store();
     if let Err(error) = persist_downloads() {
         log(&format!("初始化下载记录文件失败：{error}"));
     }
-    // 单实例：已有实例在跑 → 把它的窗口提到前台然后退出（避免 profile 被锁报 0x800700AA）。
-    // --new-window：跳过单实例检查，占一个独立 profile 目录（WebView2 不允许跨进程共用 profile）。
+    // Single instance: if an instance is running → bring its window to the foreground and
+    // exit (avoids profile-lock error 0x800700AA).
+    // --new-window: skip the single-instance check and use a separate profile directory
+    // (WebView2 does not allow sharing a profile across processes).
     let new_window = std::env::args().any(|arg| arg == "--new-window");
     register_jump_list();
     if !new_window && already_running() {
@@ -340,12 +370,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             crate::log("已缓存 --url 里的 token");
         }
     }
-    // profile 放 %LOCALAPPDATA%\dsh-magica-pwa\WebView2，用环境变量指过去
-    // （wry 的 WebContext 在本组合下会 0x8000FFFF，环境变量实测有效）。
+    // Put the profile at %LOCALAPPDATA%\dsh-magica-pwa\WebView2 and point there with an
+    // environment variable
+    // (wry's WebContext gives 0x8000FFFF in this combination; the environment variable is
+    // measured to work).
     {
         let profile = if new_window {
-            // 新窗口：优先复用「当前没被占用」的 WebView2-N（2、3、…）。
-            // 用共享模式 0 打开 instance.lock 来判定占用：能独占打开 = 空闲。
+            // New window: prefer reusing an unused "WebView2-N" (2, 3, ...).
+            // Try opening instance.lock with share mode 0 to test occupation: exclusive open = free.
             let base = local_profile_root();
             let mut chosen = None;
             for n in 2..64 {
@@ -362,7 +394,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .open(&lock_path)
                 };
                 if let Ok(file) = opened {
-                    // 独占成功：这个 profile 空闲。把句柄泄漏到进程结束，保持占用。
+                    // Exclusive open succeeded: this profile is free. Leak the handle until
+                    // process exit to keep it occupied.
                     std::mem::forget(file);
                     chosen = Some(cand);
                     break;
@@ -379,8 +412,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     log(&format!("运行期目录：{}", dir.display()));
 
     let no_tabs = std::env::args().any(|arg| arg == "--no-tabs");
-    // 诊断用：--tabs N 一次开 N 个标签，用来实测多标签内存。
-    // 诊断用：--url <地址> 直接指定标签打开的地址（验证主题/标题链路时不必依赖 dsh web）。
+    // Diagnostic: --tabs N opens N tabs at once, to measure multi-tab memory.
+    // Diagnostic: --url <address> directly sets the address a tab opens (so theme/title chain
+    // verification need not depend on dsh web).
     let url_override: Option<String> = std::env::args()
         .position(|arg| arg == "--url")
         .and_then(|index| std::env::args().nth(index + 1));
@@ -391,21 +425,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|value| value.parse().ok())
         .unwrap_or(1);
 
-    // ── 1. 规划 dsh web 的地址：**这里绝不等** ─────────────────────────────
+    // ── 1. Plan the dsh web address: **never wait here** ─────────────────────
     //
-    // 启动速度的关键：窗口必须立刻开出来，`dsh web` 的准备放后台线程。
-    // 之前把「等端口 + 抓 token」放在建窗口之前，冷启动要等十几秒才见到窗口。
+    // The key to startup speed: the window must open immediately; preparing `dsh web` runs on
+    // a background thread.
+    // Previously "wait for port + grab token" happened before creating the window, so a cold
+    // start took over ten seconds to show a window.
     //
-    //   ① `--url` 指定了地址 → 立即可用
-    //   ② 否则先给占位页，后台线程按「3080 复用 → 没有就自己起」解析，
-    //      完成后通过 channel 把地址送回主线程，由主线程导航标签。
-    // 快速路径：上次登记的地址若验签通过，就在建窗口前同步取到它。
-    // 这样复用已有 dsh web 时不会先闪一下「正在启动 dsh web…」。
-    // 重启后的新壳不再验证旧地址（刚杀掉的 dsh web 的地址必然失效，验证要白等 HTTP 超时）。
+    //   ① `--url` specifies an address → immediately available
+    //   ② otherwise show a placeholder page first; the background thread resolves by
+    //      "reuse 3080 → otherwise start our own",
+    //      then sends the address back to the main thread through a channel, and the main
+    //      thread navigates the tab.
+    // Fast path: if the last recorded address verifies, get it synchronously before creating
+    // the window.
+    // This avoids briefly flashing "starting dsh web…" when reusing an existing dsh web.
+    // A shell relaunched after restart skips verifying the old address (the just-killed
+    // dsh web address is certainly invalid, and verification would waste an HTTP timeout).
     let restarted = std::env::var_os("DSH_PWA_RESTARTED").is_some();
     if restarted {
-        // 记到进程内静态量（env 要马上清掉，别让以后拉起的子进程/新窗口继承；
-        // 解析线程稍后要读这个状态，所以不能用 env）。
+        // Record it in a process static (clear the env immediately so child processes/new
+        // windows launched later do not inherit it;
+        // the resolver thread reads this state later, so env cannot be used).
         RESTARTED.store(true, std::sync::atomic::Ordering::SeqCst);
         unsafe {
             std::env::remove_var("DSH_PWA_RESTARTED");
@@ -423,7 +464,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(explicit) => (explicit, None),
         None => (String::new(), Some(start_dsh_loader(dir.clone()))),
     };
-    // ── 2. 开窗口 ──────────────────────────────────────────────────────────
+    // ── 2. Open the window ──────────────────────────────────────────────────
     let mut event_loop_builder: EventLoopBuilder<()> = EventLoopBuilder::new();
     event_loop_builder.with_msg_hook(|_msg| {
         relay_ui_ingress();
@@ -440,12 +481,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .build(&event_loop)?,
     );
 
-    // 原生窗口按钮 + 边缘缩放 + Snap Layouts：交给 DWM，不自己画。
+    // Native window buttons + edge resize + Snap Layouts: delegated to DWM, not drawn
+    // ourselves.
 
-    // 边缘缩放：无边框窗口默认没有可拖拽的边框，手动补 WS_THICKFRAME 让系统提供。
+    // Edge resize: a borderless window has no draggable border by default; add WS_THICKFRAME
+    // manually so the system provides it.
     native_frame::enable_resize_border(&window);
     native_frame::install(&window);
-    // 启动瞬间就把窗口底色设成上次的主题色：第一帧不会露默认白底/黑底（边框保持无，不跟随主题）。
+    // Set the window background to the previous theme color at startup: the first frame does
+    // not show the default white/black (the border stays none, not following the theme).
     native_frame::set_background(&window, &theme_bar());
 
     let state = Rc::new(RefCell::new(Shell {
@@ -455,6 +499,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         chrome_hwnd: 0,
         new_tab_tx: None,
         tabs: Vec::new(),
+        favorites: Vec::new(),
         active: 0,
         next_id: 1,
         applied_theme: None,
@@ -464,19 +509,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         webview_env: None,
     }));
 
-    // 新标签请求通道：标签页里的 target=_blank / window.open 会从这里回来。
+    // New-tab request channel: target=_blank / window.open inside tabs comes back through here.
     let (new_tab_tx, new_tab_rx) = std::sync::mpsc::channel::<UiAction>();
     state.borrow_mut().new_tab_tx = Some(new_tab_tx);
     UI_STATE.with(|slot| {
         *slot.borrow_mut() = Some(Rc::clone(&state));
     });
 
-    // ── 3. 标题栏 WebView ───────────────────────────────────────────────────
+    // ── 3. Title bar WebView ────────────────────────────────────────────────
     let size = window.inner_size();
     let scale = window.scale_factor();
     let (width, _height) = logical_size(size, scale);
 
-    // 首个标签的 id 固定为 1，直接写进 HTML：标题栏不必等 IPC 才有内容。
+    // The first tab's id is fixed at 1 and written directly into the HTML: the title bar does
+    // not wait for IPC to have content.
     let (logo_light, logo_dark, logo_custom) = configured_logo_uris();
     let initial = CHROME_HTML
         .replace("__LOGO_URI_LIGHT__", &logo_light)
@@ -491,24 +537,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
           .replace("__BAR_BG__", &theme_bar())
         .replace("__BAR_HEIGHT__", &bar_height().to_string());
     let ipc_state = Rc::clone(&state);
-    // 标题栏页面走 loopback HTTP；页面里的 JS 改由**初始化脚本**注入。
+    // The title bar page is served over loopback HTTP; the page's JS is instead injected as an
+    // **initialization script**.
     //
-    // 为什么要绕这一下：在这套 WebView2 + wry 组合里，页面自己的 `<script>`（内联与外链都试过）
-    // 能被取到、语法也合法，却不执行；而宿主通过 `add_script_to_execute_on_document_created`
-    // 注入的脚本执行正常（`window.ipc` 就是这么来的）。所以标题栏脚本走同一条路。
+    // Why this detour: in this WebView2 + wry combination, the page's own `<script>` (inline
+    // and external both tried)
+    // is fetched and syntactically valid but does not execute; scripts injected by the host
+    // through `add_script_to_execute_on_document_created`
+    // execute normally (that is where `window.ipc` comes from). So the title bar script takes
+    // the same path.
     let page_url = serve_shell_pages(initial)?;
-    // JS 改成注入后，占位符要在 JS 上再替换一次（HTML 里那份替换与它无关）。
+    // Since JS is now injected, placeholders must be replaced again in the JS (the replacement
+    // in HTML is unrelated).
     let boot_js = CHROME_JS
         .replace("__TABS__", "[{\"id\":1,\"label\":\"DSH\"}]")
         .replace("__ACTIVE__", "1")
         .replace("__BAR_HEIGHT__", &bar_height().to_string());
-    // 注入时机不一定是「loading 中」：DOM 已就绪时 DOMContentLoaded 不会再触发，
-    // 那个回调就永远不跑 —— 表现为标题栏所有按钮失效、IPC 一条都收不到（实测）。
+    // Injection timing is not necessarily "loading": when the DOM is already ready,
+    // DOMContentLoaded will not fire again,
+    // so that callback never runs — the symptom is all title bar buttons dead and no IPC
+    // received (measured).
     let boot = format!(
         "(function(){{var run=function(){{{boot_js}}};if(document.readyState==='loading'){{document.addEventListener('DOMContentLoaded',run);}}else{{run();}}}})();"
     );
     let chrome = WebViewBuilder::new()
-        // 透明背景：菜单打开时这个 WebView 会临时变高，菜单之外的区域要透出页面。
+        // Transparent background: this WebView temporarily grows when a menu opens, and the
+        // area outside the menu must show the page.
         .with_transparent(true)
         .with_url(&page_url)
         .with_initialization_script(&boot)
@@ -523,12 +577,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             wake_event_loop(&ipc_state);
         })
         .build_as_child(window.as_ref())?;
-    // 标题栏页面固定 100% 缩放：profile 里若残留过 zoom，CSS px 与窗口逻辑 px 的比例
-    // 就会偏（实测约 1.14 倍），菜单/提示条的高度换算跟着全错。
+    // The title bar page is fixed at 100% zoom: if a zoom residue remains in the profile, the
+    // CSS px to window logical px ratio
+    // would be off (measured around 1.14x), making all menu/tooltip height conversions wrong.
     let _ = chrome.zoom(1.0);
-    // 所有标签共享同一个 WebView2 环境（≈ Chrome 的共享浏览器进程）：
-    // wry 默认给每个 WebView 新建一个环境，频繁开关标签会反复起停 msedgewebview2，
-    // 实测偶尔卡死在 CreateCoreWebView2Controller。共享环境后创建更快、更省内存。
+    // All tabs share one WebView2 environment (≈ Chrome's shared browser process):
+    // wry creates a new environment per WebView by default, so frequent tab open/close
+    // repeatedly starts/stops msedgewebview2,
+    // measured to occasionally hang in CreateCoreWebView2Controller. A shared environment
+    // makes creation faster and uses less memory.
     #[cfg(windows)]
     let shared_environment = {
         use wry::WebViewExtWindows;
@@ -536,7 +593,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(windows))]
     let shared_environment: Option<()> = None;
-    // 记下标题栏 WebView 的 HWND：菜单增高后要把它提到同层最前，否则被标签 WebView 盖住。
+    // Record the title bar WebView's HWND: after a menu grows it must be raised to the front
+    // in the same layer, otherwise tab WebViews cover it.
     let chrome_hwnd = find_chrome_hwnd(window.as_ref());
     {
         let mut shell = state.borrow_mut();
@@ -548,18 +606,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         install_process_failed_handler(&state, chrome, None);
     }
 
-    // ── 4. 第一个标签 ──────────────────────────────────────────────────────
-    // `--no-tabs` 显式开关（不再用环境变量：环境残留会让标签静默消失）。
+    // ── 4. The first tab ────────────────────────────────────────────────────
+    // `--no-tabs` is an explicit switch (no longer an environment variable: leftover env makes
+    // tabs silently disappear).
     if !no_tabs {
         for _ in 0..tabs_arg.max(1) {
             open_tab(&state, &dsh_url)?;
         }
-        // 建完立刻推一次：标题栏的初始内容是 HTML 里的占位，必须以真实列表为准。
+        // Push once right after creation: the title bar's initial content is the HTML
+        // placeholder and must be replaced with the real list.
         sync_chrome(&state);
-        // 按最新窗口尺寸重排一次：open_tab 里的初始边界铺满整个客户区，
-        // 那 1px 的边缘热区就归 WebView 了，系统显示不出缩放光标、也拖不动边缘。
+        // Relayout once with the latest window size: open_tab's initial bounds cover the whole
+        // client area,
+        // so the 1px edge hot zone belongs to the WebView, and the system cannot show a resize
+        // cursor or drag edges.
         relayout(&state, window.inner_size());
-        // 直接给了 --url（无后台解析）时也要恢复上次会话；后台解析路径在 url_rx 处调用。
+        // When --url is given directly (no background resolution), also restore the last
+        // session; the background path calls it at url_rx.
         if url_rx.is_none() {
             restore_saved_tabs(&state);
         }
@@ -571,7 +634,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     }
 
-    // 边缘按下 → 交给 tao 走系统缩放。方向码是 HT* 常量，这里映射成 ResizeDirection。
+    // Edge press → let tao run system resizing. Direction codes are HT* constants; map them
+    // to ResizeDirection here.
     {
         let resize_window = Arc::clone(&window);
         native_frame::set_resize_hook(Rc::new(move |code: i32| {
@@ -591,11 +655,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }));
     }
 
-    // 把 relayout 注册进窗口子类过程：拖动缩放时（模态循环内）也能实时重排 WebView。
+    // Register relayout in the window subclass procedure: relayout WebViews in real time even
+    // while dragging/resizing (inside the modal loop).
     {
         let hook_state = Rc::clone(&state);
         native_frame::set_relayout_hook(Rc::new(move || {
-            // 先取尺寸，借用立刻结束；relayout 内部会再 borrow。
+            // Take the size first so the borrow ends immediately; relayout borrows again
+            // internally.
             if IN_WEBVIEW_CREATE.load(std::sync::atomic::Ordering::SeqCst) {
                 PENDING_RELAYOUT.store(true, std::sync::atomic::Ordering::SeqCst);
                 return;
@@ -605,23 +671,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }));
     }
 
-    // 启动即让窗口拿到焦点，避免第一次点击只用于激活。
+    // Focus the window at startup so the first click activates rather than just focuses.
     window.set_focus();
 
     log("窗口已打开");
-    // 一次性探针：页面加载完再问它 DOM 的真实状态（IPC 可能完全没通，这里走 evaluate 绕开）。
+    // One-shot probe: ask the page for its real DOM state after load (IPC may be entirely
+    // down; evaluate bypasses it).
     let probe_state = Rc::clone(&state);
     let probed = std::cell::Cell::new(false);
     let deadline = std::time::Instant::now() + Duration::from_millis(2500);
-    // 主题轮询：不依赖页面主动 post（实测页面侧观察器不稳定），每 1.2 秒直接问一次 DOM。
+    // Theme polling: do not rely on the page posting (measured: the page-side observer is
+    // unreliable); ask the DOM directly every 1.2 seconds.
     let theme_state = Rc::clone(&state);
     let next_theme_poll =
         std::cell::Cell::new(std::time::Instant::now() + Duration::from_millis(1200));
-    // 探针结果经 channel 回到主线程（回调要求 Send，不能直接捕获 Rc）。
+    // Probe results go back to the main thread via a channel (the callback must be Send and
+    // cannot capture Rc directly).
     let (theme_tx, theme_rx) = std::sync::mpsc::channel::<(u32, String)>();
 
     event_loop.run(move |event, _, control_flow| {
-        // 创建 WebView 期间（with_msg_hook 内）嵌套消息泵派发的事件会重入这里：直接忽略。
+        // Events dispatched by the nested message pump while creating a WebView (inside
+        // with_msg_hook) re-enter here: ignore them.
         if UI_BUSY.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
@@ -646,13 +716,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         } else {
-            // 主题轮询：到点就问一次可见标签的 DOM（不依赖页面 post）。
+            // Theme polling: when due, ask the visible tab's DOM once (do not rely on page posting).
             if std::time::Instant::now() >= next_theme_poll.get() {
                 next_theme_poll.set(std::time::Instant::now() + Duration::from_millis(1200));
                 poll_theme(&theme_state, &theme_tx);
             }
-              // 自测（DSH_PWA_SELFTEST=<menu|more>）：启动 6 秒自动打开下拉，13 秒自动关闭。
-              // 用于没有可靠鼠标注入时，验证「菜单渲染 / 增高 / 关闭缩回」三段。
+              // Self-test (DSH_PWA_SELFTEST=<menu|more>): at startup, auto-open the dropdown
+              // after 6 seconds and auto-close after 13 seconds.
+              // Used when reliable mouse injection is unavailable, to verify "menu render / grow /
+              // close and shrink" stages.
               if let Ok(kind) = std::env::var("DSH_PWA_SELFTEST") {
                   if !kind.is_empty() {
                       static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -663,10 +735,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                       if !OPENED.load(std::sync::atomic::Ordering::SeqCst) && elapsed >= 6 {
                           OPENED.store(true, std::sync::atomic::Ordering::SeqCst);
                           if let Some(chrome) = theme_state.borrow().chrome.as_ref() {
-                              // kind=tab：模拟「点 GitHub」，走完整的 open: 命令链路。
-                              // kind=cookie：用不带 token 的裸地址开标签，检验会话 cookie 是否共享。
-                              // kind=many：连开 11 个外部标签（场景测试用）。
-                              // kind=address：验证「＋ → 输入地址 → 回车」链路。
+                              // kind=tab: simulate "click GitHub", exercising the full open:
+                              // command chain.
+                              // kind=cookie: open a tab with the bare no-token address to check
+                              // whether the session cookie is shared.
+                              // kind=many: open 11 external tabs in a row (for scenario testing).
+                              // kind=address: verify the "＋ → type address → Enter" chain.
                               let script = if kind == "address" {
                                   String::from(concat!(
                                       "(function(){window.__openAddressBar && window.__openAddressBar();",
@@ -684,7 +758,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                       "window.ipc.postMessage('open:'+urls[i++]);setTimeout(next,900);})();})();"
                                   ))
                               } else if kind == "saturate" {
-                                  // 饱和自测：脚本化点击所有按钮（DOM 路径，覆盖真实处理器）
+                                  // Saturation self-test: script-click all buttons (DOM path, covering real handlers)
                                   String::from(SATURATE_JS)
                               } else if kind == "cookie" {
                                   format!("window.ipc.postMessage('open:http://127.0.0.1:{}/')", dsh_port())
@@ -697,7 +771,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                               log(&format!("自测：openMenu('{}')", kind));
                           }
                       }
-                      // 第三阶段：9 秒时点第一项（刷新当前页面），验证菜单项真的会执行。
+                      // Stage three: at 9 seconds click the first item (refresh current page) to
+                      // verify the menu item really executes.
                       static ACTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                       if !ACTION.load(std::sync::atomic::Ordering::SeqCst) && elapsed >= 9 {
                           ACTION.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -728,7 +803,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
-                // 最小化期间保持 WebView 尺寸不动（恢复时无需整体放大）。
+                // Keep WebView sizes unchanged while minimized (no need to enlarge everything
+                // on restore).
                 let minimized = state.borrow().window.is_minimized();
                 if minimized {
                     log("窗口最小化：跳过重排（保持 WebView 原尺寸）");
@@ -741,34 +817,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 }
 
-// ── 壳状态 ─────────────────────────────────────────────────────────────────
+// ── Shell state ─────────────────────────────────────────────────────────────
 
-/// 从 WebView 回调（IPC）里排进事件循环的动作。
+/// Actions queued into the event loop from WebView callbacks (IPC).
 ///
-/// **创建/重建/销毁 WebView 只能在事件循环里做**：在 WebView2 的 IPC 回调里直接做会让
-/// 消息循环重入卡死 —— 现象是「点一下之后整个标题栏/标签都点不动、也关不掉」。
+/// **Creating/rebuilding/destroying WebViews may only happen in the event loop**: doing it
+/// directly in a WebView2 IPC callback makes
+/// the message loop re-enter and hang — the symptom is "after one click, the whole title
+/// bar/tabs are unclickable and cannot be closed".
 enum UiAction {
-    /// 新标签打开 URL（来自 open: / target=_blank / 打开我的下载时的重定向）。
+    /// Open a URL in a new tab (from open: / target=_blank / redirect when opening My Downloads).
     Open(String),
-    /// 切到某个标签（必要时重建被丢弃的 WebView）。
+    /// Switch to a tab (recreating a discarded WebView if needed).
     Activate(u32),
-    /// 关闭某个标签。
+    /// Close a tab.
     Close(u32),
-    /// 「我的下载」：已有则激活（并关掉多余重复），没有则新建。
+    /// "My Downloads": activate if it exists (and close extra duplicates), otherwise create it.
     OpenDownloads,
-    /// 后台线程解析出了 dsh web 地址（来自 url_rx）。
+    /// The background thread resolved the dsh web address (from url_rx).
     UrlReady(String),
-    /// WebView2 ProcessFailed：渲染进程异常后自动恢复（reload 对应 WebView，必要时重建桌面壳）。
+    /// WebView2 ProcessFailed: auto-recover after a renderer process failure (reload the
+    /// corresponding WebView, rebuild the desktop shell if needed).
     Recover { tab: Option<u32>, reason: &'static str, restart: bool },
 }
 
-// ── 事件循环外执行 UI 工作（Chrome 式：UI 回调不阻塞在引擎创建上）─────────────────
+// ── Run UI work outside event callbacks (Chrome style: UI callbacks do not block on engine creation) ──
 //
-// wry 创建 WebView2 是同步等待（wait_with_pump 泵消息）。若在 tao 的事件回调里调用，
-// 嵌套泵消息会把事件重入正被占用的回调（旧版 panic → abort 0xc0000409；panic 被吞后
-// event_handler 丢失 → 假死）。所以事件回调只把意图放进 UI_QUEUE 并唤醒事件循环，
-// 真正创建/销毁/导航统一在窗口消息循环钩子（with_msg_hook）里执行 —— 那时 tao 的事件
-// 处理器空闲且可用；期间重入的事件回调由 UI_BUSY 守卫直接忽略。
+// wry's WebView2 creation waits synchronously (wait_with_pump pumps messages). If called from
+// a tao event callback,
+// the nested message pump re-enters the callback that is currently busy (old version panicked
+// → abort 0xc0000409; after the panic was swallowed,
+// event_handler was lost → frozen). So event callbacks only put intent into UI_QUEUE and wake
+// the event loop,
+// and actual create/destroy/navigate happens uniformly in the window message-loop hook
+// (with_msg_hook) — where tao's event
+// handler is idle and usable; re-entrant event callbacks during that window are ignored
+// directly by the UI_BUSY guard.
 thread_local! {
     static UI_QUEUE: RefCell<Vec<UiAction>> = RefCell::new(Vec::new());
     static UI_STATE: RefCell<Option<Rc<RefCell<Shell>>>> = RefCell::new(None);
@@ -788,60 +872,84 @@ thread_local! {
 struct Tab {
     id: u32,
     label: String,
-    /// 被丢弃（discard）时为 None：WebView 已销毁，切回时按 url 重建。
+    /// None when discarded: the WebView is destroyed and rebuilt by url when switching back.
     view: Option<WebView>,
-    /// 最近一次被激活的时刻（毫秒），给 LRU 卸载与挂起策略共用。
+    /// Last activation time (ms), shared by LRU discard and suspend policy.
     last_active: u64,
-    /// 是否已提交过挂起请求（后台标签省内存，方案 B）。
+    /// Whether a suspend request has been issued (background tabs save memory, approach B).
     suspended: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// 这个标签是不是「启动时那个 DSH 主标签」——关掉它等于退出整个 app。
+    /// Whether this tab is the "DSH main tab from startup" — closing it equals exiting the whole app.
     home: bool,
-    /// 是否还是占位标签（还没被导航到 dsh web）。启动就绪时只导航这些。
+    /// Whether this is still a placeholder tab (not yet navigated to dsh web). Only these are
+    /// navigated at startup readiness.
     placeholder: bool,
-    /// 这个标签打开的地址（用来判断它是不是 DSH 页面）。
+    /// The URL this tab opened (used to decide whether it is a DSH page).
     url: String,
-    /// 内容是否已被丢弃（view=None，切回时重建）。
+    /// Whether content has been discarded (view=None; rebuilt on switch back).
     discarded: bool,
-    /// 是否已经拿到页面真实标题：没标题的标签先不丢弃，否则页签名只剩站点域名。
+    /// Whether the page's real title has been received: tabs without a title are not discarded
+    /// yet, otherwise the tab name would only show the site domain.
     has_title: bool,
-    /// 这个页签**实际加载的是不是 dsh web**（由页面内容上报，不靠端口猜）。
+    /// Whether this tab **actually loads dsh web** (reported by page content, not guessed from port).
     is_dsh: bool,
-    /// 上一次设过的内存档位（true=Low）。避免每次切标签都重设触发重绘。
+    /// Last memory tier applied (true=Low). Avoids re-setting on every tab switch and triggering repaints.
     low_memory: std::cell::Cell<bool>,
-    /// 复用池的 WebView 在新页面导航完成前保持隐藏，避免露出上一个页签的旧内容。
+    /// A pooled WebView stays hidden until the new page finishes navigating, to avoid showing
+    /// the previous tab's old content.
     reveal_on_load: bool,
-    /// 页面缩放比例（1.0 = 100%）。由 Ctrl+滚轮 / Ctrl+± / Ctrl+0 调整。
+    /// Page zoom ratio (1.0 = 100%). Adjusted by Ctrl+wheel / Ctrl+± / Ctrl+0.
     zoom: f64,
-    /// 页签内浏览历史（URL 列表）与当前位置下标；用于重启后重建前进/后退栈。
+    /// In-tab browsing history (URL list) and current position index; used to rebuild the
+    /// back/forward stack after restart.
     history: Vec<String>,
     history_index: usize,
-    /// 正在按恢复的历史重放导航（此时 NavigationStarting 不改写 history）。
+    /// Replaying navigation from restored history (NavigationStarting does not rewrite history during this).
     replaying_history: bool,
-    /// 从 tabs.json 恢复的历史还没在 WebView 里重建。
+    /// History restored from tabs.json has not yet been rebuilt in the WebView.
     restore_history_pending: bool,
+    /// Double-click tab to favorite: after restart it reopens as a favorite tab even if it was closed.
+    favorite: bool,
+}
+
+/// Closed favorite tabs (persistent entries in the favorites list).
+#[derive(Clone)]
+struct FavoriteTab {
+    url: String,
+    label: String,
+    zoom: f64,
+    history: Vec<String>,
+    history_index: usize,
 }
 
 struct Shell {
     window: Arc<Window>,
     dsh_url: String,
     chrome: Option<WebView>,
-    /// 标题栏 WebView 的 HWND（菜单增高后要提到同层最前）。
+    /// Title bar WebView HWND (raised to the front after a menu grows).
     chrome_hwnd: isize,
-    /// 标签页里点开新窗口时，把 URL 送回主线程建标签（新窗口请求是异步回调）。
+    /// When a new window is requested from a tab, send the URL back to the main thread to
+    /// create a tab (new-window requests are async callbacks).
     new_tab_tx: Option<std::sync::mpsc::Sender<UiAction>>,
     tabs: Vec<Tab>,
-    /// Chrome 式复用池：关闭标签后保留的隐藏 WebView（保留原 tab id，注入脚本绑定仍然有效）。
+    /// Closed but favorited tabs: automatically reopened on next startup.
+    favorites: Vec<FavoriteTab>,
+    /// Chrome-style reuse pool: hidden WebViews kept after closing a tab (original tab id kept,
+    /// so injected script bindings remain valid).
     pool: Vec<Tab>,
     active: u32,
     next_id: u32,
-    /// 上一次应用过的主题（mode|color），用来跳过重复应用。
+    /// Last applied theme (mode|color), used to skip repeated application.
     applied_theme: Option<String>,
-    /// 标题栏底边的**物理像素**（页面用 devicePixelRatio 量出来上报）；0 = 未知。
-    /// 标签 WebView 的顶边就是它：既不退回到逻辑像素，也不和标题栏重叠。
+    /// The **physical pixel** bottom edge of the title bar (measured by the page via
+    /// devicePixelRatio and reported); 0 = unknown.
+    /// The tab WebView's top edge is exactly this: it neither falls back to logical pixels nor
+    /// overlaps the title bar.
     bar_phys: f64,
-    /// 标题栏 WebView 当前的物理高度（菜单/提示打开时更高）；0 = 用 bar_phys。
+    /// Current physical height of the title bar WebView (taller when menu/tooltip is open);
+    /// 0 = use bar_phys.
     chrome_phys: f64,
-    /// 所有标签共享的 WebView2 环境（≈ Chrome 的共享浏览器进程）；None = 退回每标签新建环境。
+    /// WebView2 environment shared by all tabs (≈ Chrome's shared browser process); None = fall
+    /// back to a new environment per tab.
     #[cfg(windows)]
     webview_env: Option<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment>,
     #[cfg(not(windows))]
@@ -854,17 +962,17 @@ impl Shell {
     }
 }
 
-// ── 标签管理 ───────────────────────────────────────────────────────────────
+// ── Tab management ──────────────────────────────────────────────────────────
 
 impl Tab {
-    /// 显示/隐藏。被丢弃（view=None）时什么都不做。
+    /// Show/hide. Does nothing when discarded (view=None).
     fn set_visible(&self, visible: bool) {
         if let Some(view) = self.view.as_ref() {
             let _ = view.set_visible(visible);
         }
     }
 
-    /// 载入地址。被丢弃时不做事（重建时才用）。
+    /// Load an address. Does nothing when discarded (only used when rebuilding).
     fn load(&self, url: &str) {
         if let Some(view) = self.view.as_ref() {
             let _ = view.load_url(url);
@@ -915,12 +1023,14 @@ impl Tab {
 
 
 static SESSION_RESTORED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// 正在创建 WebView2（build_as_child 会阻塞并嵌套泵消息）的标记。
-/// 这期间必须跳过 relayout（set_bounds 重入 WebView2 会死锁——压力测试实测卡死）。
+/// Marker that a WebView2 is being created (build_as_child blocks and pumps nested messages).
+/// Skip relayout during this time (set_bounds re-entering WebView2 deadlocks — measured hang
+/// in stress tests).
 pub(crate) static IN_WEBVIEW_CREATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PENDING_RELAYOUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// 正在创建的 WebView 起点时刻（毫秒）；0 = 没有在创建。看门狗用它检测 wry 创建卡死。
+/// Start instant (ms) of the WebView being created; 0 = not creating. The watchdog uses it to
+/// detect a wry creation hang.
 
 struct CreateGuard;
 impl CreateGuard {
@@ -935,8 +1045,10 @@ impl Drop for CreateGuard {
     }
 }
 
-/// WebView 创建期间到达的 IPC 命令：创建时 wry 会嵌套泵消息，这时重入调用 WebView2 API
-/// （reload/evaluate_script/window 操作等）可能死锁；先暂存，等 build_as_child 返回后再处理。
+/// IPC commands arriving during WebView creation: wry pumps nested messages during creation,
+/// so re-entrant calls to WebView2 APIs
+/// (reload/evaluate_script/window operations, etc.) may deadlock; buffer them and process
+/// after build_as_child returns.
 static DEFERRED_COMMANDS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 
@@ -958,12 +1070,12 @@ static CLOSED_TABS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::n
 #[derive(Clone)]
 struct DownloadRecord {
     id: u32,
-    /// 保存后的文件名（选路径后取文件名；未选前是建议名）。
+    /// Saved file name (take the file name after choosing a path; before that it is the suggested name).
     name: String,
-    /// 最终保存路径（ResultFilePath）。
+    /// Final save path (ResultFilePath).
     path: String,
     url: String,
-    /// TotalBytesToReceive；-1 = 未知（没有 Content-Length）。
+    /// TotalBytesToReceive; -1 = unknown (no Content-Length).
     total: i64,
     received: i64,
     /// running | completed | interrupted
@@ -995,8 +1107,10 @@ struct DownloadsStore {
 
 
 
-/// 当前标题栏主题（`downloads` 页据此切深浅色；默认按 chrome 页的深色）。
-/// 状态必须是模块级共享的：读写函数各自写 `static` 会各持一份，永远读不到更新。
+/// Current title bar theme (the `downloads` page switches light/dark based on it; defaults to
+/// the chrome page's dark).
+/// State must be module-level shared: separate statics in the read/write functions would each
+/// hold a copy and never see updates.
 static THEME_MODE: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new();
 static THEME_BAR: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new();
 
@@ -1016,14 +1130,16 @@ static THEME_BAR: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new(
 
 
 
-// 下载操作与事件处理器的常驻容器。COM 在 add_* 时会自己 AddRef，但这里再保一份，
-// 避免它被提前释放；下载结束（completed/interrupted）后移除。只在主线程访问
-// （事件回调在 UI 线程派发），所以用线程本地表，不需要 Send。
+// Persistent containers for download operations and event handlers. COM AddRefs on add_*, but
+// we keep another reference here,
+// to avoid early release; removed after the download ends (completed/interrupted). Accessed
+// only on the main thread
+// (event callbacks are dispatched on the UI thread), so use thread-local tables; no Send needed.
 #[cfg(windows)]
 thread_local! {
     static DOWNLOAD_OBJECTS: RefCell<std::collections::HashMap<u32, Vec<Box<dyn std::any::Any>>>> =
         RefCell::new(std::collections::HashMap::new());
-    // 取消下载需要拿到 DownloadOperation 本体（Any 表里取不到具体类型）。
+    // Cancelling a download needs the DownloadOperation itself (the Any table cannot yield the concrete type).
     static DOWNLOAD_OPERATIONS: RefCell<
         std::collections::HashMap<
             u32,
@@ -1047,7 +1163,8 @@ static CANCEL_RETRIES: RefCell<Vec<(u32, std::time::Instant, u8)>> = RefCell::ne
 
 
 
-/// 复用池/占位页签刚载入新页面后需要清空历史的标签 id（在 NavigationCompleted 时处理）。
+/// Tab ids whose history must be cleared after a pooled/placeholder tab loads a new page
+/// (handled at NavigationCompleted).
 static PENDING_HISTORY_RESET: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
 
@@ -1060,8 +1177,10 @@ static PENDING_HISTORY_RESET: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new
 
 
 
-/// 测试用慢速下载的 reader：每吐 256KB 才 sleep 150ms（仅 `/__slow_download_test` 使用）。
-/// 注意不能每次 `read` 都 sleep：tiny_http 可能用很小的缓冲区调用 read，会把 4MB 拖到几分钟。
+/// Slow-download reader for tests: sleeps 150ms after every 256KB (only used by
+/// `/__slow_download_test`).
+/// Note: do not sleep on every `read`: tiny_http may call read with a tiny buffer, dragging
+/// 4MB out to minutes.
 struct SlowDownloadReader {
     remaining: usize,
     since_sleep: usize,
@@ -1084,14 +1203,15 @@ impl std::io::Read for SlowDownloadReader {
     }
 }
 
-/// 壳页面服务实际使用的 origin（端口被占时 `serve_shell_pages` 会自动+1，所以动态记录）。
+/// The origin actually used by the shell page service (ports may be occupied;
+/// `serve_shell_pages` auto-increments, so it is recorded dynamically).
 static SHELL_ORIGIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 
 
 
 
-/// 仓库地址（⋯ 菜单里的「GitHub 仓库」）。
+/// Repository URL ("GitHub repository" in the ⋯ menu).
 const GITHUB_URL: &str = "https://github.com/Meiyukichan/madoka";
 
 
@@ -1100,7 +1220,7 @@ const GITHUB_URL: &str = "https://github.com/Meiyukichan/madoka";
 
 
 
-/// 一次性读出「明暗 + 底色 + 标题」；用 JSON 回传，避免多次往返。
+/// Read "light/dark + background color + title" once; return JSON to avoid multiple round trips.
 const THEME_PROBE: &str = "JSON.stringify({dark: !!(document.body && document.body.hasAttribute('data-ds-dark-theme')), color: (document.querySelector('meta[name=\"theme-color\"]') || {getAttribute: function(){return '';}}).getAttribute('content') || '', title: document.title || ''})";
 
 
@@ -1137,9 +1257,10 @@ const THEME_PROBE: &str = "JSON.stringify({dark: !!(document.body && document.bo
 
 
 
-/// 最近一次 spawn 成功的 pid（0 表示没 spawn）。
+/// pid of the most recent successful spawn (0 = no spawn).
 ///
-/// 用原子量而不是改返回值：调用链上只有记录进程信息这一处需要它。
+/// Use an atomic rather than changing the return value: only process-info recording in the
+/// call chain needs it.
 static LAST_SPAWN_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 
@@ -1161,7 +1282,7 @@ static LAST_SPAWN_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU
 
 
 
-/// 主日志：logs/shell-YYYY-MM-DD.log（按本地日期轮转；每行带本地时间）。
+/// Main log: logs/shell-YYYY-MM-DD.log (rotates by local date; each line has a local timestamp).
 fn log(message: &str) {
     use std::io::Write;
     let line = format!("{} {}\n", local_timestamp(), message);
@@ -1176,9 +1297,10 @@ fn log(message: &str) {
     }
 }
 
-/// 在 Rust ↔ WebView2 的边界处拦截 panic（release 的 panic 策略是 unwind）：
-/// 单个 IPC 回调/新标签创建里的异常不应该让整个桌面壳直接消失。
-/// 钩子（set_hook）负责记下位置与回溯，这里负责让进程继续活着。
+/// Intercept panics at the Rust ↔ WebView2 boundary (the release panic strategy is unwind):
+/// an exception in a single IPC callback/new-tab creation should not make the whole desktop
+/// shell disappear.
+/// The hook (set_hook) records location and backtrace; this keeps the process alive.
 fn guard<T>(label: &str, work: impl FnOnce() -> T) -> Option<T> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
         Ok(value) => Some(value),
