@@ -297,7 +297,16 @@ function openMenu(kind) {
 window.__openMenu = openMenu;
 window.__closeMenu = closeMenu;
 
-if (refreshBtn) refreshBtn.addEventListener('click', () => openMenu('refresh'));
+// 刷新按钮：单击展开下拉；连续点击两下（第二次 click detail>=2）直接刷新当前页。
+// 第一次点击仍会先弹出菜单，第二下立即收起菜单并执行 reload，不会误触标题栏双击最大化。
+if (refreshBtn) refreshBtn.addEventListener('click', (event) => {
+	if (event.detail >= 2) {
+		if (menuOpen) closeMenu();
+		ipc('reload');
+		return;
+	}
+	openMenu('refresh');
+});
 if (moreButton) moreButton.addEventListener('click', () => openMenu('more'));
 
 // 鼠标移出整个标题栏（进入页面）时关掉菜单。
