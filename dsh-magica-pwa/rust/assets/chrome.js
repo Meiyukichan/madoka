@@ -180,6 +180,15 @@ for (const [id, command] of [['min', 'min'], ['max', 'max'], ['close', 'close']]
 	if (el) el.addEventListener('click', () => ipc(command));
 }
 
+// 最大化/还原图标与 tooltip：Rust 在窗口状态变化、以及标题栏页面 ready 时同步。
+window.__setMaximized = function (maximized) {
+	const btn = document.getElementById('max');
+	if (!btn) return;
+	const on = !!maximized;
+	btn.setAttribute('data-maximized', on ? 'true' : 'false');
+	btn.setAttribute('data-tip', on ? '还原' : '最大化');
+};
+
 
 if (githubBtn) {
 	githubBtn.addEventListener('click', () => ipc('open:https://github.com/Meiyukichan/madoka/tree/main'));

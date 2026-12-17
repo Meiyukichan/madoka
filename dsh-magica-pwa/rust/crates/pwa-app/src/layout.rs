@@ -136,7 +136,9 @@ pub(crate) fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
             let script = format!("window.__noResize = {maximized}");
             let shell = state.borrow();
             if let Some(chrome) = shell.chrome.as_ref() {
-                let _ = chrome.evaluate_script(&script);
+                let _ = chrome.evaluate_script(&format!(
+                    "{script}; window.__setMaximized && window.__setMaximized({maximized})"
+                ));
             }
             for tab in &shell.tabs {
                 tab.eval(&script);

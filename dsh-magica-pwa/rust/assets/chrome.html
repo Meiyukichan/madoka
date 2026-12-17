@@ -152,6 +152,10 @@
 	/* 系统几何：10×10 字形、1px 描边（0.5 偏移保证清晰），不缩放变形。 */
 	#win button svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1;
 		shape-rendering: geometricPrecision; }
+	/* 最大化时切到“两个重叠窗口”的还原图标（与系统/Chrome 一致）。 */
+	#max .restore-glyph { display: none; }
+	#max[data-maximized="true"] .max-glyph { display: none; }
+	#max[data-maximized="true"] .restore-glyph { display: block; }
 	#win #close:hover { background: var(--danger); color: #fff; }
 
 	/* ── 下拉菜单：对齐 DSH 的 MenuSurface / MenuItemButton ─────────────────── */
@@ -252,7 +256,10 @@
 	</div>
 	<div id="win">
 		<button id="min" data-tip="最小化"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5H10"/></svg></button>
-		<button id="max" data-tip="最大化"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" rx="1.2"/></svg></button>
+		<button id="max" data-tip="最大化" data-maximized="false">
+			<svg class="max-glyph" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" rx="1.2"/></svg>
+			<svg class="restore-glyph" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V1.5A1 1 0 0 1 3.5 0.5H8.5A1 1 0 0 1 9.5 1.5V6.5A1 1 0 0 1 8.5 7.5H7.5"/><rect x="0.5" y="2.5" width="7" height="7" rx="1.2"/></svg>
+		</button>
 		<button id="close" data-tip="关闭"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.7 0.7l8.6 8.6M9.3 0.7l-8.6 8.6"/></svg></button>
 	</div>
 </div>
