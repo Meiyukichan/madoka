@@ -15,6 +15,8 @@ export interface WsTransportOptions {
   readonly onMessage: (raw: unknown) => void
   /** The bot was added to a group; `raw` is the `im.chat.member.bot.added_v1` event data. */
   readonly onBotAdded?: (raw: unknown) => void
+  /** The bot was removed from a group; `raw` is the `im.chat.member.bot.deleted_v1` event data. */
+  readonly onBotDeleted?: (raw: unknown) => void
   readonly onCardAction?: (raw: unknown) => unknown
   readonly onLog?: (level: 'info' | 'warn', message: string) => void
 }
@@ -64,6 +66,9 @@ export async function startWsTransport(options: WsTransportOptions): Promise<WsT
     'im.message.receive_v1': data => { options.onMessage(data) },
     ...(options.onBotAdded === undefined ? {} : {
       'im.chat.member.bot.added_v1': data => { options.onBotAdded?.(data) },
+    }),
+    ...(options.onBotDeleted === undefined ? {} : {
+      'im.chat.member.bot.deleted_v1': data => { options.onBotDeleted?.(data) },
     }),
     ...(options.onCardAction === undefined ? {} : { 'card.action.trigger': data => options.onCardAction?.(data) }),
   })

@@ -155,6 +155,38 @@ describe('LarkService', () => {
     assert.equal((sends[1] as { annotations?: unknown }).annotations, undefined, '历史只注入一次')
   })
 
+  it('retires the group binding and drops pending history when the bot is removed', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
+    roots.push(root)
+    const { imp, sends } = fakeImp()
+    const sessions = new SessionStore(root)
+    const service = new LarkService({
+      appId: 'cli_a',
+      botName: 'DSH',
+      templateId: 'lark-assistant',
+      label: 'lark',
+      imp,
+      sessions,
+      outbound: { sendText: async () => ['om_out'] } as never,
+      attachments: async () => ({ path: '/tmp/a' }),
+      allowlistAcknowledged: () => true,
+    })
+    await service.ingest(message({ chatId: 'oc_group', chatType: 'group', messageId: 'old-1', text: '旧群第一句', at: 1_000 }))
+    assert.equal(sessions.get({ appId: 'cli_a', chatId: 'oc_group' })?.retired, false)
+
+    await service.rememberGroupHistory('oc_group', [
+      message({ chatId: 'oc_group', chatType: 'group', messageId: 'before-1', text: '进群前历史', at: 2_000 }),
+    ])
+    await service.handleBotRemoved('oc_group')
+    assert.equal(sessions.get({ appId: 'cli_a', chatId: 'oc_group' })?.retired, true)
+
+    // Re-adding the bot starts a fresh binding; the pending pre-removal history must not leak into it.
+    await service.ingest(message({ chatId: 'oc_group', chatType: 'group', messageId: 'new-1', text: '重新进群后的第一句', at: 5_000 }))
+    assert.equal(sessions.get({ appId: 'cli_a', chatId: 'oc_group' })?.retired, false)
+    assert.equal(sends.length, 2)
+    assert.equal((sends[1] as { annotations?: unknown }).annotations, undefined)
+  })
+
   it('does not attach group history to the primed history messages themselves', async () => {
     const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
     roots.push(root)

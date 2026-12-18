@@ -131,6 +131,20 @@ export class LarkService {
     })
   }
 
+  /**
+   * The bot was removed from a group: drop its pending one-off history and per-chat caches,
+   * and retire the binding (shared-library history stays; a later re-add starts a new binding).
+   * The app-level WebSocket is intentionally left running for the bot's other chats.
+   */
+  async handleBotRemoved(chatId: string): Promise<void> {
+    this.pendingHistory.delete(chatId)
+    this.memberCache.delete(chatId)
+    this.labelledChats.delete(chatId)
+    this.nameCache.clear()
+    await this.sessions.ready()
+    this.sessions.retire({ appId: this.options.appId, chatId })
+  }
+
   async ingest(message: LarkInboundMessage): Promise<IngestResult> {
     try {
       await this.sessions.ready()

@@ -268,6 +268,20 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           })
         },
         onCardAction: async raw => await (serviceFor(appId)?.handleCardAction(raw) ?? undefined),
+        // The app-level WS is shared by every chat of this bot: never close it when leaving one
+        // group. Only retire that chat's binding and drop its one-off group history.
+        onBotDeleted: raw => {
+          const chatId = (raw as { chat_id?: unknown } | undefined)?.chat_id
+          if (typeof chatId !== 'string' || chatId === '') return
+          const service = serviceFor(appId)
+          if (service === undefined) return
+          void service.handleBotRemoved(chatId).then(() => {
+            log.logEvent('info', 'lark-bot-removed', chatId)
+          }).catch(error => {
+            log.logEvent('warn', 'lark-bot-removed-failed',
+              `${chatId}: ${error instanceof Error ? error.message : String(error)}`)
+          })
+        },
         // The newly added group may already have a conversation: keep the latest messages as a
         // one-off context block for the first new message, without turning them into new prompts.
         onBotAdded: raw => {
