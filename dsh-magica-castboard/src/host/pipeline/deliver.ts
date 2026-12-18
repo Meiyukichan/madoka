@@ -168,9 +168,6 @@ interface BufferedBatch {
  *
  * A stateless `deliver` call only enqueues; the real I/O happens when the window fires or on `flushAll`.
  */
-/** 附带的历史窗口条数：一次短对话的篇幅。 */
-export const HISTORY_LIMIT = 10
-
 export class CommentDeliverer {
   private readonly deps: CommentDelivererDeps
   /** Redelivery cooldown: `side:anchorId` -> last attempt time. */
@@ -296,7 +293,7 @@ export class CommentDeliverer {
           await this.clear(side, anchorId)
           continue
         }
-        const ok = await this.route('local', anchorId, side, sessionId, pending, all)
+        const ok = await this.route('local', anchorId, side, sessionId, pending)
         if (ok) delivered += 1
       }
     }
@@ -391,48 +388,6 @@ export class CommentDeliverer {
   }
 
   /**
-   * 本批之前最近的一段历史（不含本批、不含不可投递的 system 评论）。
-   *
-   * @param anchorId - 评论锚点（issue id）。
-   * @param batch - 本批要投的评论（用最早时刻切分「之前」）。
-   * @param known - 调用方已经读过的全流（省一次读盘）。
-   * @returns window（按时间升序）、since（窗口之前那条的时刻）、omitted（被截断条数）。
-   */
-  private async recentHistory(
-    anchorId: string,
-    batch: readonly ThreadComment[],
-    known?: readonly ThreadComment[],
-  ): Promise<{ window: readonly ThreadComment[]; since?: number; omitted?: number }> {
-    const read = this.deps.commentsOf
-    if (read === undefined) return { window: [] }
-    const first = earliest(batch)
-    let all = known
-    if (all === undefined) {
-      try {
-        all = await read(anchorId)
-      } catch (error) {
-        // 历史只是增强：读失败不能拖累评论本身。
-        this.log('warn', 'deliver.history-read-failed', { anchorId, error: errorText(error) })
-        return { window: [] }
-      }
-    }
-    const older = all
-      .filter(comment => comment.createdAt < first)
-      .filter(comment => comment.authorType !== 'system')
-      .sort((a, b) => a.createdAt - b.createdAt)
-    if (older.length === 0) return { window: [] }
-    const window = older.slice(-HISTORY_LIMIT)
-    const omitted = older.length - window.length
-    // `since` = 窗口之前那条的时刻（窗口覆盖全部历史时为 0，不写属性）。
-    const before = omitted > 0 ? older[older.length - window.length - 1]?.createdAt : 0
-    return {
-      window,
-      since: before,
-      ...(omitted > 0 ? { omitted } : {}),
-    }
-  }
-
-  /**
    * Real delivery: pick a tier based on session state, each guaranteeing "the comment is read + the session keeps running".
    *
    * @returns Whether this batch was actually sent.
@@ -443,7 +398,6 @@ export class CommentDeliverer {
     side: CommentSide,
     sessionId: string,
     comments: readonly ThreadComment[],
-    known?: readonly ThreadComment[],
   ): Promise<boolean> {
     const uniqueBatch = unique(comments.filter(comment =>
       (comment.authorType !== 'system' || isDeliverableSystemComment(comment, anchorId))
@@ -465,29 +419,20 @@ export class CommentDeliverer {
     // block the comment body; pending attachment rows stay out of the task context.
     await this.ensureCommentAttachments(anchorId, batch)
 
-    // 只给新评论时，模型看不到上一句是谁说的、自己上轮回过什么 —— 群聊里每一轮都像
-    // 「凭空一句话」（实测 count="1"，前面全丢）。窗口太大又会让每轮上下文无谓膨胀，
-    // 10 条约一次短对话的篇幅。
-    const history = await this.recentHistory(anchorId, batch, known)
+    // castboard 只忠实注入本批评论；要看多少历史由助手模板插件（如 lark）自己决定并带进来。
     const entry: CommentContextEntry = {
       name: ISSUE_COMMENTS_SECTION,
       text: commentsXml(
         anchorId,
-        [...history.window, ...batch],
+        batch,
         side,
         this.deps.commentAttachments === undefined
           ? undefined
           : commentId => this.deps.commentAttachments!(anchorId, commentId),
-        {
-          newCount: batch.length,
-          historyCount: history.window.length,
-          ...(history.since === undefined ? {} : { since: history.since }),
-          ...(history.omitted === undefined ? {} : { omitted: history.omitted }),
-        },
         this.deps.annotationsOf,
       ),
       form: 'notice',
-      summary: history.window.length === 0 ? 'New comments on the issue' : 'Recent comments, then the new ones',
+      summary: 'New comments on the issue',
     }
     const since = earliest(batch)
     const live = this.liveOf(sessionId)

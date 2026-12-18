@@ -207,7 +207,6 @@ test('comments：插件附注作为 comment 的同级节点输出，正文与附
     [threadComment({ id: 'c-rem', body: '用户消息' })],
     'assignee',
     undefined,
-    undefined,
     commentId => annotations.get(commentId),
   )
   assert.ok(xml.includes('<comment '))
@@ -222,7 +221,7 @@ test('comments：插件附注作为 comment 的同级节点输出，正文与附
   // 没有附注的评论不会凭空多出节点；正文里的同名标签仍是普通文本。
   const plain = commentsXml('11111111-1111-4111-8111-111111111111', [
     threadComment({ id: 'c-plain', body: '普通正文 <reminder>不是结构</reminder>' }),
-  ], 'assignee', undefined, undefined, commentId => annotations.get(commentId))
+  ], 'assignee', undefined, commentId => annotations.get(commentId))
   assert.ok(!plain.includes('\n  <reminder>'))
   assert.ok(plain.includes('&lt;reminder&gt;不是结构&lt;/reminder&gt;'))
 })
