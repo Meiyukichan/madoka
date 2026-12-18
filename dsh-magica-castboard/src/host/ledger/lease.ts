@@ -13,10 +13,11 @@
  * owner shuts down; the caller catches up in `onPromoted`. The file is deleted on dispose
  * only while we still own it.
  *
- * Liveness comes from this heartbeat alone — `process.kill(pid, 0)` is ruled out because
- * pids get reused and behavior is platform-specific. The file is tiny and touched once per
- * heartbeat, so sync I/O keeps the role settled before assembly and serializes heartbeat
- * and claim naturally.
+ * Liveness has two signals: the recorded pid must still exist (otherwise the lease is
+ * taken over immediately), and the heartbeat must be fresher than `staleMs` (covers a
+ * still-running but stuck owner; a reused pid therefore falls back to the heartbeat).
+ * The file is tiny and touched once per heartbeat, so sync I/O keeps the role settled
+ * before assembly and serializes heartbeat and claim naturally.
  *
  * @module dsh-magica-castboard/host/ledger/lease
  */
@@ -28,10 +29,11 @@ import { persistJson } from './atomic.ts'
 
 export const LEASE_FILE = 'castboard.pid'
 
+/** Must stay comfortably below {@link DEFAULT_STALE_MS} so a live owner is never stolen from. */
 export const DEFAULT_HEARTBEAT_MS = 15_000
 
 /** After this long without an update the holder is considered gone and the lease may be taken. */
-export const DEFAULT_STALE_MS = 60_000
+export const DEFAULT_STALE_MS = 30_000
 
 // Aliases so callers can use the name that fits their semantics.
 export const HEARTBEAT_MS = DEFAULT_HEARTBEAT_MS
@@ -57,6 +59,8 @@ export interface StorageLeaseDeps {
   now?: () => number
   heartbeatMs?: number
   staleMs?: number
+  /** Process liveness probe; defaults to {@link pidExists}. Injectable for tests. */
+  pidAlive?: (pid: number) => boolean
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (handle: unknown) => void
   /**
@@ -84,6 +88,23 @@ export function parseHolder(raw: string | undefined): LeaseHolder | undefined {
     }
   } catch {
     return undefined
+  }
+}
+
+/**
+ * Whether `pid` still names a running process.
+ *
+ * `kill(pid, 0)` is only a probe: `EPERM` means the process exists but belongs to another
+ * user, while `ESRCH` (or an invalid pid) means it is gone. A reused pid still looks alive,
+ * which is why the heartbeat stale check remains the fallback.
+ */
+export function pidExists(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as { code?: unknown }).code === 'EPERM'
   }
 }
 
@@ -240,7 +261,8 @@ export class StorageLease {
       return
     }
 
-    if (holder === undefined || now - holder.heartbeatAt >= this.staleMs) {
+    const pidAlive = holder === undefined || (this.deps.pidAlive ?? pidExists)(holder.pid)
+    if (holder === undefined || !pidAlive || now - holder.heartbeatAt >= this.staleMs) {
       this.claim(now)
       return
     }
