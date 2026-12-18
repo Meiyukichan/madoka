@@ -13,6 +13,8 @@ export interface WsTransportOptions {
   readonly appId: string
   readonly appSecret: string
   readonly onMessage: (raw: unknown) => void
+  /** The bot was added to a group; `raw` is the `im.chat.member.bot.added_v1` event data. */
+  readonly onBotAdded?: (raw: unknown) => void
   readonly onCardAction?: (raw: unknown) => unknown
   readonly onLog?: (level: 'info' | 'warn', message: string) => void
 }
@@ -60,6 +62,9 @@ export async function startWsTransport(options: WsTransportOptions): Promise<WsT
   const logger = loggerFor(options)
   const dispatcher = new sdk.EventDispatcher({ logger, loggerLevel: sdk.LoggerLevel.warn }).register({
     'im.message.receive_v1': data => { options.onMessage(data) },
+    ...(options.onBotAdded === undefined ? {} : {
+      'im.chat.member.bot.added_v1': data => { options.onBotAdded?.(data) },
+    }),
     ...(options.onCardAction === undefined ? {} : { 'card.action.trigger': data => options.onCardAction?.(data) }),
   })
   const client = new sdk.WSClient({

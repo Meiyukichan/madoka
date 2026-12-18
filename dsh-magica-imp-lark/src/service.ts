@@ -14,6 +14,15 @@ import { answeredCard, type QuestionCardInput } from './lark/cards.ts'
 import { parseCardAction } from './imp/interactions.ts'
 import { SessionStore, type LarkChatType, type LarkSession } from './store/sessions.ts'
 
+function historyClock(at: number | undefined): string {
+  if (at === undefined) return '--:--:--'
+  const date = new Date(at)
+  if (Number.isNaN(date.getTime())) return '--:--:--'
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+    + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
 /**
  * imp 的能力面：**只从 SDK 取**，本包不再手抄一份。
  *
@@ -88,10 +97,38 @@ export class LarkService {
   /** 自己的 bot open_id（懒解析一次）；undefined = 还没拿到或拿不到。 */
   private ownBotId: string | undefined
   private ownBotIdResolved = false
+  /** Initial history fetched on bot-added; attached once to the first new group message. */
+  private readonly pendingHistory = new Map<string, { readonly text: string; readonly messageIds: ReadonlySet<string> }>()
 
   constructor(options: LarkServiceOptions) {
     this.options = options
     this.sessions = options.sessions
+  }
+
+  /**
+   * Remember messages that existed in a group before this bot joined. They are not sent as
+   * separate prompts: the first new message carries them as one `<lark_history>` annotation.
+   */
+  async rememberGroupHistory(chatId: string, messages: readonly LarkInboundMessage[]): Promise<void> {
+    if (messages.length === 0) {
+      this.pendingHistory.delete(chatId)
+      return
+    }
+    let names = new Map<string, string>()
+    try {
+      names = await this.options.chatMembers?.(chatId) ?? new Map()
+    } catch {
+      names = new Map()
+    }
+    const lines = messages.map(item => {
+      const name = item.senderName?.trim() || names.get(item.senderId) || item.senderId
+      const body = item.text.trim() === '' ? '(no text)' : item.text.trim()
+      return `[${historyClock(item.at)}] ${name}: ${body}`
+    })
+    this.pendingHistory.set(chatId, {
+      text: [`Recent group messages before the bot joined (oldest first, ${String(messages.length)} total):`, ...lines].join('\n'),
+      messageIds: new Set(messages.map(item => item.messageId)),
+    })
   }
 
   async ingest(message: LarkInboundMessage): Promise<IngestResult> {
@@ -159,6 +196,10 @@ export class LarkService {
         }
       }
 
+      const pendingHistory = message.chatType === 'group' ? this.pendingHistory.get(message.chatId) : undefined
+      const historyAnnotation = pendingHistory !== undefined && !pendingHistory.messageIds.has(message.messageId)
+        ? { tag: 'lark_history', text: pendingHistory.text }
+        : undefined
       const send = async (trackId: string): Promise<{ ok: boolean; duplicate?: boolean; error?: string }> =>
         await this.options.imp.messages.send({
           appId: binding.appId,
@@ -169,6 +210,7 @@ export class LarkService {
           },
           ...(message.text === '' ? {} : { text: message.text }),
           ...(attachments.length === 0 ? {} : { attachments }),
+          ...(historyAnnotation === undefined ? {} : { annotations: [historyAnnotation] }),
           msgId: message.messageId,
         ...(message.at === undefined ? {} : { at: message.at }),
         })
@@ -180,6 +222,10 @@ export class LarkService {
         this.log('warn', 'track-missing-recreate', `${message.chatId} track=${binding.trackId}`)
         const recreated = await this.ensureBinding(message, { recreate: true })
         result = await send(recreated.trackId)
+        if (result.ok && result.duplicate !== true && historyAnnotation !== undefined) {
+          this.pendingHistory.delete(message.chatId)
+          this.log('info', 'group-history-attached', message.chatId)
+        }
         return {
           ok: result.ok,
           appId: recreated.appId,
@@ -187,6 +233,10 @@ export class LarkService {
           ...(result.duplicate === true ? { duplicate: true } : {}),
           ...(result.error === undefined ? {} : { error: result.error }),
         }
+      }
+      if (result.ok && result.duplicate !== true && historyAnnotation !== undefined) {
+        this.pendingHistory.delete(message.chatId)
+        this.log('info', 'group-history-attached', message.chatId)
       }
       return {
         ok: result.ok,

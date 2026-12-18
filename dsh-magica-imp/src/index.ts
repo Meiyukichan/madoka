@@ -317,6 +317,12 @@ export interface ImpRemoteAttachment {
   readonly mime?: string
 }
 
+/** Structured context annotation owned by the integration plugin; rendered next to the comment. */
+export interface ImpInboundAnnotation {
+  readonly tag: string
+  readonly text: string
+}
+
 /** 一条入向消息。 */
 export interface ImpSendInput {
   readonly appId: string
@@ -327,6 +333,11 @@ export interface ImpSendInput {
   readonly msgId?: string
   /** 平台时间戳（毫秒）：去重游标与历史回填都用它。 */
   readonly at?: number
+  /**
+   * Optional annotations to attach to the comment written for this message, e.g. a platform adapter's
+   * one-off chat-history context. The host renders them as XML siblings of the comment.
+   */
+  readonly annotations?: readonly ImpInboundAnnotation[]
 }
 
 export interface ImpSendResult {

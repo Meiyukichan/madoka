@@ -133,6 +133,33 @@ describe('send', () => {
     assert.ok(annotations.every(item => item.text.includes('castboard_comment (add, assigner)')))
   })
 
+  it('attaches integration-plugin annotations to the written comment and rolls them back on failure', async () => {
+    const { router, trackId } = make()
+    const tracks = (router as unknown as { tracks: TrackRegistry }).tracks
+    tracks.setReminder('app-1', trackId, { every: 0 })
+    const result = await router.send(inbound(trackId, {
+      text: '新消息',
+      msgId: 'ann-1',
+      annotations: [{ tag: 'lark_history', text: 'Alice: 旧消息' }],
+    }))
+    assert.equal(result.ok, true)
+    assert.equal(comments.length, 1)
+    assert.ok(!(comments[0]?.body ?? '').includes('lark_history'))
+    assert.equal(annotations.length, 1)
+    assert.equal(annotations[0]?.tag, 'lark_history')
+    assert.equal(annotations[0]?.commentId, comments[0]?.commentId)
+    assert.equal(annotations[0]?.text, 'Alice: 旧消息')
+
+    failComment = true
+    const failed = await router.send(inbound(trackId, {
+      text: '写失败',
+      msgId: 'ann-2',
+      annotations: [{ tag: 'lark_history', text: '不应残留' }],
+    }))
+    assert.equal(failed.ok, false)
+    assert.equal(annotations.length, 1, '失败的写回滚了本次附注，保留前一条已成功评论的附注')
+  })
+
   it('counts reminders per channel, not per assistant', async () => {
     const tally = new ReminderTally()
     assert.equal(tally.due('app-1/track-a', 5), true, '频道的第一条就带提醒')

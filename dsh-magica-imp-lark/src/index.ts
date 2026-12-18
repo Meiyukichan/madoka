@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { resolveConfig, type LarkConfig } from './config.ts'
 import { downloadAttachment } from './store/attachments.ts'
 import { LarkClient } from './lark/client.ts'
-import { listChatHistory } from './lark/history.ts'
+import { GROUP_JOIN_HISTORY_LIMIT, listChatHistory } from './lark/history.ts'
 import { analyzeArrival, backfillArrival, markDelayed } from './lark/arrival.ts'
 import { IMP_SDK_VERSION } from '@meiyukichan/dsh-magica-imp'
 
@@ -268,6 +268,28 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           })
         },
         onCardAction: async raw => await (serviceFor(appId)?.handleCardAction(raw) ?? undefined),
+        // The newly added group may already have a conversation: keep the latest messages as a
+        // one-off context block for the first new message, without turning them into new prompts.
+        onBotAdded: raw => {
+          if (resolved.historyBackfill !== true) return
+          const chatId = (raw as { chat_id?: unknown } | undefined)?.chat_id
+          if (typeof chatId !== 'string' || chatId === '') return
+          void (async () => {
+            const service = serviceFor(appId)
+            if (service === undefined) return
+            try {
+              const history = await listChatHistory(client, chatId, undefined, {
+                descending: true,
+                limit: GROUP_JOIN_HISTORY_LIMIT,
+              })
+              await service.rememberGroupHistory(chatId, history)
+              log.logEvent('info', 'lark-group-history-primed', `${chatId}: ${String(history.length)}`)
+            } catch (error) {
+              log.logEvent('warn', 'lark-group-history-failed',
+                `${chatId}: ${error instanceof Error ? error.message : String(error)}`)
+            }
+          })()
+        },
         })
       },
       log: (level, event, detail) => { log.logEvent(level, event, detail) },

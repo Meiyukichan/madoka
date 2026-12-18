@@ -142,6 +142,37 @@ describe('backfillArrival', () => {
   })
 })
 
+describe('listChatHistory newest-first limit', () => {
+  it('asks for descending order and returns only the latest N messages in ascending order', async () => {
+    const requests: string[] = []
+    const items = Array.from({ length: 25 }, (_, index) => ({
+      message_id: `om_${String(index)}`,
+      create_time: String(1_000 + index),
+      body: { content: JSON.stringify({ text: `msg${String(index)}` }) },
+      sender: { id: 'on_user', sender_type: 'user' },
+    }))
+    const client = {
+      appId: 'cli_self',
+      request: async (_method: string, url: string) => {
+        requests.push(url)
+        // Emulate Feishu newest-first pagination for the descending query.
+        const ordered = url.includes('sort_type=ByCreateTimeDesc') ? [...items].reverse() : items
+        return {
+          code: 0,
+          data: {
+            items: ordered.slice(0, 20).map(item => ({ chat_id: 'oc_1', chat_type: 'group', msg_type: 'text', ...item })),
+            has_more: false,
+          },
+        }
+      },
+    } as unknown as LarkClient
+    const list = await listChatHistory(client, 'oc_1', undefined, { descending: true, limit: 20 })
+    assert.ok(requests[0]?.includes('sort_type=ByCreateTimeDesc'))
+    assert.ok(requests[0]?.includes('page_size=20'))
+    assert.deepEqual(list.map(item => item.messageId), items.slice(-20).map(item => item.message_id))
+  })
+})
+
 describe('listChatHistory sender filter', () => {
   it('drops only its own bot messages, keeping other bots and users', async () => {
     // 原来是「跳过所有 sender_type === 'app'」，把同群另一个助手的发言也一起吞了

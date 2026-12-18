@@ -123,6 +123,61 @@ describe('LarkService', () => {
     assert.equal(written[1]?.every, 10)
   })
 
+  it('attaches fetched group history once to the first new group message', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
+    roots.push(root)
+    const { imp, sends } = fakeImp()
+    const service = new LarkService({
+      appId: 'cli_a',
+      botName: 'DSH',
+      templateId: 'lark-assistant',
+      label: 'lark',
+      imp,
+      sessions: new SessionStore(root),
+      outbound: { sendText: async () => ['om_out'] } as never,
+      attachments: async () => ({ path: '/tmp/a' }),
+      allowlistAcknowledged: () => true,
+      chatMembers: async () => new Map([['u_old', 'Alice']]),
+    })
+    await service.rememberGroupHistory('oc_group', [
+      message({ chatId: 'oc_group', chatType: 'group', messageId: 'old-1', senderId: 'u_old', senderName: undefined, text: '之前说过', at: 1_000 }),
+    ])
+    await service.ingest(message({ chatId: 'oc_group', chatType: 'group', messageId: 'new-1', text: '刚进群后的第一句', at: 5_000 }))
+    assert.equal(sends.length, 1)
+    const first = sends[0] as { annotations?: readonly { tag: string; text: string }[]; msgId?: string }
+    assert.equal(first.msgId, 'new-1')
+    assert.equal(first.annotations?.length, 1)
+    assert.equal(first.annotations?.[0]?.tag, 'lark_history')
+    assert.match(first.annotations?.[0]?.text ?? '', /Alice: 之前说过/)
+
+    await service.ingest(message({ chatId: 'oc_group', chatType: 'group', messageId: 'new-2', text: '第二句', at: 6_000 }))
+    assert.equal(sends.length, 2)
+    assert.equal((sends[1] as { annotations?: unknown }).annotations, undefined, '历史只注入一次')
+  })
+
+  it('does not attach group history to the primed history messages themselves', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
+    roots.push(root)
+    const { imp, sends } = fakeImp()
+    const service = new LarkService({
+      appId: 'cli_a',
+      botName: 'DSH',
+      templateId: 'lark-assistant',
+      label: 'lark',
+      imp,
+      sessions: new SessionStore(root),
+      outbound: { sendText: async () => ['om_out'] } as never,
+      attachments: async () => ({ path: '/tmp/a' }),
+      allowlistAcknowledged: () => true,
+    })
+    const old = message({ chatId: 'oc_group', chatType: 'group', messageId: 'old-1', text: '旧消息', at: 1_000 })
+    await service.rememberGroupHistory('oc_group', [old])
+    await service.ingest(old)
+    assert.equal((sends[0] as { annotations?: unknown }).annotations, undefined)
+    await service.ingest(message({ chatId: 'oc_group', chatType: 'group', messageId: 'new-1', text: '新消息', at: 5_000 }))
+    assert.equal((sends[1] as { annotations?: readonly { tag: string }[] }).annotations?.[0]?.tag, 'lark_history')
+  })
+
   it('refuses an empty allowlist until the open mode is acknowledged', async () => {
     const root = mkdtempSync(join(tmpdir(), 'lark-svc-'))
     roots.push(root)

@@ -29,26 +29,43 @@ export interface HistoryItem {
 const PAGE_SIZE = 50
 const MAX_PAGES = 4
 
+/** Number of messages fetched when the bot is first added to a group. */
+export const GROUP_JOIN_HISTORY_LIMIT = 20
+
+export interface ListChatHistoryOptions {
+  /** Read newest-first (used to get the latest N messages without walking the whole chat). */
+  readonly descending?: boolean
+  /** Return at most this many normalized messages. */
+  readonly limit?: number
+}
+
 /**
  * 拉一页或多页历史（按时间升序），返回归一化后的入向消息。
  *
  * @param client - 飞书客户端。
  * @param chatId - 会话 id（`oc_…`）。
  * @param sinceMs - 只保留这个时间之后的消息；undefined = 不限。
+ * @param options - Optional newest-first read and result limit.
  */
 export async function listChatHistory(
   client: LarkClient,
   chatId: string,
   sinceMs?: number,
+  options: ListChatHistoryOptions = {},
 ): Promise<LarkInboundMessage[]> {
   const out: LarkInboundMessage[] = []
   let pageToken: string | undefined
+  const descending = options.descending === true
+  const limit = options.limit !== undefined && Number.isFinite(options.limit) && options.limit > 0
+    ? Math.floor(options.limit)
+    : undefined
+  const pageSize = limit === undefined ? PAGE_SIZE : Math.min(PAGE_SIZE, limit)
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const query = new URLSearchParams({
       container_id_type: 'chat',
       container_id: chatId,
-      sort_type: 'ByCreateTimeAsc',
-      page_size: String(PAGE_SIZE),
+      sort_type: descending ? 'ByCreateTimeDesc' : 'ByCreateTimeAsc',
+      page_size: String(pageSize),
       // Sender ids come back as union_id so a backfilled message gets the same
       // identity key as the same message delivered live.
       member_id_type: 'union_id',
@@ -85,9 +102,11 @@ export async function listChatHistory(
       if (sinceMs !== undefined && sinceMs > 0 && normalized.at !== undefined && normalized.at < sinceMs) continue
       out.push(normalized)
     }
+    if (limit !== undefined && out.length >= limit) break
     if (response.data?.has_more !== true || response.data.page_token === undefined || items.length === 0) break
     pageToken = response.data.page_token
   }
   // 按时间升序；没有时间的保持接口顺序。
-  return out.sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
+  out.sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
+  return limit === undefined ? out : out.slice(-limit)
 }

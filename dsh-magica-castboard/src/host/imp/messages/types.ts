@@ -55,6 +55,8 @@ export interface ImpInboundMessage {
   /** 去重键（平台消息 id）；没有就只保证"评论写成功"的至少一次。 */
   readonly msgId?: string
   readonly at?: number
+  /** Extra annotations from the integration plugin (rendered as siblings of the written comment). */
+  readonly annotations?: readonly ImpCommentAnnotation[]
 }
 
 export interface ImpOutboundMessage {

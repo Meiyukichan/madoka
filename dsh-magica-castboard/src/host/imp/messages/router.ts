@@ -13,6 +13,7 @@ import type { TrackRegistry } from '../tracks/registry.ts'
 import { ReminderTally, resolveReminder } from './reminder.ts'
 import type {
   ImpAttachmentDownloader,
+  ImpCommentAnnotation,
   ImpCommentAnnotator,
   ImpDeliveryResult,
   ImpInboundMessage,
@@ -196,22 +197,42 @@ export class MessageRouter {
     const setting = resolveReminder(this.tracks.reminderOf(input.appId, input.trackId))
     const channelKey = `${input.appId}/${input.trackId}`
     const reminderDue = this.reminders.due(channelKey, setting.every)
-    const reminderText = reminderDue ? setting.text : undefined
-    let reminderCommentId: string | undefined
-    let undoAnnotation: (() => void) | undefined
+    const inboundAnnotations = input.annotations ?? []
+    const annotations: ImpCommentAnnotation[] = [...inboundAnnotations]
     if (reminderDue) {
       this.log('info', 'assistant-reminder',
         `${channelKey} every=${String(setting.every)} after ${String(this.reminders.countOf(channelKey))}`)
+      annotations.push({ tag: 'reminder', text: setting.text })
+    }
+    let annotationCommentId: string | undefined
+    const undoAnnotations: (() => void)[] = []
+    if (annotations.length > 0) {
       if (this.commentAnnotator === undefined) {
-        this.log('warn', 'assistant-reminder-unavailable', `${channelKey}: castboard comments.annotate 不可用`)
+        if (reminderDue) {
+          this.log('warn', 'assistant-reminder-unavailable', `${channelKey}: castboard comments.annotate 不可用`)
+        }
+        if (inboundAnnotations.length > 0) {
+          this.log('warn', 'inbound-annotations-unavailable', `${channelKey}: castboard comments.annotate 不可用`)
+        }
       } else {
-        reminderCommentId = randomUUID()
+        annotationCommentId = randomUUID()
+        for (const annotation of annotations) {
+          try {
+            const undo = this.commentAnnotator(annotationCommentId, annotation)
+            if (typeof undo === 'function') undoAnnotations.push(undo)
+          } catch (error) {
+            this.log('warn', 'assistant-annotation-unavailable',
+              `${channelKey}: ${annotation.tag}: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+    }
+    const undoAllAnnotations = (): void => {
+      for (const undo of undoAnnotations.splice(0)) {
         try {
-          undoAnnotation = this.commentAnnotator(reminderCommentId, { tag: 'reminder', text: setting.text }) ?? undefined
-        } catch (error) {
-          reminderCommentId = undefined
-          this.log('warn', 'assistant-reminder-unavailable',
-            `${channelKey}: ${error instanceof Error ? error.message : String(error)}`)
+          undo()
+        } catch {
+          // Best effort: the comment write already failed; a leaked annotation must not mask that.
         }
       }
     }
@@ -233,27 +254,26 @@ export class MessageRouter {
         role: 'assigner',
         authorType: 'agent',
         // 预分配 id 只给最后一段：附注在评论发布前挂好，避免 inbox 先拉到没附注的评论。
-        ...(last && reminderCommentId !== undefined ? { commentId: reminderCommentId } : {}),
+        ...(last && annotationCommentId !== undefined ? { commentId: annotationCommentId } : {}),
         // 附件挂在最后一段评论上：gateway 先挂附件、再写评论。
         ...(last && attachmentPaths.length > 0 ? { attachments: attachmentPaths } : {}),
       })
       if (!comment.ok) {
-        undoAnnotation?.()
+        undoAllAnnotations()
         this.log('warn', 'message-ingest-failed', `${input.appId}/${input.trackId} comment: ${comment.error}`)
         return { ok: false, error: 'comment-failed', detail: comment.error }
       }
       // 极端情况下 gateway 没采用预分配 id：撤销旧附注，补挂到真实评论 id 上。
-      if (
-        last
-        && reminderCommentId !== undefined
-        && comment.commentId !== reminderCommentId
-        && reminderText !== undefined
-      ) {
-        undoAnnotation?.()
-        try {
-          this.commentAnnotator?.(comment.commentId, { tag: 'reminder', text: reminderText })
-        } catch {
-          // 评论已经发出；附注失败只影响提醒，不影响评论。
+      if (last && annotationCommentId !== undefined && comment.commentId !== annotationCommentId) {
+        undoAllAnnotations()
+        if (this.commentAnnotator !== undefined) {
+          for (const annotation of annotations) {
+            try {
+              this.commentAnnotator(comment.commentId, annotation)
+            } catch {
+              // 评论已经发出；附注失败只影响该附注，不影响评论。
+            }
+          }
         }
       }
       commentId = comment.commentId
