@@ -82,6 +82,11 @@ describe('buildPersonaXml', () => {
     assert.deepEqual([...positions].sort((a, b) => a - b), positions)
   })
 
+  it('wraps character text on its own lines', () => {
+    const xml = buildPersonaXml(personaInput())
+    assert.ok(xml.includes('<character>\n## Habits\n- State the conclusion first\n</character>'))
+  })
+
   it('keeps the only absolute path on <assistant>', () => {
     const xml = buildPersonaXml(personaInput())
     assert.ok(xml.includes('cwd="C:\\…\\partner\\app-1"'))

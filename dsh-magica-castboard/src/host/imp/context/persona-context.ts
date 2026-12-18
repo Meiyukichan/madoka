@@ -126,7 +126,7 @@ export function characterXml(input: PersonaContextInput): string | undefined {
   // 只有分节标题和示例注释（`<!-- -->`）等于还没写性格：整段省略，别让它占预算。
   if (!hasCharacterBody(text)) return undefined
   const { text: body, truncated } = truncateText(text, CHARACTER_MAX)
-  return `<character${truncated ? ' truncated="true"' : ''}>${escapeXml(body)}</character>`
+  return `<character${truncated ? ' truncated="true"' : ''}>\n${escapeXml(body)}\n</character>`
 }
 
 /** 去掉 HTML 注释与空行后，是否还剩正文（分节标题 `#` 不算）。 */
