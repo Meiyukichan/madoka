@@ -226,6 +226,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         return startWsTransport({
         appId,
         appSecret: secret,
+        ...(resolved.wsBaseUrl === resolved.baseUrl ? {} : { domain: resolved.wsBaseUrl }),
         onLog: (level, message) => { log.logEvent(level, 'lark-sdk', message) },
         onMessage: raw => {
           // 开发用：把飞书推来的**原始事件体**落一行日志，方便对照字段。

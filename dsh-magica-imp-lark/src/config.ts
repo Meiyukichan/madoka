@@ -14,6 +14,12 @@ export interface LarkConfig {
   readonly appSecret?: string
   /** 开放平台域名：`feishu`（open.feishu.cn）或 `lark`（open.larksuite.com）。 */
   readonly domain?: 'feishu' | 'lark'
+  /**
+   * 可选的 WebSocket/事件网关域名覆盖，例如 `http://127.0.0.1:3999`。
+   * SDK 用这个域名解析 WS endpoint，再连接返回的 URL；REST 与出向仍使用 `domain` 选出的 `baseUrl`。
+   * 用于本地 mock Lark WS 测试；生产不设置。
+   */
+  readonly wsDomain?: string
   /** imp 模板 label；缺省 `lark`。 */
   readonly label?: string
   /** 回调路由前缀；缺省 `/plugins/dsh-magica-imp-lark`。 */
@@ -51,6 +57,8 @@ export interface ResolvedLarkConfig {
   readonly appSecret?: string
   readonly domain: 'feishu' | 'lark'
   readonly baseUrl: string
+  /** WebSocket/事件网关域名；默认等于 `baseUrl`。 */
+  readonly wsBaseUrl: string
   readonly label: string
   readonly eventPath: string
   readonly maxAttachments: number
@@ -72,12 +80,14 @@ export const DEFAULT_REMINDER_GROUP_EVERY = 20
 
 export function resolveConfig(config: LarkConfig = {}): ResolvedLarkConfig {
   const domain = config.domain ?? DEFAULT_DOMAIN
+  const baseUrl = domain === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn'
   return {
     root: larkRoot(config.root),
     ...(config.appId === undefined ? {} : { appId: config.appId }),
     ...(config.appSecret === undefined ? {} : { appSecret: config.appSecret }),
     domain,
-    baseUrl: domain === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn',
+    baseUrl,
+    wsBaseUrl: normalizeWsDomain(config.wsDomain, baseUrl),
     label: config.label ?? DEFAULT_LABEL,
     eventPath: normalizePath(config.eventPath ?? DEFAULT_EVENT_PATH),
     maxAttachments: positive(config.maxAttachments, DEFAULT_MAX_ATTACHMENTS),
@@ -103,4 +113,11 @@ function normalizePath(value: string): string {
   const trimmed = value.trim()
   if (trimmed === '') return DEFAULT_EVENT_PATH
   return trimmed.startsWith('/') ? trimmed.replace(/\/+$/, '') : `/${trimmed.replace(/\/+$/, '')}`
+}
+
+function normalizeWsDomain(value: string | undefined, fallback: string): string {
+  const trimmed = value?.trim() ?? ''
+  if (trimmed === '') return fallback
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`
+  return withScheme.replace(/\/+$/, '')
 }

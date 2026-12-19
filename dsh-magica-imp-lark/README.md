@@ -186,6 +186,7 @@ $DSH_HOME/storages/lark/attachments/<chatId>/<fileKey>/<清洗后的文件名>
   "appId": "cli_…",              // 已有应用时直接给
   "appSecret": "…",
   "domain": "feishu",            // 或 "lark"（国际版，open.larksuite.com）
+  "wsDomain": "http://127.0.0.1:3999", // 可选：只覆盖 WS/事件网关（例如本地 mock）；REST/出向仍用 domain
   "label": "lark",               // imp 模板 label，出向路由的键
   "eventPath": "/plugins/dsh-magica-imp-lark",   // 回调路由前缀
   "maxAttachments": 10,          // 单条消息最多几个附件
@@ -200,6 +201,7 @@ $DSH_HOME/storages/lark/attachments/<chatId>/<fileKey>/<清洗后的文件名>
 | `root` | `$DSH_HOME/storages/lark` | 存储根，测试时可覆盖 |
 | `appId` / `appSecret` | — | 不给就走扫码向导 |
 | `domain` | `feishu` | `lark` = 国际版 |
+| `wsDomain` | 同 `domain` | 只覆盖 WS/事件网关（例如本地 mock）；REST/出向仍用 `domain` |
 | `label` | `lark` | 改它要同步改模板与出向订阅 |
 | `eventPath` | `/plugins/dsh-magica-imp-lark` | 必须以 `/` 开头 |
 | `maxAttachments` | `10` | 非正数回落默认 |

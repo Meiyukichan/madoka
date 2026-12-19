@@ -12,6 +12,8 @@
 export interface WsTransportOptions {
   readonly appId: string
   readonly appSecret: string
+  /** 事件网关域名覆盖；缺省用 SDK 的 Feishu 域名。 */
+  readonly domain?: string
   readonly onMessage: (raw: unknown) => void
   /** The bot was added to a group; `raw` is the `im.chat.member.bot.added_v1` event data. */
   readonly onBotAdded?: (raw: unknown) => void
@@ -75,6 +77,7 @@ export async function startWsTransport(options: WsTransportOptions): Promise<WsT
   const client = new sdk.WSClient({
     appId: options.appId,
     appSecret: options.appSecret,
+    ...(options.domain === undefined ? {} : { domain: options.domain }),
     logger,
     loggerLevel: sdk.LoggerLevel.warn,
   })

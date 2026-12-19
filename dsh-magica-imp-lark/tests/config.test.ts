@@ -24,6 +24,15 @@ describe('resolveConfig', () => {
   it('switches domain for lark', () => {
     const config = resolveConfig({ root: 'D:\\tmp\\lark', domain: 'lark' })
     assert.equal(config.baseUrl, 'https://open.larksuite.com')
+    assert.equal(config.wsBaseUrl, 'https://open.larksuite.com')
+  })
+
+  it('allows a local wsDomain override without changing HTTP baseUrl', () => {
+    const config = resolveConfig({ root: 'D:\\tmp\\lark', wsDomain: 'http://127.0.0.1:3999/' })
+    assert.equal(config.baseUrl, 'https://open.feishu.cn')
+    assert.equal(config.wsBaseUrl, 'http://127.0.0.1:3999')
+    const bare = resolveConfig({ root: 'D:\\tmp\\lark', wsDomain: '127.0.0.1:3999' })
+    assert.equal(bare.wsBaseUrl, 'http://127.0.0.1:3999')
   })
 
   it('normalizes event path and rejects non-positive limits', () => {
