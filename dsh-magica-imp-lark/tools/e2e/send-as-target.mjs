@@ -17,8 +17,8 @@ import { basename, join } from 'node:path'
 const mode = process.argv[2]
 const file = process.argv[3]
 const inject = process.argv.includes('--inject')
-if (!['image', 'file'].includes(mode ?? '') || file === undefined) {
-  console.error('usage: image|file <file> [--inject]')
+if (!['image', 'file', 'audio', 'media'].includes(mode ?? '') || file === undefined) {
+  console.error('usage: image|file|audio|media <file> [--thumb <image>] [--inject]')
   process.exit(2)
 }
 const appId = 'cli_ab9ba6dc223a1bf4'
@@ -57,8 +57,9 @@ if (mode === 'image') {
   keyValue = uploaded.data.image_key
   messageType = 'image'
 } else {
+  const fileType = mode === 'audio' ? 'opus' : mode === 'media' ? 'mp4' : 'stream'
   const form = new FormData()
-  form.append('file_type', 'stream')
+  form.append('file_type', fileType)
   form.append('file_name', basename(file))
   form.append('file', new Blob([bytes]), basename(file))
   const uploaded = await (await fetch(`${base}/open-apis/im/v1/files`, {
@@ -66,11 +67,21 @@ if (mode === 'image') {
   })).json()
   if (uploaded.code !== 0) throw new Error(`file upload failed: ${uploaded.code}`)
   keyValue = uploaded.data.file_key
-  messageType = 'file'
+  messageType = mode
 }
-let content = messageType === 'image'
-  ? { image_key: keyValue }
-  : { file_key: keyValue, file_name: basename(file) }
+let content
+if (messageType === 'image') content = { image_key: keyValue }
+else if (messageType === 'audio') content = { file_key: keyValue, duration: 1000 }
+else if (messageType === 'media') {
+  const thumbArg = process.argv.indexOf('--thumb')
+  const thumb = thumbArg === -1 ? 'D:\\project-code\\llm\\madoka\\research\\e2e\\ui-home.png' : process.argv[thumbArg + 1]
+  const form = new FormData()
+  form.append('image_type', 'message')
+  form.append('image', new Blob([readFileSync(thumb)], { type: 'image/png' }), basename(thumb))
+  const uploaded = await (await fetch(`${base}/open-apis/im/v1/images`, { method: 'POST', headers: auth, body: form, signal: AbortSignal.timeout(60000) })).json()
+  if (uploaded.code !== 0) throw new Error(`thumb upload failed: ${uploaded.code}`)
+  content = { file_key: keyValue, image_key: uploaded.data.image_key, duration: 1000, file_name: basename(file) }
+} else content = { file_key: keyValue, file_name: basename(file) }
 const sent = await (await fetch(`${base}/open-apis/im/v1/messages?receive_id_type=chat_id`, {
   method: 'POST',
   headers: { 'content-type': 'application/json; charset=utf-8', ...auth },
