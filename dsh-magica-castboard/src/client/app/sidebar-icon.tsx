@@ -176,9 +176,9 @@ export function SidebarIcon({ size = 18, active, store, t }: {
     <Tip label={title} side="right" align="center">
       <span ref={anchor} className="lt-entry" data-active={active === true ? 'true' : undefined} aria-label={title} role="img">
         <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden>
-          <rect x="2" y="3.2" width="12" height="9.6" rx="1.8" stroke="currentColor" strokeWidth="1.3" />
-          <path d="M5.2 3.2v9.6M2 6.1h3.2" stroke="currentColor" strokeWidth="1.3" />
-          <path d="M7 6.3h4.7M7 8.2h4.7M7 10.1h3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          <rect x="2" y="3.2" width="12" height="9.6" rx="1.8" stroke="currentColor" strokeWidth="1" />
+          <path d="M5.2 3.2v9.6M2 6.1h3.2" stroke="currentColor" strokeWidth="1" />
+          <path d="M7 6.3h4.7M7 8.2h4.7M7 10.1h3" stroke="currentColor" strokeWidth="1" strokeLinecap="round" />
         </svg>
       </span>
     </Tip>

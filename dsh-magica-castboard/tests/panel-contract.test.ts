@@ -100,3 +100,12 @@ test('提问卡不再用旧的「序号 + 勾选」双指标', () => {
   assert.doesNotMatch(dialogsCss, /\.lt-ix-(num|check|checkon) \{/)
   assert.doesNotMatch(dialogsCss, /\.lt-ix-input \{/)
 })
+
+test('侧栏自绘图标保持 dsh 官方图标的 1px 描边', () => {
+  for (const file of ['app/sidebar-icon.tsx', 'app/teamwork-icon.tsx']) {
+    const source = readFileSync(join(ROOT, file), 'utf8')
+    const widths = [...source.matchAll(/strokeWidth="([^"]+)"/g)].map(match => match[1])
+    assert.ok(widths.length > 0, `${file} should draw strokes`)
+    assert.deepEqual([...new Set(widths)], ['1'], `${file} stroke widths`)
+  }
+})
