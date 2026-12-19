@@ -647,7 +647,7 @@ export function issueTaskTools(deps: IssueTaskToolDeps): ToolDefinition[] {
         detail: { type: 'string', required: true, description: 'Task body — keep it identical to the issue detail.' },
         cwd: { type: 'string', required: true, description: 'Absolute project path the task should run in.' },
         urgency: { type: 'string', description: 'urgent | normal (default) | relaxed | direct | runtime.' },
-        permission: { type: 'string', description: 'read-only | workspace-write (default) | danger-full-access.' },
+        permission: { type: 'string', description: 'read-only | workspace-write | danger-full-access. Omit to inherit the issue permission (or the board default).' },
         agent: {
           type: 'string',
           description: 'Executor alias (dsh / claude / codex). Omit to inherit the issue; unknown aliases fall back to dsh.',
@@ -736,7 +736,7 @@ export function issueTaskTools(deps: IssueTaskToolDeps): ToolDefinition[] {
         const cwd = mustText(args.cwd, 'cwd')
         assertAbsolutePath(cwd)
         const urgency = args.urgency === undefined ? 'normal' : asUrgency(args.urgency)
-        const permission = args.permission === undefined ? 'workspace-write' : asPermission(args.permission)
+        const requestedPermission = args.permission === undefined ? undefined : asPermission(args.permission)
         const agent = args.agent === undefined ? undefined : mustAgentAlias(args.agent)
         const reference = readReference(args.reference)
         const explicitChecklist = readChecklist(args.checklist)
@@ -762,6 +762,9 @@ export function issueTaskTools(deps: IssueTaskToolDeps): ToolDefinition[] {
 
         // The issue must still exist and must not have been advanced elsewhere.
         const issue = await convertibleIssue(deps.issues, issueId)
+        // A router that omits permission must not silently widen a read-only issue.
+        // Explicit router input wins; otherwise inherit the issue, then the board default.
+        const permission = requestedPermission ?? issue.permission ?? 'workspace-write'
 
         // Explicit tags win; otherwise inherit whatever the assigner put into meta.
         const inheritedTags = normalizeTags(issue.assignerMeta?.tags)

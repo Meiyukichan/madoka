@@ -714,6 +714,64 @@ test('castboard_issue_task：继承 issue 的 cron/checklist/验收策略', asyn
   assert.deepEqual(routedMeta[0]?.['checklist'], ['接口通过', '无报错'])
 })
 
+test('castboard_issue_task：省略 permission 继承 issue 权限，显式参数仍可覆盖', async (t) => {
+  const root = tempRoot(t)
+  const kit = fixture(root)
+  const routed: Array<{ permission?: string }> = []
+  const tool = byName(issueTaskTools({
+    issues: kit.issues,
+    store: kit.tasks,
+    now: () => 3_000,
+    resolveWorkspace: async () => ({ id: 'ws-1', path: 'D:/repo' }),
+    links: kit.links,
+    thread: kit.thread,
+    issueRouted: async (_issueId, input) => { routed.push({ permission: input.permission }) },
+  }), 'castboard_issue_task')
+
+  const readOnly = await kit.issues.create({
+    title: '只读需求',
+    detail: '正文',
+    workspaceId: 'ws-1',
+    urgency: 'normal',
+    permission: 'read-only',
+  })
+  await kit.issues.markRouting(readOnly.id)
+  const inherited = await tool.execute({
+    issueId: readOnly.id,
+    title: '只读需求',
+    detail: '正文',
+    cwd: 'D:/repo',
+  }, execContext()) as {
+    task: { permission?: string }
+    issue: { permission?: string }
+  }
+  assert.equal(inherited.task.permission, 'read-only', '路由模型省略 permission 时不能放宽只读权限')
+  assert.equal(inherited.issue.permission, 'read-only', 'issue 回写必须保留原权限')
+  assert.equal(routed[0]?.permission, 'read-only')
+
+  const explicit = await kit.issues.create({
+    title: '覆盖权限',
+    detail: '正文',
+    workspaceId: 'ws-1',
+    urgency: 'normal',
+    permission: 'read-only',
+  })
+  await kit.issues.markRouting(explicit.id)
+  const overridden = await tool.execute({
+    issueId: explicit.id,
+    title: '覆盖权限',
+    detail: '正文',
+    cwd: 'D:/repo',
+    permission: 'workspace-write',
+  }, execContext()) as {
+    task: { permission?: string }
+    issue: { permission?: string }
+  }
+  assert.equal(overridden.task.permission, 'workspace-write')
+  assert.equal(overridden.issue.permission, 'workspace-write')
+  assert.equal(routed[1]?.permission, 'workspace-write')
+})
+
 test('castboard_issue_task：丢弃非法的 issue 规划字段', async (t) => {
   const root = tempRoot(t)
   const kit = fixture(root)

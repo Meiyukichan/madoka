@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Assembly seam between pending issues and task cards: turns an issue into card-creation input and plugs the resident
  * router session into {@link IssueRouterService}'s `openSession`.
  *
@@ -7,9 +7,9 @@
  * Conversion only moves fields; missing fields are left to card creation and board settings:
  *
  * - `title` / `detail` / `workspaceId` / `urgency` map directly;
- * - `cwd` is passed along when present;
+ * - `cwd` and `permission` are passed along when present;
  * - `execution` is fixed to `queue` (the dispatcher starts a session once it reaches the backlog);
- * - model / permission / preset / checklist stay empty: the issue carries no such information, so the form and
+ * - model / preset / checklist stay empty: the issue carries no such information, so the form and
  *   board defaults decide; nothing is invented here;
  * - `issueId` must be carried; it is the entire evidence that this card came from pending issues.
  *
@@ -60,6 +60,7 @@ export function taskDraftFromIssue(issue: IssueRecord): CreateTaskBody {
     detail: issue.detail,
     workspaceId: issue.workspaceId,
     ...(issue.cwd !== undefined ? { cwd: issue.cwd } : {}),
+    ...(issue.permission === undefined ? {} : { permission: issue.permission }),
     urgency: issue.urgency,
     execution: { mode: 'queue' },
     issueId: issue.id,

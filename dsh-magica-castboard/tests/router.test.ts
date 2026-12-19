@@ -11,6 +11,7 @@ import {
   type RouterTimers,
 } from '../src/host/pipeline/router.ts'
 import { IssueStore } from '../src/host/ledger/issue-store.ts'
+import { taskDraftFromIssue } from '../src/host/pipeline/router-runner.ts'
 import type { IssueDraft, IssueRecord } from '../src/host/model.ts'
 import { tempRoot } from './helpers.ts'
 
@@ -519,4 +520,12 @@ test('现场材料失败时退回本地台账渲染', async (t) => {
 
 test('默认上限是 3 次', () => {
   assert.equal(DEFAULT_MAX_ATTEMPTS, 3)
+})
+
+test('taskDraftFromIssue 复制 issue 的 permission', async (t) => {
+  const issues = new IssueStore({ dir: tempRoot(t) })
+  const readOnly = await createIssue(issues, { permission: 'read-only' })
+  assert.equal(taskDraftFromIssue(readOnly).permission, 'read-only')
+  const open = await createIssue(issues, { permission: 'danger-full-access' })
+  assert.equal(taskDraftFromIssue(open).permission, 'danger-full-access')
 })
