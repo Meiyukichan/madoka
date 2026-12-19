@@ -17,8 +17,8 @@ import { basename, join } from 'node:path'
 const mode = process.argv[2]
 const file = process.argv[3]
 const inject = process.argv.includes('--inject')
-if (!['image', 'file', 'audio', 'media'].includes(mode ?? '') || file === undefined) {
-  console.error('usage: image|file|audio|media <file> [--thumb <image>] [--inject]')
+if (!['image', 'file', 'audio', 'media', 'post'].includes(mode ?? '') || file === undefined) {
+  console.error('usage: image|file|audio|media|post <file> [--thumb <image>] [--inject]')
   process.exit(2)
 }
 const appId = 'cli_ab9ba6dc223a1bf4'
@@ -46,7 +46,7 @@ const auth = { authorization: `Bearer ${token.tenant_access_token}` }
 const bytes = readFileSync(file)
 let keyValue
 let messageType
-if (mode === 'image') {
+if (mode === 'image' || mode === 'post') {
   const form = new FormData()
   form.append('image_type', 'message')
   form.append('image', new Blob([bytes], { type: 'image/png' }), basename(file))
@@ -55,7 +55,7 @@ if (mode === 'image') {
   })).json()
   if (uploaded.code !== 0) throw new Error(`image upload failed: ${uploaded.code}`)
   keyValue = uploaded.data.image_key
-  messageType = 'image'
+  messageType = mode === 'post' ? 'post' : 'image'
 } else {
   const fileType = mode === 'audio' ? 'opus' : mode === 'media' ? 'mp4' : 'stream'
   const form = new FormData()
@@ -71,6 +71,16 @@ if (mode === 'image') {
 }
 let content
 if (messageType === 'image') content = { image_key: keyValue }
+else if (messageType === 'post') content = {
+  zh_cn: {
+    title: 'E2E-M3P 带图 post',
+    content: [
+      [{ tag: 'text', text: '第一行 带图富文本' }],
+      [{ tag: 'img', image_key: keyValue }],
+      [{ tag: 'text', text: '第二行' }],
+    ],
+  },
+}
 else if (messageType === 'audio') content = { file_key: keyValue, duration: 1000 }
 else if (messageType === 'media') {
   const thumbArg = process.argv.indexOf('--thumb')
@@ -96,8 +106,20 @@ const fetched = await (await fetch(`${base}/open-apis/im/v1/messages/${messageId
   headers: auth, signal: AbortSignal.timeout(15000),
 })).json().catch(() => undefined)
 const actualBody = fetched?.data?.items?.[0]?.body?.content
+let injectContent = content
 if (typeof actualBody === 'string') {
-  try { content = JSON.parse(actualBody) } catch {}
+  try {
+    const parsed = JSON.parse(actualBody)
+    if (messageType === 'post') {
+      const localized = parsed.zh_cn ?? parsed
+      injectContent = { title: localized.title, content: localized.content }
+      const img = (localized.content ?? []).flat().find(item => item.tag === 'img')
+      keyValue = img?.image_key ?? keyValue
+    } else {
+      content = parsed
+      injectContent = content
+    }
+  } catch {}
 }
 if (messageType === 'image') keyValue = content.image_key ?? keyValue
 else keyValue = content.file_key ?? keyValue
@@ -109,7 +131,7 @@ if (inject) {
       chat_id: chatId,
       chat_type: 'p2p',
       message_type: messageType,
-      content: JSON.stringify(content),
+      content: JSON.stringify(injectContent),
       create_time: String(Date.now()),
     },
     sender: {

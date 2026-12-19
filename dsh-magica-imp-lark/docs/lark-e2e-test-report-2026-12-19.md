@@ -106,11 +106,15 @@
 - O4 群 @ 出向（通过）：群消息让助手在 `imp_response` 中传 `at`；真实群消息内容为 `@_user_1 group-at-ok`（Lark 渲染为 mention 前缀）。
 - O5 失败出向（通过）：在 bot 实际不在群的“愚人众”群注入消息，助手 `imp_response` 返回 `Send failed: delivery-failed`，没有伪造成功。
 - Q8 子 issue 提权（通过）：主助手创建 `permission=read-only` 子 issue `2e18918d-71da-4738-95dc-16b9142fcd14`，任务写 `D:\project-code\test\deepseek-harness\.tmp\lark-e2e-q8.txt`；子任务写入被 read-only 拒绝并发起 approval，主助手收到请求并以 `allowed-once` 批准（interaction `92183046-cbe0-40cf-a81f-1621a2cbc10e`、outcome answered）；子任务写成功，文件为 q8-ok（6B）；主助手读回确认并向用户回报。
-- Q7：主助手在项目/实例不明确时两次使用 `ask_user_question` 并收到 mock WS 卡片回答；子 issue 提问也可被主助手监听并在子 issue 回答（Q6）。尚未强制构造“子 issue 自身无法决定 → 主助手再向用户 ask”的完整链路。
+- Q7（通过，第五轮补测）：主助手派子 issue `c0da8dd3-c020-430e-a4b8-40722ff6f1cb`，子任务先向主助手提问“文件内容用 alpha 还是 beta？”；主助手没有自行决定，而是用 `ask_user_question` 单选卡片转问用户（interaction `c8a4c0ca-fdc0-4a64-b026-ad5a4a2a8223`）；mock 注入选择 `alpha` 后，主助手把答案评论回子 issue，子任务写入 `lark-e2e-q7.txt`（`alpha`），主助手读回确认并回报用户。完整链路通过。
 - 最终清理：web profile 已再次恢复，SHA256 与备份完全一致；mock 已停止；移除测试覆盖后热加载自动回到真实 Lark WS，日志出现真实历史回补，**不需要再重启**。
 
-### 仍未覆盖 / 建议后续
+### 第五轮：带图 post（2026-12-19 15:39-15:40）
 
-- 带图片的 post。
-- Q7 的“子 issue 无法决定 → 主助手转问用户”完整强构造链路。
+- M3 带图 post（通过）：目标 app 发送真实 post（`E2E-M3P 带图 post`，含文本行 + `img` + 文本行）并回读实际内容后注入；issue 评论正文为“E2E-M3P 带图 post / 第一行 带图富文本 / 第二行”，图片附件 `img_v3_0218h_f11d1788-2727-49b0-850c-7f549e3a0adg.png`（70762B）state=ready。
+- 最终清理：web profile 再次恢复，SHA256 与备份一致；mock 已停止；热加载已回到真实 Lark WS（真实历史回补日志出现）。
+
+### 观察项 / 建议后续
+
 - M8 sticker 空评论与 M10 延迟跳过仍是观察项，产品可确认是否按预期过滤/标注。
+- 如需长期自动化，建议把 `send-as-target.mjs` 的 `post` 模式与场景 fixture 加入后续回归脚本；目前手册和报告已覆盖全部已执行场景。
