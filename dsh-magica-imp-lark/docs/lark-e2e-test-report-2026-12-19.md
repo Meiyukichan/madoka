@@ -98,18 +98,19 @@
 - G1b 不抢答（通过）：同一群不带 @ 的消息，助手选择 `imp_response silent:true`，未向群发送回复。
 - G2 bot 移出群（通过）：注入 `im.chat.member.bot.deleted_v1` 后日志 `lark-bot-removed`，`lark-sessions` 中该群 `retired=true`；mock 的 4 个共享 WS 连接保持；后续再发群消息会自动重建绑定（新 track）并回复 `rejoin-ok`。
 - 环境限制：另一个助手 `桑多涅` 的群“愚人众”虽然存在旧绑定，但 bot 实际不在群内（OpenAPI 返回 `230002 Bot/User can NOT be out of the chat`，`imp_response` 也 `delivery-failed`），无法用于有效群聊验证。目标助手 `测1` 的群“神秘中转站”可用。
-- G1 入群历史 20 条：未验证；当前测试 profile 为 `historyBackfill:false`，`onBotAdded` 会直接返回，不执行入群历史回拉。
+- G1 入群历史 20 条（通过）：临时把 `historyBackfill` 设为 true 后注入 `im.chat.member.bot.added_v1`；日志 `lark-group-history-primed ...: 20`；随后新群消息附带 `<lark_history>`（20 条，最旧在前），日志 `group-history-attached`，助手回复 `history-ok`。测试后 profile 已恢复。
 - M6 音频（通过）：上传 28915B 音频并注入，`voice.opus` 下载 28915B，issue 评论 `[语音]`、附件 state=ready。
 - M7 视频（通过）：上传 788493B 视频并注入，`e2e-video.mp4` 788493B + 封面图 70762B，issue 评论 `[视频]`，两个附件 state=ready；`attachments-received: 2`。
   - 备注：Lark 回读的音频/视频消息 `duration` 为 0，所以文本只显示 `[语音]`/`[视频]` 而非“N 秒”；如需验证时长后缀，需要让 Lark 实际解析出 duration 的媒体文件。
 - O3 图片出向（通过）：要求助手通过 `imp_response` 的 `attachments` 发送本地 ui-home.png；工具回执成功，真实聊天历史中出现 app 发出的 image 消息（image_key 存在）和文字消息。
-- O4/O5：未单独构造群 @ 出向前缀和失败出向路径。
+- O4 群 @ 出向（通过）：群消息让助手在 `imp_response` 中传 `at`；真实群消息内容为 `@_user_1 group-at-ok`（Lark 渲染为 mention 前缀）。
+- O5 失败出向（通过）：在 bot 实际不在群的“愚人众”群注入消息，助手 `imp_response` 返回 `Send failed: delivery-failed`，没有伪造成功。
 - Q8 子 issue 提权（通过）：主助手创建 `permission=read-only` 子 issue `2e18918d-71da-4738-95dc-16b9142fcd14`，任务写 `D:\project-code\test\deepseek-harness\.tmp\lark-e2e-q8.txt`；子任务写入被 read-only 拒绝并发起 approval，主助手收到请求并以 `allowed-once` 批准（interaction `92183046-cbe0-40cf-a81f-1621a2cbc10e`、outcome answered）；子任务写成功，文件为 q8-ok（6B）；主助手读回确认并向用户回报。
 - Q7：主助手在项目/实例不明确时两次使用 `ask_user_question` 并收到 mock WS 卡片回答；子 issue 提问也可被主助手监听并在子 issue 回答（Q6）。尚未强制构造“子 issue 自身无法决定 → 主助手再向用户 ask”的完整链路。
 - 最终清理：web profile 已再次恢复，SHA256 与备份完全一致；mock 已停止；移除测试覆盖后热加载自动回到真实 Lark WS，日志出现真实历史回补，**不需要再重启**。
 
 ### 仍未覆盖 / 建议后续
 
-- 带图片的 post、G1 入群历史 20 条（当前 `historyBackfill:false` 下未触发）、O4 群 @ 出向前缀、O5 失败出向路径。
+- 带图片的 post。
 - Q7 的“子 issue 无法决定 → 主助手转问用户”完整强构造链路。
 - M8 sticker 空评论与 M10 延迟跳过仍是观察项，产品可确认是否按预期过滤/标注。
