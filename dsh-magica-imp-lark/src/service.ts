@@ -627,10 +627,15 @@ function cardResponse(title: string, lines: readonly string[]): Record<string, u
   }
 }
 
-/** 提问卡片的答复：单选给 `answer`，多选/custom 合并给 `selected`。 */
+/** 提问卡片的答复：选项标签给 `selected`，自由文本给 `answer`（DSH 映射到 custom）。 */
 function answerOf(parsed: ReturnType<typeof parseCardAction>): { answer?: string; selected?: string[] } {
   const selected = [...parsed.choices]
-  if (parsed.custom !== undefined) selected.push(parsed.custom)
+  if (parsed.custom !== undefined) {
+    return {
+      ...(selected.length === 0 ? {} : { selected }),
+      answer: parsed.custom,
+    }
+  }
   if (selected.length > 0) return { selected }
   return parsed.choice === undefined ? {} : { answer: parsed.choice }
 }

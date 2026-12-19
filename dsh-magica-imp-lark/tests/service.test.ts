@@ -375,6 +375,12 @@ describe('LarkService', () => {
     await service.handleCardAction({ action: { value: { action: 'imp_approve', interaction_id: 'int-3', decision: 'reject' } } })
     assert.deepEqual(answers[2], { interactionId: 'int-3', approved: false })
 
+    const custom = await service.handleCardAction({
+      action: { value: { action: 'imp_pick', interaction_id: 'int-4', source: 'custom' }, form_value: { custom: '选项C' } },
+    })
+    assert.ok(JSON.stringify(custom).includes('自定义：选项C'))
+    assert.deepEqual(answers[3], { interactionId: 'int-4', answer: '选项C' })
+
     assert.equal(await service.handleCardAction({ action: { value: {} } }), undefined)
   })
 
