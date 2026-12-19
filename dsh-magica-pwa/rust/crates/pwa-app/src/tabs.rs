@@ -1580,17 +1580,61 @@ pub(crate) fn navigate_all_tabs(state: &Rc<RefCell<Shell>>, url: &str) {
     }
 }
 
+/// 启动/重启遮罩模板：同主题底色 + 淡入 + 旋转指示器，旧页签/新壳占位页共用同一视觉，
+/// 避免关闭 dsh web 过程中的白闪、报错页或卡住的静态文字。
+const OVERLAY_TEMPLATE: &str = r#"(function(){
+  var id='__ID__';
+  var old=document.getElementById(id); if(old) old.remove();
+  var oldStyle=document.getElementById(id+'-style'); if(oldStyle) oldStyle.remove();
+  var style=document.createElement('style');
+  style.id=id+'-style';
+  style.textContent='#'+id+'{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:__BG__;color:__FG__;font:13px system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;opacity:0;animation:dsh-veil-fade .18s ease-out forwards;pointer-events:all}#'+id+' .dsh-veil-spin{width:22px;height:22px;border-radius:50%;border:2px solid __DIM__;border-top-color:__FG__;animation:dsh-veil-spin .75s linear infinite}@keyframes dsh-veil-fade{to{opacity:1}}@keyframes dsh-veil-spin{to{transform:rotate(360deg)}}';
+  (document.head||document.documentElement).appendChild(style);
+  var d=document.createElement('div'); d.id=id;
+  d.innerHTML='<div class="dsh-veil-spin"></div><div>__TEXT__</div>';
+  document.documentElement.appendChild(d);
+})();"#;
+
+fn theme_veil_colors() -> (String, String, String) {
+    let dark = theme_mode() == "dark";
+    let bg = sanitize_css_color(&theme_bar()).unwrap_or_else(|| {
+        if dark {
+            "#16181d".to_string()
+        } else {
+            "#ffffff".to_string()
+        }
+    });
+    let fg = if dark { "#eceff4" } else { "#2b3445" }.to_string();
+    let dim = if dark {
+        "rgba(255,255,255,.18)"
+    } else {
+        "rgba(38,49,72,.16)"
+    }
+    .to_string();
+    (bg, fg, dim)
+}
+
+fn overlay_script(id: &str, text: &str) -> String {
+    let (bg, fg, dim) = theme_veil_colors();
+    OVERLAY_TEMPLATE
+        .replace("__ID__", id)
+        .replace("__BG__", &bg)
+        .replace("__FG__", &fg)
+        .replace("__DIM__", &dim)
+        .replace("__TEXT__", text)
+}
+
+/// 重启 dsh web 时盖在旧页签上的遮罩（后台结束进程期间，窗口仍可流畅动画）。
+pub(crate) fn restart_veil_script() -> String {
+    overlay_script("dsh-restart-veil", "正在重启 dsh web…")
+}
+
 /// Loading placeholder page: the window is up, but dsh web is still preparing.
 pub(crate) fn show_placeholder(view: &WebView) {
-    let dark = theme_mode() == "dark";
-    let bg = if dark {
-        theme_bar()
-    } else {
-        "#ffffff".to_string()
-    };
-    let fg = if dark { "#9aa0a6" } else { "#5f6774" };
+    let (bg, _fg, _dim) = theme_veil_colors();
     let script = format!(
-        "document.documentElement.style.background='{bg}';document.body.style.margin='0';document.body.innerHTML = '<div style=\"margin:0;height:100vh;display:grid;place-items:center;background:{bg};color:{fg};font:13px system-ui\">正在启动 dsh web…</div>';"
+        "document.documentElement.style.background='{bg}';document.body.style.margin='0';document.body.innerHTML='';{}",
+        overlay_script("dsh-start-veil", "正在启动 dsh web…")
     );
     let _ = view.evaluate_script(&script);
 }

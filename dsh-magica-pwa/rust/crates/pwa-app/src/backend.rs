@@ -324,26 +324,54 @@ pub(crate) fn ask_restart_confirmation(state: &Rc<RefCell<Shell>>) {
 /// current 3080/3081 and others), then relaunch the shell (the new shell starts a new dsh web
 /// on the configured port).
 pub(crate) fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
-    let _ = state;
-    log(&format!(
-        "重启 dsh web：结束所有 dsh web 进程（不限端口；兜底端口 {} / 3081）",
-        dsh_port()
-    ));
-    let started = std::time::Instant::now();
-    let killed = kill_all_dsh_web(&[dsh_port(), 3081]);
-    log(&format!("停止结果：killed={killed} 用时 {:?}", started.elapsed()));
-    // Launch the new shell with DSH_PWA_RESTARTED to skip verifying the "last recorded
-    // address" (just killed it, so it is certainly invalid).
-    match std::env::current_exe() {
-        Ok(exe) => match Command::new(exe).env("DSH_PWA_RESTARTED", "1").spawn() {
-            Ok(child) => {
-                log(&format!("已重新拉起壳（pid={}）", child.id()));
-                std::process::exit(0);
-            }
-            Err(error) => log(&format!("重新拉起失败：{error}")),
-        },
-        Err(error) => log(&format!("取不到自身路径：{error}")),
+    static RESTART_IN_PROGRESS: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if RESTART_IN_PROGRESS.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        log("重启 dsh web 正在进行中，忽略重复请求");
+        return;
     }
+    let port = dsh_port();
+    log(&format!(
+        "重启 dsh web：结束所有 dsh web 进程（不限端口；兜底端口 {port} / 3081）"
+    ));
+    // 先给每个页签盖上主题同色遮罩（淡入 + spinner），让旧窗口在结束进程期间保持一片
+    // 安静的过渡画面，而不是露出 DSH 的“连接断开”页或忽然卡死。
+    let veil = restart_veil_script();
+    {
+        let shell = state.borrow();
+        for tab in &shell.tabs {
+            tab.eval(&veil);
+        }
+    }
+    // 等一帧让遮罩先绘制出来，再把耗时的结束/重拉过程放后台线程：
+    // 主线程继续跑窗口消息循环，旧窗口的动画不会卡住。
+    std::thread::sleep(Duration::from_millis(80));
+    thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let killed = kill_all_dsh_web(&[port, 3081]);
+        log(&format!(
+            "停止结果：killed={killed} 用时 {:?}",
+            started.elapsed()
+        ));
+        // Launch the new shell with DSH_PWA_RESTARTED to skip verifying the "last recorded
+        // address" (just killed it, so it is certainly invalid).
+        match std::env::current_exe() {
+            Ok(exe) => match Command::new(exe).env("DSH_PWA_RESTARTED", "1").spawn() {
+                Ok(child) => {
+                    log(&format!("已重新拉起壳（pid={}）", child.id()));
+                    std::process::exit(0);
+                }
+                Err(error) => {
+                    log(&format!("重新拉起失败：{error}"));
+                    RESTART_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+            },
+            Err(error) => {
+                log(&format!("取不到自身路径：{error}"));
+                RESTART_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    });
 }
 
 /// The title bar renderer failed twice within 60 seconds → return true (caller rebuilds the
