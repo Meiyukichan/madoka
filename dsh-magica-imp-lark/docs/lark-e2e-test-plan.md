@@ -24,6 +24,7 @@
   - impAppId：`a9902df9-afc1-49ae-ba74-5a5cd655ed54`
   - p2p chatId：`oc_1fef22db5c0023df6a512af3c436ae5b`
   - 助手库：`C:\Users\snowYuki\.dsh\storages\imp\partner\a9902df9-afc1-49ae-ba74-5a5cd655ed54`
+  - 当前 owner：`snowMiku (ou_6986872c5cd75fc5378254ce89c1dfdc)`；bot open_id：`ou_90e6aff6765caa1f64c69735f3217f71`
   - 该助手有非空的 `persona/character.md`，适合验证 `<character>` 内容和换行结构。
 - 注意：`测1` 是独立租户应用；不要用其他租户的 app 去调用它的 chat。测试只操作这个助手及它的 p2p 会话。
 - 配置文件：
@@ -92,7 +93,7 @@ $body = @{
       create_time = [string]([DateTimeOffset]::Now.ToUnixTimeMilliseconds())
     }
     sender = @{
-      sender_id = @{ union_id = 'on_5eb52f65de9d7b8addee313affa8ea90'; open_id = 'ou_test' }
+      sender_id = @{ union_id = 'ou_6986872c5cd75fc5378254ce89c1dfdc'; open_id = 'ou_6986872c5cd75fc5378254ce89c1dfdc' }
       sender_type = 'user'
     }
   }
@@ -100,7 +101,7 @@ $body = @{
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3999/inject -ContentType 'application/json' -Body $body
 ```
 
-- `sender.sender_id.union_id` 建议使用该助手当前 owner 的真实 union_id（见 impApp 的 `accountOwner`），否则可能触发 owner 规则差异；测试前确认 `C:\Users\snowYuki\.dsh\storages\imp\imp-apps.json` 中 `测1` 的 owner。
+- `sender.sender_id.union_id` 使用该助手当前 owner 的真实 id（见 impApp 的 `accountOwner`，当前为 `ou_6986872c5cd75fc5378254ce89c1dfdc`），否则可能触发 owner 规则差异；测试前确认 `C:\Users\snowYuki\.dsh\storages\imp\imp-apps.json` 中 `测1` 的 owner。
 - 每个事件使用唯一 `message_id`；重复 ID 用于测试去重。
 - 消息类型矩阵见 §5.2。
 
