@@ -80,26 +80,13 @@ Invoke-RestMethod http://127.0.0.1:3999/state
 ### 4.1 注入一条入站事件（真实 WS）
 
 ```powershell
-$body = @{
-  appId = 'cli_ab9ba6dc223a1bf4'
-  eventType = 'im.message.receive_v1'
-  event = @{
-    message = @{
-      message_id = "test-$(Get-Date -Format 'HHmmssfff')"
-      chat_id = 'oc_1fef22db5c0023df6a512af3c436ae5b'
-      chat_type = 'p2p'
-      message_type = 'text'
-      content = (@{ text = '你好，测试文本' } | ConvertTo-Json -Compress)
-      create_time = [string]([DateTimeOffset]::Now.ToUnixTimeMilliseconds())
-    }
-    sender = @{
-      sender_id = @{ union_id = 'ou_6986872c5cd75fc5378254ce89c1dfdc'; open_id = 'ou_6986872c5cd75fc5378254ce89c1dfdc' }
-      sender_type = 'user'
-    }
-  }
-} | ConvertTo-Json -Depth 10
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3999/inject -ContentType 'application/json' -Body $body
+node dsh-magica-imp-lark\tools\e2e\inject-lark.mjs `
+  --app cli_ab9ba6dc223a1bf4 `
+  --chat oc_1fef22db5c0023df6a512af3c436ae5b `
+  --text "你好，测试文本"
 ```
+
+> 中文请用这个 Node 脚本注入；Windows PowerShell 5 的 `Invoke-RestMethod` 可能按 ANSI 编码发送，导致中文在注释里变成 `?`。非消息事件（卡片回调、群成员事件等）用 `--event-file <event.json>`，文件内容是 `event` 对象本身，不含外层 envelope。
 
 - `sender.sender_id.union_id` 使用该助手当前 owner 的真实 id（见 impApp 的 `accountOwner`，当前为 `ou_6986872c5cd75fc5378254ce89c1dfdc`），否则可能触发 owner 规则差异；测试前确认 `C:\Users\snowYuki\.dsh\storages\imp\imp-apps.json` 中 `测1` 的 owner。
 - 每个事件使用唯一 `message_id`；重复 ID 用于测试去重。
@@ -197,7 +184,7 @@ node dsh-magica-imp-lark\tools\e2e\session-contexts.mjs `
 
 重点断言：
 - 三条 `source.kind` 顺序为 `imp-lark-persona` → `imp-lark-protocol` → `imp-lark-context-dm`（群聊为 `-group`）；
-- `form` 为 `snapshot`；
+- 首轮/新建会话由 `StartSessionOptions.context` 注入，`form=instructions`（无 `sections`）；压缩/恢复时 `deliver` 重注是 `form=snapshot`（带 `sections`）。两种都算正确，记录实际路径，不要把 `instructions` 误判为失败；
 - persona 中 `<character>` 的正文与 `persona/character.md` 对应（不含评论/骨架），且开闭标签各占一行；
 - 协议中 track 与 `lark-sessions.json` 当前 track 一致，main issue 与 `imp-tracks.json` / issues 一致；
 - 内容中不出现未转义的 `<`/`&`（文本节点应按 XML 转义，根标签/属性除外）；
