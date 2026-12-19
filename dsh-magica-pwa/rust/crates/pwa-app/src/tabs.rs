@@ -1771,7 +1771,8 @@ pub(crate) fn build_tab_view(
   // letting them participate instantly repaints the title bar another color (black/white flash).
   // Detection: same origin as this page means DSH.
   const readTheme = () => {{
-    const dark = document.body ? document.body.hasAttribute('data-ds-dark-theme') : false;
+    const source = document.documentElement.getAttribute('data-ds-theme-source');
+    const bodyDark = !!(document.body && document.body.hasAttribute('data-ds-dark-theme'));
     const meta = document.querySelector('meta[name="theme-color"]');
     const color = meta ? (meta.getAttribute('content') || '') : '';
     // Only pages with DSH theme markers report (external sites have no data-ds-dark-theme,
@@ -1785,8 +1786,8 @@ pub(crate) fn build_tab_view(
     //   3) window.__ModuleLoader__: DSH client module loader, present on any dsh web page.
     // Any one of the three means dsh web — dsh web on port 3082 matches too; GitHub does not.
     const isDsh = !!(
-      document.documentElement.hasAttribute('data-ds-theme-source') ||
-      (document.body && document.body.hasAttribute('data-ds-dark-theme')) ||
+      source !== null ||
+      bodyDark ||
       (typeof window.__ModuleLoader__ === 'object' && window.__ModuleLoader__ !== null)
     );
     // **Content-level detection**: only real dsh web has these markers (dsh web on 3082 too,
@@ -1796,7 +1797,12 @@ pub(crate) fn build_tab_view(
       window.__dshReported = isDsh;
       post('dsh:{id}:' + (isDsh ? '1' : '0'));
     }}
-    if (!isDsh) return;
+    // 主题引导尚未落下（只有 ModuleLoader / body 还没就绪）或 theme-color 还没出现时，
+    // 先不上报：此时多半是占位页/加载中页面，误判为浅色会造成“先白后灰”。
+    if (!isDsh || (source === null && !bodyDark) || !color) return;
+    const dark = bodyDark
+      || source === 'dark'
+      || (source === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     post('theme:{id}:' + (dark ? 'dark' : 'light') + ':' + color);
   }};
   // Lets Rust request a theme report immediately after switching tabs (without waiting for

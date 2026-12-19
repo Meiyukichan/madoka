@@ -1221,7 +1221,7 @@ const GITHUB_URL: &str = "https://github.com/Meiyukichan/madoka";
 
 
 /// Read "light/dark + background color + title" once; return JSON to avoid multiple round trips.
-const THEME_PROBE: &str = "JSON.stringify({dark: !!(document.body && document.body.hasAttribute('data-ds-dark-theme')), color: (document.querySelector('meta[name=\"theme-color\"]') || {getAttribute: function(){return '';}}).getAttribute('content') || '', title: document.title || ''})";
+const THEME_PROBE: &str = "JSON.stringify((function(){var src=document.documentElement.getAttribute('data-ds-theme-source');var bd=!!(document.body&&document.body.hasAttribute('data-ds-dark-theme'));var color=(document.querySelector('meta[name=\"theme-color\"]')||{getAttribute:function(){return '';}}).getAttribute('content')||'';var dsh=!!(src!==null||bd)&&!!color;var dark=bd||src==='dark'||(src==='system'&&typeof matchMedia!=='undefined'&&matchMedia('(prefers-color-scheme: dark)').matches);return {dsh:dsh,dark:dark,color:color,title:document.title||''};})())";
 
 
 

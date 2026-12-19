@@ -1,5 +1,5 @@
-// //! 主题：状态、持久化、探测与标题栏/窗口应用。
-// 本文件由 main.rs 拆分而来（纯搬移）；共享类型/常量/静态状态仍在 crate 根。
+// //! Theme: state, persistence, probing, and applying to the title bar/window.
+// This file was split out of main.rs (pure move); shared types/constants/static state remain at the crate root.
 use crate::*;
 
 pub(crate) fn theme_mode() -> String {
@@ -18,8 +18,10 @@ pub(crate) fn set_theme_mode(mode: &str) {
     }
 }
 
-/// 标题栏当前底色（`--bar` 的实际值，默认深色 #16181d / 浅色 #ffffff）；
-/// 「我的下载」页背景要与标题栏一致，所以通过 `/downloads.json` 的 `barBg` 提供给页面。
+/// Current title bar background color (actual value of `--bar`, default dark #16181d /
+/// light #ffffff).
+/// The "My Downloads" page background must match the title bar, so it is exposed to the page
+/// via `barBg` in `/downloads.json`.
 pub(crate) fn theme_bar() -> String {
     THEME_BAR
         .get_or_init(|| Mutex::new("#16181d".to_string()))
@@ -36,7 +38,8 @@ pub(crate) fn set_theme_bar(color: &str) {
     }
 }
 
-/// 主题持久化：重启时标题栏/占位页/新标签首帧直接用上次的明暗与底色，避免白一下黑一下。
+/// Theme persistence: on restart the title bar/placeholder page/new-tab first frame use the
+/// previous light/dark mode and background color, avoiding white/black flashes.
 pub(crate) fn theme_file() -> PathBuf {
     config_dir().join("theme.json")
 }
@@ -91,7 +94,7 @@ pub(crate) fn persist_theme() {
     }
 }
 
-/// 解析 #rgb / #rrggbb / rgb(r, g, b) 成 wry 要的 RGBA（解析不了返回 None）。
+/// Parse #rgb / #rrggbb / rgb(r, g, b) into RGBA for wry (returns None if unparseable).
 pub(crate) fn parse_css_color(text: &str) -> Option<(u8, u8, u8)> {
     let text = text.trim();
     if let Some(hex) = text.strip_prefix('#') {
@@ -128,8 +131,9 @@ pub(crate) fn theme_rgba() -> (u8, u8, u8, u8) {
     (r, g, b, 255)
 }
 
-/// 当前允许决定标题栏/窗口主题的页签：活动页是 DSH 就用它，否则回退 home 页签
-/// （外部站点如 GitHub 没有 DSH 主题标记，不能让它控制标题栏）。
+/// The tab currently allowed to decide the title bar/window theme: use the active tab if
+/// it is DSH, otherwise fall back to the home tab
+/// (external sites such as GitHub have no DSH theme marker and must not control the title bar).
 pub(crate) fn theme_owner_id(shell: &Shell) -> Option<u32> {
     match shell.tabs.iter().find(|tab| tab.id == shell.active) {
         Some(tab) if tab.is_dsh => Some(tab.id),
@@ -143,12 +147,14 @@ pub(crate) fn theme_owner_id(shell: &Shell) -> Option<u32> {
 }
 
 pub(crate) fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sender<(u32, String)>) {
-    // 回调必须 Send（wry 在 webview 线程上执行），所以不能把 Rc 带进去：
-    // 用 channel 把结果送回来，由主线程处理。
+    // The callback must be Send (wry runs it on the webview thread), so we cannot capture
+    // Rc: send the result back over a channel and let the main thread handle it.
     let tx = tx.clone();
     let shell = state.borrow();
-    // 主题探测对象：当前标签是 DSH 页面就跟随它，否则回退到 home 标签。
-    // 外部站点（如 GitHub）没有 DSH 的主题标记，跟着它会把标题栏带成深色。
+    // Theme probe target: follow the current tab if it is a DSH page, otherwise fall back
+    // to the home tab.
+    // External sites (e.g. GitHub) have no DSH theme marker; following one would turn the
+    // title bar dark.
     let Some(probe_id) = theme_owner_id(&shell) else {
         return;
     };
@@ -159,14 +165,16 @@ pub(crate) fn poll_theme(state: &Rc<RefCell<Shell>>, tx: &std::sync::mpsc::Sende
         return;
     };
     let _ = view.evaluate_script_with_callback(THEME_PROBE, move |result| {
-        // 带上探测对象：结果里的 title 只能写回这个标签，不能写回"当前激活标签"。
+        // Include the probe target: the title in the result may only be written back to
+        // this tab, not to the "currently active tab".
         let _ = tx.send((probe_id, result));
     });
 }
 
-/// 处理探针结果：更新标签名与主题（只在真的变了时才动）。
+/// Handle a probe result: update the tab title and theme (only act when something actually changed).
 pub(crate) fn handle_theme_probe(state: &Rc<RefCell<Shell>>, probe_id: u32, result: &str) {
-    // 切换页签后旧页签的异步探测可能才回来；只有当前主题所属页签的结果能生效。
+    // After switching tabs, an async probe from the old tab may arrive late; only the
+    // result from the tab that currently owns the theme may take effect.
     {
         let shell = state.borrow();
         if theme_owner_id(&shell) != Some(probe_id) {
@@ -174,14 +182,21 @@ pub(crate) fn handle_theme_probe(state: &Rc<RefCell<Shell>>, probe_id: u32, resu
         }
     }
     let text = result.trim_matches('"').replace("\\\"", "\"");
+    // 占位页/加载中页面还没有 DSH 主题标记或 theme-color：返回未知，保持当前持久化主题。
+    if !text.contains("\"dsh\":true") {
+        return;
+    }
     let dark = text.contains("\"dark\":true");
     let color = extract_field(&text, "color");
-    // 标题**不在这里处理**：页签名只由网页自己上报的 `title:` IPC 决定，
-    // 和正常浏览器一致；这里只负责明暗与底色。
+    if color.is_empty() {
+        return;
+    }
+    // The title is **not** handled here: tab names are decided solely by the page's own
+    // `title:` IPC, as in a normal browser; this only handles light/dark and the background color.
     apply_theme(state, if dark { "dark" } else { "light" }, &color);
 }
 
-/// 从 `{"k":"v"}` 里粗取一个字符串字段（只为避免引 JSON 依赖）。
+/// Roughly extract a string field from `{"k":"v"}` (only to avoid a JSON dependency).
 pub(crate) fn extract_field(json: &str, key: &str) -> String {
     let needle = format!("\"{key}\":\"");
     match json.find(&needle) {
@@ -196,11 +211,11 @@ pub(crate) fn extract_field(json: &str, key: &str) -> String {
     }
 }
 
-/// 把 DSH 的明暗同步到标题栏与窗口边框。
+/// Sync DSH light/dark mode to the title bar and window border.
 pub(crate) fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
-    // 轮询每 1.2 秒一次：没变就直接返回（否则日志和 IPC 都会被刷屏）。
+    // Polls every 1.2 seconds: return immediately if unchanged (otherwise logs and IPC get spammed).
     {
-        // 边缘缩放探针：页面比父窗口更能拿到真实鼠标事件。
+        // Edge-resize probe: the page can see real mouse events better than the parent window.
 
         let mut shell = state.borrow_mut();
         let key = format!("{mode}|{color}");
@@ -210,7 +225,8 @@ pub(crate) fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
         shell.applied_theme = Some(key);
     }
     let mode_norm = if mode == "light" { "light" } else { "dark" };
-    // 标题栏底色：页面报告的 meta theme-color；没给就按模式用默认值（与 chrome.html 的 --bar 一致）。
+    // Title bar background: the meta theme-color reported by the page; if absent, use the
+    // default for the mode (matches `--bar` in chrome.html).
     let safe_color: String = color
         .chars()
         .filter(|c| {
@@ -238,12 +254,14 @@ pub(crate) fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
       persist_theme();
     log(&format!("主题同步：{mode} {color}"));
     let shell = state.borrow();
-      // WebView2 的默认背景色跟主题走：页面重载/未绘制前露出的是主题底色而不是白色。
+      // WebView2's default background follows the theme: before a page reloads or paints,
+      // the theme background shows instead of white.
       #[cfg(windows)]
       {
           let rgba = theme_rgba();
-        // 标题栏 WebView 是透明的（菜单/tooltip 增高时下方要透出页面），不能设不透明底色；
-        // 只给标签页（整屏显示内容）设主题底色，避免加载前白闪。
+        // The title bar WebView is transparent (the page must show through when a menu/tooltip
+        // grows it), so it must not get an opaque background; set the theme background only on
+        // tabs (full-screen content) to avoid a white flash before load.
           for tab in &shell.tabs {
               if let Some(view) = tab.view.as_ref() {
                   let _ = view.set_background_color(rgba);
@@ -251,12 +269,14 @@ pub(crate) fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
           }
       }
     if let Some(chrome) = shell.chrome.as_ref() {
-        // 颜色必须转义成 JS 字符串字面量；拿不到就只切模式（CSS 变量兜底）。
+        // The color must be escaped as a JS string literal; if unavailable, switch only the
+        // mode (CSS variables as fallback).
         let _ = chrome.evaluate_script(&format!(
             "window.__setTheme && window.__setTheme('{mode}', '{safe_color}')"
         ));
     }
-    // 「我的下载」页签也要马上跟着换肤（轮询 `/downloads.json` 也能兜底，但切换应有即时反馈）。
+    // The "My Downloads" tab must also switch immediately (polling `/downloads.json` is a
+    // fallback, but switching should give instant feedback).
     for tab in &shell.tabs {
         if tab.url.starts_with(&shell_origin()) && tab.url.contains("/downloads") {
             tab.eval(&format!(
@@ -265,14 +285,17 @@ pub(crate) fn apply_theme(state: &Rc<RefCell<Shell>>, mode: &str, color: &str) {
         }
     }
     native_frame::set_dark(&shell.window, mode == "dark");
-    // 兜底：不依赖标题栏页面自己的脚本，直接改根元素上的 data-theme。
-    // 页面脚本损坏时 __setTheme 不会执行，只靠它切换会让标题栏一直停在深色。
+    // Fallback: do not rely on the title bar page's own script; set data-theme on the root
+    // element directly.
+    // If the page script is broken, __setTheme does not run, and relying on it would leave
+    // the title bar stuck in dark mode.
     if let Some(chrome) = shell.chrome.as_ref() {
         let script = format!(
             "document.documentElement.dataset.theme = \"{mode}\"; document.documentElement.style.colorScheme = \"{mode}\";"
         );
         let _ = chrome.evaluate_script(&script);
     }
-    // 客户区外围那圈由背景刷填充，颜色必须跟着主题，否则浅色下会露黑边（这不是边框，是窗口底色）。
+    // The ring around the client area is filled by the background brush and must follow the
+    // theme; otherwise light mode shows a dark edge (this is the window background, not a border).
     native_frame::set_background(&shell.window, &bar_bg);
 }
