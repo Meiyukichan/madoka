@@ -434,6 +434,8 @@ ipc('log:chrome ready');
 	// After pressing a button (menu/action triggered), do not show tips until the mouse leaves
 	// and resets.
 	let suppressed = false;
+	// 悬浮提示需要停留更久才出现，避免“想点击按钮/页签时先弹出提示”与点击动作同时发生。
+	const TIP_DELAY = 600;
 
 	function showTipText(anchor, text) {
 		// Do not show the tooltip while a menu is open: the tooltip would set the WebView
@@ -482,18 +484,27 @@ ipc('log:chrome ready');
 		}
 	}
 
+	// 按下/点击按钮后立刻收起并抑制本次悬浮提示，避免点击动作与 tip 叠加。
+	const cancelTipForClick = () => {
+		suppressed = true;
+		clearTimeout(hideTimer);
+		hideTip();
+	};
+
 	for (const el of document.querySelectorAll('[data-tip]')) {
 		el.addEventListener('mouseenter', () => {
 			// Entering another button restores tips (otherwise after one click, the whole
 			// hover shows none).
 			suppressed = false;
-			hideTimer = setTimeout(() => showTip(el), 300);
+			hideTimer = setTimeout(() => showTip(el), TIP_DELAY);
 		});
 		el.addEventListener('mouseleave', () => {
 			suppressed = false;
 			clearTimeout(hideTimer);
 			hideTip();
 		});
+		el.addEventListener('mousedown', cancelTipForClick);
+		el.addEventListener('click', cancelTipForClick);
 	}
 
 	function hideTabTip() {
@@ -509,7 +520,7 @@ ipc('log:chrome ready');
 			if (menuOpen) return;
 			suppressed = false;
 			clearTimeout(hideTimer);
-			hideTimer = setTimeout(fn, 300);
+			hideTimer = setTimeout(fn, TIP_DELAY);
 		};
 		tabsEl.addEventListener('mouseover', (event) => {
 			const closeEl = event.target.closest && event.target.closest('.close');
