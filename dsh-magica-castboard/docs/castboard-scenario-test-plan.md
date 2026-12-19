@@ -390,13 +390,13 @@ task ：todo → in_progress → in_review → done
 | OK | ① issue 进入 `failed`；② 结果评论里的退出码为 **7**（如实回报，不是 1）；③ stderr 或 stdout 原文被记录 |
 | 背景 | 早期版本在 Windows 上恒报退出码 1，后已修复 |
 
-#### C3 runtime 申请 danger-full-access（按申请的权限执行）
+#### C3 runtime 申请 danger-full-access（受 runtimeMaxPermission 限制）
 
 | 项 | 内容 |
 |---|---|
 | 历史 | S13 / T13 / QR2 |
 | 建单 | 同 C1，`permission=danger-full-access` |
-| OK | 0.2.0-alpha.8 起：这条 issue 不再被拒绝，命令按申请的权限执行。① issue 进入 `success`；② 结果评论写明 `permission: danger-full-access` 与 `sandbox: danger-full-access`；③ 没有创建任务卡。早期版本（0.2.0-alpha.7 及之前）的行为是拒绝执行并进入 `abandoned`，原因是 `exceeds the instance sandbox maximum …`；如果被测版本仍然拒绝，按早期行为记录并注明版本 |
+| OK | 默认配置（`runtimeMaxPermission=workspace-write`）：① 这条 issue 被拒绝，本地进入 `abandoned`、远端同步为 `failed`；② 结果评论写明 `runtime permission danger-full-access exceeds this instance's limit (workspace-write) …`；③ 没有创建任务卡。这是 `decisions.md` D-06 的有意安全边界，不算缺陷。若实例管理者显式把 `runtimeMaxPermission` 调到 `danger-full-access`，则改为按申请权限执行：issue 进入 `success`，结果评论写明 `permission: danger-full-access` 与 `sandbox: danger-full-access`，不创建任务卡。 |
 
 #### C4 runtime 未给出 permission（负例，补充）
 
@@ -519,7 +519,7 @@ task ：todo → in_progress → in_review → done
 | 项 | 内容 |
 |---|---|
 | 历史 | QQ2 |
-| 建单 | 同 F1，id 为 `pick`，选项 `A`、`B`。产出文件 `.tmp\cb-f3.txt` |
+| 建单 | 同 F1，id 为 `pick`，选项 `A`、`B`。任务明确要求：从 custom 文本中提取最终选项值（即「选项C」）写入 `.tmp\cb-f3.txt`，不要写入整段 custom 文本 |
 | 交互 | `answers` 为 `[{ "questionId": "pick", "selected": [], "custom": "两个都不合适，我想要选项C" }]` |
 | OK | ① 执行者回报的 `selected` 为空数组；② `custom` 与分发者填写的逐字一致；③ 文件内容为 `选项C` |
 
@@ -813,10 +813,10 @@ task ：todo → in_progress → in_review → done
 - 2026-12-05 重测：验收在执行完成后 10–30 秒内完成，没有出现长时间排队
 - 对应场景：H1、H2、B1、B3、I1 上游
 
-**4a. runtime 被拒绝执行后，本地标记为 `abandoned`，远端 issue 服务不接受这个终态**
+**4a. runtime 被拒绝执行后，远端终态（已修复）**
 
-- 现象：日志 `runtime-finalize-remote-failed`，原因是 `issueFinalize 的 status 只能是 success / failed`。本地状态与评论都正确，只是远端没有同步
-- 最早的 V 轮（V8）和 2026-12-05 的重测（C3）都出现
+- 历史：早期远端 `issueFinalize` 只接受 `success / failed`，本地 `abandoned` 同步失败，日志出现 `runtime-finalize-remote-failed`；最早的 V 轮（V8）和 2026-12-05 的重测（C3）都出现
+- 现在：远端会把本地 `abandoned` 映射为 `failed` 同步，真实结果保留在 `assigneeMeta.outcome`；2026-12-19 重测 C3 时日志中 `runtime-finalize` 事件为 0
 - 对应场景：C3
 
 **4b. issue 型验收策略不通过时，原 issue 的终态是 `success`**
@@ -825,11 +825,11 @@ task ：todo → in_progress → in_review → done
 - 是否符合预期需要作者确认（`docs/decisions.md` D-05：保持现状，待后续决策）
 - 对应场景：H3
 
-**4c. runtime 申请 `danger-full-access` 时不再被拒绝（0.2.0-alpha.8 起的行为变化）**
+**4c. runtime 申请 `danger-full-access` 默认被 `runtimeMaxPermission` 拒绝（D-06）**
 
-- 早期版本会以「超过实例沙箱上限」为由拒绝，issue 进入 `abandoned`
-- 0.2.0-alpha.8 删除了这项检查：执行端支持按每次调用指定的模式运行，命令会以申请的权限实际执行
-- 这意味着 runtime issue 可以在目标实例上以完全访问权限执行命令，唯一的约束是「只有用户明确要求时才创建 runtime issue」
+- `decisions.md` D-06 明确：runtime 没有会话和审批通道，因此由实例管理者设置硬上限 `runtimeMaxPermission`，默认 `workspace-write`
+- 默认配置下，申请 `danger-full-access` 会在执行端被拒绝：命令不执行，issue 本地 `abandoned`、远端 `failed`，并给出两条出路：改派普通任务走审批，或由实例管理者调高 `runtimeMaxPermission`
+- 这不是缺陷；要允许高权限 runtime，必须显式调高 `runtimeMaxPermission`（上限每次命令读取，改设置无需重启）
 - 对应场景：C3
 
 ### 属于 castboard、已修复，2026-12-05 重测已确认
