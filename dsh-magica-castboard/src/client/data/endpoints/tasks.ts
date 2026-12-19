@@ -1,5 +1,5 @@
 /**
- * 任务写面：建卡 / 改卡 / 移卡 / 评论 / 执行 / 分发。
+ * Task write surface: create / update / move / comment / run / dispatch.
  *
  * @module dsh-magica-castboard/client/data/endpoints/tasks
  */
@@ -145,7 +145,7 @@ export function apiStartAcceptance(id: string): Promise<{ taskId: string; reason
   return apiPost(`/tasks/${encodeURIComponent(id)}/acceptance`)
 }
 
-/** 人点「分发」时提交的目标（与旧版一致：说明 + 项目组 / 责任人 / 实例）。 */
+/** Target submitted when a user clicks "Dispatch" (unchanged from the old version: note + project group / assignee / instance). */
 export interface DispatchInput {
   text: string
   projectId: string

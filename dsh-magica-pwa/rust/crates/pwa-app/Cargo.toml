@@ -18,9 +18,11 @@ windows-sys.workspace = true
 wry.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# 与 wry 0.58 保持一致（它内部用的就是 0.39），否则 ICoreWebView2 不是同一套类型。
+# Keep in sync with wry 0.58 (which uses 0.39 internally); otherwise ICoreWebView2
+# is not the same type.
 webview2-com = "0.39"
-# cast()（QueryInterface）来自 windows-core::Interface，版本要与 webview2-com/wry 一致。
+# cast() (QueryInterface) comes from windows-core::Interface; the version must match
+# webview2-com/wry.
 windows-core = "0.62"
 windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Storage_EnhancedStorage", "Win32_UI_Shell_Common"] }
 

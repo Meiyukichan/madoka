@@ -1,11 +1,13 @@
 /**
- * client 半侧 apply：注册字典、导航图标、controller、设置页。
+ * Client-side apply: register dictionaries, nav icon, controller, and settings page.
  *
- * 关键契约（docs/design/03）：
- * - `export const inject` 写的是 **Cordis 服务名**（不是包名）；
- * - slot 注册声明 `locale: NS` → 组件自动拿到 `t`，**组件内不自行订阅 locale**；
- * - 视图状态走 `store:` seat（`defineStore` 工厂），数据 + 写回走 `inject` 的 `hooks`；
- * - `order: 17` 落在「插件」(15) 与「Agent 预设」(20) 之间。
+ * Key contract (docs/design/03):
+ * - `export const inject` lists **Cordis service names** (not package names);
+ * - slot registration declares `locale: NS` → components get `t` automatically, **no locale
+ *   subscription inside components**;
+ * - view state goes through the `store:` seat (`defineStore` factory), data + write-back go
+ *   through the `inject` hooks;
+ * - `order: 17` sits between "Plugins" (15) and "Agent presets" (20).
  * @module dsh-magica-rune/client
  */
 
@@ -19,11 +21,11 @@ import { AbilitySection } from './AbilitySection.tsx'
 import { NudgeSettingController } from './nudge-setting.ts'
 import { ABILITY_NS } from '../namespace.ts'
 
-/** Cordis 服务依赖（`remote.settings` 是合法 service 名）。 */
+/** Cordis service dependencies (`remote.settings` is a valid service name). */
 export const inject = ['slots', 'locale', 'remote', 'remote.settings']
 
 export function apply(ctx: DshContextLike): void {
-  // 样式在工厂执行期注入一次（带 data-plugin，卸载/HMR 由模块系统回收）
+  // Styles are injected once when the factory runs (with data-plugin; unload/HMR reclamation is handled by the module system)
   installStyles()
 
   const t = ctx.locale.bind(NS)
@@ -34,7 +36,7 @@ export function apply(ctx: DshContextLike): void {
   const nudge = new NudgeSettingController(ctx)
   void nudge.load()
 
-  // 外部变更推送 + 重连刷新（`revision` 用于跳过"自己刚写完"的那次）
+  // External change push + reconnect refresh (`revision` skips the update from our own just-finished write)
   ctx.effect(() => {
     const disposers = [
       ctx.remote.$on('settings/document-updated', (...args: never[]) => {
@@ -51,14 +53,14 @@ export function apply(ctx: DshContextLike): void {
     name: 'settings.section',
     id: 'ability',
     order: 17,
-    // SlotLabel = string | (() => string)；thunk 每次投影重读 → 跟随当前语言
+    // SlotLabel = string | (() => string); the thunk re-reads on each projection → follows the current language
     label: () => t('nav'),
     locale: NS,
-    // root scope 用工厂形式：每个 entry 一份实例
+    // Root scope uses the factory form: one instance per entry
     store: createAbilityViewStore,
     inject: () => ({
-      // nudgeEvery 用**同一个** controller store（apply 时创建一次），
-      // 这样切 tab 重挂、甚至整页重投影都不会把用户刚改的阈值丢掉。
+      // nudgeEvery uses the **same** controller store (created once in apply), so switching tabs,
+      // remounting, or even a full-page reprojection never loses a threshold the user just changed.
       hooks: { ability: controller.store, nudgeEvery: nudge.store },
       setEveryToolCalls: (value: number) => nudge.setEveryToolCalls(value),
       load: (silent?: boolean) => controller.load(silent),

@@ -1,4 +1,4 @@
-/** 账号模块：注册 / 登录 / 鉴权 / 改密 / 账号管控 */
+/** Account module: registration / login / auth / password change / account administration */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bootHarness, isCode, PASSWORD, PASSWORD2, signToken } from './helpers.js'
@@ -17,7 +17,7 @@ test('注册：首个账号自动 administrator，后续都是 user', async (t) 
 
   const second = await h.client().register({ accountId: 'bob', password: PASSWORD })
   assert.equal(second.account.globalRole, 'user')
-  assert.equal(second.account.displayName, null) // 未传 → null
+  assert.equal(second.account.displayName, null) // omitted → null
 })
 
 test('注册校验：accountId 格式 / 密码策略 / 重复账号 / base64', async (t) => {
@@ -33,7 +33,7 @@ test('注册校验：accountId 格式 / 密码策略 / 重复账号 / base64', a
   await assert.rejects(() => h.client().register({ accountId: 'weakpw', password: 'password1234' }), isCode('weak_password'))
   await assert.rejects(() => h.client().register({ accountId: 'alice', password: PASSWORD }), isCode('account_exists'))
 
-  // 密码不是合法 base64
+  // The password is not valid base64
   const bad = await h.raw('POST', '/auth/register', { body: { accountId: 'base64x', password: '不是 base64' } })
   assert.equal(bad.status, 400)
   assert.equal((bad.body as { code: string }).code, 'invalid_password_encoding')
@@ -121,23 +121,23 @@ test('鉴权：缺头 / 篡改 / 过期 / exp 超上限 / 账号不一致 / 未�
   const good = signToken(token, 'alice')
   assert.equal((await h.raw('GET', path, { token: good, account: 'alice' })).status, 200)
 
-  // 过期
+  // Expired
   const expired = signToken(token, 'alice', { exp: Date.now() - 1000 })
   const r1 = await h.raw('GET', path, { token: expired, account: 'alice' })
   assert.equal((r1.body as { code: string }).code, 'token_expired')
 
-  // exp 超上限（3 天 + 60s 之外）
+  // exp beyond the limit (past 3 days + 60s)
   const tooLong = signToken(token, 'alice', { exp: Date.now() + 4 * 86400_000 })
   const r2 = await h.raw('GET', path, { token: tooLong, account: 'alice' })
   assert.equal((r2.body as { code: string }).code, 'token_exp_too_long')
 
-  // 头与 token 内的账号不一致：用 bob 的密钥签一个 a=alice 的 token，头却报 bob
+  // Header account disagrees with the token: sign a token with bob's key and a=alice, but send bob in the header
   const bobReg = await h.client().register({ accountId: 'bob', password: PASSWORD })
   const forged = signToken(bobReg.accountToken, 'alice')
   const r3 = await h.raw('GET', path, { token: forged, account: 'bob' })
   assert.equal((r3.body as { code: string }).code, 'token_account_mismatch')
 
-  // 未知账号：同样 401，不泄露存在性
+  // Unknown account: still 401, so existence is not leaked
   const r4 = await h.raw('GET', path, { token: good, account: 'nobody' })
   assert.equal(r4.status, 401)
 })
@@ -152,12 +152,12 @@ test('改密码：旧 token 立即失效，返回新密钥', async (t) => {
   assert.notEqual(res.accountToken, before)
   assert.equal(await alice.me().then((m) => m.account.accountId), 'alice')
 
-  // 旧 token 不能再签出有效请求
+  // The old token can no longer sign valid requests
   const oldSigned = signToken(before, 'alice')
   const r = await h.raw('GET', '/auth/me', { token: oldSigned, account: 'alice' })
   assert.equal(r.status, 401)
 
-  // 旧密码不能登录，新密码可以
+  // The old password no longer logs in; the new one does
   await assert.rejects(() => h.client().login({ accountId: 'alice', password: PASSWORD }), isCode('invalid_credentials'))
   await h.client().login({ accountId: 'alice', password: PASSWORD2 })
 })
@@ -255,12 +255,12 @@ test('SDK：凭据加密落盘 + 重新载入 + 重置', async (t) => {
   assert.equal(envelope.alg, 'aes-256-gcm')
   assert.ok(typeof envelope.iv === 'string' && typeof envelope.tag === 'string' && typeof envelope.ct === 'string')
 
-  // 新实例可复用凭据直接发请求
+  // A new instance reuses the saved credentials to make requests directly
   const c2 = new TeamworkClient({ host: h.host, home })
   assert.equal(c2.authState, 'authenticated')
   assert.equal((await c2.me()).account.accountId, 'alice')
 
-  // 重置后变回 anonymous
+  // Resetting returns to anonymous
   c2.resetCredentials(true)
   assert.equal(c2.authState, 'anonymous')
   assert.ok(!existsSync(filePath))

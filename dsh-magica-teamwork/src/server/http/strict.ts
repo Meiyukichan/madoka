@@ -1,7 +1,7 @@
-/** 严格请求体：出现未声明字段 → `400 unknown_field`（api-design §0.4.1） */
+/** Strict request body: undeclared fields → `400 unknown_field` (api-design §0.4.1) */
 import { errors } from '../errors.js'
 
-/** 身份字段在任何请求体里都不允许出现 */
+/** Identity fields are not allowed in any request body */
 export const IDENTITY_FIELDS = ['assigner', 'author', 'createdBy', 'id', 'createdAt', 'updatedAt'] as const
 
 export function assertNoUnknownFields(body: unknown, allowed: readonly string[], { allowIdentity = false } = {}): void {
@@ -14,7 +14,7 @@ export function assertNoUnknownFields(body: unknown, allowed: readonly string[],
   }
 }
 
-/** 数组型请求体（批量端点） */
+/** Array request body (batch endpoints) */
 export function assertArrayBody(body: unknown, maxItems: number, what = '请求体'): unknown[] {
   if (!Array.isArray(body)) throw errors.invalidRequest(`${what}必须是 JSON 数组`)
   if (body.length > maxItems) throw errors.invalidRequest(`${what}最多 ${maxItems} 条，收到 ${body.length}`)

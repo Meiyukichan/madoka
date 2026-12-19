@@ -1,10 +1,10 @@
 /**
- * 模板注册表：一个 id 一个文件，全局唯一、跨进程安全。
+ * Template registry: one file per id, globally unique, cross-process safe.
  *
- * 并发策略（照 docs §3.2）：
- * - 首发 `wx`：两个进程同时首发，只有一个能落盘；
- * - 覆盖 `tmp + fsync + rename`：读到的永远是完整文件；
- * - `rev` 只需要"读 → 加一 → 写"在锁内完成，因此用一把短锁 `templates.lock`。
+ * Concurrency strategy (per docs §3.2):
+ * - First write uses `wx`: when two processes first-write at once, only one lands;
+ * - Overwrite uses `tmp + fsync + rename`: reads always see a complete file;
+ * - `rev` only needs "read → increment → write" inside a lock, so a short `templates.lock` is used.
  *
  * @module dsh-magica-castboard/host/imp/templates/registry
  */
@@ -43,7 +43,7 @@ export class TemplateRegistry {
   private readonly root: string
   private readonly now: () => number
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
-  /** 哪个助手在用哪个模板；由 AppRegistry 注入，删除时用来拒绝。 */
+  /** Which assistant uses which template; injected by AppRegistry, used to refuse deletion. */
   private usageOf: (templateId: string) => readonly string[] = () => []
 
   constructor(options: TemplateRegistryOptions) {
@@ -52,12 +52,12 @@ export class TemplateRegistry {
     this.log = options.log ?? (() => undefined)
   }
 
-  /** AppRegistry 装配时调用：给出"哪些助手在用这个模板"。 */
+  /** Called by AppRegistry at assembly: gives "which assistants use this template". */
   setUsageResolver(resolver: (templateId: string) => readonly string[]): void {
     this.usageOf = resolver
   }
 
-  /** 全部模板；坏文件跳过并记 warn，不影响其它模板。 */
+  /** All templates; broken files are skipped with a warn and do not affect others. */
   list(): readonly ImpTemplate[] {
     const dir = templatesDir(this.root)
     let names: string[]
@@ -79,14 +79,14 @@ export class TemplateRegistry {
     return this.read(templateFile(this.root, templateId))
   }
 
-  /** 纯校验，不写盘；publish 内部也跑同一套。 */
+  /** Validation only, no disk write; publish also runs the same set. */
   validate(draft: ImpTemplateDraft): readonly ImpProblem[] {
     return validateDraft(draft)
   }
 
   /**
-   * 发布 / 更新：不存在则 `wx` 创建，存在则原地覆盖并把 `rev` 加一。
-   * 内容没变时**不写盘、不动 rev**（幂等）。
+   * Publish / update: create with `wx` when absent, otherwise overwrite in place and increment `rev`.
+   * When content is unchanged, **do not write and do not touch rev** (idempotent).
    */
   async publish(draft: ImpTemplateDraft): Promise<PublishTemplateResult> {
     const problems = validateDraft(draft)
@@ -100,14 +100,14 @@ export class TemplateRegistry {
     const file = templateFile(this.root, normalized.templateId)
     const existing = readJson<unknown>(file)
 
-    // 同 id 被别的插件占用：id 是硬编码的，不自动改名
+    // The same id is taken by another plugin: ids are hard-coded, no silent rename
     if (existing.ok) {
       const current = asTemplate(existing.value)
       if (current !== undefined && current.plugin !== normalized.plugin) {
         return { ok: false, error: 'template-id-taken', owner: current.plugin }
       }
       if (current === undefined) {
-        // 文件在但坏了：备份后按新模板写
+        // The file exists but is broken: back up, then write as a new template
         const backup = backupCorrupt(file, this.now())
         this.log('warn', 'template-corrupt', `${file}${backup === undefined ? '' : ` → ${backup}`}`)
       } else if (sameContent(normalized, current)) {
@@ -131,7 +131,7 @@ export class TemplateRegistry {
     if (current === undefined) {
       const created = createFileExclusive(file, `${JSON.stringify(template, null, 2)}\n`)
       if (!created) {
-        // 锁外不该发生；真发生了就退回覆盖，保证"发布成功"
+        // Should not happen outside the lock; if it does, fall back to overwrite to ensure "publish succeeds"
         writeJsonAtomic(file, template)
       }
     } else {
@@ -142,7 +142,7 @@ export class TemplateRegistry {
     return { ok: true, template, created: current === undefined, unchanged: false }
   }
 
-  /** 删除；有助手引用时拒绝（引用来自 AppRegistry）。 */
+  /** Delete; refused when assistants reference it (references come from AppRegistry). */
   remove(templateId: string): RemoveTemplateResult {
     const file = templateFile(this.root, templateId)
     if (!readJson(file).ok) return { ok: false, error: 'template-not-found' }

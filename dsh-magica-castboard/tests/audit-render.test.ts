@@ -1,4 +1,4 @@
-/** 人读渲染：工具把 JSON 结果压成模型与人都能读的多行文本。 */
+/** Human-readable rendering: the tool flattens JSON results into multi-line text readable by both model and people. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 

@@ -1,5 +1,6 @@
 /**
- * 馆长会话的单测：一条具名上下文送每轮、压缩回调、失败不外抛。
+ * Unit tests for the curator session: one named context delivered every turn, the compaction
+ * callback, and failures not thrown outward.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -88,7 +89,7 @@ describe('CuratorSessionRunner', () => {
     // ledger can record it before the outcome of the turn is known.
     assert.deepEqual(reported, [['session-1', false], ['session-1', false]])
     assert.equal(opens.length, 1)
-    // 首轮没有台账会话 id：新建，不带 sessionId。
+    // First turn has no ledger session id: create new without a sessionId.
     assert.equal(opens[0]?.sessionId, undefined)
     assert.equal(opens[0]?.sections[0]?.name, 'imp-curator-protocol')
     assert.equal(opens[0]?.sections[0]?.text, 'PROTOCOL')
@@ -190,12 +191,13 @@ describe('CuratorSessionRunner', () => {
       },
     })
     await runner.run(target, 'session-saved')
-    // 续跑时把台账里的会话 id 交给执行器；执行器续不上会自己新建。
+    // On resume, hand the ledger's session id to the executor; if it cannot resume, it creates a new one.
     assert.equal(opens[0]?.sessionId, 'session-saved')
   })
 
   it('waits for the idle first turn before sending the brief', async () => {
-    // 临时会话在首轮（待机唤醒）结束前不接受后续轮次；不等就会报「agent handle not created yet」。
+    // A transient session does not accept further turns until its first (idle-wake) turn ends;
+    // not waiting raises "agent handle not created yet".
     let releaseFirst!: () => void
     const handle = {
       ...fakeHandle(),
@@ -218,7 +220,8 @@ describe('CuratorSessionRunner', () => {
   })
 
   it('reports SESSION_LIVE when the saved session is still owned by another process', async () => {
-    // 续跑的会话还活着：首轮以 SESSION_LIVE 结束，调用方要据此清掉台账里的会话 id。
+    // The resumed session is still alive: the first turn ends with SESSION_LIVE, and the caller
+    // must clear the ledger's session id based on that.
     const handle = {
       ...fakeHandle(),
       firstTurn: Promise.resolve({ completed: false, kind: 'error', texts: [] as string[] }),

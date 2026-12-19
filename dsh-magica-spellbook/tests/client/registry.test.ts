@@ -41,7 +41,7 @@ describe('InteractionRegistry', () => {
     assert.deepEqual(registry.keys().sort(), ['approval:a1', 'question:q1'])
     registry.sync([approval('a1', 's2')])
     assert.deepEqual(registry.keys(), ['approval:a1'])
-    // 同会话换载体：旧的必须被摘、新的必须发（顺序不敏感，靠 keys 断言结果）
+    // Same-session carrier replacement: the old one must be removed, the new one published (order-insensitive; assert the result by keys)
     assert.deepEqual([...calls].sort(), ['publish:approval:a1', 'publish:question:q1', 'unpublish:question:q1'])
   })
 
@@ -52,10 +52,10 @@ describe('InteractionRegistry', () => {
       return () => calls.push(`unpublish:${carrierKey(record)}`)
     })
     registry.sync([question('q1', 's1')])
-    // 同一会话里 q1 结算、来了审批 a1
+    // In the same session, q1 settles and approval a1 arrives
     registry.sync([approval('a1', 's1')])
     assert.deepEqual(registry.keys(), ['approval:a1'])
-    // 同会话换载体：旧的必须被摘、新的必须发（顺序不敏感，靠 keys 断言结果）
+    // Same-session carrier replacement: the old one must be removed, the new one published (order-insensitive; assert the result by keys)
     assert.deepEqual([...calls].sort(), ['publish:approval:a1', 'publish:question:q1', 'unpublish:question:q1'])
   })
 

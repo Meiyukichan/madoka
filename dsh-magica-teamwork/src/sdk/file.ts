@@ -1,11 +1,11 @@
 /**
- * 文件分组（F1–F3）：raw body 上传、带鉴权下载、删除。
+ * File group (F1–F3): raw body upload, authenticated download, delete.
  *
- * 与旧 castboard 的差异（协议如此）：
- *  - 上传是 **raw `application/octet-stream` + `X-File-Name`（percent-encoded）**，
- *    不再手拼 multipart；`contentType` 只用于本地推断，协议只认 octet-stream；
- *  - 服务端**不落文件元数据表**，所以 `fileName`/`size`/`sha256` 只在**上传响应**里回；
- *  - 下载只需签名头（不做资源级鉴权）；`downloadPublic()` 是 `download()` 的别名（协议无匿名口，D14）。
+ * Differences from the old castboard (as per the protocol):
+ *  - Upload is **raw `application/octet-stream` + `X-File-Name` (percent-encoded)**,
+ *    no more hand-built multipart; `contentType` is only used for local hints, the protocol only accepts octet-stream;
+ *  - The server **stores no file metadata table**, so `fileName`/`size`/`sha256` are returned only in the **upload response**;
+ *  - Download only needs signed headers (no resource-level authorization); `downloadPublic()` is an alias of `download()` (the protocol has no anonymous endpoint, D14).
  */
 
 import type { CastboardTransport } from './transport.js'
@@ -13,31 +13,31 @@ import { castboardFail, castboardOk, type CastboardResult } from './result.js'
 import type { CastboardFileInfo } from './types.js'
 import { CASTBOARD_FILE_TIMEOUT_MS } from './transport.js'
 
-/** fileId 形状（服务端 F2/F3 都校验 UUID v4） */
+/** fileId shape (server F2/F3 both validate UUID v4) */
 const FILE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export interface CastboardFileUploadInput {
-  /** 文件名（协议要求 ≤255，UTF-8 编码后 percent-encoded 进头） */
+  /** Filename (protocol requires ≤255; percent-encoded into the header after UTF-8 encoding) */
   name: string
   data: string | Uint8Array
-  /** 仅本地提示用；协议只接受 `application/octet-stream` */
+  /** Local hint only; the protocol accepts only `application/octet-stream` */
   contentType?: string
-  /** 可选：64 位小写 hex；给了服务端会边写边算并比对（不符 → 400 sha256_mismatch） */
+  /** Optional: 64-char lowercase hex; when given, the server computes while writing and compares (mismatch → 400 sha256_mismatch) */
   sha256?: string
 }
 
 export class CastboardFileApi {
   constructor(private readonly transport: CastboardTransport) {}
 
-  /** F1 `POST /files`：上传（返回 `fileId` 等元信息；服务端不回原名之前的记录可查） */
+  /** F1 `POST /files`: upload (returns `fileId` and other metadata; the server keeps no records before the original name) */
   async upload(input: CastboardFileUploadInput): Promise<CastboardResult<CastboardFileInfo>> {
     const name = typeof input.name === 'string' ? input.name.trim() : ''
     if (name === '') {
       return castboardFail({ status: 400, code: 'invalid_file_name', reason: 'fileName 必填', field: 'fileName' })
     }
     if (input.contentType !== undefined && !input.contentType.startsWith('application/octet-stream')) {
-      // 不拦（协议只认 octet-stream，这里忽略调用方的 contentType），但要让人知道
-      // 具体行为见文件头注释
+      // Not blocked (the protocol only accepts octet-stream, so the caller's contentType is ignored),
+      // but make the behavior known; see the file header comment
     }
     const bytes = typeof input.data === 'string' ? new TextEncoder().encode(input.data) : input.data
     if (bytes.byteLength === 0) {
@@ -70,7 +70,7 @@ export class CastboardFileApi {
     }
   }
 
-  /** F2 `GET /files/{fileId}`：带鉴权下载（返回 Buffer；大文件不设总超时） */
+  /** F2 `GET /files/{fileId}`: authenticated download (returns a Buffer; no overall timeout for large files) */
   async download(fileId: string): Promise<CastboardResult<Buffer>> {
     const checked = this.checkFileId(fileId)
     if (checked !== null) return checked
@@ -88,12 +88,12 @@ export class CastboardFileApi {
     }
   }
 
-  /** F2 的别名：**协议没有匿名下载口**（D14），行为与 `download()` 完全一致 */
+  /** Alias of F2: **the protocol has no anonymous download endpoint** (D14); behaves exactly like `download()` */
   async downloadPublic(fileId: string): Promise<CastboardResult<Buffer>> {
     return this.download(fileId)
   }
 
-  /** F3 `DELETE /files/{fileId}`：删除（administrator；会先清附件引用，幂等） */
+  /** F3 `DELETE /files/{fileId}`: delete (administrator; clears attachment references first, idempotent) */
   async remove(fileId: string): Promise<CastboardResult<void>> {
     const checked = this.checkFileId(fileId)
     if (checked !== null) return checked

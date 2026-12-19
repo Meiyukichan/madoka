@@ -12,7 +12,7 @@ lib-tests/
 .DS_Store
 Thumbs.db
 
-# Rust 桌面壳（本地构建产物与调试材料）
+# Rust desktop shell (local build artifacts and debugging material)
 rust/target/
 rust/.tmp-search/
 rust/.tmp/

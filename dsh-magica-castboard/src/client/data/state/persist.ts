@@ -1,5 +1,5 @@
 /**
- * 视图偏好持久化（项目筛选 / 排序）。
+ * View preference persistence (project filter / sort).
  *
  * @module dsh-magica-castboard/client/data/state/persist
  */
@@ -15,7 +15,7 @@ interface PersistedView {
   sortBy: SortBy
 }
 
-/** 读回视图偏好（存储不可用时退回默认）。 */
+/** Read back the view preferences (falls back to defaults when storage is unavailable). */
 export function readPersistedView(): PersistedView {
   try {
     const raw = localStorage.getItem(VIEW_KEY)
@@ -33,7 +33,7 @@ export function readPersistedView(): PersistedView {
   }
 }
 
-/** 写回视图偏好（失败静默：偏好不是业务数据）。 */
+/** Write back the view preferences (silently ignore failures: preferences are not business data). */
 export function persistView(state: BoardState): void {
   try {
     localStorage.setItem(VIEW_KEY, JSON.stringify({
@@ -41,14 +41,15 @@ export function persistView(state: BoardState): void {
       urgencies: state.filters.urgencies,
       sortBy: state.sortBy,
     }))
-  } catch { /* 存储不可用 */ }
+  } catch { /* storage unavailable */ }
 }
 
 /**
- * 记住「新建任务」上次选的项目 / 填的模型（0.1.2 的同名行为）。
+ * Remember the last project / model used in "New task" (the same behavior as 0.1.2).
  *
- * 项目 id 由 dsh 的 workspace 决定，不能硬编码；列表第一项又常常跟这次要建卡的项目
- * 无关，所以只能存在浏览器本地。只是「新建表单的默认值」，不参与任何业务判断。
+ * Project ids are determined by dsh workspaces and cannot be hardcoded; the first list item is
+ * often unrelated to the project being created, so it can only live in browser storage. This is
+ * only the "new-form default" and does not take part in any business decisions.
  */
 export function readLastWorkspace(): string | undefined {
   try {
@@ -60,16 +61,16 @@ export function readLastWorkspace(): string | undefined {
   }
 }
 
-/** 记住新建表单上次选的项目；传 `undefined` 清掉。 */
+/** Remember the last project selected in the new form; pass `undefined` to clear it. */
 export function saveLastWorkspace(workspaceId?: string): void {
   try {
     const id = workspaceId === undefined ? '' : workspaceId.trim()
     if (id === '') localStorage.removeItem(LAST_WORKSPACE_KEY)
     else localStorage.setItem(LAST_WORKSPACE_KEY, id)
-  } catch { /* 存储不可用 */ }
+  } catch { /* storage unavailable */ }
 }
 
-/** 读新建表单上次填的模型（`provider/model`）；没填过为 `undefined`。 */
+/** Read the last model entered in the new form (`provider/model`); `undefined` if none. */
 export function readLastModel(): string | undefined {
   try {
     const raw = localStorage.getItem(LAST_MODEL_KEY)
@@ -80,11 +81,11 @@ export function readLastModel(): string | undefined {
   }
 }
 
-/** 记住新建表单上次填的模型；留空则清掉。 */
+/** Remember the last model entered in the new form; leave empty to clear it. */
 export function saveLastModel(model?: string): void {
   try {
     const id = model === undefined ? '' : model.trim()
     if (id === '') localStorage.removeItem(LAST_MODEL_KEY)
     else localStorage.setItem(LAST_MODEL_KEY, id)
-  } catch { /* 存储不可用 */ }
+  } catch { /* storage unavailable */ }
 }

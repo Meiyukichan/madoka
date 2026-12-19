@@ -33,7 +33,7 @@ DSH 的工具和技能是「一次装配、全会话可见」的。当工具越�
 ## 二、安装
 
 ```bash
-# 装进某个 profile（示例用 web；也可用 dev 之类自建 profile）
+# Install into a profile (this example uses web; a custom profile such as dev also works)
 dsh plugin --profile web add @meiyukichan/dsh-magica-rune
 ```
 
@@ -49,10 +49,10 @@ dsh plugin --profile web add @meiyukichan/dsh-magica-rune
 
 ```
 能力管理
-├─ 工具 | 技能           ← 两个 tab，切换管理对象
-├─ 搜索框                ← 同时过滤下面两个区
-├─ 全局                  ← 默认展开：对所有会话生效
-└─ 工作区                ← 默认折叠：只对选中的工作区生效
+├─ 工具 | 技能           ← two tabs, switch what is managed
+├─ 搜索框                ← filters both zones below at once
+├─ 全局                  ← expanded by default: applies to every session
+└─ 工作区                ← collapsed by default: applies only to the selected workspace
 ```
 
 **全局区**是默认值；**工作区区**在该默认值之上叠加，可以「捞回」被全局禁用的项，也可以单独禁用某个工具——但**不能**捞回被标记为「内置禁用」的工具（见 §4）。
@@ -119,13 +119,13 @@ dsh plugin --profile web add @meiyukichan/dsh-magica-rune
     - id: dsh-magica-rune
       name: '@meiyukichan/dsh-magica-rune'
       config:
-        # 开箱即禁（用户点不回来）
+        # Disabled out of the box (users cannot turn these back on)
         builtinDisabled: []
-        # 永不禁用；同时意味着页面不显示它
+        # Never disable; this also means the page does not show it
         nonDisableable:
           - run_code
-          - 'sandore_*'        # 结尾 * = 前缀匹配
-        # 技能侧永不禁用
+          - 'sandore_*'        # trailing * = prefix match
+        # Never disable on the skill side
         skillNonDisableable:
           - dsh-plugins-principles
           - sandore-workflow-authoring
@@ -184,10 +184,10 @@ dsh plugin --profile web add @meiyukichan/dsh-magica-rune
 
 ```bash
 pnpm install
-pnpm build       # lib/index.js（host）+ lib/client.js（client），lib/ 不产出 sourcemap
-pnpm test        # 69 个单测（node --test，无需额外框架）
+pnpm build       # lib/index.js (host) + lib/client.js (client); no sourcemap in lib/
+pnpm test        # 69 unit tests (node --test, no extra framework)
 pnpm typecheck   # tsc --noEmit
-pnpm e2e         # 35 个端到端用例（Playwright，真开浏览器点页面）
+pnpm e2e         # 35 end-to-end cases (Playwright, real browser clicking the page)
 ```
 
 ### 端到端测试（E2E）
@@ -196,11 +196,11 @@ pnpm e2e         # 35 个端到端用例（Playwright，真开浏览器点页面
 共 35 个断言，约 30 秒跑完。
 
 ```bash
-pnpm e2e                                          # 自动找空闲端口起 dev 实例跑
-DSH_E2E_URL=http://127.0.0.1:3082/?token=... pnpm e2e   # 复用已跑着的实例
-DSH_E2E_PROFILE=dev pnpm e2e                      # 指定 profile（默认 dev）
-DSH_E2E_CHROMIUM=/path/to/chrome pnpm e2e         # 指定浏览器
-DSH_E2E_ONLY=toggle,search pnpm e2e               # 只跑某几个 spec
+pnpm e2e                                          # find a free port and start a dev instance
+DSH_E2E_URL=http://127.0.0.1:3082/?token=... pnpm e2e   # reuse a running instance
+DSH_E2E_PROFILE=dev pnpm e2e                      # specify the profile (default dev)
+DSH_E2E_CHROMIUM=/path/to/chrome pnpm e2e         # specify the browser
+DSH_E2E_ONLY=toggle,search pnpm e2e               # run only selected specs
 ```
 
 **改完按「改动范围」选 spec，不必全量**：
@@ -230,15 +230,15 @@ DSH_E2E_ONLY=toggle,search pnpm e2e               # 只跑某几个 spec
 
 ```
 src/
-  index.ts         host 入口：name / inject / Config / apply
-  policy.ts        名单匹配 + 生效集折叠（纯函数）
-  state.ts         热路径唯一数据源
-  guard.ts         主通道：tools.guard（权威拒绝）
-  restrict.ts      辅通道：agent scope 上 restrict + assemble 过滤
-  skill-gate.ts    agent 层同名 skill 遮蔽
-  catalog.ts       GET /rune-ability/catalog（供页面取目录）
-  shared/          纯数据层与 dsh 结构性类型
-  client/          apply / store / controller / 组件 / 样式 / i18n / 导航图标
+  index.ts         host entry: name / inject / Config / apply
+  policy.ts        list matching + effective-set folding (pure functions)
+  state.ts         single source of truth on the hot path
+  guard.ts         main channel: tools.guard (authoritative denial)
+  restrict.ts      side channel: restrict on agent scope + assemble filtering
+  skill-gate.ts    same-name skill shadowing on the agent layer
+  catalog.ts       GET /rune-ability/catalog (catalog for the page)
+  shared/          pure data layer and dsh structural types
+  client/          apply / store / controller / components / styles / i18n / nav icon
 ```
 
 > 样式是「TS 字符串 + 注入 `<style>`」（esbuild 不做 CSS Modules），数值逐条对齐 `docs/raw/a.md` §5；只有 6px / 5px 圆角保留字面值，因为 0.2 的圆角 token 只有 4/8/12/16/20/28。

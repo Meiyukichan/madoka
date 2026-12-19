@@ -1,5 +1,5 @@
 /**
- * 任务详情抽屉：头部动作、状态迁移、时间线与发言。
+ * Task detail drawer: head actions, status transitions, timeline, and comments.
  *
  * @module dsh-magica-castboard/client/features/task/drawer
  */
@@ -49,7 +49,7 @@ import {
   type TimelineRow,
 } from './panels.tsx'
 
-/** 详情抽屉。 */
+/** Detail drawer. */
 export function Inspector({ detail, store, t, tasks, lang, onAlert }: {
   detail: TaskDetailResponse
   store: BoardStore
@@ -86,7 +86,7 @@ export function Inspector({ detail, store, t, tasks, lang, onAlert }: {
   const unchecked = (task.checklist ?? []).filter(item => !item.done).length
   const sessionExecution = [...task.executions].reverse().find(execution => execution.sessionId !== undefined)
   const targetSession = running?.sessionId ?? sessionExecution?.sessionId ?? (isSessionId(task.claimedBy) ? task.claimedBy : undefined)
-  /** 归档卡时「连同会话归档」的候选（执行史 + 当前持有者）。 */
+  /** Candidates for "archive sessions too" when archiving the card (execution history + current holder). */
   const associatedSessions = taskSessionIds(task)
   const archiveResult = state.sessionArchive?.taskId === task.id ? state.sessionArchive.result : undefined
   const lastExecution = task.executions[task.executions.length - 1]
@@ -98,7 +98,8 @@ export function Inspector({ detail, store, t, tasks, lang, onAlert }: {
   ].sort((left, right) => left.at - right.at), [detail.comments, task.executions])
   const interactions = store.interactionsFor(task.id)
   const pickerChoices = useMemo(() => {
-    // 切换任务下拉：主列优先、abandoned 不列（除了当前这张），同列按标题。
+    // Task switcher dropdown: main lanes first, no abandoned items (except this card),
+    // and by title within a lane.
     const rank: Record<TaskStatus, number> = { todo: 0, in_progress: 1, in_review: 2, done: 3, canceled: 4, archived: 5, abandoned: 6 }
     const candidates = tasks
       .filter(item => item.id === task.id || item.status !== 'abandoned')

@@ -1,6 +1,6 @@
 /**
- * 发「可见勾选框 + 自定义输入」的多选卡片（checker 组件，提交时一次性反馈）。
- * 用法：node tools/send-card-checks.mjs [chat_id]
+ * Send a multi-select card with visible checkboxes + custom input (checker component, feedback once on submit).
+ * Usage: node tools/send-card-checks.mjs [chat_id]
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

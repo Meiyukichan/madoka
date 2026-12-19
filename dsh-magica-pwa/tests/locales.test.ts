@@ -1,5 +1,5 @@
 /**
- * i18n 字典：zh / en 键集必须完全一致（AGENTS.md 四.5）。
+ * i18n dictionaries: zh / en key sets must match exactly (AGENTS.md section 4.5).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

@@ -1,19 +1,20 @@
 /**
- * client 侧用到的 dsh 运行时表面的结构性声明（与 `shared/dsh.ts` 同一思路：
- * 本仓未安装 dsh 依赖，用结构类型让代码可离线编译；运行时由真实实现满足）。
+ * Structural declarations of the dsh runtime surface used on the client side (same idea as
+ * `shared/dsh.ts`: this repo does not install dsh dependencies, so structural types keep the code
+ * compiling offline; the real implementation satisfies them at runtime).
  *
- * 形状来源：
- * - `ctx.remote.settings.describe/replace` + `{ ok, value / error }` 信封
- *   （`packages/api/settings-controller/src/index.ts:97-139`、`ui-settings/src/client/settings-mirror.ts:183-186`）
- * - `ctx.remote.$on`（白名单见 `packages/api/remotes/src/remote-events.ts`）
- * - `ctx.slots.inject/register`、`ctx.locale.register/bind`
+ * Shape sources:
+ * - `ctx.remote.settings.describe/replace` + the `{ ok, value / error }` envelope
+ *   (`packages/api/settings-controller/src/index.ts:97-139`, `ui-settings/src/client/settings-mirror.ts:183-186`)
+ * - `ctx.remote.$on` (whitelist in `packages/api/remotes/src/remote-events.ts`)
+ * - `ctx.slots.inject/register`, `ctx.locale.register/bind`
  * @module dsh-magica-rune/client/face
  */
 
-/** remote 调用的统一信封。 */
+/** Unified envelope for remote calls. */
 export type RemoteResult<T> = { ok: true; value: T } | { ok: false; error: { message: string } }
 
-/** `settings.describe()` 里一条 namespace。 */
+/** One namespace in `settings.describe()`. */
 export interface SettingsNamespaceView {
   ns: string
   value: unknown
@@ -42,13 +43,13 @@ export interface LocaleFace {
   bind(ns: string): (key: string, params?: Record<string, unknown>) => string
 }
 
-/** `ctx.slots` 的最小子集。 */
+/** Minimal subset of `ctx.slots`. */
 export interface SlotsFace {
   inject(key: string, register: () => unknown): void
   register(options: Record<string, unknown>, component: unknown): unknown
 }
 
-/** client 插件 ctx 的最小子集。 */
+/** Minimal subset of the client plugin ctx. */
 export interface DshContextLike {
   readonly remote: RemoteFace
   readonly locale: LocaleFace

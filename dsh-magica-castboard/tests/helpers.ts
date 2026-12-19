@@ -1,8 +1,9 @@
 /**
- * 测试夹具：临时目录、任务/issue/评论的最小合法记录。
+ * Test fixtures: temp dirs and the minimal valid records for tasks / issues / comments.
  *
- * 记录形状跟随宿主内部契约（`src/host/model.ts`）：issue 的主键是 `id`，
- * 清单条目用 `checked`，评论带 `origin` / `role` / `authorType` / `threadId`。
+ * Record shapes follow the host's internal contract (`src/host/model.ts`): the issue primary
+ * key is `id`, checklist items use `checked`, and comments carry `origin` / `role` /
+ * `authorType` / `threadId`.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,19 +11,19 @@ import { join } from 'node:path'
 
 import type { ChecklistItem, IssueRecord, TaskRecord, ThreadComment } from '../src/host/model.ts'
 
-/** 建一个临时存储目录，并注册用例结束时的清理。 */
+/** Create a temp storage dir and register cleanup when the test ends. */
 export function tempRoot(t: { after: (fn: () => void) => void }): string {
   const root = mkdtempSync(join(tmpdir(), 'castboard-b18-'))
   t.after(() => { rmSync(root, { recursive: true, force: true }) })
   return root
 }
 
-/** 一个未勾选的清单条目。 */
+/** An unchecked checklist item. */
 export function checklistItem(text: string, overrides: Partial<ChecklistItem> = {}): ChecklistItem {
   return { id: `k-${text.replace(/\s+/g, '-')}`, text, checked: false, ...overrides }
 }
 
-/** 最小合法任务记录。 */
+/** Minimal valid task record. */
 export function taskRecord(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
     id: 't-1',
@@ -43,7 +44,7 @@ export function taskRecord(overrides: Partial<TaskRecord> = {}): TaskRecord {
   }
 }
 
-/** 最小合法 issue 记录（id 必须是 UUID 形状）。 */
+/** Minimal valid issue record (id must be UUID-shaped). */
 export function issueRecord(overrides: Partial<IssueRecord> = {}): IssueRecord {
   return {
     id: '11111111-1111-4111-8111-111111111111',
@@ -58,7 +59,7 @@ export function issueRecord(overrides: Partial<IssueRecord> = {}): IssueRecord {
   }
 }
 
-/** 一条最小合法评论。 */
+/** A minimal valid comment. */
 export function threadComment(overrides: Partial<ThreadComment> = {}): ThreadComment {
   return {
     id: 'c-1',

@@ -1,7 +1,9 @@
 /**
- * imp 自己接管 `user-questions/request`：挂在助手会话的 agent 作用域上，其它会话不碰。
+ * imp takes over `user-questions/request` itself: mounted on assistant sessions' agent scope,
+ * other sessions untouched.
  *
- * 这条路径不依赖 castboard / agent-dsh，所以「重启后从侧栏点开的会话」也能推到飞书。
+ * This path does not depend on castboard / agent-dsh, so "a session opened from the sidebar after
+ * a restart" can also be pushed to Feishu.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -68,7 +70,7 @@ test('同一条记录被两个来源报出来时只留一份', async () => {
   assert.equal((await client.list()).length, 1)
 })
 
-/** 一个会话的 agent 作用域：只提供 `on`，记录注册进来的提问监听。 */
+/** One session's agent scope: provides only `on`, recording question listeners that register. */
 function agentScope() {
   const listeners: Array<(request: unknown, next: () => Promise<unknown>) => Promise<unknown>> = []
   return {
@@ -143,7 +145,7 @@ test('卸载时把还挂着的提问全部结束掉', async () => {
 test('根作用域兜底：会话还没被看见就提问也接得住', async () => {
   const bridge = source(['s-im'])
   const host = agentScope() as ReturnType<typeof agentScope> & { options?: unknown }
-  // 根作用域的 `on` 支持第三个参数（global），这里连带记下来以便断言。
+  // The root scope's `on` supports a third argument (global); it is recorded here too for assertions.
   const globalCtx = {
     on: (name: string, listener: (request: unknown, next: () => Promise<unknown>) => Promise<unknown>, options?: unknown) => {
       assert.equal(name, 'user-questions/request')
@@ -154,18 +156,18 @@ test('根作用域兜底：会话还没被看见就提问也接得住', async ()
   }
   assert.equal(bridge.attachGlobal(globalCtx), true)
   assert.deepEqual(host.options, { global: true })
-  // 重复调用不会挂第二份。
+  // Calling again does not mount a second copy.
   assert.equal(bridge.attachGlobal(globalCtx), false)
   assert.equal(host.listeners.length, 1)
 
-  // 还没 attach 到任何 agent 作用域，提问照样被认领。
+  // No agent scope attached yet; the question is still claimed.
   const answer = host.listeners[0]!(ask('s-im'), async () => { throw new Error('must not delegate') })
   const [item] = await bridge.client.list()
   assert.equal(item?.sessionId, 's-im')
   await bridge.client.answerQuestion(item!.id, undefined, ['点外卖'])
   assert.deepEqual(await answer, { answers: [{ id: 'q1', selected: ['点外卖'] }] })
 
-  // 普通会话即使被全局收到，也不认领。
+  // A normal session is not claimed even if received globally.
   let delegated = 0
   await host.listeners[0]!(ask('s-normal'), async () => {
     delegated += 1

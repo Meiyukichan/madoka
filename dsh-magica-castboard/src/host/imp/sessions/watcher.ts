@@ -1,11 +1,12 @@
 /**
- * 关系表轮询：只在"我们有 issue 还没解析出会话"时加快到 1s，其余 10s。
+ * Relation-table polling: speeds up to 1s only while "we have an issue not yet resolved to a
+ * session"; 10s otherwise.
  *
- * 纪律（照 welink 的 `IssueLinkWatcher`）：
- * - 只索引自己的 issue；
- * - 每次重建从零开始（会话换了，旧 sessionId 必须消失）；
- * - 解析失败保留旧状态，不瞎猜；
- * - `revision` 没变不重算。
+ * Rules (following the legacy IM platform's `IssueLinkWatcher`):
+ * - Index only our own issues;
+ * - Every rebuild starts from zero (when the session changes, the old sessionId must disappear);
+ * - Keep the old state on parse failure; do not guess;
+ * - Do not recompute when `revision` is unchanged.
  *
  * @module dsh-magica-castboard/host/imp/sessions/watcher
  */
@@ -18,14 +19,14 @@ export const RESOLVED_POLL_MS = 10_000
 export interface LinkWatcherOptions {
   readonly file: string
   readonly registry: SessionRegistry
-  /** 我们关心的 issueId（当前 + 历史）。 */
+  /** IssueIds we care about (current + history). */
   readonly issueIds: () => readonly string[]
   readonly now?: () => number
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   readonly read?: (file: string) => LinkTable | undefined
   readonly setTimer?: (run: () => void, ms: number) => unknown
   readonly clearTimer?: (handle: unknown) => void
-  /** 本次轮询新解析出的会话（给上下文注入用：发现即注入，不等 agent 事件）。 */
+  /** Sessions newly resolved by this poll (for context injection: inject on discovery, without waiting for an agent event). */
   readonly onResolved?: (sessionIds: readonly string[]) => void
 }
 
@@ -59,14 +60,14 @@ export class LinkWatcher {
     this.handle = undefined
   }
 
-  /** 一次轮询；测试直接调它，不必等定时器。 */
+  /** One poll; tests call it directly without waiting for a timer. */
   poll(): PollSummary {
     const read = this.options.read ?? readLinkTable
     const table = read(this.options.file)
     const ours = new Set(this.options.issueIds())
 
     if (table === undefined) {
-      // 解析失败：保留旧状态
+      // Parse failure: keep the old state
       const resolved = this.options.registry.size
       return { changed: false, resolved, unresolved: Math.max(0, ours.size - resolved), nextDelayMs: UNRESOLVED_POLL_MS }
     }

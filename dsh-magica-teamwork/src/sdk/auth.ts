@@ -1,11 +1,11 @@
 /**
- * 会话与鉴权：只保存长期凭据和最近一次 `/auth/token` 换来的 headers。
+ * Session and auth: only store the long-term credential and the headers from the most recent `/auth/token` exchange.
  *
- * 铁律：
- *  1. `accountToken` 是唯一长期机密（本地样例里 = SHA256(账号:密码)）；
- *  2. 请求 headers 完全由服务端 `/auth/token` 决定，SDK 不签 JWT、不假设 header 名字；
- *  3. headers 过期或 API 返回 401 时，用 `accountToken` 重新换一次，单飞并只重试一次；
- *  4. `/auth/token` 明确拒绝账号凭据 → login_required；网络/5xx → auth_refresh_failed。
+ * Iron rules:
+ *  1. `accountToken` is the only long-term secret (in the local sample it = SHA256(account:password));
+ *  2. Request headers are entirely determined by the server's `/auth/token`; the SDK does not sign JWTs or assume header names;
+ *  3. When headers expire or the API returns 401, exchange again with `accountToken`, single-flight and retrying only once;
+ *  4. `/auth/token` explicitly rejects account credentials → login_required; network/5xx → auth_refresh_failed.
  */
 
 import { CredentialStore, CredentialError, defaultHome, type StoredAuth, type StoredCredential } from './credentials.js'
@@ -13,7 +13,7 @@ import { isCastboardGlobalRole, type CastboardGlobalRole } from './types.js'
 
 export type CastboardAuthState = 'authenticated' | 'login_required' | 'anonymous'
 
-/** 服务端 `/auth/token` 返回的认证 grant。 */
+/** Auth grant returned by the server's `/auth/token`. */
 export interface CastboardAuthGrant {
   accountId: string
   headers: Record<string, string>
@@ -22,7 +22,7 @@ export interface CastboardAuthGrant {
   globalRole?: CastboardGlobalRole
 }
 
-/** `/auth/token` 请求里可选的设备信息；IP 不作为身份。 */
+/** Optional device info in `/auth/token` requests; IP is not an identity. */
 export interface CastboardAuthDevice {
   id?: string
   host?: string
@@ -38,7 +38,7 @@ export interface CastboardAuthExchangeInput {
 
 export type CastboardAuthExchange = (input: CastboardAuthExchangeInput) => Promise<CastboardAuthGrant>
 
-/** 会话快照（长期凭据；`accountToken` 不出 SDK）。 */
+/** Session snapshot (long-term credential; `accountToken` never leaves the SDK). */
 export interface CastboardSession {
   accountId: string
   accountToken: string
@@ -47,15 +47,15 @@ export interface CastboardSession {
   globalRole?: CastboardGlobalRole
 }
 
-/** 传输层需要的最小鉴权面。 */
+/** Minimal auth surface needed by the transport. */
 export interface CastboardAuthLike {
-  /** 本次请求要带的全部 auth headers；`null` = 无会话。 */
+  /** All auth headers to send with this request; `null` = no session. */
   headers(): Promise<Record<string, string> | null>
-  /** 强制重新 `/auth/token`；并发调用共享同一个 Promise。 */
+  /** Force a re-exchange with `/auth/token`; concurrent calls share one Promise. */
   refresh(): Promise<void>
-  /** 已知的全局角色（`admin` 端点的本地拦用；未知返回 `undefined`） */
+  /** Known global role (local blocking for `admin` endpoints; `undefined` when unknown) */
   globalRole(): CastboardGlobalRole | undefined
-  /** 服务端说当前 headers 无效：只清 headers，保留长期凭据。 */
+  /** Server says the current headers are invalid: clear only the headers, keep the long-term credential. */
   onUnauthorized(): void
 }
 
@@ -74,23 +74,23 @@ export class CastboardAuthError extends Error {
 }
 
 export interface CastboardAuthOptions {
-  /** 凭据目录；缺省 `~/.dsh/storages/teamwork` */
+  /** Credential directory; defaults to `~/.dsh/storages/teamwork` */
   home?: string
-  /** 直接注入会话（CI / 测试）；优先于 `tokenProvider` */
+  /** Inject the session directly (CI / tests); takes precedence over `tokenProvider` */
   credentials?: CastboardSession
-  /** 异步解析会话（测试 / 自定义凭据源）；仅在没有落盘会话时调用一次 */
+  /** Asynchronously resolve a session (tests / custom credential source); called once only when there is no persisted session */
   tokenProvider?: () => Promise<CastboardSession | null>
-  /** `/auth/token` 交换；由 client 用 transport 的 public 请求实现。 */
+  /** `/auth/token` exchange; implemented by the client using a transport public request. */
   authExchange?: CastboardAuthExchange
-  /** 可选设备信息（函数形式用于每次刷新取最新值）。 */
+  /** Optional device info (function form to get the latest value on each refresh). */
   device?: CastboardAuthDevice | (() => CastboardAuthDevice | undefined)
-  /** 401 / 凭据被拒时通知调用方清自己的缓存 */
+  /** Notify the caller to clear its own cache on 401 / rejected credentials */
   onTokenInvalid?: () => void
-  /** 复用的服务端标识（`baseUrl`）；与落盘值不一致时**不复用**凭据 */
+  /** Reused server identity (`baseUrl`); when it differs from the persisted value, **do not reuse** the credential */
   serverKey?: string
 }
 
-/** 这些 header 不允许由 auth 响应注入，避免破坏请求或跳协议。 */
+/** These headers must not be injected from the auth response, to avoid breaking requests or switching protocols. */
 const RESERVED_AUTH_HEADERS = new Set([
   'host',
   'content-length',
@@ -114,10 +114,10 @@ export class CastboardAuth implements CastboardAuthLike {
   private auth: StoredAuth | null = null
   private refreshPromise: Promise<void> | null = null
   private loginRequired = false
-  /** 会话代际：登录/登出/换 token 期间，旧刷新结果不能覆盖新会话。 */
+  /** Session generation: during login/logout/token rotation, stale refresh results must not overwrite the new session. */
   private generation = 0
   private providerTried = false
-  /** 401 / logout 后禁止自动回读，避免把刚失效的凭据又恢复回来。 */
+  /** Disable automatic restore after 401 / logout, to avoid restoring just-invalidated credentials. */
   private restoreDisabled = false
 
   constructor(options: CastboardAuthOptions = {}) {
@@ -152,19 +152,19 @@ export class CastboardAuth implements CastboardAuthLike {
     return this.session?.displayName ?? this.readSavedDisplayName()
   }
 
-  /** 已知的全局角色（`admin` 端点的本地拦用） */
+  /** Known global role (local blocking for `admin` endpoints) */
   globalRole(): CastboardGlobalRole | undefined {
     this.ensureRestored()
     return this.session?.globalRole
   }
 
-  /** 只给排障用：`accountToken` 按密码级机密对待，不要写日志 */
+  /** For troubleshooting only: treat `accountToken` as password-level secret; never log it */
   get accountToken(): string | null {
     this.ensureRestored()
     return this.session?.accountToken ?? null
   }
 
-  /** 登录/注册成功后接受服务端下发的长期凭据；headers 由随后 `refresh()` 取得。 */
+  /** Accept the long-term credential issued by the server after login/registration; headers are obtained by the subsequent `refresh()`. */
   acceptSession(session: CastboardSession): void {
     this.restoreDisabled = false
     this.loginRequired = false
@@ -176,7 +176,7 @@ export class CastboardAuth implements CastboardAuthLike {
     this.persist()
   }
 
-  /** 改密码后换长期凭据；旧 auth headers 立即作废，下一次请求重新换。 */
+  /** After a password change, rotate the long-term credential; old auth headers are invalid immediately and refreshed on the next request. */
   rotateAccountToken(accountToken: string, ttlSeconds?: number): void {
     if (this.session === null) return
     this.session = {
@@ -189,7 +189,7 @@ export class CastboardAuth implements CastboardAuthLike {
     this.persist()
   }
 
-  /** 清内存会话（保留凭据文件；登出时用 `clearStored`） */
+  /** Clear the in-memory session (keep the credential file; use `clearStored` on logout) */
   clearMemory(): void {
     this.restoreDisabled = true
     this.session = null
@@ -199,13 +199,13 @@ export class CastboardAuth implements CastboardAuthLike {
     this.providerTried = true
   }
 
-  /** 清凭据文件 + 内存（`alsoKey` 连密钥一起删） */
+  /** Clear the credential file + memory (`alsoKey` deletes the key too) */
   clearStored(alsoKey = false): void {
     this.restoreDisabled = true
     try {
       this.store.clear(alsoKey)
     } catch {
-      /* 删失败不影响内存清理 */
+      /* deletion failure does not affect memory cleanup */
     }
     this.session = null
     this.auth = null
@@ -215,7 +215,7 @@ export class CastboardAuth implements CastboardAuthLike {
     this.providerTried = true
   }
 
-  // ── CastboardAuthLike ─────────────────────────────────────────────────────
+  // ── CastboardAuthLike ────────────────────────────────────────────────────
 
   async headers(): Promise<Record<string, string> | null> {
     this.ensureRestored()
@@ -254,11 +254,11 @@ export class CastboardAuth implements CastboardAuthLike {
     this.notifyInvalid()
   }
 
-  // ── 内部 ────────────────────────────────────────────────────────────────
+  // ── Internal ─────────────────────────────────────────────────────────────
 
   /**
-   * 没有落盘会话时，允许外部 `tokenProvider` 提供一次会话。
-   * 失败不能被误当成“未登录”，否则调用方会以为只需要重新登录。
+   * When there is no persisted session, allow an external `tokenProvider` to provide one.
+   * A failure must not be mistaken for "not logged in", or callers would think they only need to log in again.
    */
   private needsProvider(): boolean {
     return this.session === null
@@ -280,7 +280,7 @@ export class CastboardAuth implements CastboardAuthLike {
     try {
       provided = await this.tokenProvider()
     } catch (error) {
-      // 源暂时不可用：允许下一次请求重试，而不是永久停在 anonymous。
+      // Source temporarily unavailable: allow the next request to retry instead of staying anonymous forever.
       this.providerTried = false
       throw new CastboardAuthError('auth_refresh_failed', `tokenProvider 失败：${authErrorMessage(error)}`)
     }
@@ -304,7 +304,7 @@ export class CastboardAuth implements CastboardAuthLike {
         accountToken: session.accountToken,
         ...(device === undefined ? {} : { device }),
       })
-      // 刷新期间可能登录了新账号或已登出：旧结果必须丢弃，而不是覆盖新状态。
+      // A new account may have logged in or a logout may have happened during refresh: stale results must be discarded, not overwrite new state.
       if (generation !== this.generation || this.session !== session) return
       this.applyGrant(grant)
     } catch (error) {
@@ -364,7 +364,7 @@ export class CastboardAuth implements CastboardAuthLike {
     try {
       this.onTokenInvalid?.()
     } catch {
-      /* 调用方的清理失败不能影响 SDK */
+      /* caller cleanup failure must not affect the SDK */
     }
   }
 
@@ -372,13 +372,13 @@ export class CastboardAuth implements CastboardAuthLike {
     try {
       this.persist()
     } catch {
-      /* 认证失败路径不能被磁盘写失败掩盖 */
+      /* the auth failure path must not be masked by a disk write failure */
     }
   }
 
   /**
-   * 凭据文件可能在 SDK 构造之后才出现（登录写盘、另一个 host 实例写入）。
-   * 会话为空时按需再读一次；401/登出后由 `restoreDisabled` 阻止回读。
+   * The credential file may appear after the SDK is constructed (login writes it, another host instance writes it).
+   * When the session is empty, read it again on demand; after 401/logout, `restoreDisabled` blocks re-reading.
    */
   private ensureRestored(): void {
     if (this.restoreDisabled || this.session !== null) return
@@ -390,7 +390,7 @@ export class CastboardAuth implements CastboardAuthLike {
     try {
       saved = this.store.load()
     } catch {
-      // `credential_corrupt` 等：不自动删（可能想手工抢救）
+      // `credential_corrupt` etc.: do not auto-delete (the user may want to salvage it manually)
       return
     }
     if (saved === null) return
@@ -437,7 +437,7 @@ export class CastboardAuth implements CastboardAuthLike {
     try {
       this.store.save(credential)
     } catch (err) {
-      // 写失败只记在错误信息里；调用方（login）会把它折成 credential_* 信封
+      // Write failures are only recorded in the error message; the caller (login) folds them into a credential_* envelope
       throw new CredentialError('credential_save_failed', `凭据写入失败：${(err as Error).message}`)
     }
   }

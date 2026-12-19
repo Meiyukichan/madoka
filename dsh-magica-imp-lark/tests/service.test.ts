@@ -15,10 +15,10 @@ afterEach(() => {
 })
 
 /**
- * 假 imp：桩掉契约里用不到的方法，测试只覆盖自己关心的那几个。
+ * Fake imp: stubs out the methods the contract does not use here; tests only cover the ones they care about.
  *
- * 契约（`ImpService`）是完整能力面，所以桩必须补全——这正是 SDK 的价值：接入方少实现
- * 一个方法，编译期就会报错，而不是等到运行时才发现能力缺失。
+ * The contract (`ImpService`) is the full capability surface, so the stub must be complete — that is the whole value of the SDK: a missing method
+ * in the integrator fails at compile time instead of surfacing as a missing capability at runtime.
  */
 function fakeApps(): ImpFace['apps'] {
   return {
@@ -112,7 +112,7 @@ describe('LarkService', () => {
       outbound: { sendText: async () => ['om_out'] } as never,
       attachments: async () => ({ path: '/tmp/a' }),
       allowlistAcknowledged: () => true,
-      // 群消息密：20 条提醒一次；单聊 10 条。
+      // Group messages are dense: remind every 20; direct messages every 10.
       reminder: chatType => ({ every: chatType === 'p2p' ? 10 : 20, text: 'nudge' }),
     })
     await service.ingest(message({ chatType: 'group', chatId: 'oc_group' }))
@@ -267,7 +267,7 @@ describe('LarkService', () => {
     assert.equal(result.ok, true)
     const sent = sends[0] as { appId: string; trackId: string; author: { account: string; displayName?: string } }
     assert.equal(sent.appId, 'app-1')
-    // 单聊的频道标签固定「单聊」：标题是 `助手名 - 单聊`，不再带 chat_id 尾号。
+    // The direct-chat channel label is fixed to "单聊": the title is `assistant name - 单聊`, without a chat_id suffix.
     assert.equal(sent.trackId, 'track-单聊')
     assert.equal(sent.author.account, 'ou_u')
     assert.equal(sent.author.displayName, 'snow')
@@ -313,7 +313,7 @@ describe('LarkService', () => {
       attachments: async () => ({ path: '/tmp/a' }),
       chatName: async () => chatName,
     })
-    // 首次消息建好绑定，标签是当时的群名。
+    // The first message creates the binding, with the group name at that time as the label.
     await service.ingest(message({ chatType: 'group' }))
     assert.equal((sends[0] as { trackId: string }).trackId, 'track-旧群名')
 
@@ -422,7 +422,7 @@ describe('LarkService', () => {
     })
     await service.ingest(message({ messageType: 'image', text: '', attachments: [{ kind: 'image', key: 'img_1' }] }))
     const sent = sends[0] as { attachments: Array<{ kind: string; path: string }> }
-    // imp 按 `kind` 区分图片与文件：这里必须一起带过去。
+    // imp distinguishes images and files by `kind`: it must be passed along here.
     assert.deepEqual(sent.attachments, [{ kind: 'image', path: '/tmp/img_1' }])
   })
 
@@ -442,7 +442,7 @@ describe('LarkService', () => {
       botInfo: async () => ({ openId: 'ou_self' }),
     })
 
-    // 自己发的：不回灌，避免把自己的回复又当新消息发一遍评论。
+    // Our own message: do not feed it back, avoiding turning our reply into another new comment.
     const self = await service.ingest(message({
       chatType: 'group',
       messageId: 'om_self',
@@ -453,7 +453,7 @@ describe('LarkService', () => {
     assert.equal(self.ok, true)
     assert.equal(sends.length, 0, '自己的消息不产生评论')
 
-    // 同群另一个机器人：照常当成一条普通消息处理——两个助手要靠它互相看见。
+    // Another bot in the same group: handled as an ordinary message — the two assistants rely on this to see each other.
     const other = await service.ingest(message({
       chatType: 'group',
       messageId: 'om_other',

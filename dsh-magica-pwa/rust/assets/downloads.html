@@ -4,10 +4,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>我的下载</title>
 <style>
-	/* 壳的本地页拿不到 DSH 的 CSS，所以把 DSH 的 alias token 值抄成壳自己的
-	   --pwa-* 变量（来源：packages/client/ui-theme/src/styles/design-platform.css + base.css）。
-	   深浅两套跟随标题栏主题（html[data-theme] 由 Rust 注入、/downloads.json 轮询兜底、
-	   主题切换时 Rust 还会直接调 window.__theme）。 */
+	/* The shell's local page cannot access DSH CSS, so DSH alias token values are copied into
+	   the shell's own
+	   --pwa-* variables (source: packages/client/ui-theme/src/styles/design-platform.css + base.css).
+	   The light/dark pair follows the title bar theme (html[data-theme] injected by Rust,
+	   /downloads.json polling as fallback,
+	   Rust also calls window.__theme directly when the theme switches). */
 	:root {
 		--pwa-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
 			"Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -19,10 +21,10 @@
 	}
 	:root[data-theme="light"] {
 		color-scheme: light;
-		/* 页面底色 == 标题栏的 --bar（默认 #ffffff；Rust 会把壳当前 --bar 值写进 --pwa-bar-bg）。 */
+		/* Page background == title bar --bar (default #ffffff; Rust writes the shell's current --bar value into --pwa-bar-bg). */
 		--pwa-bar-bg: #ffffff;
 		--pwa-bg-base: var(--pwa-bar-bg);
-		/* 浅色：白底 + 浅灰卡片层（在标题栏底色上叠一点黑）。 */
+		/* Light: white background + light gray card layers (add a bit of black over the title bar color). */
 		--pwa-bg-layer-1: color-mix(in srgb, black 3%, var(--pwa-bar-bg));
 		--pwa-bg-layer-2: color-mix(in srgb, black 6%, var(--pwa-bar-bg));
 		--pwa-bg-layer-3: color-mix(in srgb, black 9%, var(--pwa-bar-bg));
@@ -47,10 +49,10 @@
 	}
 	:root[data-theme="dark"] {
 		color-scheme: dark;
-		/* 页面底色 == 标题栏的 --bar（默认 #16181d；Rust 会把壳当前 --bar 值写进 --pwa-bar-bg）。 */
+		/* Page background == title bar --bar (default #16181d; Rust writes the shell's current --bar value into --pwa-bar-bg). */
 		--pwa-bar-bg: #16181d;
 		--pwa-bg-base: var(--pwa-bar-bg);
-		/* 深色：在标题栏底色上叠一点白，卡片比背景略亮（约 #1f2228 / #252931）。 */
+		/* Dark: add a bit of white over the title bar color, cards slightly brighter than the background (about #1f2228 / #252931). */
 		--pwa-bg-layer-1: color-mix(in srgb, white 5%, var(--pwa-bar-bg));
 		--pwa-bg-layer-2: color-mix(in srgb, white 8%, var(--pwa-bar-bg));
 		--pwa-bg-layer-3: color-mix(in srgb, white 11%, var(--pwa-bar-bg));
@@ -105,7 +107,7 @@
 	.btn svg { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor;
 		stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
-	/* 下载列表：紧凑行，外层一张带描边的面板，行间 0.5px 分隔。 */
+	/* Download list: compact rows, one outlined panel outside, 0.5px separators between rows. */
 	.list { display: flex; flex-direction: column; }
 	.rows { display: flex; flex-direction: column; background: var(--pwa-bg-layer-1);
 		border: .5px solid var(--pwa-border-l2); border-radius: var(--pwa-radius-md);
@@ -169,7 +171,7 @@
 		stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 	.row-action.cancel:hover:not(:disabled) { color: var(--pwa-state-error); }
 
-	/* 分页：每页 10 条，底部「上一页 / 第 X / Y 页 / 下一页」。 */
+	/* Pagination: 10 per page; bottom "Previous / page X of Y / Next". */
 	.pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; }
 	.pager .btn:disabled { opacity: .38; cursor: default; }
 	.pager .btn:hover:disabled { background: var(--pwa-bg-layer-2); border-color: var(--pwa-border-l2); }
@@ -280,7 +282,8 @@
 		var state = item.state || 'running';
 		if (state === 'completed') return '已完成';
 		if (state === 'interrupted') {
-			// 26 = 用户取消；27 = 应用退出（重启后把上次未完成的标成它）。
+			// 26 = user cancelled; 27 = app exited (previous unfinished downloads are
+			// marked with it after restart).
 			if (item.interruptReason === 26) return '已取消';
 			if (item.interruptReason === 27) return '已中断';
 			return '失败';
@@ -448,8 +451,10 @@
 	listEl.addEventListener('click', function (event) {
 		var target = event.target;
 		if (!target || !target.closest) return;
-		// 按钮里包含图标 <svg> 和文字 <span>：必须用 closest 找按钮，
-		// 否则点文字/图标时 event.target 不是带 data-* 的 button，命令就发不出去。
+		// Buttons contain an icon <svg> and a text <span>: must use closest to find the
+		// button,
+		// otherwise clicking text/icon makes event.target not a button with data-*, and the
+		// command is never sent.
 		var reveal = target.closest('[data-reveal]');
 		if (reveal) { ipc('downloads-reveal:' + reveal.getAttribute('data-reveal')); return; }
 		var open = target.closest('[data-open]');
@@ -459,7 +464,7 @@
 	});
 	folderBtn.addEventListener('click', function () { ipc('open-downloads-folder'); });
 
-	// 首屏先画空状态，第一次轮询回来再替换。
+	// First paint shows the empty state; replace it when the first poll returns.
 	renderEmpty();
 	poll();
 	setInterval(poll, 800);

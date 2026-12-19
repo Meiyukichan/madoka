@@ -1,8 +1,8 @@
 /**
- * 「设置 → 我的助手」页：顶部 tab（每个已注册 IM 插件一个）+ 下方该插件自带面板。
+ * "Settings → My Assistants" page: top tabs (one per registered IM plugin) + that plugin's own panel below.
  *
- * 组件不接触 ctx；`t` 来自 slot 注册声明的 `locale: NS`。
- * 面板内容完全由各 IM 插件注册（`./registry.ts`）。
+ * Components never touch ctx; `t` comes from the slot registration's `locale: NS`.
+ * Panel content is registered entirely by the IM plugins (`./registry.ts`).
  *
  * @module @meiyukichan/dsh-magica-imp/client/AssistantsSection
  */

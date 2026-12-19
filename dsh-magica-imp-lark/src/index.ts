@@ -1,8 +1,8 @@
 /**
- * dsh-magica-imp-lark 宿主入口：解析配置、建客户端、挂 Webhook 路由。
+ * dsh-magica-imp-lark host entry: resolve config, create clients, mount Webhook routes.
  *
- * 目前是 P0–P3 的骨架：入向已接 imp.send；出向 deliverer 在绑定时注册。
- * 后续补：模板发布、after 上下文、卡片、imp 设置页注册。
+ * Currently a P0–P3 skeleton: inbound is wired to imp.send; the outbound deliverer registers on binding.
+ * Still to add: template publishing, after-contexts, cards, imp settings-page registration.
  *
  * @module dsh-magica-imp-lark
  */
@@ -59,7 +59,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     log.logEvent('warn', 'lark-not-configured', '缺少 appId/appSecret，未启动长连接')
   }
 
-  // 凭据单独存 lark-apps.json，secret 字段加密；config 传入时顺手写入
+  // Credentials live separately in lark-apps.json with the secret field encrypted; write them through when config supplies them
   const apps = new LarkAppsStore(resolved.root)
   if (resolved.appId !== undefined && resolved.appSecret !== undefined) {
     apps.upsert({ appId: resolved.appId, secret: resolved.appSecret, label: resolved.label, domain: resolved.domain })
@@ -79,7 +79,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
 
   const imp = (ctx as HostFace).get?.('imp') as ImpFace | undefined
   if (imp !== undefined) {
-    // 版本握手：编译期由 SDK 的类型保证签名一致，运行时再确认装的是同一代实现。
+    // Version handshake: SDK types guarantee matching signatures at compile time; at runtime confirm the installed implementation is the same generation.
     const version = (imp as { sdkVersion?: unknown }).sdkVersion
     if (version !== IMP_SDK_VERSION) {
       log.logEvent('warn', 'imp-sdk-mismatch',
@@ -90,7 +90,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       (error: unknown) => { log.logEvent('warn', 'lark-template-failed', error instanceof Error ? error.message : String(error)) },
     )
   }
-  // 每个飞书应用一个 service（凭据、出向、附件都按应用隔离）。
+  // One service per Feishu app (credentials, outbound, and attachments are isolated per app).
   const outbounds = new Map<string, LarkOutbound>()
   const outboundFor = (appId: string): LarkOutbound | undefined => {
     const existing = outbounds.get(appId)
@@ -105,8 +105,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
   const services = new Map<string, LarkService>()
 
   /**
-   * 补历史：每个已知会话按 track 的 `lastMsgAt` 往前翻，把漏掉的用户消息重新 ingest。
-   * 去重靠 `messageId`（imp 的 seen 环 + 精确 id），所以重叠区间是安全的。
+   * Backfill history: for each known session, go back from the track's `lastMsgAt` and re-ingest missed user messages.
+   * Deduplication uses `messageId` (imp's seen ring + exact id), so overlapping ranges are safe.
    */
   const backfillChats = async (appId: string): Promise<void> => {
     if (resolved.historyBackfill !== true) return
@@ -160,14 +160,14 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       },
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
       allowlist: () => apps.get(appId)?.allowlist ?? [],
-      // 空白名单在用户确认前不放行：默认不是「静默开放」，而是「告知并确认后才开放」。
+      // An empty allowlist blocks until the user acknowledges it: the default is not "silently open" but "open only after notice and acknowledgment".
       allowlistAcknowledged: () => apps.get(appId)?.allowlistAcknowledged ?? false,
       nameOf: id => apps.get(id)?.label,
       chatName: chatId => appClient.chatName(chatId),
       botInfo: () => appClient.botInfo(),
       userName: openId => appClient.userName(openId),
       chatMembers: chatId => appClient.chatMembers(chatId),
-      // 单聊消息稀、群聊消息密：同一个周期在群里会刷屏，所以两档分开。
+      // Direct messages are sparse, group messages dense: the same period would spam a group, so the two tiers are separate.
       reminder: chatType => ({
         every: chatType === 'p2p' ? resolved.reminderP2pEvery : resolved.reminderGroupEvery,
         ...(resolved.reminderText === undefined ? {} : { text: resolved.reminderText }),
@@ -179,15 +179,15 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
 
   const host = ctx as HostFace
   if (imp !== undefined) {
-    // 助手设定一律走 imp（§4.5），类型由 `ImpFace` 唯一定义，这里不再重复声明一遍。
+    // Assistant profiles always go through imp (§4.5); the type is defined once by `ImpFace` and not redeclared here.
     const impApps = imp.apps
 
-    /** 建 imp 助手并把「设定」写进 imp（lark 只保留飞书凭据）。 */
+    /** Create the imp assistant and write its profile into imp (lark keeps only the Feishu credentials). */
     const provisionAssistant = async (created: { appId: string; name?: string; persona?: string; skills?: readonly { name: string; description: string }[] }): Promise<void> => {
       const result = await impApps.create({
         name: created.name ?? '飞书助手',
         templateId: 'lark-assistant',
-        // `<assistant bot>` 用飞书 appId；主人由绑定时按真实发送者补（见 `bindIdentity`）。
+        // `<assistant bot>` uses the Feishu appId; the owner is filled in from the real sender when binding (see `bindIdentity`).
         account: { bot: created.appId, owner: '' },
         ...(created.persona === undefined || created.persona.trim() === '' ? {} : { persona: created.persona }),
       })
@@ -196,19 +196,19 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         return
       }
       apps.setImpAppId(created.appId, result.app.appId)
-      // 建助手当下就能拿到的平台身份（机器人 open_id / 应用所有者）。
+      // Platform identity available as soon as the assistant is created (bot open_id / app owner).
       await serviceFor(created.appId)?.syncAssistantIdentity(result.app.appId).catch(() => undefined)
       const skills = created.skills ?? []
       if (skills.length > 0) {
         await impApps.updateProfile?.(result.app.appId, {
-          // 设置页选技能时描述已经拿到了，直接写入；之前这里写死空串，助手拿到的是「只有名字」的技能库。
+          // Descriptions are already available when skills are picked on the settings page, so write them directly; this used to hardcode an empty string, leaving the assistant with a name-only skill list.
           skills: skills.map(skill => ({ name: skill.name, description: skill.description.trim() })),
         })
       }
       log.logEvent('info', 'lark-assistant-created', `${created.appId} → ${result.app.appId}`)
     }
 
-    /** 助手设定：读写都走 imp（§4.5），lark 不存一份。 */
+    /** Assistant profile: reads and writes both go through imp (§4.5); lark keeps no copy. */
     const profiles: ApiProfileFace = {
       read: impAppId => impApps.readProfile?.(impAppId),
       update: async (impAppId, patch) => {
@@ -217,7 +217,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         return result.ok ? { ok: true } : { ok: false, error: result.error }
       },
     }
-    // 助手类插件走长连接（实时、免公网回调）；运行时支持切换/断开/重连，卸载即关闭。
+    // Assistant plugins use long connections (real-time, no public callback); the runtime supports switch/disconnect/reconnect and closes on unload.
     const runtime = new LarkRuntime({
       resolveSecret: appId => apps.secretOf(appId),
       createTransport: async (appId, secret) => {
@@ -229,8 +229,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         ...(resolved.wsBaseUrl === resolved.baseUrl ? {} : { domain: resolved.wsBaseUrl }),
         onLog: (level, message) => { log.logEvent(level, 'lark-sdk', message) },
         onMessage: raw => {
-          // 开发用：把飞书推来的**原始事件体**落一行日志，方便对照字段。
-          // 只在 devInject 打开时记，避免生产刷日志。
+          // Dev only: log the **raw event body** pushed by Feishu in one line for field comparison.
+          // Only logged when devInject is on, to avoid log spam in production.
           if (resolved.devInject === true) {
             let text: string
             try {
@@ -245,7 +245,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           const service = serviceFor(appId)
           if (service === undefined) return
 
-          // 飞书长连接是尽力送达：晚到的消息要标明它旧了，否则助手会把它当成刚刚发生的事。
+          // Feishu long connections are best-effort: late messages must be marked as old, or the assistant will treat them as happening just now.
           const arrivedAt = Date.now()
           const arrival = analyzeArrival(message, { now: () => arrivedAt })
           if (arrival.delayed) {
@@ -257,8 +257,8 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           void service.ingest(accepted).then(result => {
             const detail = `${message.chatId} ${message.messageId} ok=${String(result.ok)}${result.error === undefined ? '' : ` error=${result.error}`} track=${result.trackId ?? '-'}`
             log.logEvent(result.ok ? 'info' : 'warn', 'message-ingested', detail)
-            // 晚到意味着可能还有更早的消息没到：回头补一次。准时消息不触发，零额外调用。
-            // 去重由 imp 按 msgId 完成，所以重叠补漏是安全的。
+            // Arriving late may mean even earlier messages are missing: backfill once. On-time messages do not trigger it, so zero extra calls.
+            // Deduplication is handled by imp per msgId, so overlapping backfills are safe.
             if (arrival.delayed && result.ok) {
               void backfillArrival(client, message.chatId, accepted, () => false, item => service.ingest(item), {
                 log: (level, event, text) => { log.logEvent(level, event, text) },
@@ -310,7 +310,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       log: (level, event, detail) => { log.logEvent(level, event, detail) },
     })
 
-    // 扫码建应用：飞书应用凭据留在 lark，助手的「设定」交给 imp（§4.5）。
+    // Create an app via QR scan: Feishu app credentials stay in lark, and the assistant's profile goes to imp (§4.5).
     const registrar = new AppRegistrar({
       onCreated: async created => {
         apps.upsert({
@@ -318,7 +318,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           secret: created.secret,
           label: created.name ?? '飞书助手',
           domain: resolved.domain,
-          // 创建向导里选了「所有人可用」：当场记为已确认，用户不必事后再点一次确认条。
+          // "Open to everyone" was picked in the creation wizard: mark it acknowledged on the spot, so the user need not click the confirmation bar later.
           openToEveryone: created.openToEveryone === true,
         })
         await provisionAssistant(created)
@@ -335,13 +335,13 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
         if (app.impAppId !== undefined) {
           await serviceFor(app.appId)?.syncAssistantIdentity(app.impAppId).catch(() => undefined)
         }
-        // 群名可能被用户在飞书里改过：每次加载都重新对一次频道标签与 issue 标题。
+        // The group name may have been changed by the user in Feishu: recheck channel labels and issue titles on every load.
         await serviceFor(app.appId)?.refreshChannelLabels().then(changed => {
           if (changed > 0) log.logEvent('info', 'lark-labels-refreshed', `${app.appId}: ${String(changed)}`)
         }).catch(error => {
           log.logEvent('warn', 'lark-labels-refresh-failed', error instanceof Error ? error.message : String(error))
         })
-        // WS 连不上期间飞书会丢推送：按 track 的时间游标把漏掉的消息补进来。
+        // Feishu drops pushes while the WS is disconnected: backfill missed messages using each track's time cursor.
         await backfillChats(app.appId).catch(error => {
           log.logEvent('warn', 'lark-backfill-failed', error instanceof Error ? error.message : String(error))
         })
@@ -431,11 +431,11 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     if (registered !== undefined) host.effect?.(() => registered, 'dsh-magica-imp-lark: api')
     log.logEvent('info', 'lark-api-ready', apiPath)
 
-    // 出向：全插件只注册一次（label 固定 lark），用 route.trackId 找回具体 chat 与所属应用。
+    // Outbound: registered only once for the whole plugin (label fixed to lark); use route.trackId to find the concrete chat and owning app.
     const offResponse = imp.messages.onResponse(resolved.label, async (message, route) => {
       const session = route === undefined ? undefined : sessions.byTrack(route.trackId)
       if (session === undefined) {
-        // 出向必须说清楚为什么发不出去，不能让调用方只看到 delivery-failed。
+        // Outbound must explain why delivery failed; callers should not see only delivery-failed.
         log.logEvent('warn', 'lark-response-no-chat', `track=${route?.trackId ?? '-'}`)
         return { ok: false, error: 'no-chat' }
       }
@@ -465,7 +465,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     const primary = firstAppId === undefined ? undefined : serviceFor(firstAppId)
     if (primary !== undefined) host.provide?.('imp-lark', primary)
 
-    // 注册到 imp 的接入方列表（设置页展示）
+    // Register in imp's integration list (shown on the settings page)
     const integrations = (imp as unknown as {
       integrations?: {
         register?: (item: unknown) => (() => void) | undefined
@@ -491,7 +491,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       }
     }
 
-    // 自定义上下文交给 imp（§6.4）：lark 只注册数据节点，注入与压缩后重投由 imp 负责。
+    // Custom contexts are handed to imp (§6.4): lark only registers data nodes; injection and re-injection after compaction are imp's job.
     const contexts = (imp as unknown as {
       contexts?: Parameters<typeof registerLarkContexts>[0]['contexts']
     }).contexts
@@ -518,7 +518,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
       log.logEvent('warn', 'lark-contexts-unavailable', 'imp 未提供 contexts 注册表')
     }
 
-    // 交互（审批 / 提问）同样由 imp 驱动：lark 只负责把事件变成卡片、把卡片变成答复。
+    // Interactions (approvals / questions) are also imp-driven: lark only turns events into cards and cards into answers.
     const interactionFace = (imp as unknown as {
       interactions?: { onInteraction(label: string, deliver: (event: LarkInteractionEvent) => Promise<void> | void): () => void }
     }).interactions
@@ -531,7 +531,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           log.logEvent('warn', 'lark-interaction-unroutable', `${event.interaction.id} track=${event.trackId ?? '-'}`)
           return
         }
-        // 助手会话只读：审批在 imp 侧已被一律拒绝，这里只发提问卡。
+        // Assistant sessions are read-only: approvals are always rejected on the imp side, so only question cards are sent here.
         const options = (event.interaction.options ?? []).map(option => ({ label: option.label, value: option.label }))
         const input = {
           interactionId: event.interaction.id,
@@ -543,7 +543,7 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
           ...(options.length === 0 ? { allowCustom: true } : {}),
           ...(event.interaction.multiSelect === true ? { multiple: true } : {}),
         }
-        // 多选提交时要按原题面把 chk_i 映射回 label，所以把题面记在 service 上。
+        // Multi-select submit must map chk_i back to labels from the original question, so remember the question on the service.
         serviceFor(session.appId)?.rememberQuestion(input)
         const card = questionCard(input)
         await outbound.sendCard({ chatId: session.chatId }, card)
@@ -562,11 +562,11 @@ export function apply(ctx: unknown, config: LarkConfig = {}): void {
     log.logEvent('warn', 'lark-disabled', '缺少 imp 服务或飞书凭据，未挂路由')
   }
 
-  // 应用记录由 `LarkAppsStore` 维护（扫码创建、密钥、白名单都在里面）。这里不再写它：
-  // 早先这里会用「只含 appId」的一条记录整体覆盖，把 secret / impAppId / 白名单清掉。
+  // App records are maintained by `LarkAppsStore` (QR creation, secret, allowlist all live there). Nothing is written here anymore:
+  // this used to overwrite the whole record with an "appId only" entry, wiping secret / impAppId / allowlist.
 }
 
-/** 供测试与调试：返回存储根。 */
+/** For tests and debugging: return the storage root. */
 export function storageRoot(config: LarkConfig = {}): string {
   return resolveConfig(config).root
 }

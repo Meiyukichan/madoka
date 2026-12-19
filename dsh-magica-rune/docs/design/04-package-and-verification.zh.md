@@ -16,35 +16,35 @@ dsh-magica-rune/
   tsconfig.dts.json
   cordis.patch.yml
   locale/
-    zh.json                  ← meta.title / meta.description（Plugins 页显示名）
-    en.json                  ← 必须存在，否则一个语言都不读
+    zh.json                  ← meta.title / meta.description (display name on the Plugins page)
+    en.json                  ← must exist, otherwise no language is read at all
   resources/
-    dsh-plugins-principles/SKILL.md  ← 随包发布的内置技能（files 覆盖）
+    dsh-plugins-principles/SKILL.md  ← built-in skill shipped with the package (covered by files)
   assets/
-    icon-180.png             ← 相对路径，≤256 KiB
+    icon-180.png             ← relative path, ≤256 KiB
   scripts/
-    build.mjs                ← esbuild CLI：lib/index.js + lib/client.js（压缩）+ 可选 dts
-    clean.mjs                ← 清 lib/（含 *.js.map 残留）
+    build.mjs                ← esbuild CLI: lib/index.js + lib/client.js (minified) + optional dts
+    clean.mjs                ← clean lib/ (including leftover *.js.map)
   src/
-    index.ts                 ← host 入口：name / inject / Config / apply
+    index.ts                 ← host entry: name / inject / Config / apply
     config.ts  namespace.ts  policy.ts  state.ts
     workspace.ts  guard.ts  restrict.ts  skill-gate.ts  catalog.ts  router.ts
-    builtin-skill.ts         ← 内置技能 provider（registerProvider）
-    client.ts                ← client 入口：inject + re-export apply
+    builtin-skill.ts         ← built-in skill provider (registerProvider)
+    client.ts                ← client entry: inject + re-export apply
     shared/
-      ability.ts  dsh.ts     ← 纯数据层 + dsh 结构性类型
+      ability.ts  dsh.ts     ← pure data layer + dsh structural types
     client/
       index.ts               ← apply(ctx)
-      controller.ts          ← async 数据/写入（乐观锁 + 重试）
-      store.ts               ← defineStore 视图状态
-      AbilitySection.tsx     ← 根组件
-      tabs.tsx  parts.tsx    ← tab 容器 / zone / 药丸 / 下拉 / 确认弹窗
-      styles.ts              ← CSS 文本常量 + <style data-plugin> 注入
+      controller.ts          ← async data/write (optimistic lock + retry)
+      store.ts               ← defineStore view state
+      AbilitySection.tsx     ← root component
+      tabs.tsx  parts.tsx    ← tab container / zone / pill / dropdown / confirm dialog
+      styles.ts              ← CSS text constants + <style data-plugin> injection
       nav-icon.ts            ← MutationObserver + mask hack
-      categorize.ts          ← 工具分类 + 搜索匹配
-      face.ts  icons.tsx     ← 注入面 / 图标
-      locales.ts             ← zh / en 字典
-  lib/                       ← 产物：index.js / client.js / types/**
+      categorize.ts          ← tool categorization + search matching
+      face.ts  icons.tsx     ← injection face / icons
+      locales.ts             ← zh / en dictionaries
+  lib/                       ← artifacts: index.js / client.js / types/**
   tests/
     ability.test.ts  policy.test.ts  state.test.ts
     categorize.test.ts  builtin-skill.test.ts  artifacts.test.ts
@@ -167,8 +167,8 @@ dsh-magica-rune/
 ## 3. `cordis.patch.yml`（可直接采用）
 
 ```yaml
-# 刻意不写 config：默认值由 Config schema 的 .default() 提供（src/config.ts）。
-# 用户的配置由「能力管理」页写入 **profile 自己的** cordis.patch.yml。
+# Deliberately no config: defaults come from the Config schema's .default() (src/config.ts).
+# User configuration is written by the "Ability" page into **the profile's own** cordis.patch.yml.
 - insert:
     - id: dsh-magica-rune
       name: dsh-magica-rune
@@ -213,9 +213,9 @@ dsh-magica-rune/
 ```yaml
 # Your patch layer for this dsh profile, applied after every bundle layer:
 []
-- id: dsh-magica-rune          # ← 只是按 id 定位，没有 insert：这是在「覆盖」bundle 层那条 insert 行
+- id: dsh-magica-rune          # ← locates the row by id only, no insert: this overrides the bundle layer's insert row
   name: dsh-magica-rune
-  config:                      # ← 整段替换 bundle 行（原来没有 config），不深合并
+  config:                      # ← replaces the whole bundle row (which had no config), no deep merge
     tools:
       global:
         disabled: [bash]
@@ -251,7 +251,7 @@ import { fileURLToPath } from 'node:url'
 const pkgName = 'dsh-magica-rune'
 const cli = fileURLToPath(new URL('../node_modules/esbuild/bin/esbuild', import.meta.url))
 
-/** 模块表里的 9 个基线 specifier（packages/client/web/src/platform.ts:7-21），其余一律打进 bundle。 */
+/** The 9 baseline specifiers in the module table (packages/client/web/src/platform.ts:7-21); everything else is bundled. */
 const CLIENT_EXTERNALS = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots',
@@ -263,22 +263,22 @@ function run(args) {
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
 
-// ① host 半侧（ESM / node）
+// ① host half (ESM / node)
 run([
   'src/index.ts', '--bundle', '--format=esm', '--platform=node', '--target=node22',
   '--minify', '--legal-comments=none', '--outfile=lib/index.js',
-  '--external:@deepseek-ai/*',            // 与宿主共享实例，不打包
+  '--external:@deepseek-ai/*',            // shares the instance with the host, not bundled
 ])
 
-// ② client 半侧（CJS 闭包工厂 / browser）
+// ② client half (CJS closure factory / browser)
 run([
   'src/client.ts', '--bundle', '--format=cjs', '--platform=browser', '--target=es2022',
   '--jsx=automatic', '--minify', '--legal-comments=none',
-  '--outfile=lib/client.js',   // 不产出 sourcemap：lib/ 只允许 index.js / client.js（+ types/）
-  // 三段必须严格：banner 的 load 行 + intro 的 module 声明，footer 收尾
+  '--outfile=lib/client.js',   // no sourcemap: lib/ only allows index.js / client.js (+ types/)
+  // All three parts must be exact: the banner load line + the intro module declaration, closed by the footer
   `--banner:js=window.__ModuleLoader__.load({ id: ${JSON.stringify(pkgName)}, factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;`,
   '--footer:js=return module.exports; } });',
-  // 三个 define 缺一不可（tsdown.client.ts:522-527 的注释解释了 zustand 的 import.meta 探测）
+  // All three defines are mandatory (the tsdown.client.ts:522-527 comment explains zustand's import.meta probe)
   '--define:process.env.NODE_ENV="production"',
   '--define:import.meta.env.MODE="production"',
   '--define:import.meta.env="{\\"MODE\\":\\"production\\"}"',
@@ -328,7 +328,7 @@ return module.exports; } });
 ## 5. `locale/*.json`
 
 ```json
-// locale/en.json（必须存在）
+// locale/en.json (must exist)
 {
   "meta": {
     "title": "Ability",
@@ -357,12 +357,12 @@ return module.exports; } });
 packages:
   - '.'
 
-# 单包工程：'.' 必须在列表里，否则 pnpm 不认为它是 workspace 成员。
-# autoInstallPeers: false —— 本包的 @deepseek-ai/* 全是 peerDependencies，由宿主运行时提供；
-# 让 pnpm 自动装 peer 会去 registry 拉，拉到的同名版本与 0.2.0-rc.2 不兼容，会污染 node_modules。
+# Single-package project: '.' must be listed, or pnpm does not treat it as a workspace member.
+# autoInstallPeers: false — this package's @deepseek-ai/* are all peerDependencies, provided by the host runtime;
+# letting pnpm auto-install peers would pull them from the registry, and the same-named versions there are incompatible with 0.2.0-rc.2, polluting node_modules.
 autoInstallPeers: false
 
-# pnpm 11 构建脚本白名单（写在 workspace 根才生效）
+# pnpm 11 build-script allowlist (only takes effect at the workspace root)
 allowBuilds:
   esbuild: false
 ```

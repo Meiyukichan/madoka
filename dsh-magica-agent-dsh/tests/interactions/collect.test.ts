@@ -12,7 +12,7 @@ afterEach(() => {
   resetMagicaSessionCache()
 })
 
-/** 直接在白名单里登记，省掉台账文件。 */
+/** Register directly in the allowlist to skip the ledger file. */
 function ctxWith(...sessionIds: string[]) {
   const ctx = fakeCtx()
   for (const id of sessionIds) noteMagicaSession(id)
@@ -70,8 +70,8 @@ describe('collectPendingInteractions', () => {
   })
 
   it('非台账会话一律过滤；可按 sessionId 过滤；按 since 升序', async () => {
-    // 两条会话各用**独立的 ctx**：fakeCtx.invoke 只调第一个监听器，
-    // 同一个 ctx 上装两个 answerer 时第二个永远收不到（测试桩的局限，不是实现问题）。
+    // The two sessions each use a **separate ctx**: fakeCtx.invoke only calls the first listener,
+    // so with two answerers on one ctx the second never receives anything (a test-double limitation, not an implementation problem).
     const ctxA = fakeCtx()
     const ctxB = fakeCtx()
     noteMagicaSession('a')
@@ -104,7 +104,7 @@ describe('collectPendingInteractions', () => {
   it('审批的 args 会被截断（clipArgs），并保留 toolName/callId/displayReason', async () => {
     const ctx = ctxWith('s-app')
     const longArgs = JSON.stringify({ cmd: 'x'.repeat(5000) })
-    // dsh 0.2 的 ApprovalRequestEvent **没有 args**：入参由 resolveArgs 按 callId 反查
+    // dsh 0.2's ApprovalRequestEvent has **no args**: args are looked up by resolveArgs via callId
     installApprovalAnswerer(ctx, 's-app', {}, () => longArgs)
     const held = ctx.invoke(
       'approval/request',

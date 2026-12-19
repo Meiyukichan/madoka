@@ -1,13 +1,15 @@
 /**
- * 嵌入式目录选择器（受控组件，不占任何 slot）。
+ * Embedded directory picker (controlled component, occupies no slot).
  *
- * 从 dsh 官方 `ui-directory-picker-browse` 的组件 fork 并加固：
- * ① 全部输入走 props（不依赖 ui-workspace 服务）；② 落点记忆与宿主平台推断；③ 盘符快切。
+ * Forked from dsh's official `ui-directory-picker-browse` component and hardened:
+ * ① all inputs come via props (no ui-workspace service dependency); ② landing memory and host platform inference;
+ * ③ quick drive switching.
  *
- * 不变量（见 `docs/design/04-client.zh.md` §1.3）：
- * - 同一时刻只有一个扫描有效（新扫描 abort 旧的，`requestSeq` 守卫所有 setState）；
- * - 导航落地不闪中间帧（目标腿 + 父腿合成一次两栏；父腿 200 ms 未回先落单栏，晚到升级）；
- * - 所有副作用可逆（卸载 / 关闭时 abort + 清计时器）。
+ * Invariants (see `docs/design/04-client.zh.md` §1.3):
+ * - Only one scan is valid at a time (a new scan aborts the old one; `requestSeq` guards all setState calls);
+ * - Navigation does not flash an intermediate frame (target leg + parent leg compose one two-column view; if the
+ *   parent leg has not returned in 200 ms, land the single column first and upgrade when it arrives);
+ * - All side effects are reversible (abort + clear timers on unmount / close).
  *
  * @module dsh-magica-spellbook/client/directory-browser
  */
@@ -15,7 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { filterEntries, prefixWithin } from './filter.ts'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-// 图标全部来自 primitives 的真实组件；本目录自包含（发布时只带 src/client/directory-browser）
+// All icons come from real primitives components; this directory is self-contained (only src/client/directory-browser is published)
 import {
   IconCheckOutlineRegular,
   IconChevronRightOutlineRegular,
@@ -26,14 +28,14 @@ import {
 } from './icons.ts'
 import css from './DirectoryBrowser.module.css'
 
-/** 一行目录 / 一个面包屑。 */
+/** One directory row / one breadcrumb. */
 export interface DirectoryEntry {
   name: string
   path: string
   hidden: boolean
 }
 
-/** 一层目录 + 其祖先链。 */
+/** One directory level + its ancestor chain. */
 export interface DirectoryListing {
   path: string
   home: string
@@ -42,10 +44,10 @@ export interface DirectoryListing {
   truncated: boolean
 }
 
-/** 翻译函数形状。 */
+/** Translate function shape. */
 export type Translate = (key: string, params?: Record<string, unknown>) => string
 
-/** 组件入参（全部受控）。 */
+/** Component props (all controlled). */
 export interface DirectoryBrowserProps {
   open: boolean
   listDirectory: (path?: string, signal?: AbortSignal) => Promise<DirectoryListing>
@@ -59,13 +61,13 @@ export interface DirectoryBrowserProps {
   onPathChange?: (path: string | null) => void
 }
 
-/** 父腿兜底等待（超过就先落单栏）。 */
+/** Parent-leg fallback wait (beyond this, land the single column first). */
 const PARENT_LEG_WAIT_MS = 200
-/** 慢扫描提示延迟。 */
+/** Delay before showing the slow-scan hint. */
 const SLOW_SCAN_DELAY_MS = 300
-/** 盘符请求超时。 */
+/** Drive-list request timeout. */
 const DRIVES_TIMEOUT_MS = 5_000
-/** 盘符失败缓存时长（避免每次打开都重打 404）。 */
+/** How long a failed drive lookup is cached (avoids hitting 404 again on every open). */
 const DRIVES_FAIL_TTL_MS = 60_000
 
 interface DrivesResult {
@@ -77,7 +79,7 @@ interface DrivesResult {
 const lastNavigatedPath: { value: string | null } = { value: null }
 const drivesCache: { value: DrivesResult | null } = { value: null }
 const hostHomeCache: { value: string | null } = { value: null }
-/** `defaultTopLevel()` 的缓存（`undefined` 表示还没算过，`null` 表示"算不出来"）。 */
+/** Cache for `defaultTopLevel()` (`undefined` = not computed yet, `null` = "cannot be determined"). */
 const topLevelCache: { value: string | null | undefined } = { value: undefined }
 
 function hostIsWindows(): boolean {
@@ -92,25 +94,25 @@ function rootOf(path: string): string | undefined {
 }
 
 /**
- * 首屏落点。
+ * Initial landing path.
  *
- * **算不出来就返回 `undefined`**（而不是硬落 `C:\` / `/`）：落根目录会把整块磁盘或整个文件系统
- * 当列表展示，既慢又容易误操作；`undefined` 让调用方走"空态 + 提示选择"。
- * 结果会缓存（`A-050/A-210`）。
+ * **Return `undefined` when it cannot be determined** (rather than forcing `C:\` / `/`): landing at the root would
+ * list an entire disk or filesystem, which is slow and error-prone; `undefined` lets the caller show an empty state
+ * with a prompt to choose. The result is cached (`A-050/A-210`).
  */
 function defaultTopLevel(): string | undefined {
   if (topLevelCache.value !== undefined) return topLevelCache.value ?? undefined
   const home = hostHomeCache.value
-  // home 还不知道时**不要**把 null 缓存下来：否则这一页里永远算不出平台根（b.md:592
-  // 要求"第二次起能落到 C:\ 或 /"）
+  // When home is not known yet, **do not** cache null: otherwise the platform root can never be resolved on this page
+  // (b.md:592 requires "from the second time on it can land at C:\ or /")
   if (home === null) return undefined
   topLevelCache.value = rootOf(home) ?? null
   return topLevelCache.value ?? undefined
 }
 
 /**
- * 错误文案（D8）：优先取 Host 的**业务错误**（{ rpcError: { message } }），
- * 这才是用户能看懂的那句；裸 Error.message 常常是 HTTP 500 之类。
+ * Error text (D8): prefer the Host's **business error** ({ rpcError: { message } }),
+ * which is the message users can understand; a bare Error.message is often something like HTTP 500.
  */
 function failureText(cause: unknown): string {
   if (typeof cause === 'object' && cause !== null) {
@@ -137,8 +139,8 @@ function joinPath(base: string, name: string): string {
 }
 
 /**
- * 嵌入式目录选择器。
- * @param props - 见 `DirectoryBrowserProps`。
+ * Embedded directory picker.
+ * @param props - See `DirectoryBrowserProps`.
  */
 export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactElement | null {
   const { open, busy, t } = props
@@ -156,22 +158,22 @@ export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactEleme
   const [drives, setDrives] = useState<string[]>([])
 
   const requestSeq = useRef(0)
-  /** 打开代际：关闭后异步回包不许再 setState（D7，旧实现 openGeneration）。 */
+  /** Open generation: async replies must not setState after close (D7, old implementation `openGeneration`). */
   const openGeneration = useRef(0)
-  /** onCommit 进行中：冻结视图（D10，旧实现 committing）。 */
+  /** While onCommit is running, freeze the view (D10, old implementation `committing`). */
   const [committing, setCommitting] = useState(false)
-  /** 内容区（焦点恢复时按 ria-current 找行，A-084/A-215）。 */
+  /** Content area (when restoring focus, find the row by `aria-current`; A-084/A-215). */
   const contentRef = useRef<HTMLDivElement | null>(null)
-  /** 路径输入框（首屏焦点）。 */
+  /** Path input (initial focus). */
   const pathInputRef = useRef<HTMLInputElement | null>(null)
-  /** 落地下一步要把焦点放回行上。 */
+  /** Whether focus should return to a row after landing. */
   const rowFocusWant = useRef(false)
   const scanAbort = useRef<AbortController | null>(null)
   const parentTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const slowTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const listDirectoryRef = useRef(props.listDirectory)
   listDirectoryRef.current = props.listDirectory
-  /** 最新的 props（`navigate` 依赖为空时靠它读取外部输入，避免身份抖动导致请求风暴）。 */
+  /** Latest props (`navigate` has empty deps and reads external input here, avoiding identity churn and request storms). */
   const propsRef = useRef(props)
   propsRef.current = props
 
@@ -200,16 +202,16 @@ export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactEleme
       if (slowTimer.current !== null) clearTimeout(slowTimer.current)
       slowTimer.current = setTimeout(() => setShowSlowHint(true), SLOW_SCAN_DELAY_MS)
 
-      // `undefined` 不是"别扫"，而是"**让宿主用自己的 homedir**"（A-210）：
-      // `listDirectory` 的签名就是 `path?: string`，宿主按缺省解析。
-      // 早前把 undefined 当空态直接返回，导致首次打开是纯白面板。
+      // `undefined` does not mean "don't scan", it means "**let the host use its own homedir**" (A-210):
+      // `listDirectory` takes `path?: string` and the host resolves the default.
+      // Earlier, undefined was treated as an empty state and returned immediately, leaving a blank panel on first open.
       const targetLeg = listDirectoryRef.current(target, controller.signal)
       const parentTarget = target === undefined ? null : parentPathOf(target)
       const parentLeg =
         parentTarget === null
           ? Promise.resolve(null)
-          : // 父腿必须**立刻**挂上 catch：目标腿失败或 seq 过期时没人 await 它，
-            // 否则就是一条 Uncaught (in promise)（真机上会被报成插件崩溃）
+          : // The parent leg must attach a catch **immediately**: if the target leg fails or seq is stale nobody awaits it,
+            // which otherwise becomes an Uncaught (in promise) (reported as a plugin crash in production)
             listDirectoryRef.current(parentTarget, controller.signal).catch(() => null)
 
       void targetLeg
@@ -221,7 +223,7 @@ export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactEleme
 
           let landedParent: DirectoryListing | null = null
           let landed = false
-          // 父腿最多等 200 ms：超时先落单栏，晚到的原地升级
+          // Wait 200 ms at most for the parent leg: on timeout land the single column first, then upgrade in place when it arrives
           parentTimer.current = setTimeout(() => {
             if (requestSeq.current !== seq || landed) return
             landed = true
@@ -256,8 +258,8 @@ export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactEleme
           setError(failureText(cause))
         })
     },
-    // 依赖固定为空：外部输入全走 propsRef。早前用 `[props]`，消费方每次重渲染都会换掉
-    // navigate 身份 → 首屏 effect 重跑 → 双请求风暴（G1 核对表 P0-2）。
+    // Dependencies are always empty: all external input goes through propsRef. Earlier `[props]` changed the
+    // navigate identity on every consumer re-render → the initial effect re-ran → double-request storm (G1 checklist P0-2).
     [],
   )
 
@@ -266,8 +268,8 @@ export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactEleme
     navigate(lastNavigatedPath.value ?? defaultTopLevel())
   }, [open, navigate])
 
-  // 落地后把焦点放回"可操作的地方"（A-084/A-215）：
-  // 有编辑中的路径就留在输入框；否则落到选中行（`aria-current` 就是锚点）。
+  // After landing, return focus to "something actionable" (A-084/A-215):
+  // if a path is being edited, stay in the input; otherwise go to the selected row (`aria-current` is the anchor).
   useEffect(() => {
     if (!open || listing === null) return
     if (draft !== null) return
@@ -279,8 +281,8 @@ export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactEleme
         return
       }
     }
-    // 扫描回包不应该把焦点从"正在别处操作的用户"手里抢走：
-    // 只有焦点还落在 body 上（= 没人接管）时才补一次
+    // A scan reply should not steal focus from a user working elsewhere:
+    // only restore it when focus is still on body (= nobody has taken over)
     if (typeof document !== 'undefined' && document.activeElement === document.body) {
       row?.focus()
     }
@@ -332,19 +334,19 @@ export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactEleme
 
   if (!open) return null
 
-  // 路径草稿只过滤**当前列**：不触发任何网络请求（预览腿在 0.2 明确不做）
+  // The path draft only filters the **current column**: no network requests (the preview leg is explicitly out of scope for 0.2)
   const visibleEntries = filterEntries(
     listing?.entries ?? [],
     draft === null ? '' : prefixWithin(listing?.path, draft),
     showHidden,
     selected?.path,
   )
-  // 落点优先级：**选中项优先**（diff C14 / 旧实现 `:506`）。早前草稿优先——
-  // 没按过 Enter 的路径也能被「打开」提交，等于跳过宿主的目录校验。
-  // 想提交手输路径仍可以：先 Enter（会 navigate 过去），再打开。
+  // Landing priority: **the selected entry wins** (diff C14 / old implementation `:506`). Earlier the draft won —
+  // a path that never had Enter pressed could still be submitted via "open", skipping the host's directory validation.
+  // A typed path can still be submitted: press Enter first (which navigates), then open.
   const targetPath = selected?.path ?? listing?.path ?? draft ?? null
   const emptyHint = !loading && error === null && listing === null
-  // 盘符栏的 aria-label：翻译不到时不挂（防读屏念 key 原文，D10）
+  // Drive-bar aria-label: omit it when not translated (prevents screen readers from reading the raw key, D10)
   const drivesLabel = t('browser.drives')
   const driveBarLabel = drivesLabel === 'browser.drives' ? null : drivesLabel
   const windowsHost = /^[A-Za-z]:[\\\\/]/.test(listing?.home ?? hostHomeCache.value ?? '')
@@ -379,7 +381,7 @@ export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactEleme
     }
   }
 
-  /** 忙碌 / 有草稿时拒绝关闭：点遮罩或按 Esc 不该丢掉正在做的事（A-253 / B-006）。 */
+  /** Refuse to close while busy / a draft exists: clicking the overlay or pressing Esc should not discard work in progress (A-253 / B-006). */
   const requestClose = (): void => {
     if (props.busy || creating || committing || draft !== null || folderDraft !== null) return
     props.onClose()
@@ -427,8 +429,8 @@ export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactEleme
         )}
       </div>
 
-      {/* 盘符栏（D10）：没有盘符且不是 Windows 时给 POSIX `/` 兜底入口；
-          aria-label 只在真的翻译到时才挂（否则读屏会念 key 原文） */}
+      {/* Drive bar (D10): with no drives and not Windows, provide `/` as the POSIX fallback;
+          attach aria-label only when actually translated (otherwise screen readers read the raw key) */}
       <div className={css.driveBar} {...(driveBarLabel === null ? {} : { 'aria-label': driveBarLabel })}>
         {(drives.length === 0 && !windowsHost ? ['/'] : drives).map((drive) => (
           <button
@@ -446,7 +448,7 @@ export function DirectoryBrowser(props: DirectoryBrowserProps): React.ReactEleme
         {listing?.truncated === true ? (
           <div className={css.status} role="status">{t('browser.truncated')}</div>
         ) : null}
-        {/* 首屏扫描失败/宿主还没返回时给一行提示，别留纯白面板（T9） */}
+        {/* Show a hint line when the initial scan fails / the host has not replied yet, instead of a blank panel (T9) */}
         {emptyHint ? (
           <div className={css.status} role="status">{t('browser.empty')}</div>
         ) : null}

@@ -77,7 +77,7 @@
 
 2. **禁未捕获异常 / 未处理 reject**：所有可能抛错的路径必须 `try/catch` 或 `.catch()`；HTTP handler 先 `if (!res.headersSent)` 再写错误响应。未处理 reject 会让 fiber 出错，甚至中断 web 进程或致 profile 启动失败（fail-loud）。
 
-3. **副作用必须可逆**：service / event / slot / 定时器 / `<style>` 都必须可 dispose，并统一收口到 `ctx.effect(() => { ... return dispose }, 'label')`。**例外**：用 `process.env.NODE_TLS_REJECT_UNAUTHORIZED='0'` 对接企业内网自签证书（IDaaS / InferHub 等）不视为 P0，但推荐改用限定作用域的 `https.Agent({ rejectUnauthorized: false })`。
+3. **副作用必须可逆**：service / event / slot / 定时器 / `<style>` 都必须可 dispose，并统一收口到 `ctx.effect(() => { ... return dispose }, 'label')`。**例外**：用 `process.env.NODE_TLS_REJECT_UNAUTHORIZED='0'` 对接私有网络自签证书（如 SSO / 内部模型网关）不视为 P0，但推荐改用限定作用域的 `https.Agent({ rejectUnauthorized: false })`。
 
 4. **可选 service 用 `ctx.get('xxx')` 并处理 `undefined`；硬依赖才 `inject: ['xxx']`**。不得访问未声明 inject 的 service 属性。
 
@@ -119,8 +119,8 @@
 
    ```tsx
    import type { Context } from '@deepseek-ai/cordis'
-   import type {} from '@deepseek-ai/dsh-client-ui-renderer/client' // 合并 ctx.slots
-   import type {} from '@deepseek-ai/dsh-client-locale/client'      // 合并 ctx.locale
+   import type {} from '@deepseek-ai/dsh-client-ui-renderer/client' // augments ctx.slots
+   import type {} from '@deepseek-ai/dsh-client-locale/client'      // augments ctx.locale
    import { defineStore } from '@deepseek-ai/dsh-client-store'
 
    declare module '@deepseek-ai/dsh-client-ui-slots' {

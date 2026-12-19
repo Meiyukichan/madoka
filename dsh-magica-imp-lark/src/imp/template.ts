@@ -1,8 +1,8 @@
 /**
- * lark 的 imp 模板：一个平台一个模板，label 固定 `lark`。
+ * lark's imp template: one template per platform, with the label fixed to `lark`.
  *
- * **不带预填人格**：模板只声明平台能力（这个助手从哪收消息、附件怎么进来）。人格属于每个
- * 助手自己，由用户在建助手时填写；这里预填一段通用人格，用户还得先删掉它才能写自己的。
+ * **No prefilled persona**: the template only declares platform capabilities (where this assistant receives messages, how attachments come in). Persona belongs to each
+ * assistant itself and is filled in by the user when creating it; prefilling a generic persona here would force the user to delete it before writing their own.
  *
  * @module dsh-magica-imp-lark/imp/template
  */

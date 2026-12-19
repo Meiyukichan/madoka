@@ -1,19 +1,19 @@
 /**
- * XML 转义、字数截断与"数据节点 → 子 XML"的统一渲染。
+ * XML escaping, text truncation, and unified rendering from data nodes to child XML.
  *
- * 所有子 XML 都从这里出去：**builder 内部不手写转义**，插件也只给数据（`ImpXmlNode`），
- * 标签名与属性名走 `^[a-z][a-z0-9_]*$`。
+ * All child XML goes through here: **builders never escape by hand**, plugins only supply
+ * data (`ImpXmlNode`), and tag and attribute names must match `^[a-z][a-z0-9_]*$`.
  *
  * @module dsh-magica-castboard/host/imp/context/xml
  */
 export const TAG_PATTERN = /^[a-z][a-z0-9_]*$/
 
-/** 按码点计字（中文 1 字 = 1，emoji 也算 1）。 */
+/** Count characters by code point (CJK character = 1, emoji also = 1). */
 export function charLength(text: string): number {
   return [...text].length
 }
 
-/** 截到 `max` 个码点；返回是否截断。 */
+/** Truncate to `max` code points; returns whether truncation happened. */
 export function truncateText(text: string, max: number): { text: string; truncated: boolean } {
   if (max <= 0) return { text: '', truncated: text.length > 0 }
   const chars = [...text]
@@ -21,27 +21,28 @@ export function truncateText(text: string, max: number): { text: string; truncat
   return { text: chars.slice(0, max).join(''), truncated: true }
 }
 
-/** 文本转义：`& < >`。 */
+/** Escape text: `& < >`. */
 export function escapeXml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-/** 属性转义：在文本转义基础上再加 `"`。 */
+/** Escape attributes: text escaping plus `"`. */
 export function escapeXmlAttr(text: string): string {
   return escapeXml(text).replace(/"/g, '&quot;')
 }
 
 /**
- * 渲染单元：`text` / `lines` / `children` 三选一。
+ * Render unit: exactly one of `text` / `lines` / `children`.
  *
- * 类型来自契约包——插件与本包渲染的是同一套节点，不允许各定义一份（那样一改就漂移）。
+ * The type comes from the contract package: plugins and this package render the same node
+ * type, and defining it separately would drift on the next change.
  */
 import type { ImpXmlNode } from '@meiyukichan/dsh-magica-imp'
 
 export type { ImpXmlNode }
 
 /**
- * 把一个节点渲染成单根 XML。非法标签抛错（由调用方转成 warn 并跳过该条）。
+ * Render one node as single-root XML. An invalid tag throws (the caller turns it into a warn and skips the item).
  */
 export function renderNode(node: ImpXmlNode, depth = 0): string {
   if (depth > 2) throw new Error('xml node nesting exceeds 2 levels')
@@ -60,7 +61,7 @@ export function renderNode(node: ImpXmlNode, depth = 0): string {
   return `${head}</${node.tag}>`
 }
 
-/** 渲染属性表；键做同样的合法性校验。 */
+/** Render the attribute map; keys get the same validation. */
 export function renderAttrs(attrs: Readonly<Record<string, string>> | undefined): string {
   if (attrs === undefined) return ''
   const parts: string[] = []
@@ -71,7 +72,7 @@ export function renderAttrs(attrs: Readonly<Record<string, string>> | undefined)
   return parts.join(' ')
 }
 
-/** 自闭合元素（`<assistant … />`）。 */
+/** Self-closing element (`<assistant … />`). */
 export function selfClosing(tag: string, attrs: Readonly<Record<string, string>> = {}): string {
   const rendered = renderAttrs(attrs)
   return rendered === '' ? `<${tag} />` : `<${tag} ${rendered} />`

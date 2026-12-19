@@ -1,6 +1,6 @@
 /**
- * 发一张「多选 + 自定义输入」卡片（自定义内容也计入所选）。
- * 用法：node tools/send-card-multi.mjs [chat_id]
+ * Send a "multi-select + custom input" card (custom content also counts as selected).
+ * Usage: node tools/send-card-multi.mjs [chat_id]
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

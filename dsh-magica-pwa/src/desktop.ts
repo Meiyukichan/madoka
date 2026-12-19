@@ -1,14 +1,14 @@
 /**
- * 桌面 exe 的复制逻辑（纯函数，便于单测）。
+ * Desktop exe copy logic (pure functions, easy to unit test).
  *
- * 宿主加载时只做一件事：桌面缺 exe 就从插件包内 `build/` 补一份。
- * 复制失败由调用方 catch 并记日志，绝不把错误抛出到插件 fiber。
+ * On load the host does one thing: if the desktop exe is missing, copy one from the plugin package's `build/`.
+ * Copy failures are caught and logged by the caller; errors must never be thrown into the plugin fiber.
  * @module dsh-magica-pwa/desktop
  */
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-/** 桌面快捷方式文件名（与 Rust build.rs / 构建脚本一致）。 */
+/** Desktop executable filename (matches Rust build.rs / build scripts). */
 export const PWA_EXE_NAME = 'DeepSeek Harness Pwa.exe'
 
 export type EnsureDesktopResult =
@@ -16,19 +16,19 @@ export type EnsureDesktopResult =
   | { status: 'copied'; targetPath: string }
   | { status: 'missing-source'; sourcePath: string; targetPath: string }
 
-/** 桌面 exe 的目标路径。 */
+/** Target path for the desktop exe. */
 export function desktopExePath(home: string): string {
   return join(home, 'Desktop', PWA_EXE_NAME)
 }
 
-/** 插件包内随包发布的 exe 路径。 */
+/** Path to the exe shipped inside the plugin package. */
 export function bundledExePath(packageRoot: string): string {
   return join(packageRoot, 'build', PWA_EXE_NAME)
 }
 
 /**
- * 桌面缺失时从插件包复制 exe；桌面已有文件则保持不动。
- * 目录不存在时自动创建；源文件缺失返回 `missing-source`（不抛错）。
+ * Copy the exe from the plugin package when the desktop copy is missing; leave an existing file untouched.
+ * Create the directory if needed; return `missing-source` when the source is missing (never throw).
  */
 export function ensureDesktopExe(sourcePath: string, targetPath: string): EnsureDesktopResult {
   if (existsSync(targetPath)) return { status: 'exists', targetPath }

@@ -1,4 +1,4 @@
-/** B11–B16 设备与工作区路由 */
+/** B11–B16 device and workspace routes */
 import type { FastifyInstance } from 'fastify'
 import type { AppContext } from '../context.js'
 import { authHook, userOf } from '../http/auth-hook.js'
@@ -10,26 +10,26 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: AppContext): voi
   const v1 = '/dsh-teamwork/v1'
   const signed = { preHandler: authHook(ctx, 'signed') }
 
-  /** B11 全量同步 */
+  /** B11 full sync */
   app.post(`${v1}/devices/batch`, signed, async (req) => {
     const body = (req.body ?? {}) as Record<string, unknown>
     assertNoUnknownFields(body, ['devices'])
     return ctx.devices.sync(userOf(req), body.devices)
   })
 
-  /** B12 在线设备（只返 active） */
+  /** B12 online devices (returns active only) */
   app.get(`${v1}/devices`, signed, async (req) => {
     const q = (req.query ?? {}) as Record<string, unknown>
     return ctx.devices.listActive(userOf(req), q.accountId)
   })
 
-  /** B13 我的设备（分页，含 inactive） */
+  /** B13 my devices (paginated, includes inactive) */
   app.get(`${v1}/devices/mine`, signed, async (req) => {
     const q = (req.query ?? {}) as Record<string, unknown>
     return ctx.devices.mine(userOf(req), normalizePage(q.pageNum), normalizePageSize(q.pageSize))
   })
 
-  /** B14 删设备 */
+  /** B14 delete device */
   app.delete<{ Params: { id: string } }>(`${v1}/devices/:id`, signed, async (req, reply) => {
     const id = int(req.params.id, 'id', { required: true, min: 1 })
     if (id === undefined) throw errors.invalidRequest('id 必须是正整数')
@@ -37,14 +37,14 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: AppContext): voi
     return reply.code(204).send()
   })
 
-  /** B15 工作区 upsert */
+  /** B15 workspace upsert */
   app.post(`${v1}/device-workspaces`, signed, async (req) => {
     const body = (req.body ?? {}) as Record<string, unknown>
     assertNoUnknownFields(body, ['instance', 'workspaceId', 'cwd', 'type', 'detail'])
     return ctx.devices.upsertWorkspace(userOf(req), body)
   })
 
-  /** B16 条件查询 */
+  /** B16 conditional query */
   app.get(`${v1}/device-workspaces`, signed, async (req) => {
     const q = (req.query ?? {}) as Record<string, unknown>
     return ctx.devices.listWorkspaces(userOf(req), q)

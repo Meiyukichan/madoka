@@ -1,7 +1,7 @@
 /**
- * 以 DSH 助手身份给单聊/群发一条文本（goal 的「完成后告知」走这里）。
- * 用法：node tools/reply-lark.mjs "文本" [chat_id]
- * 缺省 chat_id 取 .lark-app.json 里记录的 ownerChatId / research/owner-chat.txt。
+ * Send a text to a direct chat/group as the DSH assistant (the goal's "notify on completion" goes through here).
+ * Usage: node tools/reply-lark.mjs "text" [chat_id]
+ * Default chat_id comes from ownerChatId in .lark-app.json / research/owner-chat.txt.
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -52,9 +52,9 @@ if (body.code !== 0) {
   console.error(`send failed: ${JSON.stringify(body).slice(0, 300)}`)
   process.exit(1)
 }
-// 只记录默认单聊目标；显式传入的 chat_id（如群）不覆盖，避免把群当单聊发
+// Record only the default direct-chat target; an explicitly passed chat_id (e.g. a group) is not overwritten, avoiding treating a group as the direct chat
 if (process.argv[3] === undefined || process.argv[4] === undefined) {
-  // 默认路径才写（无显式 chat_id）
+  // Only write on the default path (no explicit chat_id)
 }
 if ((arg === '--file' ? process.argv[4] : process.argv[3]) === undefined) {
   writeFileSync(chatFile, chatId, 'utf8')

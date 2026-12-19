@@ -1,8 +1,8 @@
 /**
- * 模块级 runtime：槽位组件读它拿 `t` 与 `actions`。
+ * Module-level runtime: slot components read it to get `t` and `actions`.
  *
- * `install` / `release` **刻意不从包入口导出**：装配权只归 `surface.ts`；
- * 对外暴露会让第三方绕过 surface 覆盖，并误用 release 的身份比对语义。
+ * `install` / `release` are **deliberately not exported from the package entry**: only `surface.ts` may wire it;
+ * exposing them would let third parties bypass the surface and misuse release's identity-comparison semantics.
  *
  * @module dsh-magica-spellbook/client/panel/runtime
  */
@@ -10,7 +10,7 @@
 import type { InteractionActions } from './carrier.ts'
 import type { InteractionTranslate } from './locales.ts'
 
-/** 卡片渲染需要的外部输入。 */
+/** External input needed to render cards. */
 export interface InteractionRuntime {
   t: InteractionTranslate
   actions: InteractionActions
@@ -18,17 +18,17 @@ export interface InteractionRuntime {
 
 let current: InteractionRuntime | undefined
 
-/** 装 runtime（仅 surface 调用）。 */
+/** Install the runtime (called only by the surface). */
 export function installInteractionRuntime(next: InteractionRuntime): void {
   current = next
 }
 
-/** 读当前 runtime（槽位组件用）。 */
+/** Read the current runtime (used by slot components). */
 export function interactionRuntime(): InteractionRuntime | undefined {
   return current
 }
 
-/** 摘 runtime（只在 `current === candidate` 时清空，热重载不误清新装的那份）。 */
+/** Release the runtime (clears only when `current === candidate`, so hot reload does not wipe a freshly installed one). */
 export function releaseInteractionRuntime(candidate: InteractionRuntime): void {
   if (current === candidate) current = undefined
 }

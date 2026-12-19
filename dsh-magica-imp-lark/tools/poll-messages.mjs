@@ -1,10 +1,10 @@
 /**
- * 历史兜底：用 im/v1/messages 拉单聊最近消息，把游标之后的新主人消息补进 inbox。
+ * History fallback: use im/v1/messages to pull recent direct-chat messages and backfill new owner messages after the cursor into the inbox.
  *
- * 用途：长连接掉线时消息不会重推，这里按 create_time 补课；与 listen-lark 共用同一份
- * inbox.jsonl，靠 message_id 去重。
+ * Purpose: messages are not re-pushed while the long connection is down, so this catches up by create_time; it shares
+ * inbox.jsonl with listen-lark and dedupes by message_id.
  *
- * 用法：node tools/poll-messages.mjs
+ * Usage: node tools/poll-messages.mjs
  */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -77,7 +77,7 @@ const fresh = items
   .filter(item => item.message_id && !seen.has(item.message_id))
   .filter(item => Number(item.create_time ?? 0) > Number(cursor.lastCreateTime ?? 0))
   .sort((a, b) => Number(a.create_time) - Number(b.create_time))
-  // 兜底上限：单次最多补拉 N 条（默认 50），只保留最近 7 天，避免一次灌入大量历史
+  // Fallback cap: at most N messages per run (default 50), keeping only the last 7 days, to avoid flooding in lots of history
   .slice(-Math.max(1, Number(process.env['LARK_MAX_APPEND'] ?? 50)))
   .filter(item => Date.now() - Number(item.create_time ?? 0) <= 7 * 24 * 3600_000)
 
@@ -170,7 +170,7 @@ for (const item of fresh) {
       const local = await downloadAttachment(item.message_id, attachment)
       if (local !== undefined) attachment.localPath = local
     } catch {
-      // 下载失败不阻塞入库
+      // A failed download does not block storing the entry
     }
   }
   const entry = {

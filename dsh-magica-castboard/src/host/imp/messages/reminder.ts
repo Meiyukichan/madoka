@@ -71,7 +71,7 @@ export class ReminderTally {
     if (every <= 0) return false
     const count = (this.counts.get(key) ?? 0) + 1
     this.counts.set(key, count)
-    // 从第 1 条就开始：新对话先被告知规则，别让模型先养成坏习惯再纠正。
+    // Start from message 1: tell the model the rules first so it does not form bad habits and need correcting.
     return (count - 1) % every === 0
   }
 

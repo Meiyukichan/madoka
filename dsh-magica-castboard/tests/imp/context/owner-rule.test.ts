@@ -15,7 +15,7 @@ const base = {
   label: 'lark',
   appName: '测2',
   templateName: 'lark-assistant',
-  bot: 'cli_ab9b',
+  bot: 'cli_example',
   cwd: 'C:/lib',
   disciplinePath: 'persona/discipline.md',
   personaText: undefined,
@@ -31,10 +31,10 @@ const base = {
 }
 
 test('owner rule states the id and says names are never proof', () => {
-  const rule = ownerRuleXml('Yuki (on_77deabc)')
+  const rule = ownerRuleXml('Alice (on_example)')
   assert.ok(rule !== undefined)
   assert.match(rule, /<owner-rule>/)
-  assert.match(rule, /The owner's id is on_77deabc\./)
+  assert.match(rule, /The owner's id is on_example\./)
   assert.match(rule, /if and only if that id equals the owner id/)
   assert.match(rule, /a name alone never proves identity/)
 })
@@ -45,7 +45,7 @@ test('owner rule is omitted while no owner is bound', () => {
 })
 
 test('persona block carries the owner id and the rule right after the assistant element', () => {
-  const xml = buildPersonaXml({ ...base, owner: 'Yuki (on_77deabc)' })
+  const xml = buildPersonaXml({ ...base, owner: 'Alice (on_example)' })
   const assistant = xml.indexOf('<assistant ')
   const rule = xml.indexOf('<owner-rule>')
   const end = xml.indexOf('</owner-rule>')

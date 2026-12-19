@@ -33,18 +33,18 @@ const FIELD_ORDER = [
 ] as const satisfies readonly (keyof BoardSettings)[]
 
 const HEADER = [
-  '# castboard 看板设置。面板「保存设置」会整份覆盖这个文件；也可以手改，下一次轮询生效。',
-  '# 只支持扁平的 key: value（不支持缩进 / 嵌套 / 列表）；删除某个键 = 回退出厂默认值。',
-  '#   maxConcurrent      并发执行上限，整数 1..20（出厂 4）',
-  '#   autoRoute          自动路由待规划 issue，true / false',
-  '#   portraitRunOnStart 启动时立即补跑一次项目肖像，true / false（出厂 false）',
-  '#   commentsEnabled    评论拉取，true / false',
-  '#   commentPollMs      评论轮询间隔毫秒，1000..3600000（出厂 5000）',
-  '#   interactionReportEnabled task 执行会话的交互上报，true / false（出厂 true）',
-  '#   defaultPermission  新卡默认权限：workspace-write | read-only | danger-full-access',
-  '#   runtimeMaxPermission runtime issue 能申请的最高权限（出厂 workspace-write）。',
-  '#                      runtime 没有会话与审批通道，超出的命令会被拒绝；需要更高权限请改派普通任务，',
-  '#                      或由实例管理者显式调高这一项。',
+  '# castboard settings. The dashboard "Save settings" action overwrites this whole file; manual edits take effect on the next poll.',
+  '# Only a flat key: value map is supported (no indentation, nesting, or lists); delete a key to revert to the factory default.',
+  '#   maxConcurrent      max concurrent runs, integer 1..20 (default 4)',
+  '#   autoRoute          auto-route issues awaiting planning, true/false',
+  '#   portraitRunOnStart run a project portrait immediately at startup, true/false (default false)',
+  '#   commentsEnabled    poll comments, true/false',
+  '#   commentPollMs      comment poll interval in ms, 1000..3600000 (default 5000)',
+  '#   interactionReportEnabled report interactions from task sessions, true/false (default true)',
+  '#   defaultPermission  default permission for new cards: workspace-write | read-only | danger-full-access',
+  '#   runtimeMaxPermission highest permission a runtime issue may request (default workspace-write).',
+  '#                      Runtime has no session or approval channel; commands above this are rejected.',
+  '#                      To allow more, dispatch a normal task or explicitly raise this value in instance settings.',
 ].join('\n')
 
 const PAIR = /^([A-Za-z][A-Za-z0-9_-]*)\s*:(?:\s+(.*))?$/

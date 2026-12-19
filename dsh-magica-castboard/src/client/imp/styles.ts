@@ -1,7 +1,8 @@
 /**
- * 「我的助手」设置页样式：顶部 tab（每个 IM 插件一个）+ 下方插件自带面板。
+ * "My Assistants" settings page styles: top tabs (one per IM plugin) + the plugin's own panel below.
  *
- * 类名统一 `imp-` 前缀；工厂执行期注入带 `data-plugin` 的 `<style>`，由模块系统回收。
+ * Class names share the `imp-` prefix; the factory injects a `<style>` with `data-plugin` at
+ * execution time, and the module system reclaims it.
  *
  * @module @meiyukichan/dsh-magica-imp/client/styles
  */
@@ -37,8 +38,8 @@ const CSS = `
   display: flex; align-items: center; gap: 22px;
   margin: 0 0 16px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l1);
-  /* 标签很少时会溢出，但 Windows 仍会为可滚动容器画一条滚动条轨道（表现为一条竖线）；
-     标签放不下时换行，而不是滚动。 */
+  /* With few tabs it would overflow, yet Windows still paints a scrollbar track (a vertical
+     line) for a scrollable container; wrap the tabs instead of scrolling when they do not fit. */
   flex-wrap: wrap;
 }
 .imp-tab {
@@ -59,7 +60,7 @@ const CSS = `
 }
 `
 
-/** 注入（或复用）本插件样式表；返回卸载函数。 */
+/** Inject (or reuse) this plugin's stylesheet; returns an uninstall function. */
 export function installStyles(): () => void {
   const document_ = globalThis.document
   if (document_ === undefined) return () => undefined

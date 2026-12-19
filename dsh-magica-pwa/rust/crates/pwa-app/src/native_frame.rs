@@ -1,40 +1,46 @@
-//! 原生窗口边框：让系统画那三个窗口按钮，同时保住边缘拖拽缩放。
+//! Native window frame: let the system draw the three window buttons while keeping edge
+//! drag-resize.
 //!
-//! 关键手法是 **`WM_NCCALCSIZE` 返回 0**：保留 `WS_CAPTION | WS_THICKFRAME`
-//! （按钮归 DWM 画、Snap Layouts 可用），但让客户区等于整个窗口矩形。
+//! The key trick is **`WM_NCCALCSIZE` returning 0**: keep `WS_CAPTION | WS_THICKFRAME`
+//! (buttons drawn by DWM, Snap Layouts work), but make the client area equal the whole window
+//! rectangle.
 //!
-//! 为什么不用 `DwmExtendFrameIntoClientArea`：它会**推偏客户区原点**（实测标签内容顶到
-//! y=0、标题栏被盖住）。`WM_NCCALCSIZE` 不改变坐标，WebView 的布局不用做任何补偿。
+//! Why not `DwmExtendFrameIntoClientArea`: it **shifts the client-area origin** (measured: tab
+//! content reaches
+//! y=0 and covers the title bar). `WM_NCCALCSIZE` does not change coordinates, so WebView
+//! layout needs no compensation.
 //!
-//! 代价是要自己实现边缘命中测试（`WM_NCHITTEST`）：非客户区被抹掉后，
-//! 默认实现不再返回 `HTLEFT/HTRIGHT/...`，拖不起来。
+//! The cost is implementing edge hit-testing ourselves (`WM_NCHITTEST`): once the non-client
+//! area is removed,
+//! the default implementation no longer returns `HTLEFT/HTRIGHT/...`, so resizing does not work.
 
-/// 边缘可拖拽的厚度（逻辑像素）。
+/// Thickness of the draggable edge (logical pixels).
 #[cfg(windows)]
 const RESIZE_BORDER: i32 = 6;
 
-/// 标题栏高度（逻辑像素），与 chrome.html 的 32px 一致。
+/// Title bar height (logical pixels), matching chrome.html's 32px.
 #[cfg(windows)]
-// 标题栏热区高度取自运行时配置：crate::bar_height()
-/// 单个窗口按钮宽度（逻辑像素），与 chrome.html 的 46px 一致。
+// Title bar hot-zone height comes from runtime config: crate::bar_height()
+/// Width of a single window button (logical pixels), matching chrome.html's 46px.
 #[cfg(windows)]
 const BUTTON_WIDTH_LOGICAL: f64 = 46.0;
 
-/// 非客户区边框厚度（`SM_CXSIZEFRAME` + `SM_CXPADDEDBORDER`），按 DPI 计算。
+/// Non-client frame thickness (`SM_CXSIZEFRAME` + `SM_CXPADDEDBORDER`), computed per DPI.
 #[cfg(windows)]
 unsafe fn frame_thickness(hwnd: *mut core::ffi::c_void) -> i32 {
     use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows_sys::Win32::UI::WindowsAndMessaging::{SM_CXPADDEDBORDER, SM_CXSIZEFRAME};
 
-    // **不能**用 AdjustWindowRectExForDpi：我们的样式含 WS_CAPTION，
-    // 它会把标题栏高度（约 31px）一起算成"边框"，客户区因此被多缩一条，
-    // 看起来就是"两个标题栏"（实测踩过）。这里只取真正的边框厚度。
+    // **Do not** use AdjustWindowRectExForDpi: our style includes WS_CAPTION,
+    // and it counts the title bar height (~31px) as "frame" too, shrinking the client area an
+    // extra strip,
+    // which looks like "two title bars" (measured). Only take the real frame thickness here.
     let dpi = GetDpiForWindow(hwnd);
     let frame = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) as i32;
     let padded = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) as i32;
     (frame + padded).max(1)
 }
-/// 窗口 DPI 相对 96 的缩放比（高 DPI 下按钮热区要按比例放大）。
+/// Window DPI scale relative to 96 (button hot zones scale up at high DPI).
 #[cfg(windows)]
 unsafe fn dpi_scale(hwnd: *mut core::ffi::c_void) -> f64 {
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -42,11 +48,13 @@ unsafe fn dpi_scale(hwnd: *mut core::ffi::c_void) -> f64 {
     if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 }
 }
 
-/// 给无边框窗口补上可拖拽的边缘。
+/// Add a draggable edge to a borderless window.
 ///
-/// 无边框（`decorations(false)`）会把 `WS_THICKFRAME` 一起去掉，于是窗口没法拖边缘改大小。
-/// 把这一位加回去，Windows 就会重新提供八向缩放、阴影与贴边——但**不会**画出标题栏
-/// （没有 `WS_CAPTION`），所以仍然只有我们那一行。
+/// Borderless (`decorations(false)`) removes `WS_THICKFRAME` along with it, so the window
+/// cannot be resized by its edges.
+/// Add that bit back and Windows provides eight-way resize, shadow, and snapping again — but
+/// **does not** draw a title bar
+/// (no `WS_CAPTION`), so there is still only our one row.
 pub fn enable_resize_border(window: &tao::window::Window) {
     #[cfg(windows)]
     unsafe {
@@ -60,20 +68,25 @@ pub fn enable_resize_border(window: &tao::window::Window) {
         if hwnd.is_null() {
             return;
         }
-        // 给窗口一个不透明的背景刷：DWM 那圈 frame margin 否则会透出桌面（看起来就是白边）。
+        // Give the window an opaque background brush: otherwise the DWM frame margin shows the
+        // desktop through (looks like white edges).
         use windows_sys::Win32::Graphics::Gdi::CreateSolidBrush;
         use windows_sys::Win32::UI::WindowsAndMessaging::{GCLP_HBRBACKGROUND, SetClassLongPtrW};
         let brush = CreateSolidBrush(0x001D1816);
         SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush as isize);
 
         let style = SetWindowLongW(hwnd, GWL_STYLE, 0);
-        // **不加 WS_THICKFRAME**：它会让 DWM 给窗口画一圈 1px 边框（浅色主题下是白线）。
-        // 拖拽缩放已经改由页面判定 + 自己轮询光标（begin_manual_resize），不需要这个样式。
-        // tao 建窗时带了 WS_THICKFRAME，必须**显式清掉**：它会带来 DWM 的 1px 边框。
+        // **Do not add WS_THICKFRAME**: it makes DWM draw a 1px border around the window (a white
+        // line in light theme).
+        // Drag-resize is already done by page detection + cursor polling ourselves
+        // (begin_manual_resize), so this style is unnecessary.
+        // tao creates the window with WS_THICKFRAME, so it must be **explicitly cleared**: it
+        // brings DWM's 1px border.
         let wanted =
             (style & !(WS_THICKFRAME as i32)) | (WS_MINIMIZEBOX as i32) | (WS_MAXIMIZEBOX as i32);
         SetWindowLongW(hwnd, GWL_STYLE, wanted);
-        // FRAMECHANGED：让系统立刻按新样式重算边框，否则要等下一次移动/缩放才生效。
+        // FRAMECHANGED: make the system recompute the frame with the new style immediately,
+        // otherwise it takes effect on the next move/resize.
         SetWindowPos(
             hwnd,
             std::ptr::null_mut(),
@@ -84,9 +97,11 @@ pub fn enable_resize_border(window: &tao::window::Window) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
         );
 
-        // 手动加 WS_THICKFRAME 会把 DWM 的圆角关掉，并且露出 1px 的 sizing 边框：
-        // ① 圆角：DWMWCP_ROUND 让 Win11 重新按系统圆角裁切
-        // ② 边框：DWMWA_COLOR_NONE 把那条线设为不画（缩放热区仍然有效，只是不画线）
+        // Adding WS_THICKFRAME manually turns off DWM rounded corners and exposes a 1px sizing
+        // border:
+        // ① Corners: DWMWCP_ROUND makes Win11 clip with system rounded corners again
+        // ② Border: DWMWA_COLOR_NONE suppresses drawing that line (resize hot zones still work,
+        // just not drawn)
         use windows_sys::Win32::Graphics::Dwm::{
             DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
             DwmSetWindowAttribute,
@@ -113,7 +128,8 @@ pub fn enable_resize_border(window: &tao::window::Window) {
     let _ = window;
 }
 
-/// 给窗口装上原生边框策略。失败时静默：这只是外观/交互增强，不能让壳起不来。
+/// Install the native frame strategy on the window. Silent on failure: it is only a
+/// visual/interaction enhancement and must not prevent the shell from starting.
 pub fn install(window: &tao::window::Window) {
     #[cfg(windows)]
     unsafe {
@@ -125,8 +141,10 @@ pub fn install(window: &tao::window::Window) {
             crate::log("native_frame: hwnd 为空，跳过");
             return;
         }
-        // 用 SetWindowSubclass 而不是替换 WNDPROC：它按链式组合，不会和 tao 自己的
-        // 窗口过程互相覆盖（换成 SetWindowLongPtrW 时实测一次都收不到消息）。
+        // Use SetWindowSubclass instead of replacing WNDPROC: it chains without overwriting
+        // tao's own
+        // window procedure (with SetWindowLongPtrW, measurements showed not a single message
+        // arrived).
         let ok = SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0);
         if ok == 0 {
             crate::log("native_frame: 子类化失败，退回默认边框行为");
@@ -136,12 +154,14 @@ pub fn install(window: &tao::window::Window) {
     let _ = window;
 }
 
-/// 把子窗口提到同层最前（z-order 顶部）。
+/// Raise a child window to the top of its z-order band.
 ///
-/// 用途：标签 WebView 是在标题栏之后创建的，天然压在标题栏上方；标题栏为了画下拉菜单
-/// 临时增高后，菜单就被内容盖住 —— 增高时把它抬到最前，关闭时不必还原（同层顺序无副作用）。
+/// Use: tab WebViews are created after the title bar and naturally sit above it; when the title
+/// bar temporarily grows to draw the dropdown menu,
+/// the menu gets covered by content — raise it to the front when growing; no need to restore on
+/// close (same-band order is harmless).
 #[cfg(windows)]
-/// 把子窗口提到同层最前。返回是否成功（失败会打印日志，不再静默）。
+/// Raise a child window to the top. Returns whether it succeeded (failures are logged, not silent).
 #[cfg(windows)]
 pub fn raise_child(hwnd: isize) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -176,12 +196,13 @@ pub fn raise_child(_hwnd: isize) -> bool {
 #[cfg(not(windows))]
 pub fn raise_child(_hwnd: isize) {}
 
-/// 客户区真实尺寸（物理像素）。
+/// Real client area size (physical pixels).
 ///
-/// **不要用 `window.inner_size()`**：它在拖拽/最大化过程中会返回陈旧值（实测窗口已是
-/// 1296×829，它仍报 1280×820），按它布局会在右边留一条空白。
+/// **Do not use `window.inner_size()`**: it returns stale values while dragging/maximizing
+/// (measured: the window was
+/// 1296×829 but it still reported 1280×820), and laying out by it leaves a blank strip on the right.
 #[cfg(windows)]
-#[allow(dead_code)] // 布局已改用 visible_area（客户区 ∩ 工作区），保留供其它平台/调试用
+#[allow(dead_code)] // Layout now uses visible_area (client area ∩ work area); kept for other platforms/debugging
 pub fn client_size(window: &tao::window::Window) -> (u32, u32) {
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::Foundation::RECT;
@@ -211,14 +232,16 @@ pub fn client_size(window: &tao::window::Window) -> (u32, u32) {
     (size.width, size.height)
 }
 
-/// 自己实现的拖拽缩放状态。
+/// Our own drag-resize state.
 ///
-/// 为什么不用系统的模态 sizing 循环：拖边缘时窗口尺寸在**松手前完全不变**
-/// （实测 900x600 → 拖动中仍 900x600 → 松手才变 750x600），
-/// 用户能明显感到"拖不动"。这里接管按下/移动/松开，直接 SetWindowPos。
+/// Why not use the system modal sizing loop: while dragging the edge, the window size does not
+/// change **until release**
+/// (measured: 900x600 → still 900x600 while dragging → 750x600 only on release),
+/// so users clearly feel the window is "stuck". Handle press/move/release here and call
+/// SetWindowPos directly.
 #[cfg(windows)]
 struct ResizeState {
-    /// 正在拖的方向（HTLEFT 等），0 表示空闲。
+    /// Direction being dragged (HTLEFT etc.); 0 means idle.
     code: i32,
     start_cursor: (i32, i32),
     start_rect: Rect,
@@ -238,21 +261,24 @@ thread_local! {
 #[cfg(windows)]
 const SUBCLASS_ID: usize = 0x5A17;
 
-// 窗口尺寸变化时的重排回调（由 main 注册，内部就是调 relayout）。
-// WM_SIZE 在系统模态 sizing 循环里照样送达，在这里直接重排能让 WebView 实时跟随。
+// Relayout callback on window size change (registered by main; internally calls relayout).
+// WM_SIZE is still delivered during the system modal sizing loop; relayouting here makes
+// WebViews follow in real time.
 #[cfg(windows)]
 thread_local! {
     static RELAYOUT_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// 自己驱动一次拖拽缩放（不依赖系统模态循环）。
+/// Drive one drag-resize ourselves (independent of the system modal loop).
 ///
-/// 为什么不用系统循环：实测它在拖拽过程中不更新窗口矩形（松手才应用），
-/// 且合成/程序化鼠标输入无法驱动它。这里直接轮询光标位置，边拖边 `SetWindowPos`。
+/// Why not the system loop: measured, it does not update the window rectangle during the drag
+/// (applies only on release),
+/// and synthetic/programmatic mouse input cannot drive it. Poll the cursor here and call
+/// `SetWindowPos` while dragging.
 ///
-/// `direction` 取值：left / right / top / bottom / top-left / top-right /
-/// bottom-left / bottom-right。
+/// `direction` values: left / right / top / bottom / top-left / top-right /
+/// bottom-left / bottom-right.
 pub fn begin_manual_resize(window: &tao::window::Window, direction: &str) {
     #[cfg(windows)]
     {
@@ -285,7 +311,8 @@ pub fn begin_manual_resize(window: &tao::window::Window, direction: &str) {
         }
         let (sx, sy) = (cursor.x, cursor.y);
 
-        // 轮询到左键松开为止；每次按光标位移算出新矩形并立即应用。
+        // Poll until the left button is released; compute the new rectangle from cursor delta
+        // and apply immediately.
         loop {
             let down = unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } as u16 & 0x8000 != 0;
             if !down {
@@ -347,7 +374,7 @@ pub fn begin_manual_resize(window: &tao::window::Window, direction: &str) {
     let _ = (window, direction);
 }
 
-// 边缘按下时的缩放回调（由 main 注册）。
+// Resize callback for an edge press (registered by main).
 #[cfg(windows)]
 thread_local! {
     static RESIZE_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(i32)>>> =
@@ -361,7 +388,8 @@ pub fn set_resize_hook(hook: std::rc::Rc<dyn Fn(i32)>) {
     });
 }
 
-/// 注册重排回调。调用方保证：回调里只做尺寸计算与 `set_bounds`，不重入。
+/// Register the relayout callback. Caller guarantees: the callback only computes size and calls
+/// `set_bounds`, no re-entry.
 #[cfg(windows)]
 pub fn set_relayout_hook(hook: std::rc::Rc<dyn Fn()>) {
     RELAYOUT_HOOK.with(|slot| {
@@ -371,7 +399,8 @@ pub fn set_relayout_hook(hook: std::rc::Rc<dyn Fn()>) {
 
 #[cfg(windows)]
 fn run_relayout_hook() {
-    // 先取出再调用：回调内部可能再次触发 WM_SIZE，避免借用冲突。
+    // Take it out before calling: the callback may trigger WM_SIZE again, avoiding a borrow
+    // conflict.
     let hook = RELAYOUT_HOOK.with(|slot| slot.borrow().clone());
     if let Some(hook) = hook {
         hook();
@@ -394,7 +423,7 @@ unsafe extern "system" fn subclass_proc(
         WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_SIZE,
     };
 
-    // 探针：确认子类过程真的在收消息（最多 8 条，避免刷屏）。
+    // Probe: confirm the subclass procedure really receives messages (max 8, to avoid spam).
     {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         if N.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 8 {
@@ -403,21 +432,27 @@ unsafe extern "system" fn subclass_proc(
     }
 
     match message {
-        // wParam = TRUE：把客户区收缩掉一圈边框厚度再返回 0。
+        // wParam = TRUE: shrink the client area by a frame's thickness, then return 0.
         //
-        // 系统标题栏因此消失（只剩我们那一行），客户区铺满整个窗口；
-        // DWM 窗口边框保持不绘制（DWMWA_COLOR_NONE），不跟随标题栏主题色。
+        // The system title bar thus disappears (only our row remains), and the client area fills
+        // the window;
+        // the DWM window border stays undrawn (DWMWA_COLOR_NONE) and does not follow the title
+        // bar theme color.
         WM_NCCALCSIZE if wparam == 1 => {
-            // 客户区铺满整个窗口：不再留那 1px 给系统当缩放边框。
+            // Client area fills the whole window: no longer leave 1px for the system as a resize
+            // border.
             //
-            // 之前留 1px 是为了让系统自己处理拖拽缩放，但会在浅色主题下露出
-            // 一条很窄的白边（关闭按钮 hover 的红底一衬托就很明显）。
-            // 现在缩放改由页面判定 + 自己轮询光标驱动（begin_manual_resize），
-            // 不再依赖系统边框，所以这里直接返回 0。
+            // Leaving 1px previously let the system handle drag-resize, but in light theme it
+            // exposed
+            // a very narrow white edge (very visible against the close button's red hover
+            // background).
+            // Now resizing is driven by page detection + cursor polling (begin_manual_resize),
+            // no longer depending on the system border, so return 0 directly here.
             let _ = lparam;
             0
         }
-        // 标题栏因此被顶出屏幕（看起来"偏上"）。把最大化尺寸/位置按边框厚度补回来。
+        // The title bar is thus pushed above the screen (looks "too high"). Add back the frame
+        // thickness to the maximized size/position.
         WM_GETMINMAXINFO => {
             let info = lparam as *mut MINMAXINFO;
             if !info.is_null() {
@@ -429,12 +464,16 @@ unsafe extern "system" fn subclass_proc(
             }
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
-        // 自己接管拖拽缩放：按下记录起点并捕获鼠标，移动时直接改窗口矩形。
-        // 边缘那 3px 既不属于 WebView、父窗口又收不到 WM_NCHITTEST（实测恒为 HTCLIENT），
-        // 但 WM_LBUTTONDOWN 会送到父窗口：在这里启动自定义缩放。
-        // 边缘那几像素既不属于 WebView、父窗口又收不到 WM_NCHITTEST，
-        // 但 WM_LBUTTONDOWN 会到这里：直接请宿主调 tao 的 drag_resize_window，
-        // 走系统 sizing 循环（不依赖鼠标捕获，避免 WebView2 抢 capture）。
+        // Take over drag-resize: record the start point and capture the mouse on press; move
+        // changes the window rectangle directly.
+        // The outermost 3px belong neither to the WebView nor receive WM_NCHITTEST from the parent
+        // (measured: always HTCLIENT),
+        // but WM_LBUTTONDOWN is delivered to the parent: start custom resizing here.
+        // The outermost pixels belong neither to the WebView nor receive WM_NCHITTEST from the
+        // parent,
+        // but WM_LBUTTONDOWN reaches here: ask the host to call tao's drag_resize_window,
+        // going through the system sizing loop (no mouse capture, avoiding WebView2 stealing
+        // capture).
         WM_MOUSEMOVE => {
             let code = RESIZE_STATE.with(|slot| slot.borrow().code);
             if code != 0 {
@@ -471,7 +510,8 @@ unsafe extern "system" fn subclass_proc(
                 if bottom {
                     rect.bottom += dy;
                 }
-                // 最小尺寸兜底，避免拖成 0 宽后再也拉不回来。
+                // Minimum size fallback, so it cannot be dragged to zero width and never
+                // recover.
                 if rect.right - rect.left < 480 {
                     if left {
                         rect.left = rect.right - 480
@@ -514,15 +554,19 @@ unsafe extern "system" fn subclass_proc(
             }
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
-        // 缩放/最大化时实时重排 WebView：模态 sizing 循环里事件循环被挡住，
-        // 只有这里能把新尺寸立刻交给 WebView，否则表现为「拖动时不动、松手才变」。
+        // Relayout WebViews in real time on resize/maximize: the event loop is blocked in the
+        // modal sizing loop,
+        // so only here can the new size be handed to the WebView; otherwise it appears as
+        // "does not move while dragging, changes only on release".
         WM_SIZE => {
             let result = DefSubclassProc(hwnd, message, wparam, lparam);
             run_relayout_hook();
             result
         }
-        // 无边框窗口在「非激活」状态下，第一次点击会被系统用来激活窗口而丢掉，
-        // 表现就是「点了没反应，再点才行」。返回 MA_ACTIVATE 让首击直接生效。
+        // For a borderless window in the "inactive" state, the first click is consumed by the
+        // system to activate the window,
+        // showing as "click does nothing, second click works". Returning MA_ACTIVATE makes the
+        // first click take effect.
         WM_MOUSEACTIVATE => {
             use windows_sys::Win32::UI::WindowsAndMessaging::MA_ACTIVATE;
             MA_ACTIVATE as isize
@@ -541,8 +585,10 @@ unsafe extern "system" fn subclass_proc(
                 return result;
             }
 
-            // **先判最外圈**：窗口按钮热区一直铺到右边缘，若不先判边角，
-            // 右上角会被 HTCLOSE 吃掉，右上角就永远拖不动（实测）。
+            // **Check the outermost ring first**: the window button hot zone extends to the right
+            // edge; without checking corners first,
+            // the top-right corner would be swallowed by HTCLOSE and could never drag-resize
+            // (measured).
             let edge = RESIZE_BORDER;
             let near_left0 = x - rect.left < edge;
             let near_right0 = rect.right - x < edge;
@@ -580,9 +626,12 @@ unsafe extern "system" fn subclass_proc(
                 }
             }
 
-            // 三个窗口按钮：区域与 HTML 里画的完全一致（46 逻辑像素宽、标题栏高）。
-            // 返回 HTMINBUTTON / HTMAXBUTTON / HTCLOSE 之后，点击、双击、以及 **Snap Layouts**
-            // 的悬停弹窗全部由系统负责 —— 这是自绘按钮拿不到的能力。
+            // Three window buttons: exactly the regions drawn in HTML (46 logical px wide, title
+            // bar tall).
+            // After returning HTMINBUTTON / HTMAXBUTTON / HTCLOSE, clicks, double-clicks, and
+            // **Snap Layouts**
+            // hover flyouts are all handled by the system — capabilities self-drawn buttons cannot
+            // get.
             let scale = dpi_scale(hwnd);
             let bar_height = (crate::bar_height() * scale).round() as i32;
             let button_width = (BUTTON_WIDTH_LOGICAL * scale).round() as i32;
@@ -603,7 +652,8 @@ unsafe extern "system" fn subclass_proc(
             if result != HTCLIENT as isize {
                 return result;
             }
-            // 非客户区被抹掉后默认实现不再认边框，这里自己判边角。
+            // With the non-client area removed, the default implementation no longer recognizes
+            // edges; check corners here ourselves.
             let near_left = x - rect.left < RESIZE_BORDER;
             let near_right = rect.right - x < RESIZE_BORDER;
             let near_top = y - rect.top < RESIZE_BORDER;
@@ -641,10 +691,12 @@ unsafe fn window_rect(hwnd: *mut core::ffi::c_void, rect: &mut Rect) -> i32 {
     )
 }
 
-/// 把窗口背景刷设成标题栏同色。
+/// Set the window background brush to the title bar color.
 ///
-/// 客户区被 `WM_NCCALCSIZE` 内缩了一圈边框，那圈由背景刷填充 —— 写死深色的话，
-/// 切到浅色主题就会在窗口四周露出一条黑边（实测）。所以主题变化时一起更新。
+/// The client area is inset by a frame via `WM_NCCALCSIZE`, and that ring is filled by the
+/// background brush — if hardcoded dark,
+/// switching to light theme would show a black edge around the window (measured). So update it
+/// on theme changes too.
 pub fn set_background(window: &tao::window::Window, rgb: &str) {
     #[cfg(windows)]
     {
@@ -656,7 +708,7 @@ pub fn set_background(window: &tao::window::Window, rgb: &str) {
         let Some((r, g, b)) = parse_rgb(rgb) else {
             return;
         };
-        // COLORREF 是 0x00BBGGRR。
+        // COLORREF is 0x00BBGGRR.
         let color: u32 = (u32::from(b) << 16) | (u32::from(g) << 8) | u32::from(r);
         let hwnd = window.hwnd() as isize as *mut core::ffi::c_void;
         unsafe {
@@ -670,7 +722,7 @@ pub fn set_background(window: &tao::window::Window, rgb: &str) {
 }
 
 
-/// 解析 `#rrggbb` 或 `rgb(r,g,b)`。
+/// Parse `#rrggbb` or `rgb(r,g,b)`.
 #[cfg(windows)]
 fn parse_rgb(text: &str) -> Option<(u8, u8, u8)> {
     let t = text.trim();
@@ -692,7 +744,7 @@ fn parse_rgb(text: &str) -> Option<(u8, u8, u8)> {
     ))
 }
 
-/// 运行时切换深色边框（DSH 主题变化时调用）。
+/// Toggle the dark border at runtime (called when the DSH theme changes).
 pub fn set_dark(window: &tao::window::Window, dark: bool) {
     #[cfg(windows)]
     {
@@ -716,8 +768,10 @@ pub fn set_dark(window: &tao::window::Window, dark: bool) {
     let _ = (window, dark);
 }
 
-/// 让关闭走原生 WM_CLOSE → tao CloseRequested → 退出（与系统菜单 / Alt+F4 / 任务栏关闭同一条路径）。
-/// 标题栏渲染器挂死时 HTML 按钮已无法响应，这些原生关闭入口仍然可用。
+/// Make closing go through native WM_CLOSE → tao CloseRequested → exit (the same path as the
+/// system menu / Alt+F4 / taskbar close).
+/// When the title bar renderer is hung the HTML button no longer responds, but these native
+/// close entries still work.
 pub fn post_close(window: &tao::window::Window) {
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};

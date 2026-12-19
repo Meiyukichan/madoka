@@ -1,5 +1,5 @@
 /**
- * 上下文 builder 的单测：结构、转义、预算截断、固定顺序。
+ * Unit tests for the context builders: structure, escaping, budget truncation, fixed order.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -70,7 +70,7 @@ describe('xml helpers', () => {
 
 describe('buildPersonaXml', () => {
   it('names the root element after the template label', () => {
-    // §6.3 / §4.8：根元素是 `imp_<label>_persona`，不是固定的 `imp_persona`。
+    // §6.3 / §4.8: the root element is `imp_<label>_persona`, not a fixed `imp_persona`.
     assert.match(buildPersonaXml(personaInput()), /^<imp_qq_persona(?:\s|>)/)
     assert.match(buildPersonaXml(personaInput({ label: 'lark' })), /^<imp_lark_persona(?:\s|>)/)
   })
@@ -157,11 +157,11 @@ describe('buildProtocolXml', () => {
   })
 
   it('forbids answering the user with castboard_comment', () => {
-    // 实测有助手拿 castboard_comment 回复用户：评论只落在 issue 上，用户永远看不到。
+    // In practice an assistant used castboard_comment to reply to the user: comments only land on the issue, so the user never sees them.
     const xml = buildProtocolXml(input)
     assert.match(xml, /<never tool="castboard_comment">/)
     assert.match(xml, /imp_response only/)
-    // 位置：必须夹在 <conclusion> 里，紧挨着「怎么把话交给用户」。
+    // Position: must be inside <conclusion>, right next to "how to hand words to the user".
     assert.ok(xml.indexOf('<conclusion ') < xml.indexOf('<never tool="castboard_comment">'))
     assert.ok(xml.indexOf('<never tool="castboard_comment">') < xml.indexOf('</conclusion>'))
   })

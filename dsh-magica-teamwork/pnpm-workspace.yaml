@@ -1,5 +1,5 @@
-﻿# dsh-teamwork 是「多包」工程：根包（服务端 + SDK）+ packages/ 下的独立插件包。
-# 用 pnpm workspace 统一管理，构建一律 `pnpm build` / `pnpm test`。
+# dsh-teamwork is a multi-package workspace: the root package (server + SDK) plus independent plugin packages under packages/.
+# Managed by pnpm workspace; builds run through `pnpm build` / `pnpm test`.
 packages:
   - '.'
   - 'packages/*'

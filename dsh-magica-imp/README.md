@@ -100,12 +100,12 @@ interactions.answer  →   imp_note → queue/<channel>.jsonl → 馆长 → per
 ```ts
 import type { ImpService, ImpSendInput } from '@meiyukichan/dsh-magica-imp'
 
-export const inject = ['imp']          // 硬依赖：宿主没装就不启动
+export const inject = ['imp']          // Hard dependency: do not start if the host is not installed
 
 export function apply(ctx: Context): void {
   const imp = ctx.get('imp') as ImpService
 
-  // ① 模板：一个平台一个 label，出向消息按 label 路由
+  // ① Template: one label per platform; outbound messages route by label
   void imp.templates?.publish({
     templateId: 'my-assistant',
     label: 'my',
@@ -114,13 +114,13 @@ export function apply(ctx: Context): void {
     plugin: '@example/dsh-magica-my',
   })
 
-  // ② 入向：平台消息 → imp（去重、落评论、唤起会话）
+  // ② Inbound: platform message → imp (dedupe, post comment, wake session)
   const send = async (input: ImpSendInput): Promise<void> => {
     const result = await imp.messages.send(input)
     if (!result.ok) log.warn(result.error)
   }
 
-  // ③ 出向：会话里 imp_response 发出的内容送回平台
+  // ③ Outbound: content sent with imp_response in a session goes back to the platform
   ctx.effect(() => imp.messages.onResponse('my', async (message, route) => {
     if (route === undefined) return { ok: false, error: 'no-route' }
     await sendToPlatform(route.trackId, message.text, message.attachments)
@@ -133,7 +133,7 @@ export function apply(ctx: Context): void {
 
 ```ts
 const imp = ctx.get('imp') as ImpService | undefined
-if (imp === undefined) return          // 降级，不要抛错
+if (imp === undefined) return          // Degrade; do not throw
 ```
 
 ---
@@ -158,9 +158,9 @@ if (imp === undefined) return          // 降级，不要抛错
 ```ts
 await imp.apps.create({
   name: '知识管家',
-  templateId: 'my-assistant',          // 必须是已发布的模板
-  persona: '……',                       // 可选；不填就留空文件给用户写
-  account: { bot: 'ou_xxx', owner: 'on_xxx' },   // 平台侧 id
+  templateId: 'my-assistant',          // Must be a published template
+  persona: '……',                       // Optional; omit to leave an empty file for the user
+  account: { bot: 'ou_xxx', owner: 'on_xxx' },   // Platform-side ids
 })
 ```
 
@@ -206,8 +206,8 @@ const result = await imp.messages.send({
   author: { account: 'ou_sender', displayName: '张三' },
   text: '你好',
   attachments: [{ kind: 'image', path: '/abs/path.png' }],
-  msgId: 'om_xxx',        // 去重键
-  at: 1735689600000,      // 平台时间戳（毫秒），历史回填的游标
+  msgId: 'om_xxx',        // Dedupe key
+  at: 1735689600000,      // Platform timestamp (ms), the cursor for history backfill
 })
 // result: { ok: boolean; duplicate?: boolean; warnings?: readonly string[] }
 ```
@@ -253,8 +253,8 @@ imp.messages.onDownload?.('my', async input => ({ path: await download(input.url
 ```ts
 const outcome = await imp.interactions?.answer({
   interactionId,
-  approved: true,            // 审批
-  // 或 answer: '自由文本' / selected: ['选项A']   —— 提问
+  approved: true,            // Approval
+  // Or answer: 'free text' / selected: ['Option A']   — question
 })
 // → 'answered' | 'not-found' | 'invalid'
 
@@ -320,9 +320,9 @@ type ImpInteractionEvent = {
 ctx.effect(() => imp.distillChannels!.register({
   id: 'docs',
   label: { zh: '文档', en: 'Docs' },
-  labels: ['my'],                                  // 只对哪些模板生效（至少一个）
-  targets: ['docs'],                               // 写哪些路径（相对助手库）
-  guidance: 'Write docs/ pages.',                  // 蒸馏指引
+  labels: ['my'],                                  // Which templates it applies to (at least one)
+  targets: ['docs'],                               // Which paths to write (relative to the assistant library)
+  guidance: 'Write docs/ pages.',                  // Distillation guidance
   summary: {
     hint: '查文档规范或既有设计时先看这里。',
     entries: [{ name: 'api-conventions', description: '接口命名与错误码约定' }],
@@ -394,7 +394,7 @@ ctx.effect(() => imp.distillChannels!.register({
 
 ```ts
 import type { ImpService } from '@meiyukichan/dsh-magica-imp'   // ✓
-import { IMP_SDK_VERSION } from '@meiyukichan/dsh-magica-imp'   // ✓（唯一例外）
+import { IMP_SDK_VERSION } from '@meiyukichan/dsh-magica-imp'   // ✓ (the only exception)
 ```
 
 运行时的值不能用——跨插件 import 会产生第二份模块实例、两份状态。需要能力就通过
@@ -498,7 +498,7 @@ ctx.effect(() => imp.messages.onResponse('push', async (msg, route) => {
 ```sh
 node scripts/typecheck.mjs
 node --test --test-isolation=none "tests/**/*.ts"
-node scripts/build.mjs      # lib/index.js（空模块）+ lib/types/**
+node scripts/build.mjs      # lib/index.js (empty module) + lib/types/**
 ```
 
 `lib/index.js` 是**空模块**（`export {}`）：这个包没有运行时导出。不要因为它「几乎是空的」

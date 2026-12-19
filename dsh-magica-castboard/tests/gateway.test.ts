@@ -81,12 +81,14 @@ test('gateway：只暴露四个工具，schema 可被 DSH 接受', () => {
     'castboard_comment',
   ])
   for (const tool of tools) {
-    // 根必须是 `type: 'object'`：OpenAI function calling 的硬要求，严格后端（InferHub /
-    // Volcano-MaaS）没有它就 400；而工具清单随每个请求发送，等于每一轮都挂。
+    // The root must be `type: 'object'`: a hard OpenAI function-calling requirement; strict
+    // backends (internal model gateway) reject the request with 400 without it. And the tool
+    // list is sent on every request, so every turn would fail.
     //
-    // 不再对 parameters 跑 `assertSupportedJsonSchema`：那是 DSH 的 **author spec** 子集
-    // （禁止 `type` 与 `oneOf` 并存），而 gateway 用的是 raw JSON Schema —— 注册时 DSH
-    // 只校验 `output.schema`，execute 前也不校验 parameters，所以两者互不干涉。
+    // `assertSupportedJsonSchema` is no longer run on parameters: that is DSH's **author spec**
+    // subset (forbids `type` and `oneOf` coexisting), while the gateway uses raw JSON Schema —
+    // at registration DSH only validates `output.schema` and does not validate parameters before
+    // execute, so the two do not interfere.
     assert.doesNotThrow(() => assertSupportedJsonSchema(tool.output.schema as never))
     const root = tool.parameters as { type?: unknown; oneOf?: unknown[] }
     assert.equal(root.type, 'object', `${tool.name} 的 parameters 根必须是 type: object`)
@@ -129,7 +131,8 @@ test('gateway：report 的数组参数以 JSON 字符串到达时解回数组', 
   const tools = buildGatewayTools(legacyTools(calls))
   const task = tools.find(tool => tool.name === 'castboard_task')
   assert.ok(task !== undefined)
-  // 模型偶尔把数组整体序列化成一个字符串；schema 放行这种形态，gateway 负责解回数组。
+  // Models occasionally serialize the whole array into a string; the schema allows this shape,
+  // and the gateway parses it back into an array.
   await task.execute({
     capability: 'report',
     summary: 'done',
@@ -150,7 +153,8 @@ test('gateway：解不出 JSON 的字符串数组原样下传，让下游报真�
   const tools = buildGatewayTools(legacyTools(calls))
   const task = tools.find(tool => tool.name === 'castboard_task')
   assert.ok(task !== undefined)
-  // 不是 JSON 就不猜、不按行拆：保持原值，由工具自己的校验给出准确的错误。
+  // Not JSON: do not guess or split by line; keep the original value and let the tool's own
+  // validation raise an accurate error.
   await task.execute({ capability: 'report', summary: 'done', checks: 'typecheck ok' }, {} as never)
   assert.equal(calls.at(-1)?.args.checks, 'typecheck ok')
 })

@@ -87,8 +87,8 @@ function validateVolatileSchema(schema, path = [], blocked = false, seen = new M
   }
   const nested = blocked || !!schema.meta?.volatile
   if (schema.dict) { for (const [key, child] of Object.entries(schema.dict)) validateVolatileSchema(child, [...path, key], nested, seen) }
-  if (schema.sKey) validateVolatileSchema(schema.sKey, [...path, '<key>'], true, seen)    // dict 的 value 一律 blocked
-  if (schema.inner && …) validateVolatileSchema(schema.inner, [...path, '*'], true, seen) // array 元素一律 blocked
+  if (schema.sKey) validateVolatileSchema(schema.sKey, [...path, '<key>'], true, seen)    // dict values are always blocked
+  if (schema.inner && …) validateVolatileSchema(schema.inner, [...path, '*'], true, seen) // array elements are always blocked
 }
 ```
 
@@ -96,13 +96,13 @@ function validateVolatileSchema(schema, path = [], blocked = false, seen = new M
 
 ```ts
 const layer = () => z.object({
-  disabled: z.array(z.string()).default([]),     // 不标 volatile ← 正确
+  disabled: z.array(z.string()).default([]),     // no volatile marker ← correct
   enabled: z.array(z.string()).default([]),
 })
 const kind = () => z.object({
   global: layer().default({ disabled: [], enabled: [] }),
   workspaces: z.dict(layer()).default({}),
-}).volatile()                                    // ← volatile 落在这里
+}).volatile()                                    // ← volatile goes here
 export const Config = z.object({ tools: kind(), skills: kind() })
 ```
 
@@ -140,7 +140,7 @@ guard(guard: ToolGuard): () => void {
   return this.layers.effect(this.ctx, layer => layer.guards.append(guard), { label: 'tools.guard()', notify: false })
 }
 
-// :1145-1154  全局层先查，再走 scope 链 → 顶层 ctx 注册的 guard 对所有 agent（含子代理）生效
+// :1145-1154  check the global layer first, then walk the scope chain → a guard registered on the top-level ctx applies to all agents (including subagents)
 private guardReason(exec: ToolExecution): string | undefined {
   const globalReason = this.layers.global.guardReason(exec)
   if (globalReason !== undefined) return globalReason
@@ -211,10 +211,10 @@ schemas(scope?: ScopeKey): ToolSchema[] {
 
 ```ts
 // :199-208
-'tools/change'(): void   // payload 为空
+'tools/change'(): void   // payload is empty
 // :833-836  ScopedLayers.onChange
 private readonly layers = new ScopedLayers(scope => new ToolLayer(scope), () => { this.ctx.emit('tools/change') })
-// :1119-1123  restrict 用默认 notify=true；:1140 guard 用 notify:false
+// :1119-1123  restrict uses notify=true by default; :1140 guard uses notify:false
 ```
 
 → 若把 `tools/change → refreshInternal() + restrictHandle.refresh()` 与 `refresh() → restrict()` 直接连起来，就构成真实的递归环。**必须加防重入**（见 `02` §8.3）。
@@ -282,7 +282,7 @@ return { …transformed, sections: completeSection === undefined ? transformed.s
 export class WorkspaceRegistry extends Service {
   static inject = ['storageDomain', 'sessionPersistence']
   constructor(ctx: Context) { super(ctx, 'workspaceRegistry') }
-// :284-298  同步、无持久化 IO
+// :284-298  synchronous, no persistent IO
 list(): Workspace[] { return this.requireState().workspaceIds.map(…) }
 ```
 
@@ -311,7 +311,7 @@ async resolveByPath(path: string): Promise<Workspace | undefined> {
 // src/sessions/ensure-workspace.ts:45-50
 export async function findWorkspace(ctx: unknown, projectPath: string): Promise<DshWorkspaceLike | undefined> {
   if (projectPath === '') throw new Error('findWorkspace: projectPath must not be empty')
-  const registry = getWorkspaceRegistry(ctx)          // ctx.get('workspaceRegistry')，缺则 undefined
+  const registry = getWorkspaceRegistry(ctx)          // ctx.get('workspaceRegistry'), undefined if missing
   if (registry === undefined) return undefined
   return registry.resolveByPath(normalizeProjectPath(projectPath))
 }
@@ -322,7 +322,7 @@ export async function findWorkspace(ctx: unknown, projectPath: string): Promise<
 ```ts
 // packages/core/agent/src/index.ts:582-588
 list(): Agent[] { return [...this.store.values()].map(entry => entry.agent) }
-// :590-600 新增 roots(): Agent[]（只看顶层）
+// :590-600  added roots(): Agent[] (top level only)
 ```
 
 `Agent` 有 `.ctx`（agent scope 上下文）、`.session`、`.id`、`.options`、`.inbox`、`.status`（`runtime-types.ts:163-242`）。本方案用它来遍历 live agent 做 restrict / skill 遮蔽的重挂。
@@ -332,7 +332,7 @@ list(): Agent[] { return [...this.store.values()].map(entry => entry.agent) }
 ```ts
 // packages/skill/skill/src/index.ts:373-374
 constructor(ctx: Context, config: Config = {}) { super(ctx, 'skills') … }
-// :439-460  register(skill: SkillRegistration): () => void   ← 同步、scope 化
+// :439-460  register(skill: SkillRegistration): () => void   ← synchronous, scoped
 // :470       async list(options: SkillViewOptions = {}): Promise<SkillSummary[]>
 // :481       async snapshot(options: SkillViewOptions = {}): Promise<SkillCatalogSnapshot>   ← { skills, complete }
 ```
@@ -545,9 +545,9 @@ const refreshBlockedMasks = (): void => {
 ```ts
 // packages/interaction/commands/src/index.ts:315
 list(agent: Agent): readonly CommandDescriptor[]
-// 同服务：register(definition) / registerFileReceiptResolver / find(agent,name) / execute(...)
+// same service: register(definition) / registerFileReceiptResolver / find(agent,name) / execute(...)
 // packages/interaction/commands/src/types.ts:105-112
-'command/run': { commandId; name; args?; source }   // @mode emit（只观察，不能 veto）
+'command/run': { commandId; name; args?; source }   // @mode emit (observe only, cannot veto)
 'command/done': { … }
 ```
 
@@ -595,7 +595,7 @@ export interface SettingsSectionOwnerProps { close: () => void }
 ### E2 `register` 选项 —— ✅ 字段一致；`label` 是 `string | (() => string)`
 
 ```ts
-// packages/client/ui-slots/src/index.ts:764-793  KindOptions（list 分支）
+// packages/client/ui-slots/src/index.ts:764-793  KindOptions (list branch)
 { id: string; order?: number; label?: SlotLabel; priority?: number }
 // :811-834  BaseOptions
 { name: K; children?: D; store?: H; locale?: N; registrant?: string }
@@ -695,7 +695,7 @@ bind<N>(ns: N): TranslateNS<N>
 // packages/settings/settings/src/types.ts:66-76
 'settings/document-updated'(ns: SettingsNamespace, revision: number): void   // @mode emit
 // packages/api/remotes/src/remote-events.ts:45
-{ event: 'settings/document-updated', mode: 'emit' },                        // ← 在白名单内 ✅
+{ event: 'settings/document-updated', mode: 'emit' },                        // ← in the allowlist ✅
 ```
 
 → `ctx.remote.$on('settings/document-updated', cb)` **仍可用**（插件不可扩充白名单，但这个已在里面）。**载荷多了 `revision`**，建议用它去重，避免自己刚写完又触发一次全量重载。
@@ -855,10 +855,10 @@ export type PropsStore<H> = H extends StoreHandle<infer T, infer A>
 
 ```ts
 // packages/util/package-manifest/src/types.ts:80-94
-platform: 'web' | string          // 必填；只认 === 'web'（client/modules/src/index.ts:841-844）
-inject?: string[]                 // 包名依赖边
-immediately?: boolean             // 一阶段预取，仅基础设施（client/web/src/boot.ts:115-122）
-external?: string[]               // 模块表请求
+platform: 'web' | string          // required; only === 'web' is accepted (client/modules/src/index.ts:841-844)
+inject?: string[]                 // package dependency edges
+immediately?: boolean             // stage-one prefetch, infrastructure only (client/web/src/boot.ts:115-122)
+external?: string[]               // module table requests
 ```
 
 **没有 `entry`**。`@deepseek-ai/dsh-client-runtime` 在 0.2 全仓不存在 → 删除。
@@ -877,7 +877,7 @@ external?: string[]               // 模块表请求
 
 ```ts
 // packages/boot/app-boot/src/plugin-compatibility.ts:61-88
-// 只查 @deepseek-ai/dsh 与 @deepseek-ai/dsh-*（第 75 行）
+// only checks @deepseek-ai/dsh and @deepseek-ai/dsh-* (line 75)
 semver.satisfies(runtimeVersion, range, { includePrerelease: true })
 ```
 

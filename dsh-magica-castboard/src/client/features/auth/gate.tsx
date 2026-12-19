@@ -1,9 +1,10 @@
 /**
- * 登录闸门：面板连上本地服务后读取 SDK 登录态，未登录时弹 teamwork 的 DSH 登录框。
+ * Auth gate: after the panel connects to the local service, read the SDK login state and
+ * show teamwork's DSH login dialog when not signed in.
  *
- * - 没有 auth 面（501）时静默跳过，面板保持本地模式；
- * - 登录成功后刷新一次看板数据，弹窗关闭；
- * - 允许“暂不登录”，本次挂载内不再打扰。
+ * - With no auth surface (501), skip silently and keep the panel in local mode;
+ * - After a successful login, refresh the board data once and close the dialog;
+ * - "Not now" is allowed, so the prompt does not bother the user again during this mount.
  *
  * @module dsh-magica-castboard/client/features/auth/gate
  */

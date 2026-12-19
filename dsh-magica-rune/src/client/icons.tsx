@@ -1,13 +1,13 @@
 /**
- * 三个内联 SVG（照抄 docs/raw/a.md §5.10）。
+ * Three inline SVGs (copied from docs/raw/a.md §5.10).
  *
- * 为什么不用 ui-primitives 的图标：raw 的 caret 是**填充路径**，
- * 而 0.2 的 `IconChevron*` 是 outline 几何，形状不同；照抄才能保视觉一致。
- * `fill/stroke = currentColor` 让它们跟随文字色，浅/深色自动适配。
+ * Why not use ui-primitives icons: raw's caret is a **filled path**, while 0.2's `IconChevron*`
+ * is outline geometry with a different shape; copying keeps the visuals identical.
+ * `fill/stroke = currentColor` makes them follow the text color and adapt to light/dark themes.
  * @module dsh-magica-rune/client/icons
  */
 
-/** 折叠箭头：展开朝下，折叠时由 CSS `rotate(-90deg)` 转成朝右。 */
+/** Collapse caret: points down when expanded; CSS `rotate(-90deg)` turns it right when collapsed. */
 export function CaretIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
@@ -19,7 +19,7 @@ export function CaretIcon() {
   )
 }
 
-/** 下拉 chevron（描边 1.5）。 */
+/** Dropdown chevron (stroke 1.5). */
 export function ChevronIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -34,7 +34,7 @@ export function ChevronIcon() {
   )
 }
 
-/** 选中对勾（描边 1.5）；用 `Menu` 的 `selection="check"` 时不必自备。 */
+/** Selection checkmark (stroke 1.5); not needed when using `Menu`'s `selection="check"`. */
 export function CheckIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">

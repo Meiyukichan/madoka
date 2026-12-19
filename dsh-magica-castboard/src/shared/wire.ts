@@ -1,48 +1,49 @@
 /**
- * 线格式：`/castboard` 的请求/响应类型与结果信封。
+ * Wire format: `/castboard` request/response types and the result envelope.
  *
- * 只放**类型**与**纯常量**，不含运行时依赖——client 与 host 两侧都从这里取形状。
+ * Only **types** and **pure constants**; no runtime dependencies — client and host both take
+ * their shapes from here.
  * @module dsh-magica-castboard/shared/wire
  */
 
-/** 协议版本（`/version` 与 `/state` 都会带）。 */
+/** Protocol version (`/version` and `/state` both carry it). */
 export const CASTBOARD_SCHEMA_VERSION = 1
 
-/** 所有 host 路由共用的前缀；client 与 host 必须取同一个值。 */
+/** Prefix shared by every host route; client and host must use the same value. */
 export const ROUTE_PREFIX = '/api/castboard'
 
-/** 本插件创建 issue 的唯一来源标记。 */
+/** The sole source marker for issues created by this plugin. */
 export const ISSUE_SOURCE_DSH = 'dsh'
 
-/** IM 来源：卡片不占执行并发名额，也不进入任务面板的常规列表。 */
+/** IM source: cards do not occupy execution concurrency slots and stay out of the board's regular task list. */
 export const IM_SOURCE = 'im'
 
 export function isImSource(source: string | undefined): boolean {
   return typeof source === 'string' && source.trim().toLowerCase() === IM_SOURCE
 }
 
-/** `self` 是旧版遗留值；读取时统一折叠成 `dsh`。 */
+/** `self` is a legacy value; reads fold it into `dsh`. */
 export function normalizeIssueSource(source: string | undefined): string {
   const value = (source ?? '').trim()
   return value === '' || value === 'self' ? ISSUE_SOURCE_DSH : value
 }
 
-/** 结果信封：成功。 */
+/** Result envelope: success. */
 export interface Ok<T> {
   ok: true
   value: T
 }
 
-/** 结果信封：失败。 */
+/** Result envelope: failure. */
 export interface Fail {
   ok: false
   error: { code: CastboardErrorCode; message: string; details?: unknown }
 }
 
-/** 对外结果。 */
+/** Public result. */
 export type Result<T> = Ok<T> | Fail
 
-/** 稳定错误码（客户端按它分流，不解析 message）。 */
+/** Stable error codes (the client branches on these, not on the message). */
 export type CastboardErrorCode =
   | 'invalid_input'
   | 'invalid_transition'
@@ -51,17 +52,17 @@ export type CastboardErrorCode =
   | 'forbidden'
   | 'internal'
 
-/** 任务状态（7 值；`trashedAt` 不是状态）。 */
+/** Task statuses (7 values; `trashedAt` is not a status). */
 export const TASK_STATUSES = ['todo', 'in_progress', 'in_review', 'done', 'canceled', 'archived', 'abandoned'] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 
-/** 主要列（看板主区）。 */
+/** Main columns (the board body). */
 export const MAIN_STATUSES: readonly TaskStatus[] = ['todo', 'in_progress', 'in_review', 'done']
 
-/** 次要列（「其他任务」）。 */
+/** Secondary columns ("Other tasks"). */
 export const SECONDARY_STATUSES: readonly TaskStatus[] = ['canceled', 'archived']
 
-/** 状态转移表（唯一权威；未列出的迁移一律 `invalid_transition`）。 */
+/** Status transition table (single source of truth; unlisted transitions are `invalid_transition`). */
 export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
   todo: ['in_progress', 'canceled', 'abandoned'],
   in_progress: ['todo', 'in_review', 'canceled', 'abandoned'],
@@ -72,11 +73,11 @@ export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]
   abandoned: [],
 }
 
-/** 紧急度（权重见 `URGENCY_RANK`）。 */
+/** Urgency (weights in `URGENCY_RANK`). */
 export const URGENCIES = ['runtime', 'direct', 'urgent', 'normal', 'relaxed'] as const
 export type Urgency = (typeof URGENCIES)[number]
 
-/** 派发/排序权重：越小越先。 */
+/** Dispatch/sort weight: lower comes first. */
 export const URGENCY_RANK: Readonly<Record<Urgency, number>> = {
   runtime: 0,
   direct: 1,
@@ -85,24 +86,24 @@ export const URGENCY_RANK: Readonly<Record<Urgency, number>> = {
   relaxed: 4,
 }
 
-/** 权限预设（dsh 的三个真实预设）。 */
+/** Permission presets (the three real dsh presets). */
 export const PERMISSIONS = ['read-only', 'workspace-write', 'danger-full-access'] as const
 export type Permission = (typeof PERMISSIONS)[number]
 
-/** issue 状态（7 值）。 */
+/** Issue statuses (7 values). */
 export const ISSUE_STATUSES = ['pending', 'accepted', 'routing', 'running', 'success', 'failed', 'abandoned'] as const
 export type IssueStatus = (typeof ISSUE_STATUSES)[number]
 
-/** 规划中（看板「待规划」列）。 */
+/** In planning (the board's "Planning" lane). */
 export const PLANNING_ISSUE_STATUSES: readonly IssueStatus[] = ['pending', 'accepted', 'routing']
 
-/** 可被远端覆盖 / 可转卡的状态。 */
+/** Statuses that may be overwritten remotely / converted to cards. */
 export const MERGEABLE_ISSUE_STATUSES: readonly IssueStatus[] = ['pending', 'accepted']
 
-/** 执行记录结局。 */
+/** Execution record outcome. */
 export type ExecutionOutcome = 'running' | 'succeeded' | 'failed' | 'cancelled'
 
-/** 任务摘要（落索引、发 `/state`）。 */
+/** Task summary (indexed and sent in `/state`). */
 export interface TaskSummary {
   id: string
   title: string
@@ -125,39 +126,39 @@ export interface TaskSummary {
   execution?: { mode: 'queue' | 'scheduled'; cron?: string }
   lastExecutionOutcome?: ExecutionOutcome
   dispatchedIssueCount?: number
-  /** 来源通道（本插件统一写 `dsh`；`self` 仅为旧数据兼容）。 */
+  /** Source channel (this plugin always writes `dsh`; `self` is legacy compatibility only). */
   source?: string
-  /** 创建/更新者（审计；D-19）。 */
+  /** Creator/updater (audit; D-19). */
   createdBy?: TaskActor
   updatedBy?: TaskActor
-  /** 派生值：是否有在跑的执行（不落盘，raw k §4.6）。 */
+  /** Derived: whether an execution is running (not persisted; raw k §4.6). */
   hasRunning?: boolean
-  /** 派生值：清单完成度（不落盘；卡片徽标用）。 */
+  /** Derived: checklist completion (not persisted; used by the card badge). */
   checklistProgress?: { done: number; total: number }
-  /** 派生值：最近一次带会话的执行（卡片上的会话 chip 用）。 */
+  /** Derived: most recent execution with a session (used by the card's session chip). */
   lastSessionId?: string
-  /** 派生值：最近一次执行请求的别名（与 agent 不同即为回退）。 */
+  /** Derived: alias from the most recent execution request (different from agent means a fallback). */
   requestedAgent?: string
-  /** 派生值：最近一次执行实际使用的执行者（规范 id）。 */
+  /** Derived: executor actually used by the most recent execution (canonical id). */
   executedAgent?: string
-  /** 派生值：请求的执行者未安装，已回退到默认执行者。 */
+  /** Derived: the requested executor is not installed and the default executor was used. */
   agentFallback?: boolean
-  /** 派生值：正在跑的那一轮的触发方式（卡片上的「分发/验收中」胶囊用）。 */
+  /** Derived: trigger of the currently running round (used by the card's "dispatching / accepting" pill). */
   runningTrigger?: ExecutionRecord['trigger']
-  /** 派生值：定时卡的下次触发（只进响应，不落盘）。 */
+  /** Derived: next run of a scheduled card (response-only, not persisted). */
   nextRunAt?: string
-  /** 派生值：执行历史条数（CSV 导出用）。 */
+  /** Derived: number of execution history entries (used by CSV export). */
   executionCount?: number
 }
 
-/** 审计主体（人 / agent 会话 / 系统）。 */
+/** Audit actor (person / agent session / system). */
 export interface TaskActor {
   kind: 'user' | 'agent' | 'system'
-  /** agent 动作时带会话 id（用户/系统可缺省）。 */
+  /** Agent actions carry the session id (user/system may omit it). */
   sessionId?: string
 }
 
-/** 单次执行记录。 */
+/** One execution record. */
 export interface ExecutionRecord {
   id: string
   trigger: 'user' | 'dispatch' | 'scheduled' | 'comment' | 'acceptance'
@@ -167,9 +168,9 @@ export interface ExecutionRecord {
   sessionId?: string
   hostInstanceId?: string
   assist?: boolean
-  /** 瞬态轮（评论唤醒等）：不写 lastExecutionOutcome、不改卡状态（D-4）。 */
+  /** Transient round (comment wake-up, etc.): does not write lastExecutionOutcome and does not change card status (D-4). */
   transient?: boolean
-  /** 结构化执行报告（`castboard_execution_report` 写入；finalize 的 assigneeMeta 来源）。 */
+  /** Structured execution report (written by `castboard_execution_report`; source of finalize's assigneeMeta). */
   report?: {
     summary?: string
     changedFiles?: readonly string[]
@@ -181,17 +182,17 @@ export interface ExecutionRecord {
   error?: string
 }
 
-/** 任务详情（`tasks/<id>.json` 的真相）。 */
+/** Task detail (the truth in `tasks/<id>.json`). */
 export interface TaskRecord extends TaskSummary {
   executions: readonly ExecutionRecord[]
-  /** 正文（只进详情，不进摘要；C-25）。 */
+  /** Body (detail only, not the summary; C-25). */
   detail?: string
-  /** 本卡启用的验收策略 id（只进详情）。 */
+  /** Acceptance strategy ids enabled for this card (detail only). */
   acceptanceStrategies?: readonly string[]
   acceptanceInjectedAt?: number
-  /** 标签（≤12×30） */
+  /** Tags (≤12×30) */
   tags?: readonly string[]
-  /** 验收清单 */
+  /** Acceptance checklist */
   checklist?: readonly {
     id?: string
     text: string
@@ -200,25 +201,27 @@ export interface TaskRecord extends TaskSummary {
     checkedAt?: number
     note?: string
   }[]
-  /** 执行目录（跨机只认路径；不是 workspaceId）。 */
+  /** Execution directory (only the path matters across machines; not a workspaceId). */
   cwd?: string
-  /** agent preset（缺省用全局）。 */
+  /** Agent preset (defaults to global). */
   presetId?: string
-  /** router 留下的参考方案（dag / proposal）。 */
+  /** Reference plan left by the router (dag / proposal). */
   reference?: { dag?: string; proposal?: string }
-  /** 派生出的 issue（血缘）。 */
+  /** Derived issues (lineage). */
   derivedIssues?: readonly string[]
 }
 
-/** 看板设置。 */
+/** Board settings. */
 export interface BoardSettings {
   defaultPermission: Permission
   /**
-   * runtime issue 能申请的最高权限。
+   * Maximum permission a runtime issue may request.
    *
-   * runtime 是一条命令跑完就结束、没有会话，也就没有审批通道：它只能在「建单时申请多少
-   * 权限、就跑多少」之间选，不存在执行中途提权。所以这里是一道硬边界，超出的直接拒绝，
-   * 并提示改派普通任务（那边可以走 ask_user_question 审批）。
+   * A runtime is a single command that ends when it finishes, with no session and therefore no
+   * approval channel: it can only choose "request this much permission at creation, run with
+   * that much" — there is no mid-execution privilege escalation. So this is a hard boundary:
+   * anything exceeding it is rejected, with a hint to dispatch it as a regular task instead
+   * (which can go through ask_user_question approval).
    */
   runtimeMaxPermission: Permission
   maxConcurrent: number
@@ -229,7 +232,7 @@ export interface BoardSettings {
   interactionReportEnabled: boolean
 }
 
-/** 设置默认值（空设置对象 = 出厂默认）。 */
+/** Setting defaults (empty settings object = factory defaults). */
 export const DEFAULT_SETTINGS: BoardSettings = {
   defaultPermission: 'workspace-write',
   runtimeMaxPermission: 'workspace-write',
@@ -241,27 +244,27 @@ export const DEFAULT_SETTINGS: BoardSettings = {
   interactionReportEnabled: true,
 }
 
-/** 设置取值范围（越界 400，不钳制）。 */
+/** Setting ranges (out of range = 400, never clamped). */
 export const SETTINGS_RANGES = {
   maxConcurrent: { min: 1, max: 20 },
   commentPollMs: { min: 1000, max: 3600000 },
 } as const
 
-/** 任务摘要的 10 个 issue 侧字段（`castboard-issue.json` 里的 IssueSummary）。 */
+/** The 10 issue-side fields of a task summary (the IssueSummary in `castboard-issue.json`). */
 export interface IssueSummary {
-  /** 建议执行目录（router 定 cwd 的输入之一）。 */
+  /** Suggested execution directory (one of the router's cwd inputs). */
   cwd?: string;
-  /** 期望权限（缺省由执行侧回落 workspace-write）。 */
+  /** Requested permission (defaults to the execution side falling back to workspace-write). */
   permission?: Permission;
-  /** 标签（router 输出、references 渲染用）。 */
+  /** Tags (router output, used by references rendering). */
   tags?: readonly string[];
-  /** 共享库侧的 workspaceId。 */
+  /** The shared library's workspaceId. */
   workspaceId?: string;
-  /** 下发方元数据（title/detail 之外的其余字段进 references）。 */
+  /** Assigner metadata (fields other than title/detail go into references). */
   assignerMeta?: Record<string, unknown>;
-  /** 下发方的卡（上游血缘）。 */
+  /** Assigner card (upstream lineage). */
   assignerTask?: string;
-  /** 依赖（全部 success 才进规划；C-4 正式字段）。 */
+  /** Dependencies (enter planning only after all succeed; formal field in C-4). */
   dependsOn?: readonly string[];
   issueId: string
   title: string
@@ -276,7 +279,7 @@ export interface IssueSummary {
   updatedAt: number
 }
 
-/** 关系表条目：只存别处没有的东西。 */
+/** Relation table entry: stores only what exists nowhere else. */
 export interface IssueLink {
   issueId: string
   assigneeTaskId?: string
@@ -287,12 +290,12 @@ export interface IssueLink {
   commentsPendingSince?: number
 }
 
-/** 评论角色。 */
+/** Comment role. */
 export type CommentRole = 'assigner' | 'assignee' | 'user' | 'system'
 
-/** 评论（jsonl 一行一条）。 */
+/** Comment (one per jsonl line). */
 export interface ThreadComment {
-  /** 写这条评论的会话（references/commentsXml 的 thread 属性）。 */
+  /** Session that wrote this comment (the thread attribute in references/commentsXml). */
   sessionId?: string;
   id: string
   body: string
@@ -302,19 +305,19 @@ export interface ThreadComment {
   threadId: string
 }
 
-/** `/state` 的增量快路径响应。 */
+/** Incremental fast-path response of `/state`. */
 export interface StateUnchanged {
   unchanged: true
   revision: number
   issueRevision: number
   linkRevision: number
-  /** 待决交互集合的指纹（`kind:id@createdAt` 排序拼接；空集是 `''`）。 */
+  /** Fingerprint of the pending interaction set (`kind:id@createdAt` sorted and joined; empty set is `''`). */
   interactionRevision?: string
 }
 
-/** `/state` 的完整快照。 */
+/** Full `/state` snapshot. */
 export interface StateSnapshot {
-  /** 待决交互（搭车完整快照；unchanged 小包不带）。 */
+  /** Pending interactions (carried in the full snapshot; omitted by the unchanged small packet). */
   interactions?: readonly unknown[]
   schemaVersion: number
   revision: number
@@ -324,14 +327,14 @@ export interface StateSnapshot {
   issues: readonly IssueSummary[]
   issueLinks: Readonly<Record<string, { hasUnread: boolean; lastCommentAt?: number }>>
   settings?: BoardSettings
-  /** 插件版本（面板标题旁的灰色小字；host 从 package.json 读）。 */
+  /** Plugin version (small gray text next to the panel title; host reads it from package.json). */
   version?: string
 }
 
-/** `/state` 的响应。 */
+/** Response of `/state`. */
 export type StateResponse = StateSnapshot | StateUnchanged
 
-/** 状态迁移是否合法。 */
+/** Whether a status transition is valid. */
 export function canTransition(from: TaskStatus, to: TaskStatus): boolean {
   return TASK_TRANSITIONS[from].includes(to)
 }

@@ -13,7 +13,7 @@ afterEach(() => {
   resetApprovals()
 })
 
-/** 造一条被挂住的审批。 */
+/** Create a held approval. */
 function hold(
   ctx: ReturnType<typeof fakeCtx>,
   sessionId: string,
@@ -95,7 +95,7 @@ describe('审批接管', () => {
     const ctx = fakeCtx()
     const held = hold(ctx, 's-uninstall')
     assert.equal(ctx.listenerCount('approval/request'), 1)
-    // 触发 disposer（fake 的 effect 回收）
+    // Trigger the disposer (fake's effect reclamation)
     ctx.disposeEffects()
     assert.equal(await held, 'cancelled')
     assert.equal(ctx.listenerCount('approval/request'), 0)
@@ -182,7 +182,7 @@ describe('审批接管', () => {
     const ctx = fakeCtx()
     hold(ctx, 's-bad')
     const id = snapshotPendingApprovals('s-bad')[0]?.id ?? ''
-    // 运行期收窄：HTTP 层会先挡，但库层也不能把任意字符串当结果
+    // Runtime narrowing: the HTTP layer blocks first, but the library layer must not treat arbitrary strings as an outcome either
     const bad = answerApproval('s-bad', id, 'allow' as never)
     assert.notEqual(bad, 'answered')
     assert.equal(snapshotPendingApprovals('s-bad').length, 1, '非法值不应结算掉待决项')

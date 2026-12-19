@@ -1,17 +1,17 @@
 /**
- * 结果信封：整个 SDK 的"永不抛异常"契约载体。
+ * Result envelope: the carrier of the whole SDK's "never throw" contract.
  *
- * 三个字段分工（不许混用）：
- *   status  = HTTP 层发生了什么（0 = 本地或网络层）
- *   code    = 我该怎么处理（机器可读）
- *   reason  = 直接展示给人的中文短句
+ * Three fields with distinct jobs (do not mix):
+ *   status  = what happened at the HTTP layer (0 = local or network layer)
+ *   code    = how I should handle it (machine-readable)
+ *   reason  = a short human-readable phrase for direct display
  *
- * 文档：`docs/design/castboard-sdk-design.zh.md` §6
+ * Docs: `docs/design/castboard-sdk-design.zh.md` §6
  */
 
-/** 已知原因码（服务端 `code` 原样透传，未知码由 `(string & {})` 兜住） */
+/** Known reason codes (server `code` is passed through as-is; unknown codes are covered by `(string & {})`) */
 export type KnownCastboardErrorCode =
-  // ── 线格式 / 本地校验 ───────────────────────────────────
+  // ── Wire format / local validation ──────────────────────
   | 'invalid_issue_id'
   | 'invalid_project_id'
   | 'invalid_device_id'
@@ -23,12 +23,12 @@ export type KnownCastboardErrorCode =
   | 'invalid_attachment'
   | 'invalid_path'
   | 'invalid_host'
-  // ── 传输 ────────────────────────────────────────────────
+  // ── Transport ───────────────────────────────────────────
   | 'http_error'
   | 'network_error'
   | 'timeout'
   | 'internal_error'
-  // ── 会话 ────────────────────────────────────────────────
+  // ── Session ─────────────────────────────────────────────
   | 'login_required'
   | 'auth_refresh_failed'
   | 'auth_exchange_missing'
@@ -37,13 +37,13 @@ export type KnownCastboardErrorCode =
   | 'credential_corrupt'
   | 'credential_busy'
   | 'credential_key_invalid'
-  // ── 能力 ────────────────────────────────────────────────
+  // ── Capability ──────────────────────────────────────────
   | 'incompatible_server'
   | 'unsupported'
-  // ── 组合层语义 ──────────────────────────────────────────
+  // ── Composite-layer semantics ───────────────────────────
   | 'read_back_failed'
   | 'update_rejected'
-  // ── 协议错误码（`src/server/errors.ts`）─────────────────
+  // ── Protocol error codes (`src/server/errors.ts`) ───────
   | 'invalid_request'
   | 'unknown_field'
   | 'forbidden'
@@ -103,10 +103,10 @@ export type KnownCastboardErrorCode =
   | 'token_account_mismatch'
   | 'account_disabled'
 
-/** 失败原因码：已知码 + 任何服务端新增码（不阻断前向兼容） */
+/** Failure reason code: known codes + any new server code (does not block forward compatibility) */
 export type CastboardErrorCode = KnownCastboardErrorCode | (string & {})
 
-/** 已知码全集（测试与文档对账用） */
+/** Full set of known codes (for tests and doc reconciliation) */
 export const CASTBOARD_ERROR_CODES: readonly KnownCastboardErrorCode[] = [
   'invalid_issue_id', 'invalid_project_id', 'invalid_device_id', 'invalid_user_id', 'invalid_body',
   'invalid_role', 'invalid_meta', 'invalid_datetime', 'invalid_attachment', 'invalid_path', 'invalid_host',
@@ -128,34 +128,34 @@ export const CASTBOARD_ERROR_CODES: readonly KnownCastboardErrorCode[] = [
   'account_disabled',
 ]
 
-/** 成功信封 */
+/** Success envelope */
 export interface CastboardOk<T> {
   ok: true
   status: number
   data: T
 }
 
-/** 失败信封 */
+/** Failure envelope */
 export interface CastboardFail {
   ok: false
-  /** HTTP 状态码；本地校验失败按 400、网络层失败按 0 */
+  /** HTTP status code; local validation failure uses 400, network-layer failure uses 0 */
   status: number
   code: CastboardErrorCode
-  /** 人可读中文，可含服务端 message */
+  /** Human-readable text; may include the server message */
   reason: string
-  /** 入参校验失败时的字段名 */
+  /** Field name when input validation fails */
   field?: string
-  /** 出问题的值（`safeJson` 渲染，防 BigInt/BigInt 循环抛错） */
+  /** The offending value (`safeJson` rendering; avoids throwing on BigInt / circular structures) */
   value?: string
   method?: string
   path?: string
-  /** 服务端响应原文，截断 2KB */
+  /** Raw server response, truncated to 2KB */
   body?: string
-  /** "已写入但后续步骤失败"时回传已创建的 issueId */
+  /** Created issueId returned when "written but a later step failed" */
   created?: string[]
 }
 
-/** 结果信封判别联合 */
+/** Discriminated union for the result envelope */
 export type CastboardResult<T> = CastboardOk<T> | CastboardFail
 
 export function castboardOk<T>(status: number, data: T): CastboardOk<T> {
@@ -174,7 +174,7 @@ export function isCastboardFail<T>(result: CastboardResult<T>): result is Castbo
   return !result.ok
 }
 
-/** 失败信封的日志串（`code: reason`），日志与工具错误文案统一用它 */
+/** Log string for a failure envelope (`code: reason`); logs and tool error text use it consistently */
 export function describeCastboardFail(fail: CastboardFail): string {
   return `${fail.code}: ${fail.reason}`
 }

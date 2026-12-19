@@ -1,9 +1,9 @@
 /**
- * 浏览器侧入口（`dsh-magica-spellbook/client`）。
+ * Browser-side entry point (`dsh-magica-spellbook/client`).
  *
- * 注意：spellbook 是**库**不是插件，所以这里不导出 `apply` / `inject`；
- * 消费插件的 client 半自己写 `apply(ctx)`，在里面调 `createInteractionSurface` 并把
- * `DirectoryBrowser` 渲染进自己的设置面板。
+ * Note: spellbook is a **library**, not a plugin, so it exports no `apply` / `inject`;
+ * the client half of a consuming plugin writes its own `apply(ctx)`, calls `createInteractionSurface` inside it,
+ * and renders `DirectoryBrowser` in its own settings panel.
  *
  * @module dsh-magica-spellbook/client
  */

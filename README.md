@@ -144,19 +144,19 @@ madoka 是围绕 [DSH](https://github.com/deepseek-ai)（DeepSeek Harness）构�
 ```
 $DSH_HOME/storages/imp/partner/<appId>/
 ├─ persona/
-│  ├─ person.md          # 人格底座：建助手时写一次，之后只有人能改
-│  ├─ character.md       # 性格：一行一个持久特质
-│  ├─ discipline.md      # 纪律：什么必须做、什么绝对不做
+│  ├─ person.md          # Base persona: set at creation, then human-owned
+│  ├─ character.md       # Traits: one durable trait per line
+│  ├─ discipline.md      # Rules: required and forbidden behavior
 │  ├─ goals.md
 │  ├─ places.md
 │  └─ relationships/
 ├─ memory/
-│  ├─ index.md           # 目录：先读它才知道去哪儿找
+│  ├─ index.md           # Directory: read this first to find your way
 │  ├─ lessons.md · errors.md
 │  ├─ topics/ · projects/
 │  └─ events/<月>/<日>.md
-├─ skills.json           # 会什么（名字 + 一句描述）
-├─ docs/ …               # 自定义通道（插件声明，可选）
+├─ skills.json           # Skills: name plus a one-line description
+├─ docs/ …               # Custom channels declared by the plugin (optional)
 └─ attachments/
 ```
 
@@ -375,8 +375,8 @@ dsh plugin --profile web add @meiyukichan/dsh-magica-castboard
 ### 在飞书里跟助手说话
 
 ```bash
-dsh plugin --profile web add @meiyukichan/dsh-magica-castboard   # 宿主（看板 + 助手能力）
-dsh plugin --profile web add @meiyukichan/dsh-magica-imp-lark    # 飞书接入
+dsh plugin --profile web add @meiyukichan/dsh-magica-castboard   # Host (board + assistant capabilities)
+dsh plugin --profile web add @meiyukichan/dsh-magica-imp-lark    # Lark integration
 ```
 
 重启后：设置 → **飞书助手** → 创建助手（填名字、扫码）→ 在飞书里搜到机器人开单聊或拉进群。
@@ -427,8 +427,8 @@ dsh plugin --profile web add @meiyukichan/dsh-magica-rune
 ```bash
 cd dsh-magica-<包名>
 pnpm install
-pnpm build         # 或 node scripts/build.mjs
-pnpm test          # 或 node --test --test-isolation=none "tests/**/*.ts"
+pnpm build         # or node scripts/build.mjs
+pnpm test          # or node --test --test-isolation=none "tests/**/*.ts"
 pnpm typecheck
 ```
 

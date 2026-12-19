@@ -6,7 +6,7 @@ node_modules/
 .corepack/
 *.tsbuildinfo
 
-# 真机 E2E（dev profile 隔离）的运行时目录：体积大、可重建
+# Runtime directories for real-machine E2E (dev profile isolation): large and reproducible
 .e2e/dsh-home/
 .e2e/pnpm-store/
 .e2e/pnpm-cache/

@@ -1,6 +1,6 @@
 /**
- * 面板统一的悬浮提示：直接使用 DSH primitives 的 Tooltip，
- * 保证延迟、定位、材质和键盘焦点行为与 shell 完全一致。
+ * Unified tooltip for the panel: uses DSH primitives' Tooltip directly, so delay,
+ * positioning, material, and keyboard-focus behavior match the shell exactly.
  *
  * @module dsh-magica-castboard/client/kit/tip
  */
@@ -9,7 +9,7 @@ import type { ReactElement } from 'react'
 
 type TooltipAnchor = Parameters<typeof Tooltip>[0]['children']
 
-/** 包一层 DSH Tooltip；默认在锚点右侧，与 shell 一致，`portal` 让提示不被看板列的 overflow 裁掉。 */
+/** Wraps a DSH Tooltip; defaults to the anchor's right side like the shell; `portal` keeps the tooltip from being clipped by the board lanes' overflow. */
 export function Tip({ label, children, side = 'right', align = 'center' }: {
   label: string
   children: ReactElement

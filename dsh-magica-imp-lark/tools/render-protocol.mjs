@@ -1,7 +1,7 @@
-﻿/**
- * 渲染某个助手的 `imp_<label>_protocol`，与 `docs/plan-imp-sdk.md` §6.6 对照用。
+/**
+ * Render an assistant's `imp_<label>_protocol` for comparison with `docs/plan-imp-sdk.md` §6.6.
  *
- * 用法：node tools/render-protocol.mjs <impAppId> [--track <trackId>]
+ * Usage: node tools/render-protocol.mjs <impAppId> [--track <trackId>]
  */
 import { join } from 'node:path'
 import { homedir } from 'node:os'

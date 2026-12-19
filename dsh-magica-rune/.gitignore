@@ -3,5 +3,5 @@ lib/
 *.log
 .DS_Store
 
-# E2E 截图（生成物，不入库）
+# E2E screenshots (generated artifacts, not committed)
 e2e/.shots/

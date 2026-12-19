@@ -1,8 +1,8 @@
 /**
- * Client 状态机的纯逻辑回归：
- * - 会话列表（归档「连同会话」的依据）
- * - 侧栏入口读数
- * - `move(archived, { archiveSessions })` 真的把会话交给注入的归档面
+ * Pure-logic regression for the Client state machine:
+ * - Session list (basis for archiving "together with sessions")
+ * - Sidebar entry readings
+ * - `move(archived, { archiveSessions })` actually hands sessions to the injected archive surface
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

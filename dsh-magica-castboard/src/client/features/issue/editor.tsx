@@ -1,5 +1,5 @@
 /**
- * 待规划编辑器与讨论区。
+ * Planning editor and discussion area.
  *
  * @module dsh-magica-castboard/client/features/issue/editor
  */
@@ -14,9 +14,9 @@ import type { Translate } from '../../labels/index.ts'
 import { stampTime } from '../../data/derive/index.ts'
 import { Field, attachmentKind, attachmentName, urgencyChoices } from '../task/editor.tsx'
 
-// ─── 待规划表单 ──────────────────────────────────────────────────────
+// ─── Planning form ──────────────────────────────────────────────────
 
-/** 待规划的讨论区（编辑既有条目时出现）。 */
+/** Planning discussion area (shown when editing an existing item). */
 function Discussion({ store, issueId, t }: { store: BoardStore; issueId: string; t: Translate }) {
   const [rows, setRows] = useState<readonly { id: string; body: string; createdAt: number; role: string }[] | undefined>(undefined)
   const [draft, setDraft] = useState('')
@@ -66,7 +66,7 @@ function Discussion({ store, issueId, t }: { store: BoardStore; issueId: string;
   )
 }
 
-/** 待规划表单。 */
+/** Planning form. */
 export function IssueComposer({ store, t, issue }: { store: BoardStore; t: Translate; issue?: IssueSummary }) {
   const state = store.getSnapshot()
   const editing = issue !== undefined
@@ -85,7 +85,8 @@ export function IssueComposer({ store, t, issue }: { store: BoardStore; t: Trans
   const titleRef = useRef<HTMLInputElement>(null)
   useEffect(() => { titleRef.current?.focus() }, [])
 
-  // 项目列表异步到达后回填：默认项目失效时退回记住的 / 筛选的 / 第一项。
+  // Backfill once the project list arrives asynchronously: if the default project is gone,
+  // fall back to the remembered / filtered / first item.
   useEffect(() => {
     if (state.workspaces.length === 0) return
     if (workspaceId !== '' && state.workspaces.some(workspace => workspace.id === workspaceId)) return
@@ -93,7 +94,7 @@ export function IssueComposer({ store, t, issue }: { store: BoardStore; t: Trans
     if (next !== '' && next !== workspaceId) setWorkspaceId(next)
   }, [state.workspaces, state.filters.workspaceId, workspaceId])
 
-  // 在线模式：项目组 / 责任人 / 实例与离线状态都从共享库拉。
+  // Online mode: project groups / assignees / instances and offline status all come from the shared library.
   useEffect(() => {
     if (!online) return
     let live = true
@@ -103,7 +104,7 @@ export function IssueComposer({ store, t, issue }: { store: BoardStore; t: Trans
     return () => { live = false }
   }, [online, projectId, store])
 
-  // 责任人默认是当前账号；用户改过就不动。
+  // The assignee defaults to the current account; once the user changes it, leave it alone.
   useEffect(() => {
     const self = targets?.selfAccount
     if (self === undefined || self === '') return

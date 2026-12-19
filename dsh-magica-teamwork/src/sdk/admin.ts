@@ -1,10 +1,10 @@
 /**
- * 管理分组（M3–M6）：停机 / 账号列表 / 改全局角色 / 重置密码。
+ * Admin group (M3–M6): shutdown / account list / change global role / reset password.
  *
- * 两个要点：
- *  - `shutdown()` 走 `local` 鉴权：**回环 + `X-Shutdown-Token`**（锁文件里的）或 administrator 双头；
- *    token 只走 header（不能在 query 里，会进访问日志）。
- *  - `resetPassword()` 的 `newPassword` 是明文入参，本层 base64；成功后该账号旧 token 全部失效。
+ * Two points:
+ *  - `shutdown()` uses `local` auth: **loopback + `X-Shutdown-Token`** (from the lock file) or administrator two-header auth;
+ *    the token travels only in a header (never in the query, which lands in access logs).
+ *  - `resetPassword()` takes `newPassword` as plaintext and base64-encodes it here; on success all old tokens for that account become invalid.
  */
 
 import type { CastboardTransport } from './transport.js'
@@ -17,7 +17,7 @@ import { castboardFail } from './result.js'
 export class CastboardAdminApi {
   constructor(private readonly transport: CastboardTransport) {}
 
-  /** M6 `GET /admin/accounts`：账号列表（分页；绝不返回 `accountToken`） */
+  /** M6 `GET /admin/accounts`: account list (paginated; never returns `accountToken`) */
   async accounts(query: { q?: string; pageNum?: number; pageSize?: number } = {}): Promise<CastboardResult<CastboardTeamworkPage<CastboardAccount>>> {
     const { pageNum, pageSize } = pageParams(query)
     const result = await this.transport.call<unknown>('adminAccounts', {}, {
@@ -27,7 +27,7 @@ export class CastboardAdminApi {
     return castboardOk(result.status, normalizePage<CastboardAccount>(result.data, { pageNum, pageSize }))
   }
 
-  /** M4 `PUT /admin/accounts/{accountId}/role`：改全局角色（最后一个管理员不能降级） */
+  /** M4 `PUT /admin/accounts/{accountId}/role`: change global role (the last administrator cannot be demoted) */
   async setRole(accountId: string, role: CastboardGlobalRole): Promise<CastboardResult<CastboardAccount>> {
     const account = toAccount(accountId, 'accountId', '')
     if (!account.ok) return account.fail
@@ -42,7 +42,7 @@ export class CastboardAdminApi {
     return this.transport.call<CastboardAccount>('adminSetRole', { accountId: account.value }, { body: { role } })
   }
 
-  /** M5 `POST /admin/accounts/{accountId}/password`：管理员重置密码（204；旧 token 立即失效） */
+  /** M5 `POST /admin/accounts/{accountId}/password`: admin password reset (204; old token invalid immediately) */
   async resetPassword(accountId: string, newPassword: string): Promise<CastboardResult<void>> {
     const account = toAccount(accountId, 'accountId', '')
     if (!account.ok) return account.fail
@@ -53,9 +53,9 @@ export class CastboardAdminApi {
   }
 
   /**
-   * M3 `POST /admin/shutdown`：停机（202，异步停）。
+   * M3 `POST /admin/shutdown`: shutdown (202, async).
    *
-   * 两种通道：`shutdownToken`（锁文件里的，仅回环）或 administrator 双头。
+   * Two paths: `shutdownToken` (from the lock file, loopback only) or administrator two-header auth.
    */
   async shutdown(options: { shutdownToken?: string } = {}): Promise<CastboardResult<{ ok: boolean; stopping: boolean }>> {
     const headers = options.shutdownToken === undefined ? undefined : { 'x-shutdown-token': options.shutdownToken }

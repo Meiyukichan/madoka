@@ -12,14 +12,14 @@ import { fakeAgents } from '../helpers/fake-agent.ts'
 import { fakeCtx } from '../helpers/fake.ts'
 
 /**
- * `pushNamedContext` / `steer` 的三档投递（0.2.1 的 `agent.status` 驱动）。
+ * The three delivery modes of `pushNamedContext` / `steer` (driven by `agent.status` in 0.2.1).
  *
- * 这三档是 0.2.1-rc.5 新增能力在 SDK 里的出口，必须钉住：
- * - idle → `followup`（起一轮）
- * - running → `steer`（插进当前 step）
- * - 其它（closed/undefined）→ `inject`（挂收件箱等唤醒）
- * - `wake: 'always'` → 无论状态都 `steer`
- * - 没有 handle / 已 dispose / 空内容 → `skipped` / `false`
+ * These three modes are how 0.2.1-rc.5's new capability exits the SDK, so they must be pinned down:
+ * - idle → `followup` (start a turn)
+ * - running → `steer` (insert into the current step)
+ * - otherwise (closed/undefined) → `inject` (hang in the inbox and wait for wake)
+ * - `wake: 'always'` → `steer` regardless of status
+ * - no handle / already disposed / empty content → `skipped` / `false`
  */
 
 const dirs: string[] = []

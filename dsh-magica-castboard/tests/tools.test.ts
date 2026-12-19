@@ -1,5 +1,6 @@
 /**
- * 工具面：新入口的注册形状与关键写路径（建卡、认领、评论、执行报告、issue 转换）。
+ * Tool surface: registration shapes and key write paths for the new entry points (create card,
+ * claim, comment, execution report, issue conversion).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -164,12 +165,12 @@ test('castboard_issue_devices：省略 userId 查本机，account 是兼容别�
   assert.equal(local.userId, undefined)
   assert.equal(local.instances.length, 1)
 
-  const alias = await tool.execute({ account: 'yukino' }, execContext()) as {
+  const alias = await tool.execute({ account: 'demo-account' }, execContext()) as {
     ok: boolean
     userId?: string
   }
-  assert.equal(calls[1], 'yukino')
-  assert.equal(alias.userId, 'yukino')
+  assert.equal(calls[1], 'demo-account')
+  assert.equal(alias.userId, 'demo-account')
 })
 
 test('工具注册：有 interaction deps 时 castboard_issue 注册 interactions 能力', async (t) => {
@@ -239,7 +240,8 @@ test('castboard_move：IM 卡片转 done 静默不动并返回说明', async (t)
   await seedTask(kit.tasks, taskRecord({ id: 't-im', workspaceId: 'ws-1', source: 'im', status: 'in_progress' }))
   const move = byName(castboardTools(taskDeps({ fixture: kit })), 'castboard_move')
 
-  // IM 卡片是常驻主通道：进入 done 会释放会话，所以这里不改状态、不报错，只返回说明。
+  // IM cards are the always-on main channel: entering done releases the session, so here we do
+  // not change the status or error, only return an explanation.
   const kept = await move.execute({ id: 't-im', status: 'done' }, execContext('D:/repo')) as {
     task: { status: string }
     note?: string
@@ -248,7 +250,8 @@ test('castboard_move：IM 卡片转 done 静默不动并返回说明', async (t)
   assert.equal(kit.tasks.get('t-im')?.status, 'in_progress')
   assert.match(kept.note ?? '', /source=im tasks never enter done/)
 
-  // abandoned 不受影响：状态机允许 IM 卡片走这条迁移，agent 不能放弃卡片是另一条既有规则。
+  // abandoned is unaffected: the state machine allows IM cards to take this transition;
+  // agents not being allowed to abandon cards is a separate existing rule.
   await assert.rejects(
     () => move.execute({ id: 't-im', status: 'abandoned' }, execContext('D:/repo')),
     (error: unknown) => (error as { code?: string }).code === 'forbidden',
@@ -410,7 +413,8 @@ test('castboard_comment_add 只落评论，绝不 steer/followUp 正在执行的
   const tools = castboardTools({
     ...taskDeps({ fixture: kit }),
     execution: {
-      // 旧实现会调用这两个方法，把评论正文当成用户消息塞回执行会话；保留同名方法做报警器。
+      // The old implementation called these two methods to push comment bodies back into the
+      // execution session as user messages; the same-named methods are kept as tripwires.
       liveSessionOfTask: () => 'session-1',
       steerSession: () => { calls.push('steer'); return 'steer' },
       followUpSession: () => { calls.push('followUp'); return true },
@@ -426,7 +430,7 @@ test('castboard_comment_add 只落评论，绝不 steer/followUp 正在执行的
   assert.ok(receipt.id !== '')
   assert.equal(receipt.steered, undefined)
   assert.deepEqual(calls, [])
-  // 回执与 raw 同形：带上卡片状态，下一笔写入不用再读。
+  // The receipt has the same shape as raw: it carries the card state so the next write does not need to read again.
   assert.equal(receipt.task.status, 'in_progress')
   const rows = await kit.thread.list('t-1')
   assert.equal(rows.length, 1)
@@ -638,7 +642,8 @@ test('castboard_issue_task：建卡并双向绑定 issue', async (t) => {
   assert.equal(receipt.issue.status, 'routing')
   assert.equal(kit.links.get(created.id)?.assigneeTaskId, receipt.task.id)
   assert.equal((await kit.issues.get(created.id))?.assigneeTask, receipt.task.id)
-  // 所有 issue 都在共享库：routing 结果必须先写回云端，本地镜像随后才更新。
+  // All issues live in the shared library: routing results must be written back to the remote
+  // first, and the local mirror is updated afterwards.
   assert.deepEqual(routed, [{ issueId: created.id, assigneeTask: receipt.task.id }])
 
   const again = tool.execute({
@@ -708,7 +713,7 @@ test('castboard_issue_task：继承 issue 的 cron/checklist/验收策略', asyn
   const issue = await kit.issues.get(created.id)
   assert.deepEqual(issue?.assignerMeta?.cron, '0 9 * * 1-5')
   assert.deepEqual(issue?.assignerMeta?.checklist, ['接口通过', '无报错'])
-  // 云端拿到的是同一份归一化后的规划字段（云先行，本地镜像随后）。
+  // The remote gets the same normalized planning fields (remote first, local mirror after).
   assert.equal(routedMeta.length, 1)
   assert.equal(routedMeta[0]?.['cron'], '0 9 * * 1-5')
   assert.deepEqual(routedMeta[0]?.['checklist'], ['接口通过', '无报错'])

@@ -1,5 +1,5 @@
 /**
- * Client 半侧入口：只做装配 —— 建 store、注册语言包与样式、把两个 slot 接上。
+ * Client-side entry: assembly only — create the store, register locale packs and styles, and wire up the two slots.
  *
  * @module dsh-magica-castboard/client
  */
@@ -24,15 +24,15 @@ import { Lanes } from './features/board/page.tsx'
 import { NS, en, zh } from './labels/index.ts'
 import { apply as applyAssistantSettings } from './imp/index.ts'
 
-/** client 插件名。 */
+/** Client plugin name. */
 export const name = '@meiyukichan/dsh-magica-castboard/client'
 
-/** 面板 id（侧栏入口与 main 的 key 必须一致）。 */
+/** Panel id (the sidebar entry and the main key must match). */
 export const PANEL_ID = 'castboard'
-/** 项目管理面板 id。 */
+/** Teamwork panel id. */
 export const TEAMWORK_PANEL_ID = 'teamwork'
 
-/** Cordis 服务依赖：导航必须等 `uiWorkspace` 就绪（与 shell 官方插件同一写法）。 */
+/** Cordis service dependencies: navigation must wait for `uiWorkspace` to be ready (same pattern as official shell plugins). */
 export const inject = ['slots', 'locale', 'sessions', 'uiSession', 'uiWorkspace'] as const
 
 interface SlotsFace {
@@ -57,7 +57,7 @@ interface SessionService {
   refresh(): Promise<void>
   list: { getSnapshot(): { current?: string; byId: Record<string, { origin?: string } | undefined> } }
 }
-/** 0.2 shell 的会话归档面（`uiWorkspace` 服务）。 */
+/** Session archive surface of the 0.2 shell (`uiWorkspace` service). */
 interface WorkspaceArchiveFace {
   archiveSession?(sessionId: string, options?: { stopActivity?: boolean }): Promise<void>
   /** 0.2 navigation owner: select a session, or a subagent address, and show it. */
@@ -111,7 +111,7 @@ interface WorkspacesListFace {
   list: { getSnapshot(): { items: readonly { workspaceId: string; sessionIds: readonly string[] }[] } }
 }
 
-/** 读取项目快照（永不抛）。 */
+/** Read the workspace snapshot (never throws). */
 function readWorkspaces(service: Work | undefined): WorkspaceRow[] {
   if (service === undefined) return []
   try {
@@ -219,7 +219,7 @@ function bindPromptCompletions(client: Ctx, store: BoardStore): void {
   else install(client)
 }
 
-/** 插件入口。 */
+/** Plugin entry. */
 export function apply(ctx: Context): void {
   const client = ctx as unknown as Ctx
   const t = client.locale.bind(NS)
@@ -228,15 +228,17 @@ export function apply(ctx: Context): void {
   client.effect(() => installPanelStyles(), 'dsh-magica-castboard: styles')
   client.effect(() => client.locale.register(NS, { zh, en }), 'dsh-magica-castboard: dictionaries')
 
-  // 助手设置页（原 dsh-magica-imp 的 client 半侧）：每个 IM 接入方贡献一个标签页。
-  // 接入方通过 `globalThis` 上的约定注册面板，所以这里只管把容器挂上去。
+  // Assistant settings page (the former client half of dsh-magica-imp): each IM integration
+  // contributes one tab. Integrators register panels through a `globalThis` convention, so
+  // this only mounts the container.
   try {
     applyAssistantSettings(client as never)
   } catch {
-    // 设置页挂不上不影响看板本身
+    // Failure to mount the settings page does not affect the board itself.
   }
 
-  // 项目列表：优先订阅（服务就绪即首帧），再在每次拉取时兜底读快照。
+  // Project list: subscribe first (so the first frame is ready when the service is), then
+  // fall back to reading a snapshot on each pull.
   const bindWorkspaces = (scope: Ctx): void => {
     const service = scope.get?.('workspaces') as Work | undefined
     if (service === undefined) return
@@ -253,7 +255,7 @@ export function apply(ctx: Context): void {
   bindPromptCompletions(client, store)
   bindPermissionPreset(client, store)
 
-  // 会话归档：0.2 的 `uiWorkspace.archiveSession`（可选能力；没装就只归档卡片）。
+  // Session archiving: 0.2's `uiWorkspace.archiveSession` (optional; when absent, only the card is archived).
   const bindArchiver = (scope: Ctx): void => {
     const service = scope.get?.('uiWorkspace') as WorkspaceArchiveFace | undefined
     const archive = service?.archiveSession
@@ -262,7 +264,8 @@ export function apply(ctx: Context): void {
       const archived: string[] = []
       const failed: { sessionId: string; error: string }[] = []
       const queue = [...sessionIds]
-      // 限并发 2：每次归档都要走 shell 的会话操作，别把主线程/服务排满。
+      // Concurrency is capped at 2: each archive goes through the shell's session operations,
+      // so do not saturate the main thread / service.
       const worker = async (): Promise<void> => {
         for (;;) {
           const sessionId = queue.shift()
@@ -282,8 +285,9 @@ export function apply(ctx: Context): void {
   if (typeof client.inject === 'function') client.inject(['uiWorkspace'], bindArchiver)
   else bindArchiver(client)
 
-  // 会话跳转：0.2 的 sessions 服务没有 `open`；导航权在 uiWorkspace。
-  // 每次点击都从根 ctx 懒取服务，避免 apply 早于 uiWorkspace 就绪时 jumper 永远没装上。
+  // Session jump: the 0.2 sessions service has no `open`; navigation lives in uiWorkspace.
+  // Each click lazily resolves the service from the root ctx, so the jumper is still wired
+  // when apply runs before uiWorkspace is ready.
   store.installSessionJumper(async (sessionId: string) => {
     const ui = (client.uiWorkspace ?? client.get?.('uiWorkspace')) as WorkspaceArchiveFace | undefined
     const sessions = (client.sessions ?? client.get?.('sessions')) as SessionService | undefined
@@ -325,7 +329,7 @@ export function apply(ctx: Context): void {
       }
       let found = lookup()
       if (found.state === 'absent') {
-        try { await sessions.refresh() } catch { /* 保留原判 */ }
+        try { await sessions.refresh() } catch { /* keep the previous lookup */ }
         found = lookup()
       }
       if (found.state === 'archived') return 'archived'
@@ -397,7 +401,8 @@ export function apply(ctx: Context): void {
     ),
   )
 
-  // 交互总览是全局浮层：侧栏入口在任何页面都能点，弹窗不能挂在看板面板页里。
+  // The interaction inbox is a global overlay: the sidebar entry is clickable on any page,
+  // so the dialog cannot be mounted inside the board page.
   client.slots.inject('shell.overlay', () =>
     client.slots.register(
       {
@@ -409,7 +414,8 @@ export function apply(ctx: Context): void {
     ),
   )
 
-  // 登录态也是全局的：服务连上后即使没打开看板，也要能弹登录框。
+  // Login state is global too: once the service connects, the login dialog must appear even
+  // when the board has not been opened.
   client.slots.inject('shell.overlay', () =>
     client.slots.register(
       {
@@ -423,5 +429,5 @@ export function apply(ctx: Context): void {
   )
 }
 
-// 供测试/外部探测：面板主视图与 store 的导出面。
+// For tests / external probing: the export surface of the board main view and store.
 export { Lanes }

@@ -1,9 +1,9 @@
 /**
- * 原子层对真服务：8 个分组的公开方法逐条打真 HTTP。
+ * Atomic layer against a real server: call every public method of the 8 groups over real HTTP.
  *
- * 重点验证两处"必须由分组层做"的加工（设计文档 §16.8 的两行）：
- *  1. `issue.comment.cursor()` 把协议 `{ maxId }` 折成 `number`；
- *  2. 附件按 `targetType + targetId + role` 存取，行原样返回（没有门面翻译）。
+ * Focuses on two transformations that "must be done by the group layer" (the two lines in design doc §16.8):
+ *  1. `issue.comment.cursor()` folds the protocol `{ maxId }` into a `number`;
+ *  2. Attachments are stored by `targetType + targetId + role` and rows are returned as-is (no facade translation).
  */
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -32,7 +32,7 @@ after(async () => {
 })
 
 test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区 / 设备 / 文件 / 运维', async () => {
-  // ── ops：协议 + 能力探测 ──────────────────────────────────────────────
+  // ── ops: protocol + capability probe ─────────────────────────────────
   const version = await alice.ops.version()
   assert.equal(version.ok, true)
   if (version.ok) assert.equal(version.data.endpoints.length, 50)
@@ -43,7 +43,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
   const health = await alice.ops.health()
   assert.equal(health.ok, true)
 
-  // ── auth：注册自动登录 → me ────────────────────────────────────────────
+  // ── auth: registration signs in automatically → me ────────────────────
   assert.equal(alice.state, 'authenticated')
   const me = await alice.auth.me()
   assert.equal(me.ok, true, me.ok ? '' : `${me.code}: ${me.reason}`)
@@ -52,7 +52,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
     assert.equal(me.data.globalRole, 'administrator')
   }
 
-  // ── teamwork.project：建项目 → 详情 → 列表 → 局部更新 ─────────────────
+  // ── teamwork.project: create → detail → list → partial update ─────────
   const created = await alice.teamwork.project.create({ name: '原子层项目', visibility: 'private' })
   assert.equal(created.ok, true, created.ok ? '' : `${created.code}: ${created.reason}`)
   if (!created.ok) return
@@ -60,7 +60,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
   projectId = project.id
   assert.equal(project.members.length, 1)
 
-  // owner 不可指定（零请求）
+  // owner cannot be specified (zero requests)
   const withOwner = await alice.teamwork.project.create({ name: '另一个', owner: 'someone-else' })
   assert.equal(withOwner.ok, false)
   if (!withOwner.ok) assert.equal(withOwner.code, 'invalid_body')
@@ -83,7 +83,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
   assert.equal(updated.ok, true)
   if (updated.ok) assert.equal(updated.data.description, '改过')
 
-  // ── file：上传（raw body）→ 下载 → 别名 ────────────────────────────────
+  // ── file: upload (raw body) → download → alias ─────────────────────────
   const bytes = Buffer.from('atomic payload', 'utf8')
   const uploadedFile = await alice.file.upload({ name: '原子.txt', data: bytes })
   assert.equal(uploadedFile.ok, true, uploadedFile.ok ? '' : `${uploadedFile.code}: ${uploadedFile.reason}`)
@@ -101,7 +101,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
   assert.equal(badFileId.ok, false)
   if (!badFileId.ok) assert.equal(badFileId.code, 'invalid_file_id')
 
-  // ── issue：submit → get → list → 状态 ─────────────────────────────────
+  // ── issue: submit → get → list → status ───────────────────────────────
   const issueId = `atomic-${Date.now()}`
   const submitted = await alice.issue.submit([
     { issueId, title: '原子层 issue', assignee: 'atomic-alice', projectId, dependsOn: [] },
@@ -135,7 +135,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
     assert.equal(conflict.data.failed[0]!.reason, 'status_conflict')
   }
 
-  // ── attachment：目标 issue / 角色 assigner|assignee，行原样返回 ──────
+  // ── attachment: target issue / role assigner|assignee; rows returned as-is ──
   const attached = await alice.issue.attachment.add([
     { targetType: 'issue', targetId: issueId, fileId, role: 'assignee', fileName: '原子.txt', description: '产物' },
   ])
@@ -155,7 +155,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
   assert.equal(assignerOnly.ok, true)
   if (assignerOnly.ok) assert.equal(assignerOnly.data.length, 0, 'role 过滤必须生效')
 
-  // 直接看原始响应，证明线上就是同名字段（没有门面翻译）
+  // Inspect the raw response to prove the wire fields have the same names (no facade translation)
   const rawList = await alice.raw(`/attachments?targetType=issue&targetId=${encodeURIComponent(issueId)}`)
   assert.equal(rawList.ok, true)
   if (rawList.ok) {
@@ -165,7 +165,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
     assert.equal(raw[0]!.targetId, issueId)
   }
 
-  // ── comment：cursor 折 number + 幂等 + 增量 ───────────────────────────
+  // ── comment: cursor folded to number + idempotency + delta ─────────────
   const comment = await alice.issue.comment.add(issueId, { content: '原子层评论', commentId: `c-${issueId}` })
   assert.equal(comment.ok, true, comment.ok ? '' : `${comment.code}: ${comment.reason}`)
 
@@ -181,7 +181,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
   assert.equal(comments.ok, true)
   if (comments.ok) assert.equal(comments.data.length, 1)
 
-  // ── source：注册（非法 code 本地拦）→ 查 ─────────────────────────────
+  // ── source: register (invalid codes rejected locally) → query ──────────
   const badSource = await alice.issue.source.register([{ code: 'BadCode' }])
   assert.equal(badSource.ok, false)
   if (!badSource.ok) assert.equal(badSource.code, 'invalid_source_code')
@@ -192,7 +192,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
   assert.equal(sources.ok, true)
   if (sources.ok) assert.ok(sources.data.some((s) => s.code === 'atomic-source'))
 
-  // ── workspace：index / portal 形状 + 列表 ─────────────────────────────
+  // ── workspace: index / portal shapes + listing ─────────────────────────
   const indexRow = await alice.issue.workspace.upsert({ instance: '10.0.0.9:3080', type: 'index', detail: '# 索引' })
   assert.equal(indexRow.ok, true, indexRow.ok ? '' : `${indexRow.code}: ${indexRow.reason}`)
 
@@ -218,7 +218,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
   assert.equal(workspaces.ok, true)
   if (workspaces.ok) assert.equal(workspaces.data.length, 1)
 
-  // ── device：同步 → 在线列表；teamwork.device.mine 分页 ────────────────
+  // ── device: sync → active list; teamwork.device.mine pagination ────────
   const synced = await alice.device.sync([{ host: '10.0.0.9', port: 3080, os: 'linux' }])
   assert.equal(synced.ok, true)
   if (synced.ok) assert.ok(synced.data.synced >= 1)
@@ -231,7 +231,7 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
   assert.equal(mineDevices.ok, true)
   if (mineDevices.ok) assert.ok(mineDevices.data.items.length >= 1)
 
-  // ── project 只读视图 ──────────────────────────────────────────────────
+  // ── project read-only views ───────────────────────────────────────────
   const myProjects = await alice.project.list()
   assert.equal(myProjects.ok, true)
   if (myProjects.ok) assert.ok(myProjects.data.some((p) => p.id === projectId))
@@ -239,12 +239,12 @@ test('原子层：账号 / 项目 / issue / 评论 / 来源 / 附件 / 工作区
   const members = await alice.project.members(projectId)
   assert.equal(members.ok, true)
 
-  // ── admin：账号列表（administrator）───────────────────────────────────
+  // ── admin: account list (administrator) ──────────────────────────────
   const accounts = await alice.admin.accounts({ pageNum: 1, pageSize: 10 })
   assert.equal(accounts.ok, true)
   if (accounts.ok) assert.ok(accounts.data.items.some((a) => a.accountId === 'atomic-alice'))
 
-  // ── file 删除 + issue 遗弃（收尾）────────────────────────────────────
+  // ── file delete + issue abandon (wrap-up) ─────────────────────────────
   const removedFile = await alice.file.remove(fileId)
   assert.equal(removedFile.ok, true, removedFile.ok ? '' : `${removedFile.code}: ${removedFile.reason}`)
 

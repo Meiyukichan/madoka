@@ -1,5 +1,6 @@
 /**
- * 交互桥单测：提权自动拒绝、其它审批/提问投递、消失即 closed、超时取消、答复转发。
+ * Interaction bridge unit tests: escalation auto-denial, other approvals/questions delivery,
+ * disappear → closed, timeout cancellation, and answer forwarding.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -67,7 +68,8 @@ describe('InteractionBridge', () => {
   })
 
   it('denies approvals outright and only delivers questions', async () => {
-    // 助手会话是只读的：审批一律自动拒绝（要写就派子 issue），不给用户弹卡。
+    // Assistant sessions are read-only: approvals are always auto-denied (write work goes
+    // through a child issue), with no card shown to the user.
     const { client, calls } = fakeClient([
       approval('a2', 'run this command?'),
       approval('a3', 'please allow workspace-write'),
@@ -115,7 +117,7 @@ describe('InteractionBridge', () => {
     const bridge = new InteractionBridge({ client, sessions: sessions(), now: () => 1_000, ttlMs: 5_000 })
     bridge.onInteraction('qq', () => undefined)
     await bridge.poll()
-    // 时间未到
+    // Time has not come yet
     let summary = await bridge.poll()
     assert.equal(summary.expired, 0)
     ;(bridge as unknown as { options: { now: () => number } }).options.now = () => 10_000
@@ -125,7 +127,8 @@ describe('InteractionBridge', () => {
   })
 
   it('forwards answers and rejects unknown ids', async () => {
-    // 审批在 poll 阶段就被拒绝，不会进入可答复集合；这里只验证提问的答复路径。
+    // Approvals were denied at the poll stage and never enter the answerable set; here only the
+    // question answer path is verified.
     const { client, calls } = fakeClient([question('q1')])
     const bridge = new InteractionBridge({ client, sessions: sessions(), now: () => 2_000 })
     bridge.onInteraction('qq', () => undefined)

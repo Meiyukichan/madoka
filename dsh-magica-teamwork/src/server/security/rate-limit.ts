@@ -1,12 +1,12 @@
 /**
- * 限流：内存滑窗（固定窗口计数），按「每 IP」与「每账号」两个维度。
+ * Rate limiting: in-memory sliding window (fixed window count), per IP and per account.
  *
- * 重启清零是明确接受的代价（服务是单实例、本机指导性服务）。
+ * Resetting on restart is an accepted trade-off (single-instance, local advisory service).
  */
 export interface RateLimitRule {
-  /** 窗口内允许次数 */
+  /** Allowed count per window */
   limit: number
-  /** 窗口长度（毫秒） */
+  /** Window length (ms) */
   windowMs: number
 }
 
@@ -24,7 +24,7 @@ export class RateLimiter {
   private readonly buckets = new Map<string, Bucket>()
   private lastSweep = 0
 
-  /** @param rules 每个 key 前缀对应一组规则（如 ip: 10/min、account: 5/min + 30/h） */
+  /** @param rules each key prefix maps to a set of rules (e.g. ip: 10/min, account: 5/min + 30/h) */
   constructor(private readonly rules: Record<string, RateLimitRule[]>) {}
 
   hit(prefix: string, id: string, now = Date.now()): RateLimitHit {
@@ -49,7 +49,7 @@ export class RateLimiter {
     return worst > 0 ? { limited: true, retryAfterSeconds: worst } : { limited: false, retryAfterSeconds: 0 }
   }
 
-  /** 每 60s 清一次过期桶，避免长期运行内存增长 */
+  /** Sweep expired buckets every 60s to avoid unbounded memory growth */
   private sweep(now: number): void {
     if (now - this.lastSweep < 60_000) return
     this.lastSweep = now

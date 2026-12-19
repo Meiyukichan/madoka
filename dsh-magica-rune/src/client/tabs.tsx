@@ -1,9 +1,10 @@
 /**
- * 两个 tab 共用一个参数化组件 `KindTab`（工具 / 技能视觉完全同构，
- * 只是数据源与分类规则不同 —— 见 docs/design/03 §3）。
+ * Both tabs share one parameterized component `KindTab` (tools / skills are visually isomorphic,
+ * differing only in data source and categorization rules — see docs/design/03 §3).
  *
- * 关键：`stateOf(scope)` 返回该作用域的取值函数 —— 全局 zone 与工作区 zone 的
- * 生效态**不同**（工作区会覆盖全局），所以必须按 scope 取，不能共用一个。
+ * Key point: `stateOf(scope)` returns the getter for that scope — the effective state of the
+ * global zone and the workspace zone is **different** (the workspace overrides the global), so it
+ * must be resolved per scope, not shared.
  * @module dsh-magica-rune/client/tabs
  */
 
@@ -14,7 +15,7 @@ import type { AbilityKind, ScopeKind } from '../shared/ability.ts'
 
 type Translate = (key: string, params?: Record<string, unknown>) => string
 
-/** 分类标题：优先取字典 `cat.<分类>`，缺失时回退分类名本身。 */
+/** Category title: prefer dictionary `cat.<category>`, falling back to the category name itself. */
 function categoryLabel(t: Translate, category: string): string {
   const key = `cat.${category.toLowerCase()}`
   const text = t(key)
@@ -25,7 +26,7 @@ export function KindTab(props: {
   kind: AbilityKind
   t: Translate
   rows: readonly CategorizedRow[]
-  /** 按作用域取生效态。 */
+  /** Resolve effective state per scope. */
   stateOf: (scope: ScopeKind) => (name: string) => RowState
   search: string
   onSearch: (text: string) => void
@@ -40,7 +41,7 @@ export function KindTab(props: {
 }) {
   const word = props.kind === 'tools' ? 'tools' : 'skills'
   const query = props.search.trim().toLowerCase()
-  // 分类标识（`file`）与展示名（`文件操作`）都要能搜到——界面显示的是后者。
+  // Both the category id (`file`) and the display name (`File operations`) must be searchable — the UI shows the latter.
   const filtered = query === ''
     ? props.rows
     : props.rows.filter(row => matchesRow(row, query, categoryLabel(props.t, row.category)))
@@ -93,9 +94,10 @@ export function KindTab(props: {
   return (
     <div className={cls.body}>
       {/*
-       * 搜索行放在**两个 zone 之上**：它同时过滤全局与工作区两份列表。
-       * raw §3.1 是「每个 zone 各自一份 List（含自己的搜索行）」= 两个搜索框；
-       * 这里故意改成共享一个，因为两个框看起来像各管一半，实际语义是同一个过滤器。
+       * The search row sits **above both zones**: it filters the global and workspace lists at
+       * once. raw §3.1 has "a List per zone, each with its own search row" = two search boxes;
+       * here we deliberately share one, because two boxes look like they each govern half while
+       * the semantics are the same filter.
        */}
       <SearchRow
         placeholder={props.t(`search.${word}`)}
@@ -127,7 +129,7 @@ export function KindTab(props: {
   )
 }
 
-/** 工具行组装（剔除受保护项 + 打分类）。 */
+/** Assemble tool rows (drop protected items + categorize). */
 export function toolRows(
   tools: readonly { name: string; description: string }[],
   isProtected: (name: string) => boolean,
@@ -145,7 +147,7 @@ export function toolRows(
   return rows
 }
 
-/** 技能行组装。 */
+/** Assemble skill rows. */
 export function skillRows(
   skills: readonly { name: string; description: string; source?: string }[],
   isProtected: (name: string) => boolean,

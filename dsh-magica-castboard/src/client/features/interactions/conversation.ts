@@ -1,8 +1,10 @@
 /**
- * 会话页接管：把看板已有的 pending interaction 发布到 `uiSession` 注册表，
- * 再通过 `conversation.composer` chain 在输入框上方渲染同一张交互卡。
+ * Conversation-page takeover: publishes the board's pending interactions to the
+ * `uiSession` registry, then renders the same interaction card above the input via the
+ * `conversation.composer` chain.
  *
- * 数据源仍是看板 store 的 `/state` 轮询，不引入第二套 HTTP/轮询。
+ * The data source is still the board store's `/state` polling; no second HTTP/polling
+ * layer is introduced.
  *
  * @module dsh-magica-castboard/client/features/interactions/conversation
  */
@@ -11,7 +13,7 @@ import { createElement, type ReactElement } from 'react'
 import type { InteractionView } from '../../data/index.ts'
 import type { BoardStore } from '../../data/state/index.ts'
 
-/** 只认本插件发布的载体，绝不抢 dsh / spellbook 自己的卡片。 */
+/** Only recognizes carriers published by this plugin; never takes over dsh / spellbook's own cards. */
 const CARRIER_TAG = 'castboard-pending-interaction'
 
 interface PendingBase {
@@ -78,9 +80,9 @@ function earliestBySession(views: readonly InteractionView[]): Map<string, Inter
 }
 
 /**
- * 安装会话页接管。
+ * Install the conversation-page takeover.
  *
- * @returns disposer；`uiSession` / `conversation.composer` 不可用时什么都不做。
+ * @returns disposer; does nothing when `uiSession` / `conversation.composer` is unavailable.
  */
 export function installConversationInteractions(
   client: Ctx,

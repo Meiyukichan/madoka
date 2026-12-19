@@ -74,8 +74,8 @@ describe('normalizeMessage', () => {
   })
 
   it('normalizes a voice message: a duration line plus an opus attachment', () => {
-    // 语音没有正文。留一行说明，否则这条消息会变成空评论——用户明明发了东西，模型却看不见。
-    // 名字必须显式给扩展名：下载器在缺名时会退化成裸 file_key，下游认不出文件类型。
+    // Audio has no text. Leave a one-line note, otherwise the message becomes an empty comment — the user clearly sent something, but the model cannot see it.
+    // The name must include an extension: without a name the downloader falls back to the bare file_key and downstream cannot tell the file type.
     const message = normalizeMessage({
       ...base,
       message: {
@@ -107,7 +107,7 @@ describe('normalizeMessage', () => {
       },
     })
     assert.equal(message?.text, '[视频 8 秒]')
-    // 视频文件 + 封面：封面是图片，模型能直接看。
+    // Video file + cover: the cover is an image the model can view directly.
     assert.deepEqual(message?.attachments, [
       { kind: 'file', key: 'file_video', name: 'demo.mp4' },
       { kind: 'image', key: 'img_cover' },
@@ -155,7 +155,7 @@ describe('normalizeMessage', () => {
   })
 
   it('keeps the sender type so a caller can tell bots from people', () => {
-    // 事件体是 `user` / `bot`，历史接口是 `user` / `app`；两种都归一成 user / bot。
+    // Event payloads use `user` / `bot`, the history API uses `user` / `app`; both normalize to user / bot.
     const botEvent = normalizeMessage({
       message: { message_id: 'om_b', chat_id: 'oc_1', chat_type: 'group', message_type: 'text', content: JSON.stringify({ text: 'hi' }) },
       sender: { sender_id: { open_id: 'ou_bot' }, sender_type: 'bot' },

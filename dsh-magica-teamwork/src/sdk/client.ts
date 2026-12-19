@@ -1,14 +1,14 @@
 /**
- * `CastboardClient`：**总入口**。一个实例 = 一份会话 + 一个出站句柄 + 一个并发闸。
+ * `CastboardClient`: **the main entry**. One instance = one session + one outbound handle + one concurrency gate.
  *
- * 三层结构（别混）：
- *  - **原子层**（8 个分组，协议面 1:1）：`auth` / `project` / `issue` / `teamwork` / `device` / `file` / `ops` / `admin`
- *  - **组合层**（24 + E1）：直接挂在 client 上（`client.issueClaim(...)`）——这是插件真正调的层
- *  - **逃生口**：`client.request()` / `client.raw()`
+ * Three layers (do not mix):
+ *  - **atomic layer** (8 groups, 1:1 with the protocol): `auth` / `project` / `issue` / `teamwork` / `device` / `file` / `ops` / `admin`
+ *  - **composite layer** (24 + E1): attached directly to the client (`client.issueClaim(...)`) — this is the layer plugins actually call
+ *  - **escape hatch**: `client.request()` / `client.raw()`
  *
- * 构造是**同步、无 I/O**的（协议地址解析只读 env 与 config.json，最多一次 stat）。
+ * Construction is **synchronous, no I/O** (protocol address resolution only reads env and config.json, at most one stat).
  *
- * 文档：`docs/design/castboard-sdk-design.zh.md` §0 / §9 / §10
+ * Docs: `docs/design/castboard-sdk-design.zh.md` §0 / §9 / §10
  */
 
 import { CastboardAdminApi } from './admin.js'
@@ -73,34 +73,34 @@ import type {
 } from './types.js'
 
 export interface CastboardClientOptions extends BaseUrlOptions {
-  // ── 会话 ──────────────────────────────────────────────────────────────
-  /** 凭据目录；缺省 `~/.dsh/storages/teamwork`（始终持久化） */
+  // ── Session ───────────────────────────────────────────────────────────
+  /** Credential directory; defaults to `~/.dsh/storages/teamwork` (always persisted) */
   home?: string
-  /** 直接注入会话（CI / 测试）；优先于 `tokenProvider` */
+  /** Inject the session directly (CI / tests); takes precedence over `tokenProvider` */
   credentials?: { accountId: string; accountToken: string; ttlSeconds?: number; displayName?: string | null; globalRole?: CastboardGlobalRole }
-  /** 异步解析会话（自定义凭据源） */
+  /** Asynchronously resolve a session (custom credential source) */
   tokenProvider?: () => Promise<{ accountId: string; accountToken: string; ttlSeconds?: number } | null>
-  /** `/auth/token` 的可选设备信息；函数形式每次刷新时取最新值。 */
+  /** Optional device info for `/auth/token`; function form gets the latest value on each refresh. */
   authDevice?: CastboardAuthDevice | (() => CastboardAuthDevice | undefined)
-  /** 401 时通知调用方清自己的缓存 */
+  /** Notify the caller to clear its own cache on 401 */
   onTokenInvalid?: () => void
-  // ── 身份兜底（组合层用）───────────────────────────────────────────────
+  // ── Identity fallback (for the composite layer) ───────────────────────
   userId?: string
   instance?: string
   os?: CastboardOs
-  // ── 传输 ──────────────────────────────────────────────────────────────
+  // ── Transport ─────────────────────────────────────────────────────────
   timeoutMs?: number
   maxConcurrency?: number
   retries?: number
   fetchImpl?: CastboardFetch
-  /** TLS / 代理（TLS 缺省严格校验） */
+  /** TLS / proxy (TLS verifies strictly by default) */
   tls?: CastboardFetchOptions
   onRequest?: (info: { method: string; path: string; status: number; ms: number }) => void
-  // ── 能力 ──────────────────────────────────────────────────────────────
-  /** 启动时探测 `/version`（默认 false：显式调 `ops.probe()` 或第一次业务请求前自行探测） */
+  // ── Capability ────────────────────────────────────────────────────────
+  /** Probe `/version` at startup (default false: call `ops.probe()` explicitly or probe before the first business request) */
   probe?: boolean
   strictProtocol?: boolean
-  /** 诊断日志（宿主用发布包 `createEventLogger` 造一个传进来） */
+  /** Diagnostic logging (the host creates one with the published `createEventLogger` and passes it in) */
   logger?: CastboardEventLoggerLike | null
 }
 
@@ -140,7 +140,7 @@ export class CastboardClient {
     this.os = options.os
 
     const resolved = teamworkBaseUrl(options)
-    // 解析失败时不做 I/O：所有方法统一返回同一个 invalid_host 信封
+    // On resolution failure, do no I/O: all methods return the same invalid_host envelope
     this.baseUrl = resolved.ok ? resolved.value : ''
     this.initFailure = resolved.ok
       ? null
@@ -211,12 +211,12 @@ export class CastboardClient {
     this.admin = new CastboardAdminApi(this.transport)
 
     if (options.probe === true && this.initFailure === null) {
-      // 构造保持同步：探测放到微任务里，失败只记日志（能力闸缺省不拦）
+      // Construction stays synchronous: probing goes into a microtask, and failures are only logged (the capability gate does not block by default)
       void Promise.resolve().then(() => this.ops.probe())
     }
   }
 
-  // ── 会话状态 ──────────────────────────────────────────────────────────────
+  // ── Session state ─────────────────────────────────────────────────────────
 
   get state(): 'authenticated' | 'login_required' | 'anonymous' {
     return this.authSession.state
@@ -226,7 +226,7 @@ export class CastboardClient {
     return this.authSession.accountId
   }
 
-  /** 当前设备实例（本机 IPv4:3080）。 */
+  /** Current device instance (local IPv4:3080). */
   get mineInstance(): string {
     return mineInstance()
   }
@@ -239,124 +239,124 @@ export class CastboardClient {
     return this.authSession.globalRole()
   }
 
-  /** 清内存会话（保留凭据文件） */
+  /** Clear the in-memory session (keep the credential file) */
   clearSession(): void {
     this.authSession.clearMemory()
   }
 
-  /** 清凭据文件（`alsoKey` 连密钥一起删） */
+  /** Clear the credential file (`alsoKey` deletes the key too) */
   resetCredentials(alsoKey = false): void {
     this.authSession.clearStored(alsoKey)
   }
 
-  // ── 逃生口 ────────────────────────────────────────────────────────────────
+  // ── Escape hatch ──────────────────────────────────────────────────────────
 
-  /** 按裸路径发 JSON（端点表之外，同 host；走同一条管线） */
+  /** Send JSON to a bare path (outside the endpoint table, same host; same pipeline) */
   async request<T>(path: string, options: CastboardRequestOptions = {}): Promise<CastboardResult<T>> {
     if (this.initFailure !== null) return this.initFailure
     return this.transport.request<T>(path, options)
   }
 
-  /** 按裸路径发原始请求 */
+  /** Send a raw request to a bare path */
   async raw(path: string, options: CastboardRawOptions = {}): Promise<CastboardResult<Response>> {
     if (this.initFailure !== null) return this.initFailure
     return this.transport.raw(path, options)
   }
 
-  /** 能力探测（把 `/version.endpoints[]` 装进闸） */
+  /** Capability probe (loads `/version.endpoints[]` into the gate) */
   async probe(): Promise<CastboardResult<{ protocol: string; endpoints: string[] }>> {
     if (this.initFailure !== null) return this.initFailure
     return this.ops.probe()
   }
 
   /**
-   * 直接设定能力清单（`null` = 关闭能力闸）。
+   * Set the capability list directly (`null` = disable the capability gate).
    *
-   * 正常用法是 `probe()`；这里是给**验收脚本 / 灰度降级**准备的显式入口：
-   * 想验证"服务端缺某端点时 SDK 怎么表现"，就把它设成只含部分端点。
+   * Normal use is `probe()`; this explicit entry point is for **acceptance scripts / gradual degradation**:
+   * to verify "how the SDK behaves when the server lacks an endpoint", set it to include only some endpoints.
    */
   setCapabilities(endpoints: readonly string[] | null): void {
     this.transport.setCapabilities(endpoints)
   }
 
-  // ── 组合层（24 + E1）──────────────────────────────────────────────────────
+  // ── Composite layer (24 + E1) ──────────────────────────────────────────────
 
-  /** 1：我参与的项目（裸数组） */
+  /** 1: projects I participate in (bare array) */
   castboardMyProjects(): Promise<CastboardResult<CastboardProject[]>> {
     return this.withReady(() => composite.queryMyProjects(this))
   }
 
-  /** 2：项目成员（`manager:true` 只留能派活的角色） */
+  /** 2: project members (`manager:true` keeps only roles that can dispatch work) */
   castboardProjectMembers(projectId: number | string, options?: CastboardProjectMemberQuery): Promise<CastboardResult<CastboardProjectMember[]>> {
     return this.withReady(() => composite.queryProjectMembers(this, projectId, options))
   }
 
-  /** 3：指定用户的在线设备 */
+  /** 3: online devices of the given user */
   castboardUserDevices(userId: string): Promise<CastboardResult<CastboardDevice[]>> {
     return this.withReady(() => composite.queryUserDevices(this, userId))
   }
 
-  /** 4：本机名下 issue（翻页 + 本地判据） */
+  /** 4: issues under the local instance (pagination + local criteria) */
   castboardMyInstanceIssues(options?: CastboardMyInstanceIssuesOptions): Promise<CastboardResult<CastboardMyInstanceIssues>> {
     return this.withReady(() => composite.queryMyInstanceIssues(this, options))
   }
 
-  /** 5a：创建单条 */
+  /** 5a: create one */
   issueCreate(input: CastboardIssueCreateInput): Promise<CastboardResult<CastboardIssueCreateResult>> {
     return this.withReady(() => composite.issueCreate(this, input))
   }
 
-  /** 5b：批量创建 */
+  /** 5b: batch create */
   issueCreateMany(inputs: readonly CastboardIssueCreateInput[]): Promise<CastboardResult<CastboardIssueCreateManyResult>> {
     return this.withReady(() => composite.issueCreateMany(this, inputs))
   }
 
-  /** 6：单条状态更新 */
+  /** 6: single status update */
   issueUpdateStatus(input: CastboardIssueUpdateStatusInput): Promise<CastboardResult<CastboardIssue>> {
     return this.withReady(() => composite.issueUpdateStatus(this, input))
   }
 
-  /** 7：认领（`expectedStatus:'pending'` CAS；`status_conflict` 不要重试） */
+  /** 7: claim (`expectedStatus:'pending'` CAS; do not retry on `status_conflict`) */
   issueClaim(issueIds: readonly string[]): Promise<CastboardResult<CastboardIssueClaimResult>> {
     return this.withReady(() => composite.issueClaim(this, issueIds))
   }
 
-  /** 8：批量放弃 */
+  /** 8: batch abandon */
   issueAbandon(issueIds: readonly string[]): Promise<CastboardResult<CastboardIssueAbandonResult>> {
     return this.withReady(() => composite.issueAbandon(this, issueIds))
   }
 
-  /** 8b：批量进规划 */
+  /** 8b: batch route into planning */
   issueRouting(issueIds: readonly string[]): Promise<CastboardResult<CastboardIssueRoutingResult>> {
     return this.withReady(() => composite.issueRouting(this, issueIds))
   }
 
-  /** 8c：开始执行 */
+  /** 8c: start running */
   issueRunning(issueId: string): Promise<CastboardResult<CastboardIssue>> {
     return this.withReady(() => composite.issueRunning(this, issueId))
   }
 
-  /** 8d：收尾 + 挂产物（先上传再改状态） */
+  /** 8d: finalize + attach artifacts (upload first, then change status) */
   issueFinalize(issueId: string, input: CastboardIssueFinalizeInput): Promise<CastboardResult<CastboardIssueFinalizeResult>> {
     return this.withReady(() => composite.issueFinalize(this, issueId, input))
   }
 
-  /** 9：规划回填（只允许 accepted / routing） */
+  /** 9: routing backfill (only accepted / routing allowed) */
   issueRouted(issueId: string, input: CastboardIssueRoutedInput): Promise<CastboardResult<CastboardIssue>> {
     return this.withReady(() => composite.issueRouted(this, issueId, input))
   }
 
-  /** 10a：查来源字典 */
+  /** 10a: query source dictionary */
   castboardIssueSources(code?: string): Promise<CastboardResult<CastboardSource[]>> {
     return this.withReady(() => composite.castboardIssueSources(this, code))
   }
 
-  /** 10b：注册 / 更新来源 */
+  /** 10b: register / update source */
   castboardAddIssueSource(input: CastboardSourceInput): Promise<CastboardResult<CastboardSource>> {
     return this.withReady(() => composite.castboardAddIssueSource(this, input))
   }
 
-  /** 11：附件下载到本地目录（`options.role` 省略 = assigner / assignee 两种角色都要） */
+  /** 11: download attachments to a local directory (`options.role` omitted = both assigner / assignee roles) */
   castboardDownloadIssueAttachments(
     issueId: string,
     outputDir: string,
@@ -365,52 +365,52 @@ export class CastboardClient {
     return this.withReady(() => composite.castboardDownloadIssueAttachments(this, issueId, outputDir, options))
   }
 
-  /** 12a：查一条 issue 的评论 */
+  /** 12a: comments of one issue */
   castboardIssueComments(issueId: string): Promise<CastboardResult<CastboardComment[]>> {
     return this.withReady(() => composite.castboardIssueComments(this, issueId))
   }
 
-  /** 12b：批量追加评论（同 `commentId` 幂等） */
+  /** 12b: batch append comments (idempotent per `commentId`) */
   castboardAddIssueComments(issueId: string, comments: readonly CastboardIssueCommentInput[]): Promise<CastboardResult<CastboardIssueAddCommentsResult>> {
     return this.withReady(() => composite.castboardAddIssueComments(this, issueId, comments))
   }
 
-  /** 12c：全局增量评论 */
+  /** 12c: global incremental comments */
   castboardCommentsSince(query?: CastboardCommentIncrementQuery): Promise<CastboardResult<CastboardCommentIncrement>> {
     return this.withReady(() => composite.castboardCommentsSince(this, query))
   }
 
-  /** 12d：评论游标 */
+  /** 12d: comment cursor */
   castboardCommentCursor(): Promise<CastboardResult<number>> {
     return this.withReady(() => composite.castboardCommentCursor(this))
   }
 
-  /** 13a：各实例的项目索引 */
+  /** 13a: project index of each instance */
   castboardWorkspaceIndexes(userId?: string): Promise<CastboardResult<CastboardDeviceWorkspace[]>> {
     return this.withReady(() => composite.castboardWorkspaceIndexes(this, userId))
   }
 
-  /** 13b：单个工作区肖像 */
+  /** 13b: single workspace portal */
   castboardWorkspacePortal(query: CastboardWorkspacePortalQuery): Promise<CastboardResult<CastboardDeviceWorkspace | null>> {
     return this.withReady(() => composite.castboardWorkspacePortal(this, query))
   }
 
-  /** 13c：上报本机索引 */
+  /** 13c: report local index */
   castboardUpsertWorkspaceIndex(input: CastboardWorkspaceIndexInput): Promise<CastboardResult<CastboardDeviceWorkspace>> {
     return this.withReady(() => composite.castboardUpsertWorkspaceIndex(this, input))
   }
 
-  /** 13d：上报工作区肖像 */
+  /** 13d: report workspace portal */
   castboardUpsertWorkspacePortal(input: CastboardWorkspacePortalInput): Promise<CastboardResult<CastboardDeviceWorkspace>> {
     return this.withReady(() => composite.castboardUpsertWorkspacePortal(this, input))
   }
 
-  /** **E1（扩展）**：批量取状态，`not_found` 折 `null`（依赖门禁用） */
+  /** **E1 (extension)**: batch status lookup, `not_found` folded to `null` (for dependency gating) */
   castboardIssueStatuses(query: CastboardIssueStatusesQuery): Promise<CastboardResult<CastboardIssueStatuses>> {
     return this.withReady(() => composite.castboardIssueStatuses(this, query))
   }
 
-  /** 释放出站句柄（幂等、不抛）；不删凭据文件 */
+  /** Release the outbound handle (idempotent, never throws); does not delete the credential file */
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
@@ -421,9 +421,9 @@ export class CastboardClient {
     }
   }
 
-  // ── 内部 ──────────────────────────────────────────────────────────────────
+  // ── Internal ──────────────────────────────────────────────────────────────
 
-  /** 地址解析失败时，所有方法统一返回同一个信封（零请求） */
+  /** When address resolution fails, all methods return the same envelope (zero requests) */
   private withReady<T>(fn: () => Promise<CastboardResult<T>>): Promise<CastboardResult<T>> {
     if (this.initFailure !== null) return Promise.resolve(this.initFailure)
     if (this.disposed) {
@@ -432,12 +432,12 @@ export class CastboardClient {
     return fn()
   }
 
-  /** 让组合层能拿到当前会话账号（不暴露 session 对象） */
+  /** Let the composite layer get the current session account (without exposing the session object) */
   get currentUserId(): string | null {
     return this.authSession.accountId
   }
 
-  /** 组合层内部用：把 200 + data 包成信封（保持类型统一） */
+  /** Composite-layer internal: wrap 200 + data into an envelope (keeps the type uniform) */
   static ok<T>(data: T): CastboardResult<T> {
     return castboardOk(200, data)
   }

@@ -1,18 +1,19 @@
 /**
- * 把多个交互来源并成一个入口。
+ * Merge multiple interaction sources into one entry point.
  *
- * 助手会话有两种驱动方式，待决项也就有两个来源：
- * - castboard / agent-dsh 驱动的轮次 → 它们的待决表（`bridge` 一直在用的那个）；
- * - DSH 自己恢复的会话（重启后从侧栏点开）→ DSH 原生的 `userQuestions` 投影。
+ * Assistant sessions have two ways of being driven, so pending items have two sources:
+ * - Turns driven by castboard / agent-dsh → their pending tables (the one `bridge` has always used);
+ * - Sessions restored by DSH itself (opened from the sidebar after restart) → DSH's native `userQuestions` projection.
  *
- * 两者互斥：agent-dsh 接管提问时，原生服务根本没收到请求，反之亦然。并起来读就能覆盖
- * 两种驱动方式，答复再按 {@link InteractionClient.owns} 路由回来源。
+ * The two are mutually exclusive: when agent-dsh takes over questions, the native service never
+ * receives the request, and vice versa. Reading both merged covers both driving modes, and
+ * answers route back to the source by {@link InteractionClient.owns}.
  *
  * @module dsh-magica-castboard/host/imp/interactions/compose
  */
 import type { InteractionClient, InteractionRecord } from './bridge.ts'
 
-/** 某个来源拉取失败时的记录口径（一个来源坏掉不能带垮整份列表）。 */
+/** How one source's fetch failure is recorded (one broken source must not bring down the whole list). */
 export interface ComposeOptions {
   readonly log?: (level: 'warn', event: string, detail: string) => void
 }
@@ -23,7 +24,7 @@ export function composeInteractionClients(
 ): InteractionClient {
   const ownerOf = (id: string): InteractionClient | undefined =>
     clients.find(client => client.owns?.(id) === true)
-    // 没声明 `owns` 的来源是兜底：认领所有没人认领的 id（历史行为就是单一兜底来源）。
+    // A source without `owns` is a fallback: claims every id nobody claimed (historically a single fallback source).
     ?? clients.find(client => client.owns === undefined)
 
   return {
@@ -32,13 +33,13 @@ export function composeInteractionClients(
       const seen = new Set<string>()
       let read = 0
       for (const client of clients) {
-        // 未就绪的来源直接跳过：它既不贡献条目，也不代表"没有待决项"。
+        // Skip a source that is not ready: it contributes neither entries nor "no pending".
         if (client.ready?.() === false) continue
         let items: readonly InteractionRecord[] = []
         try {
           items = await client.list()
         } catch (error) {
-          // 单个来源失败：记日志并继续，让其它来源仍能贡献条目。
+          // One source failed: log and continue so other sources can still contribute.
           options.log?.('warn', 'interaction-source-failed', error instanceof Error ? error.message : String(error))
           continue
         }
@@ -49,8 +50,8 @@ export function composeInteractionClients(
           merged.push(item)
         }
       }
-      // 一个来源都没读到：这**不能**当成空表，否则桥会把已推出去的卡片判成已处理。
-      // 抛错让桥跳过这一拍（它 catch 后不做任何结算）。
+      // No source was readable: this **must not** be treated as empty, or the bridge would mark already-pushed cards as handled.
+      // Throw so the bridge skips this tick (it catches and does no settlement).
       if (read === 0 && clients.length > 0) throw new Error('no interaction source is readable')
       return merged
     },

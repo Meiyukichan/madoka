@@ -1,9 +1,9 @@
 /**
- * dsh-magica-imp host 入口：解析配置、落盘目录、装配服务。
+ * dsh-magica-imp host entry: resolve config, prepare on-disk directories, assemble services.
  *
  * Host half only — the settings page lives in `src/client/imp`, and there is no HTTP
  * management surface (the IM adapter owns its own admin routes).
- * 只有这里 import `@deepseek-ai/dsh-tools`：装配层只产出纯规格。
+ * Only this file imports `@deepseek-ai/dsh-tools`: the assembly layer produces pure specs.
  *
  * @module dsh-magica-castboard/host/imp
  */
@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { assemble } from './assembly.ts'
 import { ContextReinjector, type AgentScope } from './context/reinject.ts'
 
-/** 宿主 agents 服务的窄面：只要按会话取 agent。 */
+/** Narrow face of the host agents service: only need to get an agent by session. */
 interface AgentsFace {
   get(sessionId: string): AgentScope | undefined
 }
@@ -35,36 +35,38 @@ import type { ExternalInteractionSource } from '../exec/interactions.ts'
 
 export type { ImpConfig }
 
-/** castboard 侧提供给助手宿主的依赖（同包内直接拿，不走服务发现）。 */
+/** Dependencies castboard provides to the assistant host (taken directly within the package, not via service discovery). */
 export interface AssistantDeps {
-  /** 交互来源：延迟求值，runtime 建好之后才有。 */
+  /** Interaction source: lazily evaluated, available only after runtime is built. */
   readonly castboardInteractions?: () => InteractionClient | undefined
   /**
-   * 把「助手认领的待决项」交给 castboard，并入它那份 `InteractionService.cache`。
+   * Hand "pending items claimed by the assistant" to castboard and merge them into its `InteractionService.cache`.
    *
-   * 这样问答在 DSH 侧（会话卡片 / 交互总览 / 侧栏徽标）与 IM 侧都能看到、都能答，
-   * 谁先答谁生效。
+   * That way questions are visible and answerable on the DSH side (session cards / interaction
+   * overview / sidebar badge) and on the IM side alike, and the first answer wins.
    */
   readonly publishInteractions?: (source: ExternalInteractionSource) => void
   /**
-   * 主 SDK 客户端（懒取）。
+   * Main SDK client (lazily obtained).
    *
-   * 为什么必须复用：网关自建客户端没有鉴权，`client.accountId` 为空 → 建单直接
-   * `owner-account-missing`。宿主在 `ready()` 之后才有它，所以是函数。
+   * It must be reused because a gateway-created client has no auth, so `client.accountId` is
+   * empty and issue creation fails with `owner-account-missing`. The host has it only after
+   * `ready()`, hence a function.
    */
   readonly teamworkClient?: () => unknown
-  /** 本机实例标识（身份文件优先，见 `resolveSelfDevice`）。 */
+  /** Local instance identifier (identity file takes priority; see `resolveSelfDevice`). */
   readonly instance?: () => string | undefined
 }
 
 /**
- * 助手宿主的装配入口：由 castboard 的 `apply` 调用。
+ * Assembly entry of the assistant host: called by castboard's `apply`.
  *
- * 合并前它是独立插件（`export const name` / `inject` / `apply`）；现在 castboard 就是宿主，
- * 服务名仍然是 `'imp'`（IM 接入插件靠 `ctx.get('imp')` 拿它），生命周期跟着 castboard。
+ * Before the merge it was a standalone plugin (`export const name` / `inject` / `apply`); now
+ * castboard is the host, the service name is still `'imp'` (IM integration plugins get it via
+ * `ctx.get('imp')`), and its lifecycle follows castboard.
  *
- * @param ctx - 宿主 ctx（与 castboard 同一个）。
- * @param config - 助手配置（来自 `config.imp`）。
+ * @param ctx - Host ctx (the same one as castboard).
+ * @param config - Assistant config (from `config.imp`).
  */
 export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: AssistantDeps = {}): void {
   const resolved = resolveConfig(config)
@@ -74,13 +76,14 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
     ensureDir(dir)
   }
 
-  // 文档模板：随包发布、启动时落盘一次（内容相同就跳过）
+  // Document templates: shipped with the package, materialized once at startup (skipped when content matches)
   try {
-    // 资源随包发布：`package.json` 的 `files` 里有 `resources`，产物在 `<pkg>/lib/`，
-    // 所以从 `lib/` 回退一层到包根（多退一层会落到包外，目录不存在）。
+    // Resources ship with the package: `files` in `package.json` includes `resources`, and build
+    // output is in `<pkg>/lib/`, so go up one level from `lib/` to the package root (one level
+    // more lands outside the package, where the directory does not exist).
     const packageScaffold = join(import.meta.dirname, '..', 'resources', 'assistant-scaffold')
     if (!existsSync(packageScaffold)) {
-      // 静默跳过会让新环境的助手缺模板，而且只留一条 info 日志。
+      // Skipping silently would leave assistants on a fresh environment without templates, with only an info log.
       log.logEvent('warn', 'scaffold-missing', packageScaffold)
     }
     const synced = syncScaffold(packageScaffold, resolved.root, scaffoldDir(resolved.root))
@@ -109,9 +112,10 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
     effect?: (callback: () => unknown, label?: string) => unknown
     get?: (name: string) => unknown
   }
-  // 本进程已经有一个 imp 服务：说明插件被加载了两次（例如 profile 里既有 imp 行、
-  // 又通过 castboard 的 patch 再挂一行）。两个实例各自维护交互待决表，会互相看不见对方的
-  // 提问——没有任何报错，只表现为「卡片有时收不到」，所以必须留痕。
+  // This process already has an imp service: the plugin was loaded twice (for example an imp row
+  // in the profile plus another via castboard's patch). Two instances keep separate pending-
+  // interaction tables and cannot see each other's questions — no error, just "cards sometimes
+  // do not arrive", so it must be recorded.
   const existing = ((): unknown => {
     try {
       return face.get?.('imp')
@@ -123,11 +127,11 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
     log.logEvent('warn', 'imp-duplicate-instance',
       '本进程已存在 imp 服务：插件被加载了两次，交互待决表会分裂（检查 profile 的行清单）')
   }
-  // 实现必须满足 SDK 契约：签名漂移在这里就编译不过，不用等接入方运行时报错。
+  // The implementation must satisfy the SDK contract: a signature drift fails to compile here rather than at an integrator's runtime.
   const service: ImpServiceContract = handle.service
   face.provide?.('imp', Object.assign(service, { sdkVersion: IMP_SDK_VERSION }))
 
-  // 默认共享库网关：imp 自带 teamwork 实现，接入插件无需知道共享库。
+  // Default shared-library gateway: imp brings its own teamwork implementation, so integration plugins need not know the shared library.
   try {
     handle.service.useGateway(createTeamworkGateway({
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
@@ -147,15 +151,18 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
   }, 'dsh-magica-imp: service')
 
   /**
-   * §6.5 具名上下文重投：上下文是历史消息，压缩会摘要掉、系统提示词重建后也会与 section
-   * 不同步，所以由 imp 盯自己的会话重投一次。投递走宿主的 `injectContext`（插件上下文消息），
-   * 只追加到当前轮的下一步、不新开一轮。
+   * §6.5 named context re-injection: context is history messages, which compaction summarizes
+   * away and which also fall out of sync with sections after a system prompt rebuild, so imp
+   * watches its own sessions and injects once more. Delivery uses the host's `injectContext`
+   * (plugin context messages) and only appends to the next step of the current turn without
+   * starting a new turn.
    */
   const GLOBAL_LISTENER = { global: true } as const
   const runtime = ctx as unknown as {
     /**
-     * 事件监听。**必须传 `global: true`**：`session/event` 从会话所属的 agent 作用域发出，
-     * 不声明 global 会被上下文过滤掉，只有少数会话收得到（实测表现为部分助手会话漏挂）。
+     * Event listener. **Must pass `global: true`**: `session/event` is emitted from the session's
+     * agent scope, and without global it is filtered out by context, so only a few sessions
+     * receive it (observed as some assistant sessions missing the hook).
      */
     on?: (
       name: string,
@@ -171,20 +178,23 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
   face.effect?.(() => {
-    // 助手会话第一次出现时：投一次上下文（档位 ③，界面上显示为「上下文注入 · <名字>」），
-    // 并挂上该会话的提问/审批认领。压缩后的重投由 reinjector 自己在本会话作用域上监听。
+    // When an assistant session first appears: inject context once (tier ③, shown in the UI as
+    // "context injection · <name>") and attach the session's question/approval claim. Re-injection
+    // after compaction is watched by the reinjector on this session's own scope.
     const offEvent = runtime.on?.('session/event', (session: { id?: string }) => {
       if (session.id === undefined) return
-      // 两者内部都用 routeOf / track 过滤，普通任务会话不会被碰。
+      // Both filter internally by routeOf / track, so ordinary task sessions are never touched.
       reinjector.attach(session.id)
       handle.attachInteractionBridges(session.id)
     }, GLOBAL_LISTENER)
     /**
-     * 会话恢复（`agent/created`，`source` 为 `resume` / `startup`）会让宿主重建系统提示词，
-     * 这是「再检查一次」的确切时机：历史里缺就补，不缺就不动。
+     * Session restore (`agent/created`, with `source` as `resume` / `startup`) makes the host
+     * rebuild the system prompt, which is the exact moment to "check once more": fill it in if
+     * history lacks it, leave it alone if not.
      *
-     * 没有所谓「系统提示词注入完成」事件——`system-prompt/change` 是 Section 注册/注销时触发的，
-     * `system-prompt/assemble` 每步都会跑；绑它们只会变成每个 step 重投一次。
+     * There is no "system prompt injection completed" event — `system-prompt/change` fires when a
+     * section is registered/unregistered, and `system-prompt/assemble` runs on every step;
+     * binding them would re-inject on every step.
      */
     const offCreated = runtime.on?.('agent/created', (payload: {
       agent?: { session?: { id?: string } }
@@ -196,10 +206,10 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
       try {
         const sessionId = payload?.agent?.session?.id
         if (sessionId === undefined) return
-        // 记录触发频率与来源：这条日志能直接回答「会不会每轮都投」。
+        // Log trigger frequency and source: this log directly answers "will it inject every turn".
         log.logEvent('info', 'imp-context-recheck', `${sessionId}: ${payload.source ?? 'unknown'}`)
         reinjector.recheck(sessionId, payload.source)
-        // 群名变更时会话常常还没起（标题只能先记 issue 侧），这里补一次会话标题。
+        // When the group name changes the session is often not started yet (the title can only be recorded on the issue side first); patch the session title once here.
         handle.syncSessionTitle(sessionId)
       } catch (error) {
         log.logEvent('warn', 'imp-context-recheck-failed',
@@ -216,11 +226,12 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
   handle.service.markReady()
   handle.start()
 
-  // 把助手认领的待决项交给 castboard：一份数据，DSH 侧与 IM 侧共用（谁先答谁生效）。
+  // Hand pending items claimed by the assistant to castboard: one dataset shared by the DSH side and the IM side (first answer wins).
   deps.publishInteractions?.(createExternalInteractionSource(handle.nativeInteractions))
 
-  // §4.8：workspaceRegistry 可能比 imp 晚就绪（castboard 也是用 ctx.inject 等它），
-  // 服务一出现就把工作区标题对账成助手名；之后助手表再变由 assembly 的 onChange 兜住。
+  // §4.8: workspaceRegistry may become ready after imp (castboard also waits with ctx.inject);
+  // reconcile workspace titles to assistant names as soon as the service appears; later
+  // assistant-table changes are covered by assembly's onChange.
   const inject = (ctx as {
     inject?: (names: readonly string[], callback: (scope: unknown) => void) => unknown
   }).inject
@@ -232,17 +243,20 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
     })
   }
 
-  // 上下文有**两条腿**，缺一条都会漏：
+  // Context has **two legs**; missing one always leaves a gap:
   //
-  // ① 创建腿（这里）：向 castboard 注册 provider，它建会话时同步取一次。按 `issueId` 取，
-  //    不依赖 `assigneeSessionId` 已在关系表里——而引擎的顺序正是「会话开跑 → 再写关系表」，
-  //    所以只靠运行时那条腿时，新建会话的第一轮一条上下文都没有。
-  // ② 运行时腿（上面的 reinjector）：负责恢复 / 压缩后的重投。
+  // ① Creation leg (here): register a provider with castboard, which synchronously takes context
+  //    once when creating the session. It goes by `issueId` and does not rely on
+  //    `assigneeSessionId` already being in the relation table — and the engine order is exactly
+  //    "start the session → then write the relation table" — so with only the runtime leg a new
+  //    session's first turn has no context at all.
+  // ② Runtime leg (the reinjector above): handles re-injection after restore / compaction.
   //
-  // 重复由 `deliveredKinds` 兜住：同名的 `source.kind` 在历史里出现过就不再投。
+  // Duplicates are handled by `deliveredKinds`: a `source.kind` already in history is not injected again.
   //
-  // **注意时序**：`castboard` 服务是在 `createRuntime()` 里 provide 的，而本函数在它之前跑，
-  // 所以这里不能只 `ctx.get` 一次——必须用 `ctx.inject([CASTBOARD_SERVICE], …)` 等它出现。
+  // **Mind the ordering**: the `castboard` service is provided in `createRuntime()`, while this
+  // function runs before it, so a single `ctx.get` is not enough — it must use
+  // `ctx.inject([CASTBOARD_SERVICE], …)` to wait for it.
   const providerOffs: Array<() => void> = []
   const registerProviders = (): boolean => {
     const castboard = (ctx as { get?: (key: string) => unknown }).get?.(CASTBOARD_SERVICE) as
@@ -275,7 +289,7 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
       `contexts=${String(castboard.contexts !== undefined)} sections=${String(castboard.sections !== undefined)}`)
     return true
   }
-  // 给评论挂 reminder 等结构化附注；castboard 不认识 imp，只暴露通用的 comments.annotate。
+  // Attach structured annotations such as reminders to comments; castboard does not know imp and only exposes the generic comments.annotate.
   const registerCommentAnnotator = (): boolean => {
     const castboard = (ctx as { get?: (key: string) => unknown }).get?.(CASTBOARD_SERVICE) as
       | {
@@ -290,14 +304,14 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
     log.logEvent('info', 'imp-comment-annotator-registered', 'comments')
     return true
   }
-  // 卸载时注销（`face.effect` 在 apply 阶段就能建，不必等服务出现）。
+  // Unregister on dispose (`face.effect` can be created during apply; no need to wait for the service).
   face.effect?.(() => () => {
     handle.service.messages.setCommentAnnotator(undefined)
     for (const off of providerOffs.splice(0)) {
       try {
         off()
       } catch {
-        // 服务可能已经随卸载拆掉
+        // The service may have been torn down with the plugin
       }
     }
   }, 'dsh-magica-imp: context-provider-disposers')
@@ -316,7 +330,7 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
 
   if (!registerProviders()) {
     if (typeof inject === 'function') {
-      // 服务还没 provide：等它出现再注册（这是唯一正确的时机）。
+      // The service is not provided yet: wait for it before registering (the only correct moment).
       inject.call(ctx, [CASTBOARD_SERVICE], () => {
         if (!registerProviders()) {
           log.logEvent('info', 'imp-context-providers-missing', 'castboard 服务没有 contexts/sections 面，只走运行时投递')
@@ -327,8 +341,9 @@ export function applyAssistant(ctx: unknown, config: ImpConfig = {}, deps: Assis
     }
   }
 
-  // 可选服务缺失时降级（不阻断启动）：agents 用于上下文注入，缺了就只能手动 deliver。
-  // workspace 在 apply 阶段还没注册，imp 也不依赖它，所以不参与判定。
+  // Degrade when optional services are absent (does not block startup): agents is used for context
+  // injection, and without it only manual deliver works. workspace is not registered yet during
+  // apply and imp does not depend on it, so it is not part of the check.
   const missing = (() => {
     try {
       return (ctx as { get?: (key: string) => unknown }).get?.('agents') === undefined ? ['agents'] : []

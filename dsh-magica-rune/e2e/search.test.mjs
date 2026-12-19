@@ -1,8 +1,9 @@
 /**
- * 搜索框：按名字、按分类、跨 zone 同源过滤。
+ * Search box: by name, by category, same-source filtering across zones.
  *
- * 断言全部**按当前 profile 的实际工具自适应**：dev profile 的工具清单会随预设/插件
- * 变化（实测出现过 21 个与 50 个两种），写死 `job_*` 一类名字会随环境漂。
+ * All assertions **adapt to the actual tools in the current profile**: the dev profile's tool
+ * list varies with presets/plugins (21 and 50 have both been observed), so hard-coded names like
+ * `job_*` would drift with the environment.
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
@@ -20,13 +21,13 @@ async function search(text) {
   await page.waitForTimeout(250)
 }
 
-/** 等到 zone 里至少出现 `minimum` 个药丸（清空搜索后 DOM 需要一点时间回来）。 */
+/** Wait until at least `minimum` pills appear in the zone (the DOM needs a moment to come back after clearing search). */
 async function waitPills(zone = 0, minimum = 1) {
   let names = []
   for (let i = 0; i < 60 && names.length < minimum; i++) {
     await page.waitForTimeout(150)
     names = await pillNames(page, zone)
-    // 第 10 次仍空 → 可能面板被回收，重开一次（不掩盖搜索行为，只避免假失败）
+    // Still empty on the 10th try → the panel may have been reclaimed; reopen once (does not mask search behavior, only avoids false failures)
     if (i === 10 && names.length === 0) await ensureAbility(page, server.url).catch(() => {})
   }
   return names
@@ -81,8 +82,8 @@ describe('按分类搜索', () => {
     await settle(page)
     const first = page.locator('.rune-zone').nth(0).locator('.rune-group').first()
     const category = await first.getAttribute('data-category')
-    // 标题节点形如「标签 + 计数(3/3)」，去掉尾部的计数就是分类展示名；
-    // 不要假设内部 span 的层级（0.2.1 上是文本节点拼接）。
+    // The title node looks like "label + count(3/3)"; removing the trailing count gives the display name;
+    // do not assume the span hierarchy (on 0.2.1 it is concatenated text nodes).
     const rawTitle = (await first.locator('.rune-group-title').textContent())?.trim() ?? ''
     const label = rawTitle.replace(/\d+\/\d+$/, '').trim()
     assert.ok(category !== null && label.length > 0, '应能读到第一个分类')

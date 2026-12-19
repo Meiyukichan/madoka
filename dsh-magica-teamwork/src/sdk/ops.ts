@@ -1,16 +1,16 @@
 /**
- * 运维分组（M1 / M2 + 能力探测）。
+ * Ops group (M1 / M2 + capability probing).
  *
- * `probe()` 是本 SDK 的"能力闸"来源：把 `/version.endpoints[]` 装进 transport，
- * 之后调未声明的端点直接 `unsupported`（零请求）。第三方自部署服务少了某个端点时，
- * 不会在业务路径上炸，而是在这里被明确识别。
+ * `probe()` is the source of this SDK's "capability gate": it loads `/version.endpoints[]` into the transport;
+ * afterwards, calling an undeclared endpoint returns `unsupported` (zero requests). When a third-party
+ * self-hosted service lacks an endpoint, it is identified clearly here instead of blowing up on a business path.
  */
 
 import type { CastboardTransport } from './transport.js'
 import { castboardFail, castboardOk, type CastboardResult } from './result.js'
 import type { CastboardHealth, CastboardVersion } from './types.js'
 
-/** 协议名（服务端 `/version.protocol`） */
+/** Protocol name (server `/version.protocol`) */
 export const CASTBOARD_PROTOCOL = 'dsh-teamwork/1'
 
 export interface CastboardProbeResult {
@@ -24,20 +24,20 @@ export class CastboardOpsApi {
     private readonly options: { strictProtocol?: boolean } = {},
   ) {}
 
-  /** M1 `GET /health`：健康 + 版本 + 时钟（停机中服务端回 503） */
+  /** M1 `GET /health`: health + version + clock (the server returns 503 while stopping) */
   async health(): Promise<CastboardResult<CastboardHealth>> {
     return this.transport.call<CastboardHealth>('health')
   }
 
-  /** M2 `GET /version`：协议与能力清单 */
+  /** M2 `GET /version`: protocol and capability list */
   async version(): Promise<CastboardResult<CastboardVersion>> {
     return this.transport.call<CastboardVersion>('version')
   }
 
   /**
-   * 能力探测：校验 `protocol` 并把 `endpoints[]` 装进 transport。
+   * Capability probe: validate `protocol` and load `endpoints[]` into the transport.
    *
-   * `strictProtocol: true` 时协议不匹配直接失败（默认只提示不拦，方便灰度）。
+   * With `strictProtocol: true`, a protocol mismatch fails immediately (by default it only reports without blocking, to ease gradual rollouts).
    */
   async probe(): Promise<CastboardResult<CastboardProbeResult>> {
     const result = await this.version()
@@ -51,7 +51,7 @@ export class CastboardOpsApi {
         reason: `协议不匹配：期望 ${CASTBOARD_PROTOCOL}，服务端是 ${protocol === '' ? '(空)' : protocol}`,
       })
       if (this.options.strictProtocol === true) return fail
-      // 非严格模式：不装能力表（不能拿别人的清单当我们的），但仍把协议问题说出来
+      // Non-strict mode: do not install the capability table (we cannot treat someone else's list as ours), but still report the protocol problem
       return fail
     }
     this.transport.setCapabilities(endpoints)

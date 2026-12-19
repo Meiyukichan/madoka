@@ -1,13 +1,14 @@
 /**
- * 分发弹窗。
+ * Dispatch dialog.
  *
  * @module dsh-magica-castboard/client/features/dispatch/dialog
  */
 /**
- * 五个独立弹窗：健康诊断、面板设置、我派出去的、分发、导入、模板库。
+ * Standalone dialogs: health diagnostics, panel settings, dispatched by me, dispatch,
+ * import, and the template library.
  *
- * 每个弹窗只读 store 快照、只调 store 的方法；打开时才拉它需要的那份数据，
- * 关掉即丢草稿（脏数据不跨会话延续）。
+ * Each dialog only reads store snapshots and calls store methods; it fetches the data it
+ * needs on open and discards drafts on close (dirty data does not carry across sessions).
  *
  * @module dsh-magica-castboard/client/overlays
  */
@@ -21,9 +22,9 @@ import type { BoardStore } from '../../data/state/index.ts'
 import type { Translate } from '../../labels/index.ts'
 import { stampTime, templateName } from '../../data/derive/index.ts'
 
-// ─── 分发 ────────────────────────────────────────────────────────────
+// ─── Dispatch ───────────────────────────────────────────────────────
 
-/** 分发说明 + 目标。 */
+/** Dispatch note + targets. */
 export function DispatchSheet({ store, task, t, onAlert }: { store: BoardStore; task: { id: string; title: string }; t: Translate; onAlert?: (message: string) => void }) {
   const [text, setText] = useState('')
   const [projectId, setProjectId] = useState('')

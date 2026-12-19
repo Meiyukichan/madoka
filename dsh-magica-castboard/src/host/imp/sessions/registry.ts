@@ -1,8 +1,9 @@
 /**
- * 会话注册表：`sessionId → (appId, trackId, issueId, label)`。
+ * Session registry: `sessionId → (appId, trackId, issueId, label)`.
  *
- * 每次重建都**从零开始**（旧 sessionId 自动消失）；只收录我们自己的 issue。
- * 这份表是 `imp_response` 路由、`imp_note` 归属与 persona 注入白名单的共同来源。
+ * Every rebuild starts **from zero** (old sessionIds disappear automatically); only our own
+ * issues are included. This table is the shared source for `imp_response` routing, `imp_note`
+ * ownership, and the persona injection allowlist.
  *
  * @module dsh-magica-castboard/host/imp/sessions/registry
  */
@@ -16,7 +17,7 @@ export interface SessionRoute {
   readonly appId: string
   readonly trackId: string
   readonly issueId: string
-  /** 模板 label（投递器按它找）。 */
+  /** Template label (the deliverer looks it up by this). */
   readonly label: string
 }
 
@@ -24,15 +25,15 @@ export class SessionRegistry {
   private readonly apps: Pick<AppRegistry, 'get'>
   private readonly templates: Pick<TemplateRegistry, 'get'>
   private readonly tracks: Pick<TrackRegistry, 'trackOfIssue'>
-  /** 实时列出「我们自己的 issueId」（imp-tracks 的内存投影）。 */
+  /** List "our own issueIds" live (the imp-tracks in-memory projection). */
   private readonly issueIdsOf: (() => readonly string[]) | undefined
-  /** 实时读 castboard 关系表；读不到时返回 undefined。 */
+  /** Read castboard's relation table live; returns undefined when unreadable. */
   private readonly linkTableOf: (() => LinkTable | undefined) | undefined
-  /** 最近一次 `rebuild` 的关系表快照：实时读取失败时兜底。 */
+  /** Relation-table snapshot from the last `rebuild`: fallback when a live read fails. */
   private table: LinkTable | undefined
-  /** 关系表里出现过的 issueId（含会话还没起来的）。 */
+  /** IssueIds that have appeared in the relation table (including those whose session has not started). */
   private linked = new Set<string>()
-  /** 关系表里出现过的 issueId（含会话还没起来的）。 */
+  /** IssueIds that have appeared in the relation table (including those whose session has not started). */
   private bySession = new Map<string, SessionRoute>()
   private byIssue = new Map<string, string>()
 
@@ -40,9 +41,9 @@ export class SessionRegistry {
     readonly apps: Pick<AppRegistry, 'get'>
     readonly templates: Pick<TemplateRegistry, 'get'>
     readonly tracks: Pick<TrackRegistry, 'trackOfIssue'>
-    /** 实时列出「我们自己的 issueId」（imp-tracks 的内存投影）。 */
+    /** List "our own issueIds" live (the imp-tracks in-memory projection). */
     readonly issueIdsOf?: () => readonly string[]
-    /** 实时读 castboard 关系表（不存在/解析失败返回 undefined，调用方退回上次快照）。 */
+    /** Read castboard's relation table live (returns undefined when missing/unparseable; the caller falls back to the last snapshot). */
     readonly linkTableOf?: () => LinkTable | undefined
   }) {
     this.apps = options.apps
@@ -52,7 +53,7 @@ export class SessionRegistry {
     this.linkTableOf = options.linkTableOf
   }
 
-  /** 用一份关系表整体替换（只保留我们的 issue）。返回收录条数。 */
+  /** Replace the whole table with one relation table (keeping only our issues). Returns how many were included. */
   rebuild(table: LinkTable): number {
     const next = new Map<string, SessionRoute>()
     const nextByIssue = new Map<string, string>()
@@ -82,10 +83,11 @@ export class SessionRegistry {
   }
 
   /**
-   * 归属 = 「我们的 issueId」（imp-tracks）∩「link 里该 issue 的 assigneeSessionId」。
+   * Ownership = "our issueIds" (imp-tracks) ∩ "that issue's assigneeSessionId in link".
    *
-   * 两个来源都在调用时取：imp-tracks 是内存投影（随建单实时更新），关系表由
-   * `linkTableOf` 现读文件；任一来源缺失时退回上一次 `rebuild` 的快照。
+   * Both sources are read at call time: imp-tracks is an in-memory projection (updated live as
+   * issues are created), and the relation table is read from disk by `linkTableOf`; when either
+   * source is missing, fall back to the snapshot from the last `rebuild`.
    */
   isOurs(sessionId: string): boolean {
     if (sessionId === '') return false
@@ -95,7 +97,7 @@ export class SessionRegistry {
     return issueIds().some(issueId => assigneeSessionOf(table, issueId) === sessionId)
   }
 
-  /** 关系表里是否认识这条 issue（与会话是否已创建无关）。 */
+  /** Whether the relation table knows this issue (regardless of whether its session exists). */
   hasLink(issueId: string): boolean {
     return this.linked.has(issueId)
   }
@@ -104,7 +106,7 @@ export class SessionRegistry {
     return this.byIssue.get(issueId)
   }
 
-  /** 当前全部会话 id（按加入顺序）。 */
+  /** All current session ids (in insertion order). */
   ids(): readonly string[] {
     return [...this.bySession.keys()]
   }

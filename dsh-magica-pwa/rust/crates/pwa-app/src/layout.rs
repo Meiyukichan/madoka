@@ -1,17 +1,18 @@
-// //! 窗口几何：子 WebView 查找、可见区域、relayout、逻辑尺寸换算。
-// 本文件由 main.rs 拆分而来（纯搬移）；共享类型/常量/静态状态仍在 crate 根。
+// //! Window geometry: child WebView lookup, visible area, relayout, logical size conversion.
+// This file was split out of main.rs (pure move); shared types/constants/static state remain at the crate root.
 use crate::*;
 
-/// 找「高度小于阈值」的子 WebView（标题栏那一条）。
+/// Find the child WebView whose height is below a threshold (the title bar strip).
 ///
-/// 标签 WebView 是整块客户区高度，标题栏只有 32px（菜单展开时会到 ~145），
-/// 用高度区分即可，不必依赖创建顺序。
+/// Tab WebViews are full client-area height, while the title bar is only 32px (up to ~145
+/// when a menu is open), so height alone distinguishes them without relying on creation order.
 #[cfg(windows)]
-/// 找标题栏的 WebView：所有 WRY_WEBVIEW 子窗口里**最矮**的那个。
+/// Find the title-bar WebView: the shortest of all WRY_WEBVIEW child windows.
 ///
-/// 不依赖 DPI 或魔法阈值：32 逻辑像素在 200% 缩放下是 64 物理像素，旧实现用
-/// 「高度 ≤ 60」过滤，在 200% 缩放下一个都匹配不到，于是返回 60 这个哨兵值，
-/// raise_child 静默失败 → 增高出来的菜单/tooltip 被标签 WebView 盖住。
+/// No DPI or magic threshold: 32 logical pixels is 64 physical pixels at 200% scaling.
+/// The old implementation filtered with "height <= 60", which matched nothing at 200%,
+/// so it returned the sentinel 60, raise_child failed silently, and the taller menu/tooltip
+/// was covered by the tab WebView.
 pub(crate) fn find_chrome_hwnd(window: &tao::window::Window) -> isize {
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::Foundation::RECT;
@@ -68,12 +69,15 @@ pub(crate) fn find_child_hwnd(_window: &tao::window::Window, _max_height: i32) -
     0
 }
 
-/// 窗口里**真正可见**的客户区（物理像素，相对客户区左上角）：(x, y, w, h)。
+/// The client area of the window that is **actually visible** (physical pixels, relative
+/// to the client-area top-left): (x, y, w, h).
 ///
-/// 最大化时无边框窗口会向工作区外扩一圈（各边约 8px，具体随 DWM/DPI 变）。
-/// 直接按客户区铺 WebView 会让底部落到任务栏下面，用「8px 魔法数 + scale」补偿在不同
-/// 机器/DPI 下都不稳。这里直接取「客户区屏幕矩形 ∩ 监视器工作区」，与 DWM 外扩多少无关，
-/// 也不受 DPI 缩放、任务栏方位（底/左/右/自动隐藏）影响。非最大化时就是整块客户区。
+/// When maximized, a borderless window extends slightly past the work area (about 8px per
+/// side, varying with DWM/DPI). Laying WebViews out over the raw client area pushes the
+/// bottom under the taskbar, and the "8px magic number + scale" compensation is unreliable
+/// across machines/DPIs. Take the intersection of the client-area screen rectangle and the
+/// monitor work area; this is independent of how far DWM extends, DPI scaling, and taskbar
+/// position (bottom/left/right/auto-hide). When not maximized it is the whole client area.
 #[cfg(windows)]
 pub(crate) fn visible_area(window: &tao::window::Window) -> (f64, f64, f64, f64) {
     use tao::platform::windows::WindowExtWindows;
@@ -119,15 +123,17 @@ pub(crate) fn visible_area(window: &tao::window::Window) -> (f64, f64, f64, f64)
 }
 
 pub(crate) fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
-    // 最小化时 Windows 会发一个极小的客户区尺寸；不能把 WebView 跟着缩小 ——
-    // Chrome 最小化时也不重排内容；否则恢复时要把一批 WebView（含挂起的）同步放大，
-    // 渲染器/合成器容易卡死。最小化期间保持原尺寸，恢复时尺寸不变、无需重排。
+    // While minimized Windows sends a tiny client-area size; do not shrink the WebViews with
+    // it — Chrome does not reflow content while minimized either. Otherwise, on restore, a
+    // batch of WebViews (including suspended ones) would be resized synchronously, which can
+    // stall the renderer/compositor. Keep the original size while minimized; on restore the
+    // size is unchanged and no relayout is needed.
     let minimized = state.borrow().window.is_minimized();
     if minimized {
         return;
     }
 
-    // 最大化/还原切换时同步给页面：最大化后四边不该出现拉伸光标。
+    // Sync maximize/restore state to pages: no resize cursors on the edges when maximized.
     {
         static LAST_MAXIMIZED: std::sync::atomic::AtomicBool =
             std::sync::atomic::AtomicBool::new(false);
@@ -148,11 +154,13 @@ pub(crate) fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     let shell = state.borrow();
     let scale = shell.window.scale_factor();
     let _ = size;
-    // 实际可见区域（物理像素，相对客户区原点）：最大化时 = 客户区 ∩ 监视器工作区。
+    // Actually visible area (physical pixels, relative to the client-area origin):
+    // when maximized = client area ∩ monitor work area.
     let (vx, vy, vw, vh) = visible_area(&shell.window);
-    // 布局全部用**物理像素**：标题栏物理底边由页面按 devicePixelRatio 量好上报（bar_phys），
-    // 标签 WebView 的顶边 == 这个物理值。纵使 CSS px / 窗口逻辑 px / 物理 px 比例不一致，
-    // 标题栏也不会被裁，也不会多出一段透明区域盖住页面、抢走点击。
+    // All layout uses **physical pixels**: the title bar's physical bottom edge is measured
+    // by the page via devicePixelRatio and reported (bar_phys), and the tab WebView's top edge
+    // equals that value. Even if CSS px / window logical px / physical px ratios differ, the
+    // title bar is not clipped and no transparent strip covers the page or steals clicks.
     let bar_phys = if shell.bar_phys > 0.0 {
         shell.bar_phys
     } else {
@@ -167,7 +175,8 @@ pub(crate) fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
     log(&format!(
         "relayout: 可见 x={vx} y={vy} {vw}x{vh} dpi={scale} bar_phys={bar_phys} chrome_phys={chrome_phys} body={body_phys}"
     ));
-    // 宽度多给 2px：WebView 子窗口与可见区差 1px 时那 1px 会露出窗口背景（浅色就是白边）。
+    // Give 2 extra pixels of width: when the WebView child window is 1px off from the visible
+    // area, that pixel shows the window background (a white edge in light mode).
     let inner_width = (vw + 2.0).max(0.0);
     if let Some(chrome) = shell.chrome.as_ref() {
         let _ = chrome.set_bounds(Rect {
@@ -190,8 +199,9 @@ pub(crate) fn relayout(state: &Rc<RefCell<Shell>>, size: PhysicalSize<u32>) {
             )),
         });
     }
-    // 标签 WebView 比标题栏晚创建，z 序天然更高；取整差 1px 就可能压住标题栏的下边线。
-    // 每次布局都把标题栏提回最前，页面永远盖不住它。
+    // Tab WebViews are created after the title bar, so they sit naturally higher in z-order;
+    // a 1px rounding difference can cover the title bar's bottom line. Raise the title bar
+    // back to the front on every layout so pages can never cover it.
     native_frame::raise_child(shell.chrome_hwnd);
 }
 

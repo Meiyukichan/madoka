@@ -1,9 +1,9 @@
 /**
- * 密码与账号密钥：
- *  - 传输：请求体里的密码一律 **base64(UTF-8)**（api-design §0.3）
- *  - 存储：`account_token = SHA256(utf8(accountId + ":" + 明文))`，小写 hex 64 字符
+ * Passwords and account secrets:
+ *  - Transport: passwords in request bodies are always **base64(UTF-8)** (api-design §0.3)
+ *  - Storage: `account_token = SHA256(utf8(accountId + ":" + plaintext))`, lowercase hex, 64 chars
  *
- * 注意：哈希只算【解码后的明文】，编码只影响传输。
+ * Note: the hash only covers [the decoded plaintext]; encoding only affects transport.
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
 
@@ -11,7 +11,7 @@ const MIN_LEN = 8
 const MAX_LEN = 128
 const MAX_ENCODED = 512
 
-/** 常见弱口令（命中即拒绝；不做复杂度强制） */
+/** Common weak passwords (reject on match; no complexity enforcement) */
 const WEAK = new Set([
   'password', 'passw0rd', '123456789012', 'qwertyuiop12', 'abcdefghijkl',
   'password1234', 'administrator', 'dsh-teamwork', 'letmein12345',
@@ -19,12 +19,12 @@ const WEAK = new Set([
 
 export interface DecodeResult {
   ok: boolean
-  /** 解码后的明文（ok 时有效） */
+  /** Decoded plaintext (valid when ok) */
   plain?: string
   reason?: 'not_base64' | 'not_utf8' | 'too_long_encoded'
 }
 
-/** 宽松 base64 解码：接受标准 / URL-safe / 省略填充 */
+/** Lenient base64 decoding: accepts standard / URL-safe / omitted padding */
 export function decodePasswordField(value: unknown): DecodeResult {
   if (typeof value !== 'string' || value.length === 0) return { ok: false, reason: 'not_base64' }
   if (value.length > MAX_ENCODED) return { ok: false, reason: 'too_long_encoded' }
@@ -37,7 +37,7 @@ export function decodePasswordField(value: unknown): DecodeResult {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) return { ok: false, reason: 'not_base64' }
 
   const buf = Buffer.from(normalized, 'base64')
-  // Node 的 base64 解码是宽松的，回编码比对可发现非法输入
+  // Node's base64 decoder is lenient; re-encoding and comparing catches invalid input
   if (buf.toString('base64').replace(/=+$/, '') !== normalized.replace(/=+$/, '')) {
     return { ok: false, reason: 'not_base64' }
   }
@@ -71,12 +71,12 @@ export function describePasswordProblem(p: PasswordProblem): string {
   }
 }
 
-/** `account_token = SHA256(utf8(accountId + ":" + 明文))`，小写 hex */
+/** `account_token = SHA256(utf8(accountId + ":" + plaintext))`, lowercase hex */
 export function deriveAccountToken(accountId: string, plain: string): string {
   return createHash('sha256').update(`${accountId}:${plain}`, 'utf8').digest('hex')
 }
 
-/** 常量时间比较两个 hex */
+/** Constant-time comparison of two hex strings */
 export function timingSafeHexEqual(a: string, b: string): boolean {
   if (a.length !== b.length || a.length === 0) return false
   const ba = Buffer.from(a, 'utf8')
@@ -85,7 +85,7 @@ export function timingSafeHexEqual(a: string, b: string): boolean {
   return timingSafeEqual(ba, bb)
 }
 
-/** 账号不存在时也走一次等量计算，避免用响应时间判断账号是否存在 */
+/** Even when the account is absent, perform an equivalent computation to avoid a timing oracle */
 export const DUMMY_TOKEN = createHash('sha256').update('dummy:account', 'utf8').digest('hex')
 
 export const ACCOUNT_ID_RE = /^[A-Za-z0-9@_-]{3,64}$/

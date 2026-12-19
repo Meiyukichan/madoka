@@ -1,8 +1,8 @@
 /**
- * 探针：把几种「单选按钮卡」结构发到测1 单聊，再读回服务端保存的卡片 JSON，
- * 看哪种结构被飞书原样接受（不被降级成「请升级客户端」或被拍平成纯文本）。
+ * Probe: send several "single-select button card" structures to a direct chat, then read back the card JSON saved by the server
+ * to see which structure Feishu accepts as-is (without degrading to "please upgrade your client" or flattening to plain text).
  *
- * 用法：node --experimental-strip-types tools/probe-card-variants.mjs [--chat oc_xxx] [--only a|b|c|d]
+ * Usage: node --experimental-strip-types tools/probe-card-variants.mjs [--chat oc_xxx] [--only a|b|c|d]
  */
 import { join } from 'node:path'
 import { homedir } from 'node:os'
@@ -16,8 +16,8 @@ const argOf = name => {
   return index === -1 ? undefined : process.argv[index + 1]
 }
 
-const appId = argOf('app') ?? 'cli_ab9ba6dc223a1bf4'
-const chatId = argOf('chat') ?? 'oc_1fef22db5c0023df6a512af3c436ae5b'
+const appId = argOf('app') ?? process.env['LARK_APP_ID'] ?? 'cli_example'
+const chatId = argOf('chat') ?? process.env['LARK_CHAT_ID'] ?? 'oc_example'
 const only = argOf('only')
 
 const store = new LarkAppsStore(root)
@@ -26,7 +26,7 @@ const client = new LarkClient({ baseUrl: 'https://open.feishu.cn', appId, appSec
 const value = { action: 'imp_pick', interaction_id: 'probe-int', choice: 'A' }
 const options = ['咖啡', '茶', '白开水', '奶茶/饮料']
 
-/** A：1.0 + action.actions 里的 button（我们目前实现的形态）。 */
+/** A: 1.0 + button inside action.actions (the shape we currently implement). */
 const variantA = {
   config: { wide_screen_mode: true, update_multi: true },
   header: { title: { tag: 'plain_text', content: 'A · 1.0 action.actions' }, template: 'blue' },
@@ -36,7 +36,7 @@ const variantA = {
   ],
 }
 
-/** B：1.0 + 顶层 button 元素（不带 action 包裹）。 */
+/** B: 1.0 + top-level button elements (without an action wrapper). */
 const variantB = {
   config: { wide_screen_mode: true, update_multi: true },
   header: { title: { tag: 'plain_text', content: 'B · 1.0 顶层 button' }, template: 'blue' },
@@ -46,7 +46,7 @@ const variantB = {
   ],
 }
 
-/** C：2.0 + body.elements（对照组，预期被降级）。 */
+/** C: 2.0 + body.elements (control group, expected to be degraded). */
 const variantC = {
   schema: '2.0',
   config: { update_multi: true, wide_screen_mode: true },
@@ -59,7 +59,7 @@ const variantC = {
   },
 }
 
-/** D：1.0 + select_static 下拉（文档里另一条可行路子）。 */
+/** D: 1.0 + select_static dropdown (another viable path from the docs). */
 const variantD = {
   config: { wide_screen_mode: true, update_multi: true },
   header: { title: { tag: 'plain_text', content: 'D · 1.0 select_static' }, template: 'blue' },

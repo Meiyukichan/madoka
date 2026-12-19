@@ -1,28 +1,28 @@
 /**
- * host 与 client 共用的 Pwa 桌面设置契约。
+ * Pwa desktop settings contract shared by host and client.
  *
- * 字段与 Rust 端 `~/.dsh/storages/dsh-pwa/settings.json` 对齐：
- * `{ barHeight, port, logo: { light, dark }, launchCommand }`。
- * 线上（HTTP GET/POST）使用扁平形状 `{ barHeight, port, logoLight, logoDark, launchCommand }`；
- * `normalizeStoredSettings` 同时接受两种形状以及 Rust 侧的历史别名，便于手改文件后热读。
+ * Fields align with the Rust side's `~/.dsh/storages/dsh-pwa/settings.json`:
+ * `{ barHeight, port, logo: { light, dark }, launchCommand }`.
+ * The wire format (HTTP GET/POST) uses the flat shape `{ barHeight, port, logoLight, logoDark, launchCommand }`;
+ * `normalizeStoredSettings` accepts both shapes plus legacy aliases from the Rust side, so hand-edited files are picked up on hot reads.
  * @module dsh-magica-pwa/shared
  */
 
-/** 前端 / HTTP / Rust 设置文件的统一语义形状。 */
+/** Unified semantic shape for the front end / HTTP / Rust settings file. */
 export interface PwaSettings {
-  /** 标题栏高度（逻辑像素），Rust 接受 [21, 64]。 */
+  /** Title bar height (logical pixels); Rust accepts [21, 64]. */
   barHeight: number
-  /** dsh web 端口，Rust 接受 [1, 65535]。 */
+  /** dsh web port; Rust accepts [1, 65535]. */
   port: number
-  /** 浅色主题 Logo 绝对路径；空字符串 = 使用内置鲸鱼。 */
+  /** Absolute path to the light-theme logo; empty string = use the built-in whale. */
   logoLight: string
-  /** 深色主题 Logo 绝对路径；空字符串 = 使用内置鲸鱼。 */
+  /** Absolute path to the dark-theme logo; empty string = use the built-in whale. */
   logoDark: string
-  /** 启动 dsh web 的命令；空字符串 = 使用 Rust 的默认命令。 */
+  /** Command used to start dsh web; empty string = use Rust's default command. */
   launchCommand: string
 }
 
-/** 设置路由（无前缀；exact 注册）。客户端与宿主共用，避免路径漂移。 */
+/** Settings route (no prefix; registered as exact). Shared by client and host to avoid path drift. */
 export const PWA_ROUTE = '/pwa-desktop/settings'
 
 export const PWA_MIN_BAR_HEIGHT = 21
@@ -32,10 +32,10 @@ export const PWA_MAX_PORT = 65535
 
 export const PWA_DEFAULT_BAR_HEIGHT = 32
 export const PWA_DEFAULT_PORT = 3080
-/** 仅作为输入框占位符；未配置时不落盘。 */
+/** Used only as the input placeholder; not persisted when unconfigured. */
 export const PWA_DEFAULT_LAUNCH_COMMAND = 'dsh web --port 3080 --no-open'
 
-/** 缺省设置。 */
+/** Default settings. */
 export const PWA_DEFAULT_SETTINGS: Readonly<PwaSettings> = Object.freeze({
   barHeight: PWA_DEFAULT_BAR_HEIGHT,
   port: PWA_DEFAULT_PORT,
@@ -44,12 +44,12 @@ export const PWA_DEFAULT_SETTINGS: Readonly<PwaSettings> = Object.freeze({
   launchCommand: '',
 })
 
-/** 把数值夹到闭区间。 */
+/** Clamp a number to a closed interval. */
 export function clampNumber(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
-/** 普通对象判定（排除数组与 null）。 */
+/** Plain-object check (excludes arrays and null). */
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -83,7 +83,7 @@ function textEntry(record: Record<string, unknown>, keys: readonly string[]): st
   return undefined
 }
 
-/** 从 launchCommand 里读 `--port <n>`（与 Rust 的 lenient 解析一致）。 */
+/** Read `--port <n>` from launchCommand (matches Rust's lenient parsing). */
 function portFromCommand(command: string): number | undefined {
   const match = /--port\s*(\d+)/.exec(command)
   if (match?.[1] === undefined) return undefined
@@ -93,8 +93,8 @@ function portFromCommand(command: string): number | undefined {
 }
 
 /**
- * 把磁盘上的设置对象（Rust 规范/别名形状）或 HTTP 扁平响应归一成 `PwaSettings`。
- * 任何字段缺失或非法都回落到默认值，不抛错。
+ * Normalize a stored settings object (Rust canonical/alias shape) or an HTTP flat response into `PwaSettings`.
+ * Any missing or invalid field falls back to the default without throwing.
  */
 export function normalizeStoredSettings(raw: unknown): PwaSettings {
   if (!isPlainRecord(raw)) return { ...PWA_DEFAULT_SETTINGS }

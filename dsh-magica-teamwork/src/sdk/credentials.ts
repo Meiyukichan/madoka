@@ -1,12 +1,12 @@
 /**
- * 本地凭据存储：AES-256-GCM 信封 + 独立密钥文件。
+ * Local credential store: AES-256-GCM envelope + separate key file.
  *
- * 明文里存长期凭据 `accountToken`、账号信息，以及最近一次 `/auth/token` 换来的
- * `auth.headers` / `expiresAt`；headers 名字完全由服务端决定。
+ * Plaintext holds the long-term credential `accountToken`, account info, and the most recent
+ * `/auth/token` `auth.headers` / `expiresAt`; header names are entirely decided by the server.
  *
- * 目录：`$DSH_TEAMWORK_HOME`（默认 `~/.dsh/storages/teamwork`）
- *   .credentials.key   32 字节原始密钥的 base64url（0600）
- *   .credentials.json  AES-256-GCM 信封
+ * Directory: `$DSH_TEAMWORK_HOME` (default `~/.dsh/storages/teamwork`)
+ *   .credentials.key   base64url of the 32-byte raw key (0600)
+ *   .credentials.json  AES-256-GCM envelope
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
@@ -65,7 +65,7 @@ export class CredentialStore {
     return { key: this.keyPath, file: this.filePath }
   }
 
-  /** 读凭据；文件不存在返回 null（不是错误） */
+  /** Read credentials; a missing file returns null (not an error) */
   load(): StoredCredential | null {
     if (!existsSync(this.filePath)) return null
     const key = this.readKey()
@@ -89,7 +89,7 @@ export class CredentialStore {
     }
   }
 
-  /** 原子写入（tmp + rename），并用 0600 创建文件 */
+  /** Atomic write (tmp + rename), creating the file with 0600 */
   save(credential: StoredCredential): void {
     mkdirSync(dirname(this.filePath), { recursive: true })
     const key = this.ensureKey()
@@ -107,20 +107,20 @@ export class CredentialStore {
       ct: ct.toString('base64url'),
     }
 
-    // 无需文件锁：临时文件名唯一（进程 + 随机后缀），rename 本身是原子的。
-    // 并发保存是 last-writer-wins，但磁盘上的文件永远是完整的一份——比一把
-    // 会在崩溃后残留、需要忙等的锁更简单，也不会阻塞宿主事件循环。
+    // No file lock needed: temp filenames are unique (pid + random suffix) and rename itself is atomic.
+    // Concurrent saves are last-writer-wins, but the file on disk is always complete — simpler than a
+    // lock that leaves stale files after a crash and needs busy-waiting, and it never blocks the host event loop.
     const tmp = `${this.filePath}.${String(process.pid)}.${randomBytes(4).toString('hex')}.tmp`
     writeFileSync(tmp, JSON.stringify(envelope, null, 2), { mode: 0o600 })
     renameSync(tmp, this.filePath)
     try {
       chmodSync(this.filePath, 0o600)
     } catch {
-      /* Windows 上 chmod 无效，依赖用户目录 ACL */
+      /* chmod does nothing on Windows; relies on the user-directory ACL */
     }
   }
 
-  /** 退出 / 重置：删除凭据文件，保留密钥（换人用时调 reset 连密钥一起删） */
+  /** Sign out / reset: delete the credential file, keep the key (when switching users call reset to delete the key too) */
   clear(alsoKey = false): void {
     if (existsSync(this.filePath)) unlinkSync(this.filePath)
     if (alsoKey && existsSync(this.keyPath)) unlinkSync(this.keyPath)
@@ -154,7 +154,7 @@ function fingerprint(key: Buffer): string {
   return key.subarray(0, 4).toString('hex')
 }
 
-/** v1 自动升级：保留账号/长期凭据，清空缓存的 auth headers，首次请求再换。 */
+/** v1 auto-upgrade: keep the account / long-term credential, clear cached auth headers, and refresh on the first request. */
 function normalizeStored(value: unknown): StoredCredential {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new CredentialError('credential_corrupt', '凭据明文不是对象')

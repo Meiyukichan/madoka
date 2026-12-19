@@ -1,7 +1,8 @@
 /**
- * 面板 ↔ 宿主 的契约回归（源码级 tripwire）。
+ * Panel ↔ host contract regression (source-level tripwire).
  *
- * 目录重构后仍然钉住「请求形状」与「根元素 / 样式前缀」；改错时立即红。
+ * Still pins the request shape and the root element / style prefixes after the directory
+ * refactor; any mistake turns it red immediately.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -78,19 +79,20 @@ const clientIndex = readFileSync(join(ROOT, 'index.ts'), 'utf8')
 test('交互总览挂在全局 shell.overlay，不依赖看板页面是否打开', () => {
   assert.match(clientIndex, /slots\.inject\('shell\.overlay'/)
   assert.match(clientIndex, /InteractionOverlay/)
-  // 弹窗不能留在主面板里，否则侧栏入口点了只会改 state、界面无反应。
+  // The dialog must not stay inside the main panel, or clicking the sidebar entry would only
+  // change state with no visible effect.
   assert.doesNotMatch(page, /<InteractionInbox\b/)
 })
 
 test('提问卡指标位与 dsh QuestionComposer 一致（单选序号 / 多选勾选框）', () => {
-  // dsh：.number 是 20×20、12px/500 的序号座；.checkbox 是 14×14 描边块。
+  // dsh: .number is a 20×20, 12px/500 index seat; .checkbox is a 14×14 outlined block.
   assert.match(dialogsCss, /\.lt-ix-number \{[^}]*font-size: 12px/)
   assert.match(dialogsCss, /\.lt-ix-number \{[^}]*border-radius: var\(--dsw-radius-xs\)/)
   assert.match(dialogsCss, /\.lt-ix-checkbox::before \{[^}]*width: 14px; height: 14px/)
-  // 选项行几何：md 圆角、40px 最小高、8px 左内边距。
+  // Option row geometry: md radius, 40px min height, 8px left padding.
   assert.match(dialogsCss, /\.lt-ix-option \{[^}]*min-height: 40px/)
   assert.match(dialogsCss, /\.lt-ix-option \{[^}]*border-radius: var\(--dsw-radius-md\)/)
-  // 单选选中态才有底色/描边；多选只体现在勾选框。
+  // Only the single-select selected state gets a fill/stroke; multi-select is shown by the checkbox alone.
   assert.match(dialogsCss, /\.lt-ix-optionSelected \{ border-color: var\(--dsw-alias-border-l2\);/)
 })
 

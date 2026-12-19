@@ -1,9 +1,10 @@
 /**
- * 视觉与布局：逐条对照 `docs/raw/a.md` §5 的数值。
+ * Visuals and layout: check values item by item against `docs/raw/a.md` §5.
  *
- * 这里断言的是**运行时计算值**，不是源码字符串——样式表写对了但被别处覆盖也算失败。
- * 唯一的例外是「发丝线 0.5px」：DPR=2 下 Chromium 会把 0.5px 报成 1px，所以
- * 一半断言计算值（≤1px），一半断言注入的样式表里确实是 `0.5px`。
+ * These assert **runtime computed values**, not source strings — a correct stylesheet overridden
+ * elsewhere still fails. The only exception is the "hairline 0.5px": at DPR=2 Chromium reports
+ * 0.5px as 1px, so half the assertions check the computed value (≤1px) and half check that the
+ * injected stylesheet really declares `0.5px`.
  */
 
 import { after, before, describe, it } from 'node:test'
@@ -14,10 +15,11 @@ let browser
 let page
 
 /**
- * 把 `--dsw-alias-*` token 解析成实际颜色：插一个探针元素读计算值。
+ * Resolve a `--dsw-alias-*` token to an actual color: insert a probe element and read its computed value.
  *
- * 为什么不直接断言 `rgb(...)`：ui-theme 有自己的明暗偏好，同一 token 在两种主题下
- * 取值不同（踩过：系统切深色后整批颜色断言变红）。与 token 比对才是我们真正要验的东西。
+ * Why not assert `rgb(...)` directly: ui-theme has its own light/dark preference, and the same
+ * token takes different values in the two themes (hit in practice: switching the OS to dark made
+ * the whole batch of color assertions fail). Comparing against the token is what we really mean to verify.
  */
 async function resolveToken(name) {
   return page.evaluate(variable => {
@@ -69,7 +71,7 @@ describe('Tab 条', () => {
       return { gap: tabs.gap, align: tabs.alignItems, fs: tab.fontSize, lh: tab.lineHeight, pad: tab.padding }
     })
     assert.equal(style.gap, '22px')
-    // 新版 Chromium 把 lex-end 的计算值规范化为 low-end（同义关键字），两个都接受\n    assert.ok(['flex-end', 'flow-end'].includes(style.align), 'alignItems=' + style.align)
+    // Newer Chromium turns lex-end  computed value into the low-end (synonymous keywords); accept both\n    assert.ok(['flex-end', 'flow-end'].includes(style.align), 'alignItems=' + style.align)
     assert.equal(style.fs, '13px')
     assert.equal(style.lh, '20px')
     assert.equal(style.pad, '7px 1px 9px')
@@ -184,8 +186,8 @@ describe('药丸与分组', () => {
   it('分组顺序与 raw 的 FIXED_CATS 一致（按 data-category，语言无关）', async () => {
     const FIXED = ['web', 'workflow', 'file', 'shell', 'image', 'agent', 'job', 'goal', 'misc']
     const categories = await groupCategories(page, 0)
-    // 只校验**已知分类**的相对顺序：profile 里可能还有别的插件提供的工具
-    // （例如 Lattice 的 20 个工具），它们不属于 raw 的 FIXED_CATS，忽略即可。
+    // Only check the relative order of **known categories**: the profile may also contain tools
+    // from other plugins (e.g. Lattice's 20 tools); they are not in raw's FIXED_CATS, so ignore them.
     const known = categories.filter(category => FIXED.includes(category))
     assert.deepEqual(known, FIXED.filter(category => known.includes(category)))
   })
@@ -193,13 +195,14 @@ describe('药丸与分组', () => {
   it('分组标题跟随语言（中文界面）', async () => {
     const labels = await page.locator('.rune-zone').nth(0).locator('.rune-group').evaluateAll(
       nodes => nodes.map(node => ({ category: node.getAttribute('data-category'),
-        // 标题结构：「色点 span」+「分类名 span」+「计数 span」，标签在**第二个** span 里
+        // Title structure: "color-dot span" + "category-name span" + "count span"; the label is in the **second** span
         label: node.querySelector('.rune-group-title')?.querySelectorAll('span')[1]?.textContent?.trim() ?? '' })),
     )
     const byCategory = Object.fromEntries(labels.map(item => [item.category, item.label]))
-    // 只校验「标题已本地化」：非空；**dsh 原生分类**还必须不等于原始键名
-    // （中文界面下不该出现英文键）。其它插件提供的分类（如 Lattice）没有字典条目，
-    // 按设计回退成原名，不算失败。具体文案属于字典，不在这里钉死。
+    // Only check "the title is localized": non-empty; **dsh native categories** must also differ
+    // from the raw key (no English keys should appear in the Chinese UI). Categories from other
+    // plugins (e.g. Lattice) have no dictionary entry and intentionally fall back to the raw name,
+    // which is not a failure. The actual text belongs to the dictionary and is not pinned here.
     const DSH_CATS = ['web', 'workflow', 'file', 'shell', 'image', 'agent', 'job', 'goal', 'misc']
     assert.ok(labels.length > 0, '至少要有一个分组')
     for (const { category, label } of labels) {
@@ -219,7 +222,7 @@ describe('药丸与分组', () => {
     const native = dots.filter(dot => DSH_CATS.includes(dot.category ?? '') && dot.color !== null)
     assert.ok(dots.length > 0)
     const warn = await resolveToken('--dsw-alias-state-warn-primary')
-    // 只校验 dsh 原生分类：其它插件提供的分类（如 Lattice）按设计有自己的颜色
+    // Only check dsh native categories: categories from other plugins (e.g. Lattice) intentionally have their own colors
     for (const dot of native) assert.equal(dot.color, warn, `${dot.category} 应为 warn 橙`)
   })
 

@@ -18,10 +18,11 @@
 const SPEAKER_PREFIX = /^\[([^\]\s]+)(?:\s+(?:\(([^\]]*?)\)|([^\]\s][^\]]*?)))?\s+(\d{1,2}:\d{2})\]\s*/
 
 /**
- * 拆解前缀里的身份：`id` 是唯一的身份键（`union_id` / 账号），`name` 只用于展示。
+ * Split the identity out of the prefix: `id` is the unique identity key (`union_id` / account),
+ * while `name` is for display only.
  *
- * @param body - 评论正文。
- * @returns `{ id, name? }`；两者都空时 undefined。
+ * @param body - Comment body.
+ * @returns `{ id, name? }`; undefined when both are empty.
  */
 export function speakerPartsOf(body: string): { id: string; name?: string } | undefined {
   const match = SPEAKER_PREFIX.exec(body)
@@ -46,14 +47,16 @@ export function speakerOf(body: string): string | undefined {
 }
 
 /**
- * `<comment author="…">` 的值：`姓名 身份` / 身份 / 姓名，前缀缺失时退回云端账号。
+ * Value of `<comment author="…">`: `name id` / id / name, falling back to the cloud account
+ * when the prefix is missing.
  *
- * 为什么两个都给：同名的人无法区分，而身份键是唯一的；只给身份不好读，只给姓名模型
- * 又没法核对身份 —— 两个都给，既能读又能对。
+ * Both are included because names collide while the id is unique: the id alone is hard to
+ * read, and the name alone gives the model no way to verify identity. Together they are
+ * both readable and verifiable.
  *
- * @param body - 评论正文。
- * @param account - 云端记录的 `author`（登录账号）。
- * @returns 要渲染的作者；全都拿不到时 undefined。
+ * @param body - Comment body.
+ * @param account - The cloud-recorded `author` (login account).
+ * @returns The author to render; undefined when nothing is available.
  */
 export function authorOf(body: string, account: string | undefined): string | undefined {
   const parts = speakerPartsOf(body)

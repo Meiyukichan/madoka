@@ -1,19 +1,20 @@
 /**
- * `domain` 配置的解析与格式化：本机写 `127.0.0.1:3939`，线上写 `xxx.com`（不写端口）。
+ * Parsing and formatting for the `domain` config: locally use `127.0.0.1:3939`, in production
+ * use `xxx.com` (without a port).
  *
- * 约定：
- * - 显式 `http://` / `https://` 原样保留；
- * - 回环地址缺省 `http`，其它主机缺省 `https`；
- * - 线上不写端口时就是 443，不补 `:443`。
+ * Conventions:
+ * - explicit `http://` / `https://` are preserved as-is;
+ * - loopback addresses default to `http`, other hosts default to `https`;
+ * - a production domain without a port means 443; do not add `:443`.
  *
  * @module dsh-teamwork/shared/domain
  */
 
 export interface DomainParts {
-  /** 原始（去掉首尾空白）。 */
+  /** Raw value (trimmed). */
   raw: string
   host: string
-  /** 显式端口；线上未写端口时为 null。 */
+  /** Explicit port; null when a production domain omits it. */
   port: number | null
   scheme: 'http' | 'https'
 }
@@ -23,7 +24,7 @@ function isLoopbackHost(host: string): boolean {
   return h === 'localhost' || h === '::1' || h === '127.0.0.1' || h.startsWith('127.')
 }
 
-/** 解析 `domain`；非法输入返回 null，由调用方决定回退。 */
+/** Parse `domain`; invalid input returns null and the caller decides the fallback. */
 export function parseDomain(raw: string): DomainParts | null {
   const text = raw.trim().replace(/\/+$/, '')
   if (text === '') return null
@@ -40,7 +41,7 @@ export function parseDomain(raw: string): DomainParts | null {
     }
   }
 
-  // 无 scheme：只接受 authority（host / host:port / [::1]:port）。
+  // No scheme: accept only an authority (host / host:port / [::1]:port).
   const authority = text.split('/')[0] ?? ''
   if (authority === '') return null
   let host = authority
@@ -68,7 +69,7 @@ export function parseDomain(raw: string): DomainParts | null {
   return { raw: text, host, port, scheme }
 }
 
-/** 写回配置：本机保留端口，线上 80/443 省略端口。 */
+/** Format back to config: keep the port locally, omit 80/443 in production. */
 export function formatDomain(host: string, port: number | null): string {
   const bracketed = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
   if (port === null || port === 80 || port === 443) return bracketed

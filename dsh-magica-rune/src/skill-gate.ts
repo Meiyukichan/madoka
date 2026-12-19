@@ -1,50 +1,53 @@
 /**
- * skill 运行时遮蔽：在 **agent scope 层** 注册同名 runtime skill，两个 invocation 全 false。
+ * Skill runtime shadowing: register a same-named runtime skill at the **agent scope layer** with
+ * both invocation flags false.
  *
- * 一个 register 覆盖四个消费点（`packages/skill/skill/src/index.ts` + `tool-skill`）：
- * - `skill` 工具 execute 的 `isModelInvocable`（`tool-skill/src/index.ts:138,145`）
- * - `<available_skills>` 注入过滤（`:226`）
- * - 斜杠菜单 `SessionSkillCatalog` 的 `isUserInvocable`（`api/session-controller/src/skill-catalog.ts:62-86`）
- * - `/skill-name` 手势注入（`tool-skill/src/index.ts:195`）
+ * One register covers all four consumers (`packages/skill/skill/src/index.ts` + `tool-skill`):
+ * - `isModelInvocable` in the `skill` tool's execute (`tool-skill/src/index.ts:138,145`)
+ * - `<available_skills>` injection filtering (`:226`)
+ * - `isUserInvocable` in the slash menu's `SessionSkillCatalog` (`api/session-controller/src/skill-catalog.ts:62-86`)
+ * - `/skill-name` gesture injection (`tool-skill/src/index.ts:195`)
  *
- * ⚠️ **落层是生死线**：跨层 nearest-wins（无视 rank），同层内 rank 小者胜；
- * runtime rank=250，而 project-dsh=100 / project-agents=200。
- * 所以必须用 `agent.ctx.get('skills')` 落 **agent 层**；
- * 注册在 preset / global 层会与 project provider 同层 → 静默漏放（不报错、不 warn）。
+ * ⚠️ **Which layer it lands in is a matter of life or death**: across layers nearest-wins (rank is
+ * ignored); within a layer the smaller rank wins; runtime rank=250 while project-dsh=100 /
+ * project-agents=200. So we must use `agent.ctx.get('skills')` to land in the **agent layer**;
+ * registering at the preset / global layer puts us in the same layer as the project provider →
+ * silently missed (no error, no warning).
  *
- * ⚠️ **必须先 dispose 再 register**：同层同名 runtime 是 first-wins + warn + no-op disposer
- * （`:445-448`），不先清旧的，`register` 会被静默忽略，「启用」操作永远失败。
+ * ⚠️ **Must dispose before register**: same-layer, same-name runtime registration is first-wins +
+ * warn + no-op disposer (`:445-448`); without clearing the old one first, `register` is silently
+ * ignored and the enable operation always fails.
  * @module dsh-magica-rune/skill-gate
  */
 
 import type { DshAgent, DshContext, DshSkills, AgentCreatedPayload, AgentDisposedPayload } from './shared/dsh.ts'
 import type { GuardState } from './state.ts'
 
-/** 对外句柄。 */
+/** Public handle. */
 export interface SkillGateHandle {
   refresh(): void
   dispose(): void
 }
 
 export function installSkillGate(ctx: DshContext, state: GuardState): SkillGateHandle {
-  /** agentId → 该 agent 的遮蔽 disposer 列表。 */
+  /** agentId → that agent's shadowing disposer list. */
   const disposers = new Map<string, Array<() => void>>()
   const liveAgents = new Map<string, DshAgent>()
 
   const applyTo = (agent: DshAgent): void => {
     const agentId = String(agent.id)
 
-    // ① 先撤旧的（否则同名 register 被 no-op 忽略）
+    // ① Revoke the old ones first (otherwise a same-name register is silently ignored)
     for (const dispose of disposers.get(agentId) ?? []) {
-      try { dispose() } catch { /* 已被回收 */ }
+      try { dispose() } catch { /* already reclaimed */ }
     }
     disposers.set(agentId, [])
 
-    // 名单已在 state 里剔除受保护项
+    // The protected items were already removed from the list in state
     const denied = state.effectiveSkillNames(agentId)
     if (denied.length === 0) return
 
-    // ② 必须 agent-scoped
+    // ② Must be agent-scoped
     const skills = agent.ctx.get<DshSkills>('skills')
     if (skills === undefined) {
       ctx.logger.warn(`[rune] skills service missing for ${agentId}; skill gate skipped`)
@@ -86,14 +89,14 @@ export function installSkillGate(ctx: DshContext, state: GuardState): SkillGateH
       const agentId = String(payload.agent.id)
       liveAgents.delete(agentId)
       for (const dispose of disposers.get(agentId) ?? []) {
-        try { dispose() } catch { /* 已被回收 */ }
+        try { dispose() } catch { /* already reclaimed */ }
       }
       disposers.delete(agentId)
     })
     return () => {
       offCreated(); offDisposed()
       for (const list of disposers.values()) {
-        for (const dispose of list) { try { dispose() } catch { /* 已被回收 */ } }
+        for (const dispose of list) { try { dispose() } catch { /* already reclaimed */ } }
       }
       disposers.clear(); liveAgents.clear()
     }

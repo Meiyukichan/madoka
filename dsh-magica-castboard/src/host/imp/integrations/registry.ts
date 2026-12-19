@@ -1,7 +1,7 @@
 /**
- * 接入方注册表：平台插件把自己的「客户端」注册到 imp（设置页展示用）。
+ * Integrator registry: platform plugins register their "client" with imp (for the settings page).
  *
- * imp 只感知「接入方 → 账号 → 状态」这一层抽象，不感知平台聊天 id。
+ * imp only knows the "integrator → account → status" abstraction, not platform chat ids.
  *
  * @module dsh-magica-castboard/host/imp/integrations/registry
  */

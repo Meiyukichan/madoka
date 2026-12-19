@@ -267,13 +267,13 @@ interface ClientLike {
 
 export interface PluginConfig {
   root?: string
-  /** 助手宿主（原 dsh-magica-imp）的配置。 */
+  /** Assistant host (formerly dsh-magica-imp) config. */
   imp?: import('./host/imp/config.ts').ImpConfig
 }
 
 export interface RuntimeOptions {
   root?: string
-  /** 助手宿主认领的待决项：并入看板的待决表，让两边看到同一份数据。 */
+  /** Pending interactions claimed by the assistant host: merged into the board's pending table so both sides see the same data. */
   externalInteractions?: ExternalInteractionSource
   instanceId?: string
   /** Current device instance (`ipv4:3080`), resolved by the teamwork SDK. */
@@ -445,14 +445,17 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
   const executionRef: { current?: ExecutionService } = {}
   const interactionsRef: { current?: InteractionService } = {}
   /**
-   * 其它插件给正式会话补的 prompt section（例如 IM 助手桥的人设 / 协作规则）。
-   * 与 `castboard-task-protocol` 走同一条路：随会话创建进系统提示词。
+   * Prompt sections that other plugins add to regular sessions (e.g. the IM assistant bridge's
+   * persona / collaboration rules). They take the same path as `castboard-task-protocol`: they
+   * enter the system prompt when the session is created.
    */
   const taskContexts = new TaskContextRegistry()
-  // 同一份内容再挂一条「系统提示词 section」：系统提示词重建（压缩等）后它自动回来，
-  // 而首轮的具名上下文只活在历史里，重建后就不见了——这就是 castboard work-session 的双腿设计。
+  // The same content is also mounted as a "system prompt section": it comes back by itself when
+  // the system prompt is rebuilt (compaction, etc.), whereas the first-round named context lives
+  // only in history and disappears after a rebuild — this is the two-legged design of castboard
+  // work-sessions.
   const taskSections = new TaskSectionRegistry((level, event, detail) => note(level, event, detail))
-  /** 进程内的评论附注（imp 的 reminder 等）；按 commentId 挂，送达后清理。 */
+  /** In-process comment annotations (imp reminders, etc.); attached by commentId and cleared after delivery. */
   const commentAnnotations = new CommentAnnotations()
 
   // In-process surface for other host plugins: an IM bridge reads and answers
@@ -789,7 +792,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
     now: clock,
     taskIdOfSession: sessionId => tasks.taskIdOfSession(sessionId),
     face: createRuntimeInteractionFace(options.ctx),
-    // 助手宿主认领的待决项（同包内直接注入）：一份数据，DSH 侧与 IM 侧共用。
+    // Pending interactions claimed by the assistant host (injected directly within this package):
+    // one data set shared by the DSH side and the IM side.
     ...(options.externalInteractions === undefined ? {} : { external: options.externalInteractions }),
   })
   note('info', 'interaction-external-wired', options.externalInteractions === undefined ? 'none' : 'ready')
@@ -1397,7 +1401,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Castb
       const runtimeWorker = new RuntimeCommandWorker({
         issues,
         instance: () => deviceInstance,
-        // 每次执行读一次设置：管理者随时可以在面板上调高/调低 runtime 上限。
+        // Read settings on every execution: an admin can raise or lower the runtime limit
+        // in the panel at any time.
         execute: shellExecutor(runtimeShell, () => settings.get().runtimeMaxPermission),
         validateToolArgs,
         resolveWorkspace: async cwd => {
@@ -1902,7 +1907,8 @@ function createRuntimeInteractionFace(host?: unknown): InteractionFace {
         : 'agent (' + installed.map(entry => entry.id).join(', ') + ')'
       note('info', 'interaction-face', detail)
       const base = createAgentInteractionFace(host)
-      // 临时定位：审批/提问的候选条数与所属会话，区分「executor 没返回」和「被归属过滤」。
+      // Temporary probe: candidate approval/question counts and their sessions, to tell
+      // "the executor returned nothing" apart from "filtered out by ownership".
       return {
         ...base,
         listPendingApprovals: async () => {
@@ -2033,29 +2039,32 @@ async function ensureDataPlane(): Promise<{ reason: string; configPath?: string 
 export function apply(ctx: ClientLike, config: PluginConfig = {}): void {
   let runtime: CastboardRuntime | undefined
   let workspaceRegistry: WorkspaceRegistryLike | undefined
-  /** 助手宿主认领的待决项（`applyAssistant` 装配完才有）。 */
+  /** Pending interactions claimed by the assistant host (available only after `applyAssistant` wires it). */
   let assistantInteractions: ExternalInteractionSource | undefined
   /**
-   * 主 SDK 面（`createSdkFaces` 在 `ready()` 里才建好）。
+   * Primary SDK faces (`createSdkFaces` builds them inside `ready()`).
    *
-   * 提到 `apply` 作用域：助手网关要懒取它，用主客户端的鉴权与本机实例标识 ——
-   * 网关自建客户端没有 accountId，建单会被共享库拒绝（`owner-account-missing`）。
+   * Hoisted into `apply` scope so the assistant gateway can resolve it lazily and reuse the
+   * primary client's auth and local instance identity — a gateway-built client has no accountId,
+   * and issue creation would be rejected by the shared library (`owner-account-missing`).
    */
   let sdkFacesRef: SdkFaces | undefined
   const routeDisposers: (() => void)[] = []
 
-  // 助手宿主（原 dsh-magica-imp）与看板同一个插件：服务名仍是 `'imp'`，IM 接入插件靠它拿能力。
-  // 只依赖 tools / systemPrompt / workspaceRegistry，与看板的数据面无关，所以立即装配；
-  // 交互来源延迟求值（runtime 建好之后才有）。
+  // The assistant host (formerly dsh-magica-imp) and the board are the same plugin: the service
+  // name is still `'imp'`, and IM integration plugins get their capabilities through it.
+  // It depends only on tools / systemPrompt / workspaceRegistry, unrelated to the board's data
+  // plane, so wire it immediately; the interaction source is resolved lazily (only after runtime exists).
   try {
     applyAssistant(ctx, config.imp ?? {}, {
       castboardInteractions: () => runtime === undefined
         ? undefined
         : createCastboardInteractionSource(() => runtime?.interactions),
-      // 助手认领的提问也进 castboard 那份待决表：DSH 侧与 IM 侧共用一份数据。
+      // Assistant-claimed questions also enter castboard's pending table: shared by the DSH and IM sides.
       publishInteractions: source => { assistantInteractions = source },
-      // 网关复用主客户端的鉴权与身份：自建客户端没有 accountId，建单会被共享库拒绝
-      // （`owner-account-missing`）；实例标识也要与 castboard 同一份（身份文件优先）。
+      // The gateway reuses the primary client's auth and identity: a self-built client has no
+      // accountId, and issue creation would be rejected by the shared library
+      // (`owner-account-missing`); the instance identity must match castboard's too (identity file first).
       teamworkClient: () => sdkFacesRef?.client,
       instance: () => sdkFacesRef?.mineInstance,
     })

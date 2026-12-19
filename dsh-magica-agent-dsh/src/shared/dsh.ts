@@ -1,18 +1,20 @@
 /**
- * dsh 类型面：**全部直接引用 dsh 包的类型**，这里不手写任何结构镜像。
+ * dsh type surface: **references dsh package types directly throughout**; no structural mirrors are hand-written here.
  *
- * 为什么可以"零运行时依赖"却仍直接引用类型：`import type` 在构建时被完全擦除，
- * 产物里不会出现 `@deepseek-ai/*`（`scripts/verify.mjs` 会断言这一点）；
- * 而类型来自真实包，dsh 升级时 `pnpm typecheck` 直接报错，不会静默漂移。
+ * Why we can have "zero runtime dependencies" and still reference types directly: `import type` is fully
+ * erased at build time, so the output contains no `@deepseek-ai/*` (`scripts/verify.mjs` asserts this);
+ * and because the types come from real packages, upgrading dsh makes `pnpm typecheck` fail immediately
+ * instead of silently drifting.
  *
- * 依赖声明见 package.json：这些包**同时**写在 `devDependencies`（`tsc` 解析用）
- * 与 `peerDependencies`（消费方运行时由宿主提供，语义同 `dsh-magica-lattice`/`rune`）。
+ * Dependency declarations are in package.json: these packages are listed in **both** `devDependencies`
+ * (for `tsc` resolution) and `peerDependencies` (provided by the host at runtime, same as `dsh-magica-lattice`/`rune`).
  *
- * 唯一"我们产生"的类型是 brand 铸造器（`asSessionId` / `asMessageId` / `asReasoningEffortId` /
- * `asWorkspaceId`）与 {@link MessageSourceMap} 的生产者声明：
- * dsh 的 brand 函数是**值**（`SessionId()` 等），本包运行时零 dsh 导入，所以只能在**一个**
- * 地方把它们摊平（品牌在运行时是 no-op，等价于 dsh 自己的铸造函数）；
- * 而 `MessageSourceMap` 本来就是 dsh 官方文档要求生产者用声明合并登记的扩展点。
+ * The only types "we produce" are the brand minters (`asSessionId` / `asMessageId` / `asReasoningEffortId` /
+ * `asWorkspaceId`) and the producer declaration for {@link MessageSourceMap}:
+ * dsh's brand functions are **values** (`SessionId()` etc.), and this package has zero dsh runtime imports,
+ * so they can only be flattened in **one** place (brands are runtime no-ops, equivalent to dsh's own
+ * minter functions); and `MessageSourceMap` is itself an extension point that dsh's official docs ask
+ * producers to register via declaration merging.
  *
  * @module dsh-magica-agent-dsh/shared/dsh
  */
@@ -45,9 +47,9 @@ import type {
 } from '@deepseek-ai/dsh-session'
 import type { SessionTitleService } from '@deepseek-ai/dsh-session-title'
 import type { Workspace, WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
-// 以下都是**只为声明合并**而 import 的类型空导入：
-// 少了它们，`SessionEventMap` / cordis `Events` 里就没有对应分支，`tsc` 会直接在
-// `session/event` 的 switch 与 `ctx.on('sandbox/mode', ...)` 上报错。
+// The following are type-only empty imports **solely for declaration merging**:
+// without them, `SessionEventMap` / cordis `Events` lacks the corresponding branches, and `tsc`
+// errors directly on the `session/event` switch and on `ctx.on('sandbox/mode', ...)`.
 import type {} from '@deepseek-ai/dsh-agent' // cordis Events：agent/created、agent/disposed …
 import type {} from '@deepseek-ai/dsh-plan-mode' // SessionEventMap：plan/mode
 import type {} from '@deepseek-ai/dsh-sandbox-policy' // SessionEventMap：sandbox/mode
@@ -58,14 +60,14 @@ import type {} from '@deepseek-ai/dsh-user-questions' // cordis Events：user-qu
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     /**
-     * spellbook 注入的插件上下文（`agent.inject()` / 会话上下文投递）。
+     * Plugin context injected by spellbook (`agent.inject()` / session context delivery).
      *
-     * dsh 的 `MessageSourceMap` 按**生产者**合并，而我们的生产者是"任意具名 section"：
-     * 具体 `kind` 由调用方给的 section 名决定（无名时是 `spellbook-context`）。
-     * V4 source 不再携带退役的 `plugin` 字段；`form` 表示内容形态：
-     * - `snapshot`：当前状态，多段贡献放在 `sections`；
-     * - `instructions`：一次性指令，没有 sections；
-     * - `notice`：一次性事件，必须带一行 `summary`。
+     * dsh's `MessageSourceMap` merges **by producer**, and our producer is "any named section":
+     * the concrete `kind` is decided by the section name the caller gives (`spellbook-context` when unnamed).
+     * V4 sources no longer carry the retired `plugin` field; `form` expresses the content shape:
+     * - `snapshot`: current state, multi-part contributions go in `sections`;
+     * - `instructions`: one-shot instructions, no sections;
+     * - `notice`: a one-shot event, must carry a one-line `summary`.
      */
     'spellbook-context':
       | { kind: string; form?: 'snapshot'; sections: readonly ContextSnapshotSection[] }
@@ -74,153 +76,153 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-// ── brand 铸造器（运行时 no-op，集中一处）────────────────────────
+// ── Brand minters (runtime no-op, centralized here) ───────────────
 //
-// dsh 的 brand 是纯类型标记，铸造函数（`SessionId()` / `MessageId()`）是**值导出**；
-// 本包运行时零 `@deepseek-ai/*` 导入，所以在"JSON/调用方字符串 → dsh brand"这一个
-// 边界上摊平，等价于 dsh 自己的铸造实现。
+// dsh brands are pure type markers, and the minter functions (`SessionId()` / `MessageId()`) are
+// **value exports**; this package has zero `@deepseek-ai/*` runtime imports, so they are flattened at
+// the single boundary of "JSON/caller string → dsh brand", equivalent to dsh's own minter implementation.
 
 /**
- * 把普通字符串认作 dsh 的 `SessionId`。
- * @param id - 会话 id 原文。
- * @returns 同一个字符串，带上 brand。
+ * Treat a plain string as dsh's `SessionId`.
+ * @param id - The raw session id.
+ * @returns The same string, with the brand.
  */
 export function asSessionId(id: string): SessionId {
   return id as SessionId
 }
 
 /**
- * 把普通字符串认作 dsh 的 `MessageId`。
- * @param id - 消息 id 原文。
- * @returns 同一个字符串，带上 brand。
+ * Treat a plain string as dsh's `MessageId`.
+ * @param id - The raw message id.
+ * @returns The same string, with the brand.
  */
 export function asMessageId(id: string): MessageId {
   return id as MessageId
 }
 
-/** dsh 的 `ReasoningEffortId`（`AgentOptions` 上那个 brand）。 */
+/** dsh's `ReasoningEffortId` (the brand on `AgentOptions`). */
 export type DshReasoningEffortId = NonNullable<AgentOptions['reasoningEffort']>
 
 /**
- * 把普通字符串认作 dsh 的 `ReasoningEffortId`。
- * @param effort - 路由登记里读到的字符串。
- * @returns 同一个字符串，带上 brand。
+ * Treat a plain string as dsh's `ReasoningEffortId`.
+ * @param effort - The string read from the route registration.
+ * @returns The same string, with the brand.
  */
 export function asReasoningEffortId(effort: string): DshReasoningEffortId {
   return effort as DshReasoningEffortId
 }
 
-/** dsh 的 `WorkspaceId`。 */
+/** dsh's `WorkspaceId`. */
 export type DshWorkspaceId = WorkspaceId
 
 /**
- * 把普通字符串认作 dsh 的 `WorkspaceId`。
- * @param id - 调用方给的 workspace id。
- * @returns 同一个字符串，带上 brand。
+ * Treat a plain string as dsh's `WorkspaceId`.
+ * @param id - Workspace id from the caller.
+ * @returns The same string, with the brand.
  */
 export function asWorkspaceId(id: string): DshWorkspaceId {
   return id as WorkspaceId
 }
 
-// ── 公开类型别名（名字沿用，形状全部来自 dsh）──────────────────────
+// ── Public type aliases (names preserved, shapes all come from dsh) ─
 
-/** 会话 id（dsh 的 branded 类型）。 */
+/** Session id (dsh's branded type). */
 export type SessionIdLike = SessionId
 
-/** 日志服务（cordis 的 `ctx.logger`，`warn` 等分级方法齐全）。 */
+/** Log service (cordis's `ctx.logger`, with leveled methods such as `warn`). */
 export type DshLoggerLike = LoggerService
 
-/** dsh 会话。 */
+/** dsh session. */
 export type DshSessionLike = Session
 
-/** dsh agent 实例。 */
+/** dsh agent instance. */
 export type DshAgentLike = Agent
 
-/** `agents.create()` / `resume()` 返回的句柄（含 disposer）。 */
+/** Handle returned by `agents.create()` / `resume()` (with disposer). */
 export type DshAgentHandleLike = AgentHandle
 
-/** 取消原因（`{ kind: 'user' } | { kind: 'parent' } | { kind: 'hook', reason } | { kind: 'disposed' }`）。 */
+/** Cancellation cause (`{ kind: 'user' } | { kind: 'parent' } | { kind: 'hook', reason } | { kind: 'disposed' }`). */
 export type DshCancelCause = AgentCancelCause
 
-/** `cancel()` 的第二参。 */
+/** The second argument of `cancel()`. */
 export type DshCancelOptions = CancelOptions
 
-/** 本轮结束原因（`turn/end` 的 `reason`，7 种 `kind`）。 */
+/** Turn-end reason (the `reason` of `turn/end`, 7 kinds). */
 export type DshTurnEndReason = TurnEndReason
 
-/** 会话事件（dsh 的可合并判别联合）。 */
+/** Session event (dsh's mergeable discriminated union). */
 export type DshSessionEvent = SessionEvent
 
-/** 会话事件表（插件可合并扩展）。 */
+/** Session event map (plugins can extend via merging). */
 export type DshSessionEventMap = SessionEventMap
 
-/** 投给 agent 的用户消息。 */
+/** User message delivered to the agent. */
 export type DshUserMessageLike = UserMessage
 
-/** `agent/pre-step` 瀑布的返回值。 */
+/** Return value of the `agent/pre-step` waterfall. */
 export type DshPreStepDecision = PreStepDecision
 
-/** setup 的提交回包。 */
+/** Commit result of setup. */
 export type DshAgentSetupCommit = AgentSetupCommit
 
 /**
- * 创建期的装配回调。
+ * Setup callback used during creation.
  *
- * 与 dsh 的 {@link AgentSetup} 同源，但本 SDK 在 `composeAgentScope()` 里只转发 `agentCtx`
- * （`agent` 由 dsh 的创建事务自己消费），所以第二参被投影掉——这不是新形状，
- * 只是把真实类型收窄成我们实际提供的调用面。
+ * Same origin as dsh's {@link AgentSetup}, but this SDK forwards only `agentCtx` in `composeAgentScope()`
+ * (`agent` is consumed by dsh's own creation transaction), so the second parameter is projected away—this is
+ * not a new shape, just a narrowing of the real type to the surface we actually provide.
  */
 export type DshAgentSetup = (agentCtx: Parameters<AgentSetup>[0]) => ReturnType<AgentSetup>
 
-/** `agents.create()` 入参。 */
+/** `agents.create()` input. */
 export type DshCreateAgentOptions = CreateAgentOptions
 
-/** `agents.resume()` 入参。 */
+/** `agents.resume()` input. */
 export type DshResumeAgentOptions = ResumeAgentOptions
 
-/** 单 agent 选项（model 等）。 */
+/** Per-agent options (model, etc.). */
 export type DshAgentOptions = AgentOptions
 
-/** agent 注册表服务（`ctx.agents`）。 */
+/** Agent registry service (`ctx.agents`). */
 export type DshAgentRegistryLike = AgentRegistry
 
-/** 权限档位服务（`ctx.permissionPresets`）。 */
+/** Permission preset service (`ctx.permissionPresets`). */
 export type DshPermissionPresetsLike = PermissionPresetService
 
-/** 沙箱模式（dsh 的 `SandboxMode`，经 `PresetSpec` 转出，避免多引一个包）。 */
+/** Sandbox mode (dsh's `SandboxMode`, re-exported via `PresetSpec` to avoid an extra package import). */
 export type DshSandboxMode = PresetSpec['sandbox']
 
-/** 审批策略（dsh 的 `ApprovalPolicy`）。 */
+/** Approval policy (dsh's `ApprovalPolicy`). */
 export type DshApprovalPolicy = PresetSpec['approval']
 
-/** preset 解析服务（`ctx.agentPresets`）。 */
+/** Preset resolution service (`ctx.agentPresets`). */
 export type DshAgentPresetsLike = AgentPresetRegistry
 
-/** 标题服务（`ctx.sessionTitle`）。 */
+/** Title service (`ctx.sessionTitle`). */
 export type DshSessionTitleLike = SessionTitleService
 
-/** 工作区（`ctx.workspaceRegistry.get()` 的返回值）。 */
+/** Workspace (the return value of `ctx.workspaceRegistry.get()`). */
 export type DshWorkspaceLike = Workspace
 
-/** 工作区注册表（`ctx.workspaceRegistry`）。 */
+/** Workspace registry (`ctx.workspaceRegistry`). */
 export type DshWorkspaceRegistryLike = WorkspaceRegistry
 
-/** `ctx.on` 的选项（waterfall 抢占用 `{ prepend: true, global: true }`）。 */
+/** Options for `ctx.on` (waterfall preemption uses `{ prepend: true, global: true }`). */
 export type DshEventOptions = EventOptions
 
-/** 宿主 context（cordis）。 */
+/** Host context (cordis). */
 export type DshContextLike = Context
 
-/** `$DSH_HOME` 路径解析服务（`@deepseek-ai/dsh-home-paths` 的 `dshHomePath`）。 */
+/** `$DSH_HOME` path resolution service (`dshHomePath` from `@deepseek-ai/dsh-home-paths`). */
 export type DshHomePath = typeof dshHomePath
 
-// ── 运行时辅助（这两条是逻辑，不是类型镜像）──────────────────────
+// ── Runtime helpers (these two are logic, not type mirrors) ────────
 
 /**
- * 取服务：先 `ctx.get(name)`，再退回属性访问；两条路径都吞异常。
- * @param ctx - cordis context（或它的最小结构面）。
- * @param name - 服务名。
- * @returns 服务或 `undefined`。
+ * Get a service: try `ctx.get(name)` first, then fall back to property access; both paths swallow exceptions.
+ * @param ctx - cordis context (or its minimal structural surface).
+ * @param name - Service name.
+ * @returns The service or `undefined`.
  */
 export function serviceOf<T>(ctx: unknown, name: string): T | undefined {
   const scope = ctx as { get?: (key: string) => unknown; [key: string]: unknown }
@@ -229,7 +231,7 @@ export function serviceOf<T>(ctx: unknown, name: string): T | undefined {
       const value = scope.get(name)
       if (value !== undefined && value !== null) return value as T
     } catch {
-      // 未注册：退回属性访问
+      // Not registered: fall back to property access
     }
   }
   try {
@@ -241,11 +243,11 @@ export function serviceOf<T>(ctx: unknown, name: string): T | undefined {
 }
 
 /**
- * 把副作用登记到 fiber（宿主卸载时自动回收）。
- * @param ctx - cordis context。
- * @param callback - 返回 disposer 的回调。
- * @param label - 诊断标签。
- * @returns 手动解绑函数。
+ * Register a side effect on the fiber (automatically reclaimed when the host unloads).
+ * @param ctx - cordis context.
+ * @param callback - Callback returning a disposer.
+ * @param label - Diagnostic label.
+ * @returns Manual unbind function.
  */
 export function effectOf(ctx: unknown, callback: () => unknown, label: string): () => void {
   const scope = ctx as { effect?: (cb: () => unknown, label?: string) => unknown }

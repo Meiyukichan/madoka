@@ -124,7 +124,7 @@
 ### 8. 冷续跑后具名上下文丢失
 
 - **根因**：重启后会话是「冷续跑」，系统提示词被重建（sections 在），但具名上下文是历史消息，不会自动回来。
-- **解决**（照 WeLink 的做法，在 imp 侧）：拿 `agents.get(sessionId).ctx`，在 **`agent/pre-step`** 上 `prepend: true` 注册监听，`await next()` 后把消息追加到末尾：
+- **解决**（照旧 IM 平台的做法，在 imp 侧）：拿 `agents.get(sessionId).ctx`，在 **`agent/pre-step`** 上 `prepend: true` 注册监听，`await next()` 后把消息追加到末尾：
 
   ```ts
   const decision = await next()
@@ -170,7 +170,7 @@
 - **根因**：DSH 的工作区在**会话第一次运行**时才登记，比助手表晚，启动那拍必然扑空。
 - **解决**：加载时立刻试一次，再补 4 拍（15s 间隔）重试，抓到即停；用 `chainId` 保证同一时刻只有一条重试链。
 
-### 14. `<assistant owner>` 一直是本机账号（`yukino`）
+### 14. `<assistant owner>` 一直是本机账号（`<local-account>`）
 
 - **根因**：`setOwner` 只在建单分支跑；已绑定的老会话走复用分支，永远补不上。且 owner 不该随「谁最后发言」变化。
 - **解决**：

@@ -1,5 +1,6 @@
 /**
- * 自定义通道注册表单测：id 保留字/冲突、targets 必填、模板体积、摘要与扩展块渲染、工具行。
+ * Custom channel registry unit tests: reserved/conflicting ids, required targets, template size,
+ * summary and extension block rendering, tool rows.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -111,7 +112,7 @@ describe('registerChannel', () => {
 
   it('rejects template files whose derived tags collide', () => {
     const registry = new ChannelRegistry()
-    // `index.md` 与 `index.markdown` 推导出同一个元素名，会让两个文件抢一个标签。
+    // `index.md` and `index.markdown` derive the same element name, making two files fight over one tag.
     const result = registry.registerChannel(channel({
       templates: { 'index.md': '# a', 'index.markdown': '# b' },
     }))
@@ -129,7 +130,7 @@ describe('registerChannel', () => {
       },
     }))
     const curator = registry.curatorChannels().find(item => item.id === 'docs')
-    // 蒸馏侧拿到的是 { appId, appName, cwd }，通道侧看到的是 { app: { appId, name, libraryDir } }。
+    // The distillation side gets { appId, appName, cwd }, while the channel side sees { app: { appId, name, libraryDir } }.
     const nodes = curator?.renderContext?.({ appId: 'a1', appName: 'A', cwd: '/lib' })
     assert.deepEqual(nodes?.map(node => node.tag), ['scope'])
     assert.deepEqual(seen, [{ app: { appId: 'a1', name: 'A', libraryDir: '/lib' } }])

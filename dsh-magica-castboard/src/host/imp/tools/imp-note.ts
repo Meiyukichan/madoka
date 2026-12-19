@@ -1,8 +1,9 @@
 /**
- * `imp_note` 的工具规格（纯数据，不 import dsh-tools）。
+ * Tool spec for `imp_note` (pure data; does not import dsh-tools).
  *
- * 工具跑在宿主进程里，写盘不过沙箱、不产生审批——这是"只读大脑也能记事"的唯一通道。
- * 它**只往队列追加一行**，不写任何库文档。
+ * The tool runs in the host process; its disk writes bypass the sandbox and need no approval —
+ * this is the only channel that lets a read-only brain take notes. It **only appends one line to
+ * the queue** and writes no library documents.
  *
  * @module dsh-magica-castboard/host/imp/tools/imp-note
  */
@@ -15,13 +16,13 @@ export interface ImpNoteRoute {
 }
 
 export interface ImpNoteToolDeps {
-  /** sessionId → 助手；拿不到就返回 undefined（工具报 no-session）。 */
+  /** sessionId → assistant; returns undefined when unavailable (the tool reports no-session). */
   resolveSession(sessionId: string): ImpNoteRoute | undefined
-  /** 通道是否适用于该助手（运行时按模板过滤）。 */
+  /** Whether the channel applies to the assistant (filtered by template at runtime). */
   isChannelAllowed(channel: string, appId: string): boolean
-  /** 追加到队列。 */
+  /** Append to the queue. */
   append(input: { appId: string; entry: ImpNoteEntry }): { ok: boolean; error?: string }
-  /** 工具描述里的通道行（三个默认 + 已注册的自定义通道）。 */
+  /** Channel lines in the tool description (three defaults + registered custom channels). */
   channelLines(): readonly string[]
   readonly now?: () => number
 }
@@ -48,7 +49,7 @@ export const NOTE_BASE_DESCRIPTION = [
   '(custom channels add their own lines below)',
 ].join('\n')
 
-/** 从工具执行上下文里取 sessionId（与 imp_response 同一个约定）。 */
+/** Extract sessionId from the tool execution context (same convention as imp_response). */
 export function noteSessionIdOf(exec: unknown): string | undefined {
   const direct = (exec as { sessionId?: unknown } | undefined)?.sessionId
   if (typeof direct === 'string' && direct !== '') return direct

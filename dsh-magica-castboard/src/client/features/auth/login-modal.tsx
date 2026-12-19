@@ -1,7 +1,7 @@
 /**
- * Teamwork 登录弹窗（castboard 本地实现，DSH Modal / Input / Button）。
+ * Teamwork login dialog (castboard-local implementation using DSH Modal / Input / Button).
  *
- * 文案全部走 castboard 的 locale `t()`；组件不发请求，提交由 AuthGate 负责。
+ * All copy goes through castboard's locale `t()`; the component sends no requests, and AuthGate handles submission.
  *
  * @module dsh-magica-castboard/client/features/auth/login-modal
  */

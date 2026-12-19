@@ -1,5 +1,6 @@
 /**
- * 会话发现的单测：只收录自己的 issue、revision 未变不重算、重建时旧会话消失。
+ * Session discovery unit tests: only collect our own issues, do not recompute when revision is
+ * unchanged, and old sessions disappear on rebuild.
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

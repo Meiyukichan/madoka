@@ -1,5 +1,5 @@
 /**
- * 待规划与分发目标：issue 读写、已派发列表、子 issue 状态。
+ * Planning and dispatch targets: issue read/write, dispatched list, child issue status.
  *
  * @module dsh-magica-castboard/client/data/endpoints/issues
  */
@@ -72,7 +72,7 @@ export async function apiIssue(id: string): Promise<IssueDetail> {
   }
 }
 
-/** 创建 issue：直接写共享库。 */
+/** Create an issue: writes directly to the shared library. */
 export interface CreateIssueInput {
   projectId?: number
   title: string
@@ -83,7 +83,7 @@ export interface CreateIssueInput {
   urgency?: Urgency
   permission?: 'read-only' | 'workspace-write' | 'danger-full-access'
   assignerMeta?: Record<string, unknown>
-  /** 本机绝对路径；host 负责读盘上传。 */
+  /** Absolute path on this machine; the host reads and uploads the file. */
   attachments?: readonly string[]
 }
 
@@ -117,7 +117,7 @@ export async function apiIssueState(id: string): Promise<IssueDetail & { source?
   }
 }
 
-/** 标记这条 issue 已读（`/issues/:id/mark-read`；`/tasks/:id/read` 是任务侧的另一个端点）。 */
+/** Mark this issue as read (`/issues/:id/mark-read`; `/tasks/:id/read` is the separate task-side endpoint). */
 export function apiMarkIssueRead(id: string): Promise<{ seenAt: number }> {
   return apiPost(`/issues/${encodeURIComponent(id)}/mark-read`)
 }

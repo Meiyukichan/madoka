@@ -54,10 +54,10 @@ describe('LarkAppsStore', () => {
   it('records the open-to-everyone choice made at creation time', () => {
     const root = mkdtempRoot()
     const store = new LarkAppsStore(root)
-    // 创建向导里选了「所有人可用」：不必事后再去设置页点一次确认。
+    // "Open to everyone" was chosen in the creation wizard: no later confirmation click on the settings page is needed.
     store.upsert({ appId: 'cli_open', secret: 's1', openToEveryone: true })
     assert.equal(store.get('cli_open')?.allowlistAcknowledged, true)
-    // 缺省（选了「仅白名单」，或手工 /connect 接入）：留给用户自己决定，不当场放行。
+    // Default ("allowlist only" chosen, or manual /connect): leaves the decision to the user, no on-the-spot allowance.
     store.upsert({ appId: 'cli_restricted', secret: 's2' })
     assert.notEqual(store.get('cli_restricted')?.allowlistAcknowledged, true)
   })
@@ -65,7 +65,7 @@ describe('LarkAppsStore', () => {
   it('grandfathers assistants created before the opt-in existed', () => {
     const root = mkdtempRoot()
     const key = readOrCreateKey(root)
-    // 模拟旧版写下的记录：没有 allowlistAcknowledged 字段。
+    // Simulate a record written by an older version: no allowlistAcknowledged field.
     const legacy = {
       version: 1,
       apps: {
@@ -80,7 +80,7 @@ describe('LarkAppsStore', () => {
     }
     writeFileSync(appsFile(root), `${JSON.stringify(legacy)}\n`, 'utf8')
     const store = new LarkAppsStore(root)
-    // 它在「空白名单 = 不限制」的行为下已经跑了很久，升级不该把它锁死。
+    // It has long run under "empty allowlist = unrestricted", and the upgrade must not lock it out.
     assert.equal(store.get('cli_old')?.allowlistAcknowledged, true)
   })
 })

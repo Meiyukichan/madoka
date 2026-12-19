@@ -1,8 +1,9 @@
 /**
- * 多选提交没有文本答案。
+ * Multi-select submits no text answer.
  *
- * 实测崩溃点：`answerQuestion` 里 `input.answer.trim()`，多选只传 `selected`，
- * `answer` 是 undefined → 抛错 → 上层把答复当成 not-found，卡片显示「已过期」。
+ * Real crash point: `input.answer.trim()` in `answerQuestion`; multi-select passes only
+ * `selected`, so `answer` is undefined → throws → the upper layer treats the reply as not-found
+ * and the card shows "expired".
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -20,7 +21,7 @@ interface AnswerCall {
   readonly answers: readonly unknown[]
 }
 
-/** 装一个最小 executor：一条待决提问，第一问多选。 */
+/** Install a minimal executor: one pending question, with the first question multi-select. */
 function makeFace(answerCalls: AnswerCall[]) {
   const pending = {
     id: REQUEST,
@@ -61,7 +62,7 @@ test('多选提交（answer 为 undefined）能正常落到 executor', async () 
   const calls: AnswerCall[] = []
   const face = makeFace(calls)
 
-  // 关键：只给 selected，不给 answer —— 这就是飞书多选卡片的真实提交形态。
+  // Key point: only selected, not answer — this is the real submission shape of the Feishu multi-select card.
   await face.answerQuestion?.({
     id: REQUEST,
     sessionId: SESSION,

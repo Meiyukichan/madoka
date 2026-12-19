@@ -9,18 +9,18 @@
 ## 1. 模块划分
 
 ```
-⟨rune⟩/src/                       # host 半侧
-  index.ts              apply(ctx, config)：唯一入口，按序组装，全部副作用收进一个 ctx.effect
-  config.ts             Config schema（volatile-safe）+ 默认值 + AbilityConfig 接口
-  types.ts              跨模块共享的内部类型（EffectiveGate / ToolCatalogEntry / AgentLike / ToolExecutionLike…）
-  policy.ts             纯函数：BUILTIN_DISABLED / NON_DISABLEABLE / RESERVED + buildXxxEffective
-  state.ts              GuardState：gate(tool) / skillGate(skill) + agentWorkspace + internalTools + 查询方法
-  workspace.ts          工作区索引：agent/created → Map<agentId, wsId>
-  guard.ts              主通道：tools.guard
-  restrict.ts           辅通道：per-agent createScope + tools.restrict + system-prompt/assemble 过滤
-  skill-gate.ts         skill 遮蔽：agentCtx.get('skills').register(同名, invocation 双 false)
-  catalog.ts            HTTP：GET /rune-ability/catalog（+ workspaces）
-  router.ts             极小的 JSON 路由辅助（sendJson / sendMethodNotAllowed / sendError，约 60 行）
+⟨rune⟩/src/                       # host half
+  index.ts              apply(ctx, config): the single entry point, assembled in order; all side effects collected in one ctx.effect
+  config.ts             Config schema (volatile-safe) + defaults + AbilityConfig interface
+  types.ts              internal types shared across modules (EffectiveGate / ToolCatalogEntry / AgentLike / ToolExecutionLike…)
+  policy.ts             pure functions: BUILTIN_DISABLED / NON_DISABLEABLE / RESERVED + buildXxxEffective
+  state.ts              GuardState: gate(tool) / skillGate(skill) + agentWorkspace + internalTools + query methods
+  workspace.ts          workspace index: agent/created → Map<agentId, wsId>
+  guard.ts              main channel: tools.guard
+  restrict.ts           side channel: per-agent createScope + tools.restrict + system-prompt/assemble filtering
+  skill-gate.ts         skill shadowing: agentCtx.get('skills').register(same name, both invocation flags false)
+  catalog.ts            HTTP: GET /rune-ability/catalog (+ workspaces)
+  router.ts             tiny JSON route helpers (sendJson / sendMethodNotAllowed / sendError, ~60 lines)
 ```
 
 依赖方向：`index → {config, state, workspace, guard, restrict, skill-gate, catalog}`；`state/policy` 不依赖 Cordis；`guard/restrict/skill-gate/catalog` 只依赖 `state` + `ctx`。**policy 是纯函数，可单测，无 ctx。**
@@ -36,28 +36,28 @@
 import z from '@deepseek-ai/schemastery'
 import type { Volatile } from '@deepseek-ai/cordis'
 
-/** 一层门禁：disabled = 本层新增禁用；enabled = 本层恢复上层禁用（相对增量）。 */
+/** One layer of gating: disabled = newly disabled at this layer; enabled = re-enables what an upper layer disabled (relative delta). */
 export interface AbilityLayer {
   disabled: string[]
   enabled: string[]
 }
-/** 一个能力类别：全局层 + 按 workspaceId 的覆盖层。 */
+/** One capability category: global layer + per-workspaceId override layer. */
 export interface AbilityKindSettings {
   global: AbilityLayer
   workspaces: Record<string, AbilityLayer>
 }
 
-/** ⚠️ `.volatile()` 绝不能出现在 dict / array 内部（schemastery 会抛 ValidationError）。 */
+/** ⚠️ `.volatile()` must never appear inside a dict / array (schemastery throws ValidationError). */
 const layer = () => z.object({
   disabled: z.array(z.string()).default([]),
   enabled: z.array(z.string()).default([]),
 })
 
 /**
- * 一个 kind。volatile 落在这个 **固定路径** 的对象上：
+ * One kind. volatile goes on the object at this **fixed path**:
  *   tools: Volatile<AbilityKindSettings>
- * 内部的 workspaces 是 dict，其 value 被 schemastery 标记为 blocked —— 只要里面不再出现
- * `.volatile()` 就完全合法。
+ * The inner workspaces is a dict whose values are marked blocked by schemastery — as long as
+ * `.volatile()` no longer appears inside, it is fully valid.
  */
 const kind = () => z.object({
   global: layer().default({ disabled: [], enabled: [] }),
@@ -88,7 +88,7 @@ export const Config: z<Config> = z.object({
 
 ```ts
 // ⟨rune⟩/src/namespace.ts
-/** 必须与 cordis.patch.yml 的 insert.id 完全一致；改名会让前端写不回去。 */
+/** Must exactly match cordis.patch.yml's insert.id; renaming breaks the frontend write path. */
 export const ABILITY_NS = 'dsh-magica-rune'
 ```
 
@@ -103,7 +103,7 @@ ctx.inject(['settings'], (child) => {
         `ability: settings namespace "${ABILITY_NS}" not found; the ability page cannot persist. `
         + 'Check that cordis.patch.yml inserts this package with id "' + ABILITY_NS + '".')
     }
-    // 关掉「插件」页为本 entry 自动生成的大表单
+    // turn off the large form auto-generated for this entry on the Plugins page
     return child.settings.configure({ auto: false }, ctx.fiber)
   }, 'ability: settings self-check')
 })
@@ -114,17 +114,17 @@ ctx.inject(['settings'], (child) => {
 ### 2.3 读取与热更新
 
 ```ts
-// apply(ctx, config) 内
+// inside apply(ctx, config)
 const readSettings = (): AbilitySettingsValue => ({
-  tools: config.tools.get(),      // Volatile.get() → 不可变快照
+  tools: config.tools.get(),      // Volatile.get() → immutable snapshot
   skills: config.skills.get(),
 })
 
-state.sync(readSettings())                                  // ① 种子
-ctx.effect(() => ctx.on('loader/volatile-update', () => {    // ② 热更新
+state.sync(readSettings())                                  // ① seed
+ctx.effect(() => ctx.on('loader/volatile-update', () => {    // ② hot update
   state.sync(readSettings())
-  restrictHandle.refresh()      // 只重挂 restrict/assemble 的 scope
-  skillHandle.refresh()         // 只重挂 skill 遮蔽
+  restrictHandle.refresh()      // re-mount only the restrict/assemble scope
+  skillHandle.refresh()         // re-mount only the skill shadowing
 }), 'ability: config watch')
 ```
 
@@ -178,9 +178,9 @@ effective(wsId) = global(tool)
 ### 3.2 名单（三张，全部可在 `cordis.patch.yml` 改）
 
 ```ts
-// src/policy.ts —— 名单是**配置**，不是硬编码；这里只是 schema 默认值（patch 才是权威）
-export const DEFAULT_TOOL_BUILTIN_DISABLED   = []                              // 开箱即禁（enabled 不可恢复）
-export const DEFAULT_TOOL_NON_DISABLEABLE    = ['run_code', 'sandore_*']       // 永不禁（'*' = 前缀）
+// src/policy.ts — the lists are **configuration**, not hardcoded; these are only schema defaults (the patch is authoritative)
+export const DEFAULT_TOOL_BUILTIN_DISABLED   = []                              // disabled out of the box (enabled cannot restore)
+export const DEFAULT_TOOL_NON_DISABLEABLE    = ['run_code', 'sandore_*']       // never disable ('*' = prefix)
 export const DEFAULT_SKILL_NON_DISABLEABLE   = [
   'dsh-plugins-principles',
   'sandore-workflow-authoring',
@@ -188,7 +188,7 @@ export const DEFAULT_SKILL_NON_DISABLEABLE   = [
   'editing-cordis-compositions',
 ]
 
-/** 不可通过配置解除的硬保护（API 级约束，不是偏好）。 */
+/** Hard protection that cannot be lifted by configuration (API-level constraint, not a preference). */
 export const HARD_RESERVED = new Set(['run_code'])
 ```
 
@@ -222,13 +222,13 @@ function mergeLayer(base: ReadonlySet<string>, layer: AbilityLayer, builtin: Rea
   const next = new Set(base)
   for (const name of layer.disabled) next.add(name)
   for (const name of layer.enabled) {
-    if (builtin.has(name)) continue          // ← 内置禁用不可恢复
+    if (builtin.has(name)) continue          // ← builtin disabled cannot be restored
     next.delete(name)
   }
   return next
 }
 
-/** 只折叠「内置禁用 + 用户覆盖」；受保护名单在查询期剔除（因为前缀规则塞不进 Set）。 */
+/** Folds only "builtin disabled + user overrides"; the protected list is excluded at query time (prefix rules cannot fit in a Set). */
 export function buildEffective(kind: AbilityKindSettings, builtin: ReadonlySet<string>): EffectiveGate {
   const global = mergeLayer(builtin, kind.global, builtin)
   const workspaces = new Map<string, ReadonlySet<string>>()
@@ -247,23 +247,23 @@ export function buildEffective(kind: AbilityKindSettings, builtin: ReadonlySet<s
 
 ```ts
 export class GuardState {
-  /** 名单匹配器：`run_code` 的硬保护在 Policy 内部，与配置无关。 */
+  /** Name matcher: the hard protection for `run_code` lives inside Policy, independent of configuration. */
   policy = new Policy({ toolBuiltin: [], toolNonDisableable: [], skillNonDisableable: [] })
   gate: EffectiveGate = emptyGate()        // tool
   skillGate: EffectiveGate = emptyGate()   // skill
 
-  /** agentId(string) → workspaceId；只由 workspace.ts 在 agent/created 写。 */
+  /** agentId(string) → workspaceId; written only by workspace.ts on agent/created. */
   readonly agentWorkspace = new Map<string, string>()
-  /** restrict 之前的全量工具快照（只增不减）。 */
+  /** Full tool snapshot before restrict (append-only). */
   readonly internalTools = new Map<string, ToolCatalogEntry>()
-  /** skill 的原始 description 缓存（遮蔽前抓，供 catalog 用；只增不减）。 */
+  /** Cache of original skill descriptions (captured before shadowing, for catalog use; append-only). */
   readonly skillDescCache = new Map<string, SkillCatalogEntry>()
 
-  sync(input: StateInput): void { /* 重建 policy + 两份 gate */ }
-  updateInternalTools(entries: readonly ToolCatalogEntry[]): void { /* 见 §10.3 */ }
-  updateSkillDesc(entries: readonly SkillCatalogEntry[]): void { /* 同「只增不减」语义 */ }
+  sync(input: StateInput): void { /* rebuild policy + both gates */ }
+  updateInternalTools(entries: readonly ToolCatalogEntry[]): void { /* see §10.3 */ }
+  updateSkillDesc(entries: readonly SkillCatalogEntry[]): void { /* same "append-only" semantics */ }
 
-  /** guard 热路径：零 IO、O(1)、不抛。受保护的名字恒 false。 */
+  /** guard hot path: zero IO, O(1), never throws. Protected names are always false. */
   denied(agentId: string | undefined, name: string): boolean {
     if (this.policy.toolProtected(name)) return false
     return resolve(this.gate, this.workspaceOf(agentId)).has(name)
@@ -272,11 +272,11 @@ export class GuardState {
     if (this.policy.skillProtected(name)) return false
     return resolve(this.skillGate, this.workspaceOf(agentId)).has(name)
   }
-  /** restrict 用：已剔除受保护项，可直接喂给 `tools.restrict({ deny })`。 */
+  /** For restrict: protected items already removed, safe to feed directly to `tools.restrict({ deny })`. */
   restrictableNamesFor(agentId: string | undefined): string[]
-  /** assemble 过滤用：与 restrict 同源。 */
+  /** For assemble filtering: same source as restrict. */
   effectiveNamesFor(agentId: string | undefined): ReadonlySet<string>
-  /** skill 遮蔽用：已剔除受保护项。 */
+  /** For skill shadowing: protected items already removed. */
   effectiveSkillNames(agentId: string | undefined): string[]
 
   private workspaceOf(agentId: string | undefined): string | undefined {
@@ -305,7 +305,7 @@ export class GuardState {
 > 另外注意 `resolveByPath` 是**精确等值匹配**，子目录 cwd 匹配不上父工作区。
 
 ```ts
-// findWorkspace 定义在本文件末尾：把 ctx.get('workspaceRegistry') 包成
+// findWorkspace is defined at the end of this file: wraps ctx.get('workspaceRegistry') as
 // async findWorkspace(ctx, path) => Promise<{ id, title, path } | undefined>
 import type { Scope } from '@deepseek-ai/dsh-scope'
 
@@ -317,18 +317,18 @@ export function installWorkspaceIndex(ctx: Context, state: GuardState): () => vo
         const cwd = agent.session.header.cwd
         const ws = cwd === undefined || cwd === '' ? undefined : await findWorkspace(ctx, cwd)
         if (ws === undefined) {
-          state.agentWorkspace.delete(agentId)                    // 不属于任何注册工作区 → 回退全局
+          state.agentWorkspace.delete(agentId)                    // not in any registered workspace → fall back to global
         } else {
           state.agentWorkspace.set(agentId, String(ws.id))
         }
       } catch (error) {
-        state.agentWorkspace.delete(agentId)                      // 解析失败 = 回退全局，绝不 throw
+        state.agentWorkspace.delete(agentId)                      // resolve failure = fall back to global, never throw
         ctx.logger.warn(`ability: workspace resolve failed for agent ${agentId}: ${String(error)}`)
       }
     })
     const offDisposed = ctx.on('agent/disposed', ({ agent }) => {
-      // 只清本模块负责的那份状态；restrict 的 mask scope / skill 遮蔽由各自模块的
-      // agent/disposed 监听清理，互不越界。
+      // Clear only the state owned by this module; restrict's mask scope / skill shadowing are
+      // cleaned by their own agent/disposed listeners, with no overlap.
       state.agentWorkspace.delete(String(agent.id))
     })
     return () => { off(); offDisposed() }
@@ -355,18 +355,18 @@ export function installWorkspaceIndex(ctx: Context, state: GuardState): () => vo
 import { RESERVED } from './policy.ts'
 
 export function installGuard(ctx: Context, state: GuardState): () => void {
-  // ⚠️ 必须用插件顶层 ctx（unscoped）注册 → 落全局层 → 对所有 agent（含子代理）生效
+  // ⚠️ Must register on the plugin top-level ctx (unscoped) → global layer → applies to all agents (including subagents)
   return ctx.effect(() => ctx.tools.guard((exec) => {
     try {
       if (RESERVED.has(exec.name)) return undefined
       const agentId = exec.agent === undefined ? undefined : String(exec.agent.id)
 
-      // ① 工具名门禁
+      // ① tool-name gate
       if (state.denied(agentId, exec.name)) {
         return `ability: tool "${exec.name}" is disabled by settings`
       }
 
-      // ② skill 工具的参数门禁（exec.arguments，不是 args）
+      // ② skill tool argument gate (exec.arguments, not args)
       if (exec.name === 'skill') {
         const name = (exec.arguments as { name?: unknown } | undefined)?.name
         if (typeof name === 'string' && state.isSkillDenied(agentId, name)) {
@@ -375,7 +375,7 @@ export function installGuard(ctx: Context, state: GuardState): () => void {
       }
       return undefined
     } catch (error) {
-      // guard 体内绝不 throw：throw 会走 toolErrorResult 异常路径，后续 guard 不再执行
+      // never throw inside guard: throw takes the toolErrorResult exception path and later guards no longer run
       ctx.logger.warn(`ability: guard failed: ${String(error)}`)
       return undefined
     }
@@ -437,10 +437,10 @@ export function installRestrict(ctx: Context, state: GuardState): RestrictHandle
     const tools = ctx.get('tools')
     if (tools === undefined) return
 
-    // ① 先快照（restrict 之前的可见集 = restrict-free 全量，用于目录 UI）
-    try { state.updateInternalTools(tools.schemas(agent)) } catch { /* 见 §10.3 */ }
+    // ① snapshot first (visible set before restrict = restrict-free full set, for catalog UI)
+    try { state.updateInternalTools(tools.schemas(agent)) } catch { /* see §10.3 */ }
 
-    // ② 撤销旧 mask（独立 scope，不动 agent 自己的注册）
+    // ② drop the old mask (independent scope, does not touch the agent's own registrations)
     void masks.get(agentId)?.dispose()
     masks.delete(agentId)
 
@@ -449,7 +449,7 @@ export function installRestrict(ctx: Context, state: GuardState): RestrictHandle
 
     const scope = createScope(ctx, agent)
 
-    // ③ 预过滤未知名字：restrict 对未知名抛错（:1114-1118），而 agent 视角可见名才是安全集合
+    // ③ prefilter unknown names: restrict throws on unknown names (:1114-1118), while the agent's visible names are the safe set
     let visible: Set<string>
     try { visible = new Set(tools.schemas(agent).map(s => s.name)) }
     catch { visible = new Set() }
@@ -460,7 +460,7 @@ export function installRestrict(ctx: Context, state: GuardState): RestrictHandle
       catch (error) { ctx.logger.warn(`ability: restrict skipped for ${agentId}: ${String(error)}`) }
     }
 
-    // ④ assemble 过滤：省 token；动态读 state，settings 变了不用重挂中间件
+    // ④ assemble filtering: saves tokens; reads state dynamically, so settings changes need no middleware re-mount
     scope.ctx.on('system-prompt/assemble', async (assembly, _context, next) => {
       const result = await next()
       const now = state.effectiveNamesFor(agentId)
@@ -473,7 +473,7 @@ export function installRestrict(ctx: Context, state: GuardState): RestrictHandle
     masks.set(agentId, scope)
   }
 
-  // 监听器统一用 ctx.effect 收口（约定见 §11）：卸载时自动撤监听 + dispose 全部 mask scope
+  // All listeners are collected via ctx.effect (see §11): on unload, unsubscribe and dispose every mask scope
   const disposeListeners = ctx.effect(() => {
     const offCreated = ctx.on('agent/created', ({ agent }) => {
       liveAgents.set(String(agent.id), agent)
@@ -549,7 +549,7 @@ export function installRestrict(ctx: Context, state: GuardState): RestrictHandle
 ```ts
 // packages/core/tools/src/index.ts:833-836
 private readonly layers = new ScopedLayers(scope => new ToolLayer(scope), () => { this.ctx.emit('tools/change') })
-// :1119-1123  restrict 用默认 notify=true；:1140 guard 用 notify:false
+// :1119-1123  restrict uses notify=true by default; :1140 guard uses notify:false
 ```
 
 → `restrict` 自己会 emit `tools/change`，而 `refresh()` 又会 `restrict`。必须防重入，且**不要在这里重复枚举 agent**——`refresh()` 内部已经会在 restrict 之前对每个 live agent 快照 `internalTools`：
@@ -563,8 +563,8 @@ export function installToolsChange(
     if (reentrant) return
     reentrant = true
     try {
-      // 新工具出现 / MCP 重连 / restriction 自身变更，统一走一次 refresh：
-      // 每个 live agent 都会「先快照 schemas(agent) 进 internalTools，再重挂 restrict」
+      // New tools / MCP reconnect / restriction changes all go through one refresh:
+      // each live agent "snapshots schemas(agent) into internalTools, then re-mounts restrict"
       restrict.refresh()
     } catch (error) {
       ctx.logger.warn(`ability: tools/change refresh failed: ${String(error)}`)
@@ -595,7 +595,7 @@ skill 有原生 `SkillInvocationPolicy = { modelInvocable, userInvocable }`（`p
 0.2 的 skill registry 是 **host + per-scope 分层**的（与 tools 同构）。官方注释把层结构讲得很清楚：
 
 ```yaml
-# packages/bundle/web-app/cordis.patch.yml（skill-filesystem 那一行的注释）
+# packages/bundle/web-app/cordis.patch.yml (comment on the skill-filesystem row)
 # The `skill` REGISTRY stays in the host plane. It is host+per-scope layered
 # (the tools-registry shape): deployment-level providers — repository plugins,
 # a host skill-filesystem row — register into its global layer, while a preset's
@@ -637,15 +637,15 @@ export function installSkillGate(ctx: Context, state: GuardState): SkillGateHand
 
   const applyTo = (agent: Agent): void => {
     const agentId = String(agent.id)
-    // ① 必须先 dispose 旧遮蔽：同层同名是 first-wins + warn + no-op disposer
-    //    （packages/skill/skill/src/index.ts:445-448）→ 不先清就无法「启用」回来
+    // ① Must dispose the old shadowing first: same-layer same-name is first-wins + warn + no-op disposer
+    //    (packages/skill/skill/src/index.ts:445-448) → without clearing first, you cannot re-enable it
     for (const dispose of disposers.get(agentId) ?? []) { try { dispose() } catch { /* noop */ } }
     disposers.set(agentId, [])
 
-    const denied = state.effectiveSkillNames(agentId)   // 已在 state 里剔除受保护项
+    const denied = state.effectiveSkillNames(agentId)   // protected items already excluded in state
     if (denied.length === 0) return
 
-    // ② 必须 agent-scoped：不走 agent.ctx 就落错层（见 §9.2）
+    // ② must be agent-scoped: without agent.ctx it lands on the wrong layer (see §9.2)
     const skills = agent.ctx.get('skills')
     if (skills === undefined) return
 
@@ -666,7 +666,7 @@ export function installSkillGate(ctx: Context, state: GuardState): SkillGateHand
     disposers.set(agentId, mine)
   }
 
-  // 监听器统一用 ctx.effect 收口（约定见 §11）：卸载时撤监听 + 释放全部遮蔽
+  // All listeners are collected via ctx.effect (see §11): on unload, unsubscribe and release all shadowing
   const disposeListeners = ctx.effect(() => {
     const offCreated = ctx.on('agent/created', ({ agent }) => {
       liveAgents.set(String(agent.id), agent)
@@ -735,7 +735,7 @@ export function installCatalog(ctx: Context, state: GuardState): () => void {
           }
           sendJson(res, 200, payload)
         } catch (error) {
-          // HTTP handler 必须自己 try/catch + headersSent 守卫
+          // The HTTP handler must do its own try/catch + headersSent guard
           if (!res.headersSent) sendJson(res, 500, { error: String(error) })
           ctx.logger.warn(`ability: catalog failed: ${String(error)}`)
         }
@@ -768,7 +768,7 @@ async function collectSkills(ctx: Context, state: GuardState) {
   const scopedSnap = agent === undefined
     ? undefined
     : await skills.snapshot({ cwd, scope: agent, signal: AbortSignal.timeout(2000) }).catch(() => undefined)
-  // global 优先（原始 desc），scoped 只补充未见项；再看有没有缓存过的原始 desc
+  // global first (original desc), scoped only fills unseen entries; then check cached original desc
   const seen = new Map<string, SkillCatalogEntry>()
   for (const s of globalSnap?.skills ?? []) seen.set(s.name, { name: s.name, description: s.description, source: s.source })
   for (const s of scopedSnap?.skills ?? []) if (!seen.has(s.name)) seen.set(s.name, { … })
@@ -785,7 +785,7 @@ async function collectSkills(ctx: Context, state: GuardState) {
 
 ```ts
 if (config.workflowRedirect?.get() === true) {
-  const order = ctx.systemPrompt.getSectionOrder('TOOL_WORKFLOW') + 50   // 不要硬编码 2650
+  const order = ctx.systemPrompt.getSectionOrder('TOOL_WORKFLOW') + 50   // do not hardcode 2650
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'dsh-magica-rune:workflow-redirect',
     order,
@@ -802,7 +802,7 @@ if (config.workflowRedirect?.get() === true) {
 updateInternalTools(entries: readonly ToolCatalogEntry[]): void {
   for (const entry of entries) {
     const prev = this.internalTools.get(entry.name)
-    // 新工具或描述变化时更新；已存在且描述未变则保留（避免无谓的 UI 抖动）
+    // Update on new tool or description change; keep an existing entry when the description is unchanged (avoids needless UI flicker)
     if (prev === undefined || prev.description !== entry.description) {
       this.internalTools.set(entry.name, { name: entry.name, description: entry.description })
     }
@@ -828,43 +828,43 @@ export const Config = AbilityConfigSchema
 export function apply(ctx: Context, config: Config): void {
   const state = new GuardState()
 
-  // 0) 可选：settings 自检 + 关掉「插件」页的自动表单（内部自带 ctx.effect，失败不影响门禁）
+  // 0) Optional: settings self-check + turn off the auto-generated form on the Plugins page (own ctx.effect inside; failure does not affect gating)
   installSettingsSelfCheck(ctx)
 
-  // 1) 种子：先让 state 有 gate，否则 guard 首次调用读到空集
+  // 1) Seed: give state its gates first, or the first guard call sees an empty set
   state.sync(readSettings(config))
 
-  // 2) 工作区索引（guard 依赖 agentWorkspace；顺序对更省心，尽管 guard 自带降级）
+  // 2) Workspace index (guard depends on agentWorkspace; ordering makes debugging easier, though guard degrades on its own)
   const workspaceIndex = installWorkspaceIndex(ctx, state)
 
-  // 3) 辅通道与 skill 遮蔽：都要在 guard 之前建好 handle，下面 watch 闭包按引用读
+  // 3) Side channel and skill shadowing: both handles must exist before guard so the watch closure below can read them by reference
   const skillGate = installSkillGate(ctx, state)
   const restrict = installRestrict(ctx, state)
 
-  // 4) 主通道（全局层，权威）
+  // 4) Main channel (global layer, authoritative)
   const guard = installGuard(ctx, state)
 
-  // 5) tools/change（防重入；必须在 restrict 装好之后）
+  // 5) tools/change (re-entrancy guard; must come after restrict is installed)
   const toolsChange = installToolsChange(ctx, state, restrict)
 
   // 6) catalog HTTP
   const catalog = installCatalog(ctx, state)
 
-  // 7) 可选的 workflow-redirect 文本兜底（见 §10.2）
+  // 7) Optional workflow-redirect text fallback (see §10.2)
   const redirect = installWorkflowRedirect(ctx, config)
 
-  // 8) 配置热更新：一条通道驱动全部重挂
+  // 8) Hot config update: one channel drives all re-mounts
   const watch = ctx.effect(() => ctx.on('loader/volatile-update', () => {
     try {
       state.sync(readSettings(config))
-      restrict.refresh()   // 重挂 per-agent restrict + assemble
-      skillGate.refresh()  // 先 dispose 旧遮蔽再 re-register
+      restrict.refresh()   // re-mount per-agent restrict + assemble
+      skillGate.refresh()  // dispose old shadowing first, then re-register
     } catch (error) {
       ctx.logger.warn(`ability: volatile update failed: ${String(error)}`)
     }
   }), 'ability: config watch')
 
-  // 9) 统一收口：顺序无关，但全部必须被撤
+  // 9) Unified teardown: order-independent, but everything must be released
   ctx.effect(() => () => {
     watch(); redirect(); catalog(); toolsChange(); guard()
     restrict.dispose(); skillGate.dispose(); workspaceIndex()

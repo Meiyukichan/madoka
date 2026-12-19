@@ -68,27 +68,28 @@ describe('ContextRegistry', () => {
       render: () => Array.from({ length: 20 }, (_, index) => ({ tag: 'note', text: `line-${String(index)}-${'x'.repeat(200)}` })),
     })
     const text = registry.renderFor(input, 'lark').after[0]?.text ?? ''
-    // 20 个节点一个不少，也没有 truncated 标记：注入什么由注册方决定。
+    // All 20 nodes are present and there is no truncated marker: what to inject is up to the registrant.
     assert.equal((text.match(/<note>/g) ?? []).length, 20)
     assert.ok(!text.includes('truncated'))
-    // 但要留下痕迹，避免「怎么少了一段」这类问题无从查起。
+    // But leave a trace, so questions like "why is a section missing" are traceable.
     assert.ok(events.includes('context-long'))
   })
 
   it('never drops a context for being long', () => {
-    // 字数不再影响是否注入：群聊上下文约 889 字，旧预算 800 把它整条丢掉，
-    // 群会话于是静默少了一段。长一点也要给，少一段会让模型按错误前提作答。
+    // Length no longer affects whether to inject: group chat context is ~889 chars, and the old
+    // budget of 800 dropped the whole thing, so the group session silently lost a section.
+    // Deliver even if longer; a missing section makes the model answer from wrong premises.
     const long = new ContextRegistry()
     long.register({
       id: 'long',
       render: () => Array.from({ length: 6 }, () => ({ tag: 'note', text: 'x'.repeat(500) })),
     })
     const text = long.renderFor(input, 'lark').after[0]?.text ?? ''
-    // 6 个节点全在，单节点文本也不截：注入什么由注册方决定。
+    // All 6 nodes are present, and single-node text is not truncated either: what to inject is up to the registrant.
     assert.equal((text.match(/<note>/g) ?? []).length, 6)
     assert.ok(!text.includes('truncated'))
 
-    // 节点多也不再截（旧实现超过 8 个就丢剩下的，同样无日志）。
+    // Many nodes are no longer truncated either (the old implementation dropped nodes beyond 8, also with no log).
     const many = new ContextRegistry()
     many.register({
       id: 'many',

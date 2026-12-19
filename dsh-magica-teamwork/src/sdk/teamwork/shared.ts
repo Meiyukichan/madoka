@@ -1,17 +1,17 @@
 /**
- * teamwork 分组共用的纯函数：分页归一 / 分页信封兜底 / 影响行数 / HTTP 码 → 业务码。
+ * Pure functions shared by the teamwork group: pagination normalization / pagination envelope fallback / affected row count / HTTP code → business code.
  *
- * 这些函数不碰 transport，单测可直接跑（设计文档 §3 `teamwork/shared.ts`）。
+ * These functions do not touch the transport and can be run directly in unit tests (design doc §3 `teamwork/shared.ts`).
  */
 
 import { castboardFail, type CastboardErrorCode, type CastboardFail } from '../result.js'
 import { pageParams } from '../wire.js'
 import type { CastboardTeamworkPage } from '../types.js'
 
-/** 分页入参归一（非法值回落而不是报错，与服务端一致） */
+/** Pagination input normalization (invalid values fall back instead of erroring, consistent with the server) */
 export { pageParams }
 
-/** 分页信封兜底：字段缺失/类型不对一律归一成空页 */
+/** Pagination envelope fallback: missing fields / wrong types all normalize to an empty page */
 export function normalizePage<T>(data: unknown, fallback: { pageNum: number; pageSize: number }): CastboardTeamworkPage<T> {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     return { total: 0, pageNum: fallback.pageNum, pageSize: fallback.pageSize, items: [] }
@@ -24,12 +24,12 @@ export function normalizePage<T>(data: unknown, fallback: { pageNum: number; pag
   return { total, pageNum, pageSize, items }
 }
 
-/** 把裸数组包成分页信封（`/projects/mine` 与 `/devices` 这类不分页端点用） */
+/** Wrap a bare array into a pagination envelope (used by non-paginated endpoints like `/projects/mine` and `/devices`) */
 export function pageOfArray<T>(items: readonly T[]): CastboardTeamworkPage<T> {
   return { total: items.length, pageNum: 1, pageSize: items.length, items: [...items] }
 }
 
-/** 影响行数归一：裸 `int`；`0` 是成功结果不是失败 */
+/** Affected row count normalization: bare `int`; `0` is a success result, not a failure */
 export function affectedOf(data: unknown): number {
   if (typeof data === 'number' && Number.isFinite(data)) return Math.max(0, Math.floor(data))
   if (data !== null && typeof data === 'object' && !Array.isArray(data)) {
@@ -42,20 +42,20 @@ export function affectedOf(data: unknown): number {
   return 0
 }
 
-/** 只把 `http_error` 细分成具体业务码；`status` / `reason` / `body` 原样保留 */
+/** Only refine `http_error` into a specific business code; keep `status` / `reason` / `body` as-is */
 export function mapFailure(result: CastboardFail, overrides: Partial<Record<number, CastboardErrorCode>>): CastboardFail {
   if (result.code !== 'http_error') return result
   const mapped = overrides[result.status]
   return mapped === undefined ? result : { ...result, code: mapped }
 }
 
-/** 400 的细分：命中 role 判角色错，其余判项目入参错（启发式，已在文档标注风险） */
+/** 400 refinement: if it mentions role, classify as role error; otherwise project input error (heuristic; risk noted in the docs) */
 export function invalidBodyCode(result: CastboardFail): CastboardErrorCode {
   if (result.status !== 400) return result.code
   return /role/i.test(`${result.reason} ${result.field ?? ''}`) ? 'invalid_role' : 'invalid_project'
 }
 
-/** 统一的"空 body 不允许"检查（`PUT` 至少给一个字段） */
+/** Unified "empty body not allowed" check (`PUT` must give at least one field) */
 export function emptyBodyFail(where: string): CastboardFail {
   return castboardFail({
     status: 400,

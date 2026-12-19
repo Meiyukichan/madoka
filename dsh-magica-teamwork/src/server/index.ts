@@ -1,4 +1,4 @@
-/** 服务端子入口：可编程启动（测试 / 内嵌部署用） */
+/** Server sub-entry: programmatic startup (for tests / embedded deployments) */
 export { startServer, main } from './main.js'
 export type { StartServerOptions } from './main.js'
 export { openDatabase } from './db/database.js'

@@ -1,12 +1,12 @@
 /**
- * 初始状态。
+ * Initial state.
  *
  * @module dsh-magica-castboard/client/data/state/initial
  */
 import { readPersistedView } from './persist.ts'
 import type { BoardState } from './types.ts'
 
-/** 冷启动快照。 */
+/** Cold-start snapshot. */
 export function initialState(): BoardState {
   const view = readPersistedView()
   return {

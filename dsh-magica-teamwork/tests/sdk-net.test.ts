@@ -1,8 +1,8 @@
 /**
- * 出站句柄：模式选择（严格 TLS 走全局 fetch / 放宽或代理走 spellbook+undici）、代理环境变量、
- * 并发闸（发布包实现）、限并发映射、日志接缝。
+ * Outbound handle: mode selection (strict TLS uses global fetch / relaxed or proxied uses spellbook+undici), proxy env vars,
+ * concurrency gate (provided by the published package), concurrency-limited mapping, logging seam.
  *
- * 对应设计文档 §11.2 / §11.6 与 §16.2。
+ * Corresponds to design doc §11.2 / §11.6 and §16.2.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -76,7 +76,7 @@ test('https_proxy 缺省沿用 http_proxy（spellbook 的语义）', () => {
 
 test('undici 模式下首次调用才加载依赖：缺包时给可操作错误，而不是 import 阶段炸', async () => {
   withoutProxyEnv(() => {
-    // 构造不加载 undici（纯计算模式）
+    // Construction does not load undici (pure computation mode)
     const handle = createCastboardFetch({ rejectUnauthorized: false })
     assert.equal(handle.mode, 'undici')
   })
@@ -87,7 +87,7 @@ test('undici 模式下首次调用才加载依赖：缺包时给可操作错误�
   } catch (err) {
     error = err
   }
-  // 装了 undici 的环境会走成 network_error（fetch 真发了）；没装则报缺依赖
+  // With undici installed this ends as network_error (fetch really fires); without it, a missing-dependency error
   if (error !== null) assert.match(String((error as Error).message), /undici|fetch failed|ECONN/i)
 })
 
@@ -139,7 +139,7 @@ test('日志接缝：注入 spellbook 的 EventLogger 后事件走它；清掉�
     setCastboardLogger(null)
   }
   assert.equal(hasCastboardLogger(), false)
-  // 没注入 logger 时仍走 spellbook 的默认 NDJSON，不碰 console。
+  // Without an injected logger, logs still go through spellbook's default NDJSON and never touch console.
   const consoleHits: string[] = []
   const original = { warn: console.warn, error: console.error }
   console.warn = () => { consoleHits.push('warn') }

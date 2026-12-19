@@ -1,6 +1,7 @@
 /**
- * 原子写与读 JSON 的单测：这是整个存储层的基石，必须钉死三条行为——
- * 覆盖不产生半截文件、`wx` 不覆盖、读坏文件不抛。
+ * Atomic write and JSON read unit tests: this is the foundation of the whole storage layer, and
+ * three behaviors must be pinned — overwriting never produces a partial file, `wx` never
+ * overwrites, and reading a corrupt file does not throw.
  */
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

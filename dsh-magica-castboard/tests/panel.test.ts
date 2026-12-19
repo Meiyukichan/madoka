@@ -1,5 +1,5 @@
 /**
- * 字典与解析的纯逻辑测试（不依赖 React / 浏览器）。
+ * Pure-logic tests for dictionaries and parsing (no React / browser).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

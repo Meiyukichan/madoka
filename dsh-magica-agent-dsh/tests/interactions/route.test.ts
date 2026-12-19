@@ -44,10 +44,10 @@ function handler() {
 }
 
 /**
- * 发一条请求。
+ * Send a request.
  *
- * `strictMutations` 默认 `true`（安全默认），所以默认把请求扮成**同源浏览器请求**；
- * 需要断言"无 Origin 被拒"时传 `{ origin: false }`。
+ * `strictMutations` defaults to `true` (safe default), so by default requests are dressed up as **same-origin browser requests**;
+ * pass `{ origin: false }` when asserting "rejected without Origin".
  */
 async function call(
   request: ReturnType<typeof fakeRequest>,
@@ -124,7 +124,7 @@ describe('POST /interactions/question/answer', () => {
         body: JSON.stringify({ sessionId: 's1', questionId: '1', answers: [{ id: 'q1', selected: ['A'] }] }),
       }),
     )
-    // questionId 用错了 → 404（待决 id 是随机 uuid）
+    // Wrong questionId → 404 (a pending id is a random uuid)
     assert.equal(response.status, 404)
 
     const listResponse = await call(fakeRequest({ method: 'GET', url: '/magica/interactions', headers: { host: '127.0.0.1:3081' } }))
@@ -141,7 +141,7 @@ describe('POST /interactions/question/answer', () => {
     assert.deepEqual(ok.body, { ok: true, value: { result: 'answered' } })
     assert.deepEqual(await settled, { answers: [{ id: 'q1', selected: ['A'] }] })
 
-    // 重复应答 → 404
+    // Answering twice → 404
     const again = await call(
       fakeRequest({
         method: 'POST',
@@ -289,7 +289,7 @@ describe('安全默认（真实利用链回归）', () => {
     assert.equal(blocked.status, 403, '无 Origin 必须被拒')
     assert.match(blocked.body.error.message, /same-origin request required|cross-origin/)
 
-    // 显式关掉严格模式才放行（老部署的逃生门）
+    // Only an explicit opt-out of strict mode allows it (escape hatch for old deployments)
     const lenient = createInteractionHandler(ctx, { storeDir: dir, strictMutations: false })
     const response = fakeResponse()
     const request = fakeRequest({
@@ -350,7 +350,7 @@ describe('POST /interactions/question/cancel', () => {
     )
     assert.equal(cancelled.status, 200)
     assert.deepEqual(cancelled.body, { ok: true, value: { result: 'cancelled' } })
-    // 语义铁律（E-051）：取消/失败一律 **reject**，绝不 resolve 一个空答案让模型以为用户答了
+    // Semantic rule (E-051): cancel/failure always **rejects**; never resolve with an empty answer that makes the model think the user answered
     assert.equal(await settled, null, '取消后挂住的 Promise 必须以拒绝收尾')
 
     const after = await call(fakeRequest({ method: 'GET', url: '/magica/interactions' }))
@@ -360,7 +360,7 @@ describe('POST /interactions/question/cancel', () => {
       '取消后待决表必须清空',
     )
 
-    // 再取消一次 → 404 not_found
+    // Cancelling again → 404 not_found
     const again = await call(
       fakeRequest({
         method: 'POST',

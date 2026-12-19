@@ -1,7 +1,7 @@
 /**
- * Teamwork 登录弹窗：DSH 官方 Modal / Input / Button，纯展示组件，不发请求。
+ * Teamwork login dialog: DSH's official Modal / Input / Button, presentation-only, sends no requests.
  *
- * 状态与提交由宿主（castboard）通过 props 传入，组件本身不碰 ctx / fetch。
+ * State and submission come from the host (castboard) via props; the component never touches ctx / fetch.
  *
  * @module dsh-magica-teamwork/client/auth
  */
@@ -17,10 +17,10 @@ export interface LoginCredentials {
 
 export interface LoginModalProps {
   open: boolean
-  /** `anonymous` = 从未登录；`login_required` = 旧会话失效。 */
+  /** `anonymous` = never signed in; `login_required` = previous session expired. */
   state?: LoginState
   lang?: 'zh' | 'en'
-  /** 宿主 locale 的翻译函数；省略时退回内置 zh/en 字典。 */
+  /** Host locale translator; falls back to the built-in zh/en dictionary when omitted. */
   t?: (key: string, params?: Record<string, string | number>) => string
   busy?: boolean
   error?: string
@@ -35,7 +35,7 @@ const TEXT = {
     anonymous: '连接已就绪。登录后即可同步团队 issue、评论与项目成员。',
     expired: '登录状态已失效，请重新登录后继续同步。',
     account: '账号',
-    accountHint: '账号 / 账号',
+    accountHint: '账号 / 用户标识',
     password: '密码',
     passwordHint: '密码',
     cancel: '暂不登录',
@@ -49,7 +49,7 @@ const TEXT = {
     anonymous: 'The service is ready. Sign in to sync issues, comments and project members.',
     expired: 'Your session expired. Sign in again to keep syncing.',
     account: 'Account',
-    accountHint: 'Employee ID / account',
+    accountHint: 'Account / user ID',
     password: 'Password',
     passwordHint: 'Password',
     cancel: 'Not now',

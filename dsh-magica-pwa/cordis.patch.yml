@@ -1,6 +1,6 @@
-# dsh-magica-pwa bundle patch：把插件行插进 profile 的行清单。
+# dsh-magica-pwa bundle patch: insert the plugin row into the profile's row list.
 #
-# `name` 必须与 package.json 的 `name` 完全相同；只有裸包名这一行会挂载 ./client。
+# `name` must exactly match `name` in package.json; only the bare-package-name row mounts ./client.
 - insert:
     - id: dsh-magica-pwa
       name: '@meiyukichan/dsh-magica-pwa'

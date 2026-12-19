@@ -1,6 +1,6 @@
 {
   "name": "@meiyukichan/dsh-magica-pwa",
-  "version": "0.2.1-alpha.4",
+  "version": "0.2.1-alpha.8",
   "type": "module",
   "license": "MIT",
   "publishConfig": {
@@ -55,7 +55,7 @@
     "postinstall": "node scripts/postinstall.mjs"
   },
   "dependencies": {
-    "@meiyukichan/dsh-magica-spellbook": "link:../dsh-magica-spellbook"
+    "@meiyukichan/dsh-magica-spellbook": "^0.2.1-alpha.1"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.4",

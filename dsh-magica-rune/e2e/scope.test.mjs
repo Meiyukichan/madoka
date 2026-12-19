@@ -1,8 +1,9 @@
 /**
- * 两级作用域：全局 vs 工作区。
+ * Two-level scope: global vs workspace.
  *
- * 关键语义（raw §7.3）：工作区配置**叠加**在全局之上，且工作区内的 set 已折叠全局，
- * 所以「全局禁用 + 某工作区启用」必须有效，反向同理。
+ * Key semantics (raw §7.3): workspace config **overlays** the global config, and the workspace
+ * set already folds in the global state, so "global disabled + one workspace enabled" must work,
+ * and vice versa.
  */
 
 import { after, before, describe, it } from 'node:test'
@@ -72,7 +73,7 @@ describe('工作区级禁用不影响全局', () => {
   it('只改工作区计数，全局保持启用，patch 记在 workspaces 下', async () => {
     await chooseWorkspaceAt(page, 0)
 
-    // 前提：TOOL 全局启用
+    // Precondition: TOOL is globally enabled
     if (readGlobalDisabled().includes(TOOL)) {
       await pill(page, 0, TOOL).click()
       await new Promise(resolve => setTimeout(resolve, 800))
@@ -92,7 +93,7 @@ describe('工作区级禁用不影响全局', () => {
     const workspaceId = Object.keys(workspaces).find(id => (workspaces[id] ?? []).includes(TOOL))
     assert.ok(workspaceId !== undefined, `patch 应记录工作区级禁用：${JSON.stringify(workspaces)}`)
 
-    // 复原：在工作区 zone 再点一次
+    // Restore: click once more in the workspace zone
     await pill(page, 1, TOOL).click()
     await waitWorkspaceDisabled(workspaceId, set => !set.has(TOOL), '工作区应恢复')
   })

@@ -1,8 +1,8 @@
 /**
- * 配置解析：CLI flag > 环境变量 > config.json > 默认值。
+ * Config resolution: CLI flag > environment variable > config.json > defaults.
  *
- * 用户态最简单：什么都不配，起在 127.0.0.1:3939，数据落在
- * `~/.dsh/storages/teamwork/`（自动创建）。
+ * Simplest user setup: configure nothing; it starts on 127.0.0.1:3939 and data lands in
+ * `~/.dsh/storages/teamwork/` (created automatically).
  */
 import { readFileSync, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -14,22 +14,22 @@ export interface Config {
   host: string
   port: number
   dataDir: string
-  /** 数据库文件（= dataDir/teamwork.db） */
+  /** Database file (= dataDir/teamwork.db) */
   dbPath: string
   tokenTtlSeconds: number
   maxUploadBytes: number
   shutdownGraceMs: number
   startTimeoutMs: number
-  /** 对外地址：本机 `127.0.0.1:3939`，线上 `xxx.com`（不带端口）。 */
+  /** External address: local `127.0.0.1:3939`, production `xxx.com` (without port). */
   domain: string
   registration: 'open' | 'closed'
   privateMemberLimit: number
   authCacheTtlMs: number
-  /** 关闭后不再限流（仅本地压测/自动化用） */
+  /** Disables rate limiting when off (local load testing / automation only) */
   rateLimit: boolean
   logLevel: 'debug' | 'info' | 'warn' | 'error'
   logFile: string | null
-  /** 内部：本次启动的原始来源，便于 /version 与日志展示 */
+  /** Internal: origin of this startup's values, for /version and log display */
   source: { file: string | null; fromEnv: string[]; fromCli: string[] }
 }
 
@@ -107,13 +107,13 @@ const FLAG_MAP: Record<string, keyof RawConfig> = {
   '--log-file': 'logFile',
 }
 
-/** 剥离 `//` 与 `/* *​/` 注释后再 JSON.parse（配置文件允许注释） */
+/** Strip `//` and `/* *​/` comments before JSON.parse (config files allow comments) */
 function parseJsonc(text: string): unknown {
   const noBlock = text.replace(/\/\*[\s\S]*?\*\//g, '')
   const noLine = noBlock
     .split(/\r?\n/)
     .map((line) => {
-      // 只剥「不在字符串里」的行注释：足够应付配置文件，不追求完整 JSONC
+      // Only strips line comments outside strings: good enough for config files, not a full JSONC parser
       let inStr = false
       for (let i = 0; i < line.length; i++) {
         const c = line[i]
@@ -139,7 +139,7 @@ export interface ResolveArgs {
 
 export interface ResolveResult {
   config: Config
-  /** `--help` / `--version` 之类的短路动作 */
+  /** Short-circuit actions such as `--help` / `--version` */
   action?: 'help' | 'version'
 }
 
@@ -150,7 +150,7 @@ export function resolveConfig(args: ResolveArgs = {}): ResolveResult {
   const raw: RawConfig = {}
   const source: Config['source'] = { file: null, fromEnv: [], fromCli: [] }
 
-  // ① 发现 --help / --version / --config
+  // ① Detect --help / --version / --config
   let configPath: string | null = env.DSH_TEAMWORK_CONFIG ?? null
   let action: 'help' | 'version' | undefined
   for (let i = 0; i < argv.length; i++) {
@@ -161,7 +161,7 @@ export function resolveConfig(args: ResolveArgs = {}): ResolveResult {
   }
   if (action) return { config: buildConfig({}, source), action }
 
-  // ② 配置文件（默认 dataDir 下的 config.json；dataDir 本身可能来自 env/cli，故先探一遍）
+  // ② Config file (config.json under dataDir by default; dataDir itself may come from env/cli, so probe it first)
   const probeDataDir = pickDataDir(argv, env)
   const file = configPath ?? join(probeDataDir, 'config.json')
   if (existsSync(file)) {
@@ -181,7 +181,7 @@ export function resolveConfig(args: ResolveArgs = {}): ResolveResult {
     source.file = file
   }
 
-  // ③ 环境变量
+  // ③ Environment variables
   for (const [name, key] of Object.entries(ENV_MAP)) {
     const v = env[name]
     if (v === undefined || v === '') continue
@@ -211,7 +211,7 @@ function pickDataDir(argv: string[], env: NodeJS.ProcessEnv): string {
   return dir
 }
 
-/** on/off、true/false、1/0 都接受 */
+/** Accepts on/off, true/false, 1/0 */
 function bool(v: unknown, field: string, fallback: boolean): boolean {
   if (v === undefined || v === null || v === '') return fallback
   if (typeof v === 'boolean') return v
@@ -255,7 +255,7 @@ function buildConfig(raw: RawConfig, source: Config['source']): Config {
   if (parsedDomain !== null && ['0.0.0.0', '::', '[::]'].includes(parsedDomain.host)) {
     throw new Error(`domain 不能是 ${parsedDomain.host}：请写 127.0.0.1:端口，或线上域名`)
   }
-  // 本机 domain 带端口时，它就是 bind 地址；线上 domain 只作对外地址，bind 仍走 host/port。
+  // When a local domain includes a port it is the bind address; a production domain is only the external address, and binding still uses host/port.
   const bindHost = raw.host === undefined && parsedDomain !== null && isLoopbackHost(parsedDomain.host)
     ? parsedDomain.host
     : host
@@ -263,7 +263,7 @@ function buildConfig(raw: RawConfig, source: Config['source']): Config {
     ? parsedDomain.port
     : port
   const domain = configuredDomain ?? formatDomain(bindHost, bindPort)
-  // 安全边界：本服务不做资源级鉴权，绑到非回环等于把数据全暴露给局域网
+  // Security boundary: this service does no resource-level authorization, so binding to a non-loopback address exposes all data to the LAN
   if (!isLoopbackHost(bindHost)) {
     throw new Error(
       `拒绝绑定 ${bindHost}：本服务只允许回环地址（127.0.0.1 / ::1 / localhost）。` +

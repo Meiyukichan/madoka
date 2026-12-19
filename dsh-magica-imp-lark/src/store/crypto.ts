@@ -1,7 +1,7 @@
 /**
- * 字段级加密：AES-256-GCM，只加密 secret 字段，不加密整个文件。
+ * Field-level encryption: AES-256-GCM, encrypting only the secret field, not the whole file.
  *
- * 密钥存放在 `<root>/lark.key`（32 字节随机，文件权限尽力收紧）；可用 `LARK_KEY_PATH` 覆盖。
+ * The key is stored at `<root>/lark.key` (32 random bytes, file permissions tightened as far as possible); override with `LARK_KEY_PATH`.
  *
  * @module dsh-magica-imp-lark/store/crypto
  */
@@ -27,7 +27,7 @@ export function readOrCreateKey(root: string): Buffer {
   try {
     chmodSync(path, 0o600)
   } catch {
-    // Windows 下可忽略
+    // Can be ignored on Windows
   }
   return key
 }

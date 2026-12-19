@@ -1,5 +1,5 @@
 /**
- * Data-plane 错误弹窗：配置非法或共享库不可达时，告诉用户原因和修复方式。
+ * Data-plane error dialog: explains the cause and fix when the configuration is invalid or the shared library is unreachable.
  *
  * @module dsh-magica-castboard/client/features/auth/service-error
  */

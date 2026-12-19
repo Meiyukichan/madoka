@@ -278,7 +278,7 @@ test('createShellRuntimeExecutor：超过 runtimeMaxPermission 的申请被拒�
     ),
     (error: unknown) => {
       assert.ok(error instanceof RuntimeCommandRefusedError)
-      // 拒绝文案必须指出两条出路，否则分发者只会看到「exceeds」就卡住。
+      // The refusal message must point out both ways out, or the dispatcher only sees "exceeds" and gets stuck.
       assert.match(error.message, /normal task/)
       assert.match(error.message, /runtimeMaxPermission/)
       return true
@@ -293,17 +293,17 @@ test('createShellRuntimeExecutor：上限内放行，未配置上限时默认 wo
     resolve: request => ({ request }),
     execute: async () => ({ result: async () => shellRun }),
   }
-  // 上限内
+  // Within the limit
   const allowed = await createShellRuntimeExecutor(shell, { maxPermission: () => 'workspace-write' })(
     bashRequest({ permission: 'workspace-write' }),
   )
   assert.equal(allowed.exitCode, 0)
-  // 没给上限 → 默认 workspace-write；danger-full-access 仍被拒
+  // No limit given → defaults to workspace-write; danger-full-access is still refused
   await assert.rejects(
     createShellRuntimeExecutor(shell)(bashRequest({ permission: 'danger-full-access' })),
     RuntimeCommandRefusedError,
   )
-  // 管理者把上限调高后放行
+  // Allowed after the manager raises the limit
   const raised = await createShellRuntimeExecutor(shell, { maxPermission: () => 'danger-full-access' })(
     bashRequest({ permission: 'danger-full-access' }),
   )

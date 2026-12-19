@@ -1,8 +1,8 @@
 /**
- * 阻塞等待新消息：inbox.jsonl 变大就立即退出并打印新条目，否则等到超时。
+ * Block waiting for new messages: exit and print new entries as soon as inbox.jsonl grows, otherwise wait until timeout.
  *
- * 用法：node tools/wait-inbox.mjs [秒数，默认 240]
- * 退出码：0 = 有新消息或超时（看输出区分），1 = 参数错误
+ * Usage: node tools/wait-inbox.mjs [seconds, default 240]
+ * Exit code: 0 = new messages or timeout (tell from output), 1 = bad arguments
  */
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

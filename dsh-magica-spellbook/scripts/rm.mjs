@@ -1,11 +1,11 @@
 /**
- * 清理**不上场**：本仓库禁止在脚本里做删除操作。
+ * Cleanup **does not run**: this repository forbids deletion inside scripts.
  *
- * 这个文件保留历史名字，但只做 **dry-run 报告**：列出 `lib/` 下现有的产物文件，
- * 由人自行决定要不要手工清理。它永远不会调用 `rmSync` / `unlink` / `rmdir`。
+ * The file keeps its historical name but only produces a **dry-run report**: it lists the existing output files under
+ * `lib/`, leaving any manual cleanup to a person. It never calls `rmSync` / `unlink` / `rmdir`.
  *
- * 为什么不需要清理：`pnpm build` 直接用 esbuild/tsc 覆盖 `lib/index.js`、`lib/client.js`
- * 与 `lib/types/**`；改名/删除源文件后才可能残留旧声明，此时人工处理即可。
+ * Why cleanup is unnecessary: `pnpm build` overwrites `lib/index.js`, `lib/client.js`, and `lib/types/**` directly
+ * with esbuild/tsc; only renaming/deleting source files can leave stale declarations, which a person can handle.
  *
  * @module dsh-magica-spellbook/scripts/rm
  */

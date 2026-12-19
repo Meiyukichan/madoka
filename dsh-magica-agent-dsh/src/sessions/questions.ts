@@ -1,8 +1,8 @@
 /**
- * 提问接管：与审批同构，但有三处关键差异（照抄审批必踩）：
- * ① **失败一律 reject**（审批是 resolve 闭集）—— 否则 `ask_user_question` 会把空答案当正常结果；
- * ② `request.agent` 是**可选**的 —— 认不出会话只能 `next()`；
- * ③ 提问**没有**审计事件 —— 所以自己记 `question.*` 诊断日志。
+ * Question takeover: isomorphic to approval, with three key differences (copying approval will bite):
+ * ① **Failures always reject** (approval resolves with a closed set)—otherwise `ask_user_question` treats an empty answer as a normal result;
+ * ② `request.agent` is **optional**—an unrecognized session can only `next()`;
+ * ③ Questions have **no** audit event—so we record our own `question.*` diagnostic logs.
  *
  * @module dsh-magica-agent-dsh/sessions/questions
  */
@@ -21,20 +21,20 @@ import {
 import type { AskUserQuestionAnswer, AskUserQuestionRequestEvent } from '@deepseek-ai/dsh-user-questions/types'
 import type { DshContextLike } from '../shared/dsh.ts'
 
-/** 待决提问。 */
+/** Pending question. */
 export interface PendingQuestion {
   id: string
   questions: InteractionQuestion[]
   since: number
 }
 
-/** 应答结果（没有 `invalid-outcome`：答案形状原样透传给 dsh）。 */
+/** Answer result (no `invalid-outcome`: the answer shape is passed through to dsh as-is). */
 export type QuestionAnswerResult = 'answered' | 'cancelled' | 'not-found' | 'session-gone' | 'invalid-answer'
 
-/** 错误码（dsh `UserQuestionError` 的子集）。 */
+/** Error codes (a subset of dsh's `UserQuestionError`). */
 export type QuestionErrorCode = 'ASK_ABORTED' | 'ASK_CANCELLED' | 'NO_PROVIDER'
 
-/** 接管选项。 */
+/** Takeover options. */
 export interface QuestionAnswererOptions {
   timeoutMs?: number
 }
@@ -55,22 +55,23 @@ interface Bridge {
 
 const bridges = new Map<string, Bridge>()
 
-/** 日志目录名：单段包名（事件用 `question.*` 区分，不再另开子目录）。 */
+/** Log directory name: a single-segment package name (events are distinguished by `question.*`; no extra subdirectory). */
 const LOG_PLUGIN = 'dsh-magica-spellbook'
 
 let sharedLogger: EventLogger | null = null
 let loggerOverride: EventLogger | null = null
 let activeAnswerers = 0
 /**
- * 第一次装监听时解析出的日志根目录。
+ * The log root resolved when the first listener is installed.
  *
- * 共享实例会在最后一个监听拆掉时被回收；之后重建的那一次拿不到 ctx（`eventLog` 没有参数），
- * 只能退回默认策略——实测会落到另一处、原日志文件从此不再增长，排查时等于没有日志。
- * 根目录是进程级事实，记住它，重建时照旧。
+ * The shared instance is reclaimed when the last listener is removed; the next rebuild has no ctx
+ * (`eventLog` takes no arguments) and can only fall back to the default strategy—in practice it
+ * lands elsewhere and the original log file stops growing, which is effectively no log for debugging.
+ * The root is a process-level fact: remember it and reuse it on rebuild.
  */
 let logRoot: string | undefined
 
-/** 用宿主的 `dshHomePath` 解析日志根目录；拿不到就交给 logger 的默认策略（`$DSH_HOME`）。 */
+/** Resolve the log root via the host's `dshHomePath`; if unavailable, leave it to the logger's default (`$DSH_HOME`). */
 function logRootFrom(ctx: unknown): string | undefined {
   const home = serviceOf<(...segments: string[]) => string>(ctx, 'dshHomePath')
   if (typeof home !== 'function') return undefined
@@ -82,9 +83,9 @@ function logRootFrom(ctx: unknown): string | undefined {
   }
 }
 
-/** 首次安装时把日志实例钉在宿主 home 下（而不是只依赖进程环境变量）。 */
+/** Pin the log instance under the host home on first install (rather than relying only on process env vars). */
 function ensureLogger(ctx: unknown): void {
-  // 装监听时 ctx 一定在：重新解析，让换 profile / 换 home 的场景也能跟上。
+  // ctx is always present when installing a listener: re-resolve so profile/home switches are followed.
   const resolved = logRootFrom(ctx)
   if (resolved !== undefined) logRoot = resolved
   if (loggerOverride !== null || sharedLogger !== null) return
@@ -101,16 +102,16 @@ function logInteraction(event: string, detail: Record<string, unknown>): void {
   try {
     eventLog().logEvent('info', event, JSON.stringify(detail))
   } catch {
-    // 日志不该影响主流程
+    // logging must not affect the main flow
   }
 }
 
-/** 覆盖日志实例（测试 / 宿主自定义）。 */
+/** Override the log instance (tests / host customization). */
 export function setInteractionLogger(logger: EventLogger | null): void {
   loggerOverride = logger
 }
 
-/** 回收共享日志实例（引用计数归零时自动调用）。 */
+/** Reclaim the shared log instance (called automatically when the reference count reaches zero). */
 export function disposeInteractionLogger(): void {
   const current = sharedLogger
   sharedLogger = null
@@ -118,7 +119,7 @@ export function disposeInteractionLogger(): void {
     try {
       current.dispose()
     } catch {
-      // 已回收
+      // already reclaimed
     }
   }
 }
@@ -132,7 +133,7 @@ function releaseLogger(): void {
   if (activeAnswerers === 0) disposeInteractionLogger()
 }
 
-/** 鸭式构造 dsh 的 `UserQuestionError`（不 import 运行时类，保持零运行时依赖）。 */
+/** Duck-type dsh's `UserQuestionError` (no runtime class import, keeping zero runtime dependencies). */
 function questionError(message: string, code: QuestionErrorCode): Error {
   const error = new Error(message) as Error & { code: string }
   error.name = 'UserQuestionError'
@@ -140,12 +141,12 @@ function questionError(message: string, code: QuestionErrorCode): Error {
   return error
 }
 
-/** 请求载荷里我们关心的字段就是 dsh 的 `AskUserQuestionRequestEvent` 全部字段。 */
+/** The fields we care about in the request payload are all fields of dsh's `AskUserQuestionRequestEvent`. */
 
 /**
- * 把 dsh 的请求摊成列表下发的形状：逐题加上 `wait*` 派生字段。
- * @param request - dsh 的 `user-questions/request` 载荷。
- * @returns 每题一份（非法 id / 题干直接跳过）。
+ * Flatten a dsh request into the shape sent down in the list: add the derived `wait*` fields per question.
+ * @param request - dsh's `user-questions/request` payload.
+ * @returns One entry per question (invalid id / prompt text are skipped).
  */
 function normalizeQuestions(request: AskUserQuestionRequestEvent): InteractionQuestion[] {
   const waitCallId = request.wait?.callId === undefined ? undefined : String(request.wait.callId)
@@ -162,7 +163,7 @@ function normalizeQuestions(request: AskUserQuestionRequestEvent): InteractionQu
 }
 
 function toPending(entry: PendingEntry): PendingQuestion {
-  // 逐项浅拷：只拷数组会让元素仍与挂住的请求共享
+  // Shallow-copy each item: copying only the array would leave elements shared with the held request
   return {
     id: entry.id,
     questions: entry.questions.map((question) => ({ ...question })),
@@ -179,7 +180,7 @@ function bridgeFor(sessionId: string): Bridge {
   return bridge
 }
 
-/** 安装人工接管（重复安装会先把旧 bridge 的待决项全部 `ASK_ABORTED`）。 */
+/** Install a human takeover (reinstalling first aborts all pending items of the old bridge with `ASK_ABORTED`). */
 export function installQuestionAnswerer(
   ctx: unknown,
   sessionId: string,
@@ -238,7 +239,7 @@ export function installQuestionAnswerer(
         try {
           signal?.removeEventListener('abort', onAbort)
         } catch {
-          // 已移除
+          // already removed
         }
         bridge.pending.delete(id)
         const outcome = event === 'question.answered'
@@ -267,7 +268,7 @@ export function installQuestionAnswerer(
       try {
         signal?.addEventListener('abort', onAbort, { once: true })
       } catch {
-        // 只能靠超时 / 注销
+        // only timeout / uninstall remain
       }
 
       bridge.pending.set(id, {
@@ -314,10 +315,10 @@ export function installQuestionAnswerer(
 }
 
 /**
- * fail-fast 接管：恒 reject `NO_PROVIDER`。
+ * fail-fast takeover: always reject `NO_PROVIDER`.
  *
- * 为什么不能 `return next()`：`next()` 之后请求会被 remote 桥 hold 住等浏览器，
- * 根本走不到 dsh 内置的 `noAnswerer`。
+ * Why we cannot `return next()`: after `next()`, the remote bridge holds the request waiting
+ * for a browser, and dsh's built-in `noAnswerer` is never reached.
  */
 export function installFailFastQuestionAnswerer(ctx: unknown, sessionId: string): () => void {
   const key = String(sessionId)
@@ -368,11 +369,12 @@ function withLoggerRef(uninstall: () => void): () => void {
 }
 
 /**
- * 校验答案形状，返回错误文案（`null` = 合法）。
+ * Validate the answer shape and return an error message (`null` = valid).
  *
- * 为什么在库层校验（而不是只信 HTTP 层）：`answerQuestion` 是公开 API，
- * 结算会直接把对象交给挂住的工具。形状错了以后，错误会以"模型收到畸形答案"的形式
- * 出现在很久之后，极难定位；这里当场拒掉，HTTP 层再映射成 400 `invalid_input`。
+ * Why validate in the library (rather than trusting the HTTP layer only): `answerQuestion` is a
+ * public API, and settling hands the object directly to the held tool. With a wrong shape, the
+ * error surfaces much later as "the model received malformed answers", which is very hard to
+ * trace; reject it on the spot here, and the HTTP layer maps it to 400 `invalid_input`.
  */
 function validateAnswers(
   questions: readonly InteractionQuestion[],
@@ -402,7 +404,7 @@ function validateAnswers(
   return null
 }
 
-/** 结算一条提问（整份答案一次交回）。 */
+/** Settle a question (the whole answer set is returned at once). */
 export function answerQuestion(
   sessionId: string,
   questionId: string,
@@ -417,7 +419,7 @@ export function answerQuestion(
   return 'answered'
 }
 
-/** 用户主动不回答（reject `ASK_CANCELLED`，**不是** resolve 空答案）。 */
+/** The user declines to answer (reject `ASK_CANCELLED`, **not** resolve with an empty answer). */
 export function cancelQuestion(sessionId: string, questionId: string): QuestionAnswerResult {
   const bridge = bridges.get(String(sessionId))
   if (bridge === undefined) return 'session-gone'
@@ -427,7 +429,7 @@ export function cancelQuestion(sessionId: string, questionId: string): QuestionA
   return 'cancelled'
 }
 
-/** 列出全部待决提问（按 `since` 升序）。 */
+/** List all pending questions (ascending by `since`). */
 export function listPendingQuestions(sessionId?: string): Array<PendingQuestion & { sessionId: string }> {
   const out: Array<PendingQuestion & { sessionId: string }> = []
   for (const [key, bridge] of bridges) {
@@ -437,14 +439,14 @@ export function listPendingQuestions(sessionId?: string): Array<PendingQuestion 
   return out.sort((a, b) => a.since - b.since)
 }
 
-/** 单个会话的待决提问快照。 */
+/** Pending question snapshot for a single session. */
 export function snapshotPendingQuestions(sessionId: string): PendingQuestion[] {
   const bridge = bridges.get(String(sessionId))
   if (bridge === undefined) return []
   return [...bridge.pending.values()].map(toPending).sort((a, b) => a.since - b.since)
 }
 
-/** 丢掉全部接管状态（测试 / 诊断用）。 */
+/** Drop all takeover state (for tests / diagnostics). */
 export function resetQuestions(): void {
   for (const bridge of bridges.values()) {
     for (const entry of [...bridge.pending.values()]) entry.settleAbort()

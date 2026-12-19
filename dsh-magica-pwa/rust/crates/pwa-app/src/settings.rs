@@ -1,5 +1,5 @@
-// //! 配置与内置资源（Settings / json 小解析 / logo data URI）。
-// 本文件由 main.rs 拆分而来（纯搬移）；共享类型/常量/静态状态仍在 crate 根。
+// //! Settings and built-in resources (Settings / small JSON parser / logo data URI).
+// This file was split out of main.rs (pure move); shared types/constants/static state remain at the crate root.
 use crate::*;
 
 pub(crate) fn settings() -> &'static Settings {
@@ -18,7 +18,7 @@ pub(crate) fn settings_path() -> Option<std::path::PathBuf> {
     )
 }
 
-/// 在 JSON 文本里找到 `"key":` 后面的值起始位置（键名大小写不敏感）。
+/// Find the start of the value after `"key":` in JSON text (keys are case-insensitive).
 pub(crate) fn json_value_start(text: &str, keys: &[&str]) -> Option<usize> {
     let lower = text.to_ascii_lowercase();
     for key in keys {
@@ -67,7 +67,7 @@ pub(crate) fn json_text(text: &str, keys: &[&str]) -> Option<String> {
     None
 }
 
-/// 取 `"key": { ... }` 的对象文本（含花括号）。
+/// Extract the object text (including braces) of `"key": { ... }`.
 pub(crate) fn json_object<'a>(text: &'a str, keys: &[&str]) -> Option<&'a str> {
     let at = json_value_start(text, keys)?;
     let src = &text[at..];
@@ -131,7 +131,8 @@ pub(crate) fn load_settings() -> Settings {
             log(&format!("标题栏高度 {v} 超出范围 [21, 64]，用默认 {BAR_HEIGHT}"));
         }
     }
-    // logo：字符串 = 深浅共用一张；对象 { "light": ..., "dark": ... } = 按主题分别取。
+    // logo: a string = one image shared by light/dark; object { "light": ..., "dark": ... } =
+    // separate image per theme.
     if let Some(obj) = json_object(&text, &["logo"]) {
         let clean = |v: Option<String>| {
             v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -149,7 +150,7 @@ pub(crate) fn load_settings() -> Settings {
         json_text(&text, &["launchCommand", "launch_command", "command", "startupCommand"])
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-    // 端口：settings 里的 port / dshPort；没写就从 launchCommand 的 --port 取。
+    // Port: port / dshPort in settings; if absent, take --port from launchCommand.
     if json_value_start(&text, &["port", "dshPort", "dsh_port"]).is_none() {
         if let Some(cmd) = &settings.launch_command {
             if let Some(pos) = cmd.find("--port") {
@@ -181,12 +182,12 @@ pub(crate) fn bar_height() -> f64 {
     settings().bar_height
 }
 
-/// dsh web 端口（可配置，默认 3080）。
+/// dsh web port (configurable, default 3080).
 pub(crate) fn dsh_port() -> u16 {
     settings().port
 }
 
-/// 把 SVG 变成可放进 CSS 的 data URI（百分号编码，不引入 base64 依赖）。
+/// Turn an SVG into a CSS-safe data URI (percent-encoding, no base64 dependency).
 pub(crate) fn svg_data_uri(svg: &str) -> String {
     let mut out = String::with_capacity(svg.len() + 64);
     out.push_str("data:image/svg+xml;utf8,");
@@ -204,7 +205,7 @@ pub(crate) fn svg_data_uri(svg: &str) -> String {
     out
 }
 
-/// 二进制文件 → data URI（百分号编码，不引入 base64 依赖）。
+/// Binary file → data URI (percent-encoding, no base64 dependency).
 pub(crate) fn bytes_data_uri(mime: &str, bytes: &[u8]) -> String {
     let mut out = format!("data:{mime},");
     for &b in bytes {
@@ -217,7 +218,8 @@ pub(crate) fn bytes_data_uri(mime: &str, bytes: &[u8]) -> String {
     out
 }
 
-/// 读一张配置的 logo 图片 → data URI。读不到返回 None（该主题回退内置鲸鱼）。
+/// Read a configured logo image → data URI. Returns None if unreadable (that theme falls
+/// back to the built-in whale).
 pub(crate) fn read_logo_file(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -254,8 +256,9 @@ pub(crate) fn read_logo_file(raw: &str) -> Option<String> {
     Some(bytes_data_uri(mime, &bytes))
 }
 
-/// 解析配置的 logo → (浅色主题 URI, 深色主题 URI, 是否自定义)。
-/// 没配 → 两张都用内置鲸鱼 SVG（mask 模式）；只配一张 → 两个主题共用。
+/// Resolve the configured logo → (light theme URI, dark theme URI, is custom).
+/// Not configured → use the built-in whale SVG for both (mask mode); only one configured →
+/// shared by both themes.
 pub(crate) fn configured_logo_uris() -> (String, String, bool) {
     let builtin = svg_data_uri(WHALE_SVG);
     let light = settings().logo_light.as_deref().and_then(read_logo_file);

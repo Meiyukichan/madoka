@@ -1,12 +1,12 @@
 /**
- * 常驻监听：把主人发到 DSH 助手单聊的消息追加到 research/inbox.jsonl。
+ * Long-running listener: append messages the owner sends to the DSH assistant's direct chat to research/inbox.jsonl.
  *
- * ⚠️ 这是临时联调桥：正式插件走 Webhook（见 docs/plan.md）；这里用长连接只是为了让
- * 「在飞书里给助手发需求」这条链路先跑通。等插件 P1 完成后由插件替代本脚本。
+ * ⚠️ This is a temporary integration bridge: the real plugin uses Webhooks (see docs/plan.md); a long connection is used here only to get
+ * the "send requests to the assistant from Feishu" path working first. The plugin replaces this script once P1 is done.
  *
- * 环境变量：
- *   OWNER_OPEN_ID   只接受该 open_id 的消息（必填）
- * 输出：research/inbox.jsonl，每行一个 {ts, messageId, chatId, chatType, text, sender, attachments}
+ * Environment variables:
+ *   OWNER_OPEN_ID   accept only messages from this open_id (required)
+ * Output: research/inbox.jsonl, one {ts, messageId, chatId, chatType, text, sender, attachments} per line
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,8 +19,8 @@ mkdirSync(outDir, { recursive: true })
 const inbox = join(outDir, 'inbox.jsonl')
 const downloads = join(outDir, 'downloads')
 
-const ownerOpenId = process.env['OWNER_OPEN_ID'] ?? 'ou_f4ebd19e794a137246c15625b69d453d'
-// 只监听主人的单聊 chat（插件会抢群/其它会话的事件）
+const ownerOpenId = process.env['OWNER_OPEN_ID'] ?? 'ou_example'
+// Listen only to the owner's direct-chat chat (the plugin grabs group/other chat events)
 const ownerChatFile = join(outDir, 'owner-chat.txt')
 const ownerChatId = process.env['OWNER_CHAT_ID']
   ?? (existsSync(ownerChatFile) ? readFileSync(ownerChatFile, 'utf8').trim() : '')
@@ -45,7 +45,7 @@ function safeName(name) {
   return cleaned === '' ? `attachment-${String(Date.now())}` : cleaned.slice(0, 120)
 }
 
-/** 下载消息里的图片/文件到 research/downloads/<messageId>/，返回本地路径。 */
+/** Download images/files from a message to research/downloads/<messageId>/ and return the local path. */
 async function downloadAttachment(messageId, attachment) {
   const key = attachment.imageKey ?? attachment.fileKey
   if (key === undefined || key === null) return undefined
@@ -66,7 +66,7 @@ async function downloadAttachment(messageId, attachment) {
   return { path, bytes: bytes.length, contentType }
 }
 
-/** 回调后原地更新卡片（飞书 PATCH /im/v1/messages/:message_id）。 */
+/** Update the card in place after a callback (Feishu PATCH /im/v1/messages/:message_id). */
 async function updateCard(messageId, card) {
   const token = await tenantToken()
   const response = await fetch(`https://open.feishu.cn/open-apis/im/v1/messages/${messageId}`, {
@@ -80,7 +80,7 @@ async function updateCard(messageId, card) {
   return body
 }
 
-/** 提交后展示的「已选择」卡片：去掉交互元素，避免重复提交。 */
+/** The "selected" card shown after submit: remove interactive elements to prevent resubmission. */
 function answeredCard({ choice, custom, choices }) {
   const selected = []
   if (Array.isArray(choices)) selected.push(...choices.map(String))
@@ -99,7 +99,7 @@ function answeredCard({ choice, custom, choices }) {
   }
 }
 
-/** 提交后补发一条结果消息（不改原卡，避免 2.0 卡片 PATCH 兼容问题）。 */
+/** Send a result message after submit (do not patch the original card, avoiding 2.0 card PATCH compatibility issues). */
 async function sendAnswer(chatId, { choice, custom }) {
   const parts = []
   if (choice !== undefined && choice !== null && choice !== '') parts.push(`选择：${String(choice)}`)
@@ -128,7 +128,7 @@ function isDuplicate(key) {
   return seen !== undefined && now - seen < 10 * 60_000
 }
 
-/** 可见勾选版多选卡（与 send-card-toggle.mjs 保持一致）。 */
+/** Multi-select card with visible toggles (kept in sync with send-card-toggle.mjs). */
 function toggleCard(selected = []) {
   const options = [['A', 'A 环境'], ['B', 'B 环境'], ['C', 'C 环境']]
   const elements = [
@@ -168,10 +168,10 @@ function toggleCard(selected = []) {
   }
 }
 
-/** 每张卡片的勾选状态：messageId → Set */
+/** Checked state per card: messageId → Set */
 const toggleState = new Map()
 
-/** 已处理过的回调事件 id（防飞书重推导致同一次点击切换两次） */
+/** Already-processed callback event ids (prevents Feishu redelivery from toggling one click twice) */
 const seenEventIds = new Map()
 function isReplayedEvent(eventId) {
   if (typeof eventId !== 'string' || eventId === '') return false
@@ -208,12 +208,12 @@ function extractAttachments(content, messageType) {
       }
     }
   } catch {
-    // 非 JSON content 忽略
+    // Ignore non-JSON content
   }
   return result
 }
 
-/** 富文本/文本消息的可读文本：标题 + 段落里的 text 标签；@ 用 mentions 映射回名字。 */
+/** Readable text for rich/text messages: title + text tags in lines; @ mentions map back to names via mentions. */
 function extractText(content, messageType, mentions = []) {
   const nameOf = (key) => {
     const hit = (mentions ?? []).find(item => item?.key === key)
@@ -255,7 +255,7 @@ const wsClient = new Lark.WSClient({
 const dispatcher = new Lark.EventDispatcher({}).register({
   'im.message.receive_v1': async (data) => {
     const sender = data?.sender?.sender_id?.open_id ?? data?.sender?.sender_id?.user_id ?? null
-    // 只处理主人；其余记录为 ignored，方便排查
+    // Process only the owner; everything else is recorded as ignored for troubleshooting
     const entry = {
       kind: sender === ownerOpenId && (ownerChatId === '' || data?.message?.chat_id === ownerChatId) ? 'message' : 'ignored',
       ts: new Date().toISOString(),
@@ -268,7 +268,7 @@ const dispatcher = new Lark.EventDispatcher({}).register({
       attachments: extractAttachments(data?.message?.content ?? '{}', data?.message?.message_type ?? 'text'),
     }
     append(entry)
-    // 附件下载放后台：绝不能阻塞事件回调（飞书要求 3 秒内响应，否则报「回调函数未响应」）
+    // Download attachments in the background: never block the event callback (Feishu requires a response within 3 seconds, or reports "callback not responded")
     if (entry.attachments.length > 0) {
       void (async () => {
         for (const attachment of entry.attachments) {
@@ -312,7 +312,7 @@ const dispatcher = new Lark.EventDispatcher({}).register({
       sender: data?.operator_id?.open_id ?? null,
       attachments: [],
     })
-    // 被移出群：清掉本地记录的群 chat_id，不再向该群发送
+    // Removed from the group: clear the locally recorded group chat_id and stop sending to it
     try {
       const groupFile = join(outDir, 'group-chat.txt')
       if (existsSync(groupFile) && readFileSync(groupFile, 'utf8').trim() === chatId) {
@@ -351,7 +351,7 @@ const dispatcher = new Lark.EventDispatcher({}).register({
         const actionName = action.value?.action ?? null
         const form = action.form_value ?? {}
 
-        // 可见勾选版多选：点击只回 toast，不刷新整卡（多选反馈统一在提交时给一次）
+        // Multi-select with visible toggles: a click only returns a toast, without refreshing the whole card (feedback is given once on submit)
         if (actionName === 'probe_toggle') {
           const key = String(action.value?.key ?? '')
           const set = toggleState.get(messageId) ?? new Set()
@@ -364,7 +364,7 @@ const dispatcher = new Lark.EventDispatcher({}).register({
           return { toast: { type: 'info', content: `已选择：${[...set].join('、') || '无'}` } }
         }
 
-        // 可见勾选版多选：提交时合并勾选 + 自定义
+        // Multi-select with visible toggles: merge checked options + custom input on submit
         if (actionName === 'probe_toggle_submit') {
           const set = toggleState.get(messageId) ?? new Set()
           const custom = form['custom']
@@ -374,7 +374,7 @@ const dispatcher = new Lark.EventDispatcher({}).register({
           return { toast: { type: 'success', content: '已收到' }, card: { type: 'raw', data: answeredCard({ choices: selected }) } }
         }
 
-        // 勾选框版多选：提交时统一读取 chk_a/chk_b/chk_c + custom
+        // Checkbox multi-select: read chk_a/chk_b/chk_c + custom all at once on submit
         if (actionName === 'probe_checks') {
           const selected = []
           if (form['chk_a'] === true || form['chk_a'] === 'true') selected.push('A')
@@ -386,7 +386,7 @@ const dispatcher = new Lark.EventDispatcher({}).register({
           return { toast: { type: 'success', content: '已收到' }, card: { type: 'raw', data: answeredCard({ choices: selected }) } }
         }
 
-        // 普通单选/表单卡
+        // Regular single-select/form card
         const choice = action.value?.choice ?? form['choice'] ?? form['session_pick'] ?? undefined
         const custom = form['custom'] ?? form['steer_text'] ?? undefined
         const choices = form['choices'] ?? null

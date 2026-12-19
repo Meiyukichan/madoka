@@ -68,7 +68,7 @@ describe('locales', () => {
     const t = makeTranslate(zh)
     assert.equal(t('ix.progress', { current: '2', total: '3' }), '2 / 3')
     assert.equal(makeTranslate(en)('ix.next'), 'Next')
-    // 未知 key 原样返回（类型层不允许，运行时容错）
+    // Unknown keys are returned as-is (disallowed by types, tolerated at runtime)
     assert.equal(t('ix.unknown' as never), 'ix.unknown')
   })
 })
@@ -192,7 +192,7 @@ describe('A 组收尾项（Round 9）', () => {
     for (const name of ['--dsw-elevation-stroke-color', '--dsh-scrollbar-thumb', '--dsh-scrollbar-thumb-hover']) {
       assert.ok(INTERACTION_STYLES.includes(name), `样式里缺 ${name}`)
     }
-    // 仍然不硬编码颜色
+    // Still no hard-coded colors
     assert.doesNotMatch(INTERACTION_STYLES, /#[0-9a-fA-F]{3,6}\b/)
     assert.doesNotMatch(INTERACTION_STYLES, /rgba?\(/)
   })
@@ -204,14 +204,14 @@ describe('A 组收尾项（Round 9）', () => {
   })
 
   it('选择框指标位与 dsh QuestionComposer 一致（单选序号 / 多选勾选框）', () => {
-    // dsh：.number 是 20×20、12px/500 的序号座；.checkbox 是 14×14 描边块。
+    // dsh: .number is a 20×20, 12px/500 number seat; .checkbox is a 14×14 bordered block.
     assert.match(INTERACTION_STYLES, /\.magica-ix-number\{[^}]*font-size:12px/)
     assert.match(INTERACTION_STYLES, /\.magica-ix-number\{[^}]*border-radius:var\(--dsw-radius-xs,4px\)/)
     assert.match(INTERACTION_STYLES, /\.magica-ix-checkbox::before\{[^}]*width:14px;height:14px/)
-    // 选项行几何：md 圆角、40px 最小高、8px 左内边距。
+    // Option-row geometry: md radius, 40px minimum height, 8px left padding.
     assert.match(INTERACTION_STYLES, /\.magica-ix-option\{[^}]*min-height:40px/)
     assert.match(INTERACTION_STYLES, /\.magica-ix-option\{[^}]*border-radius:var\(--dsw-radius-md,12px\)/)
-    // 单选选中态才有底色/描边；多选只体现在勾选框。
+    // Only single-select gets a selected background/border; multi-select is shown by the checkbox alone.
     assert.match(INTERACTION_STYLES, /\.magica-ix-optionSelected\{border-color:var\(--dsw-alias-border-l2\);\}/)
   })
 
@@ -220,7 +220,7 @@ describe('A 组收尾项（Round 9）', () => {
       assert.ok(key in zh, `zh 缺 ${key}`)
       assert.ok(key in en, `en 缺 ${key}`)
     }
-    // 键集仍然一致
+    // Key sets still match
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
   })
 })

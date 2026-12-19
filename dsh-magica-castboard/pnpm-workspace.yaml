@@ -1,18 +1,18 @@
-# dsh-magica-castboard 是「单包工程」：'.' 必须在列表里，否则 pnpm 不认为它是 workspace 成员。
-# packages/* 是预留位：将来把可嵌入组件（如 panel 子页面）拆成独立子包时不必改这里。
+# dsh-magica-castboard is a single-package workspace: '.' must be listed, otherwise pnpm does not treat it as a workspace member.
+# packages/* is reserved for future embeddable components (e.g. a panel subpage) that can be split into an independent package without changing this.
 packages:
   - '.'
   - 'packages/*'
 
-# dsh 基线包同时写在 peerDependencies 与 devDependencies：peer 声明宿主提供，
-# devDependencies 钉 0.2.1-rc.5 供类型检查。禁止 pnpm 再按 peer 下限自动装一份，
-# 否则 node_modules 里会出现 0.2.0-rc.2 与 0.2.1-rc.5 两套类型。
+# dsh baseline packages are listed in both peerDependencies and devDependencies: peer declares that the host provides them,
+# devDependencies pin 0.2.1-rc.5 for typechecking. Do not let pnpm auto-install another copy based on the peer minimum,
+# or node_modules will contain two sets of types: 0.2.0-rc.2 and 0.2.1-rc.5.
 autoInstallPeers: false
 
-# pnpm 11 的构建脚本白名单（写在 workspace 根才生效）。
-# 两个都设为 false：构建/测试都在本仓脚本里同步驱动，esbuild 的平台二进制来自
-# @esbuild/win32-x64 可选依赖（不跑 postinstall 也能用）；@primno/dpapi 是可选原生依赖
-# （不构建即降级 AES-256-GCM）。
+# pnpm 11 build-script allowlist (only effective at the workspace root).
+# Both are false: builds/tests are driven synchronously by this repo's scripts; esbuild's platform binary comes from
+# @esbuild/win32-x64 as an optional dependency (usable without postinstall); @primno/dpapi is an optional native dependency
+# (falls back to AES-256-GCM when not built).
 allowBuilds:
   esbuild: false
   '@primno/dpapi': false

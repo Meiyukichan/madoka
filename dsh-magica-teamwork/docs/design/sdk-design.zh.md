@@ -311,11 +311,11 @@ $DSH_TEAMWORK_HOME (默认 ~/.dsh/storages/teamwork)
 ```jsonc
 {
   "v": 1,
-  "server": "http://127.0.0.1:3939/dsh-teamwork/v1",  // 变了就不复用（换服务端要重登）
+  "server": "http://127.0.0.1:3939/dsh-teamwork/v1",  // changes invalidate reuse (switching servers requires re-login)
   "accountId": "alice",
   "displayName": "Alice",
   "globalRole": "administrator",
-  "accountToken": "5e604153…（64 hex）",   // 唯一机密：密码等价物 + JWT 签名密钥
+  "accountToken": "5e604153…（64 hex）",   // sole secret: password equivalent + JWT signing key
   "ttlSeconds": 259200,
   "savedAt": "2026-11-11T11:05:54.829Z"
 }
@@ -331,8 +331,8 @@ $DSH_TEAMWORK_HOME (默认 ~/.dsh/storages/teamwork)
 ### 5.3 每请求现签 JWT
 
 ```ts
-const now = Date.now() + this.skewMs                      // skewMs 从 /health 的 serverTime 学
-const exp = now + Math.min(ttlSeconds * 1000, MAX_TTL_MS) // MAX_TTL_MS = 3d + 60s，与 server 上限一致
+const now = Date.now() + this.skewMs                      // skewMs learned from /health serverTime
+const exp = now + Math.min(ttlSeconds * 1000, MAX_TTL_MS) // MAX_TTL_MS = 3d + 60s, matches the server cap
 headers['dsh-teamwork-token']   = HS256({ a: accountId, iat: now, exp }, accountToken)
 headers['dsh-teamwork-account'] = accountId
 ```
@@ -369,32 +369,32 @@ headers['dsh-teamwork-account'] = accountId
 
 ```ts
 export interface CastboardOptions {
-  // ── 地址（§4.1）─────────────────────────────────────────────
+  // ── address (§4.1) ───────────────────────────────────────────
   baseUrl?: string
   host?: string
   port?: number
-  prefix?: string                 // 默认 '/dsh-teamwork/v1'
-  // ── 会话（§5）───────────────────────────────────────────────
+  prefix?: string                 // default '/dsh-teamwork/v1'
+  // ── session (§5) ────────────────────────────────────────────
   credentials?: { accountId: string; accountToken: string; ttlSeconds?: number }
   tokenProvider?: () => Promise<{ accountId: string; accountToken: string; ttlSeconds?: number } | null>
   onTokenInvalid?: () => void
-  /** 凭据目录；始终持久化（新 SDK 不提供纯内存模式） */
+  /** credential directory; always persisted (the new SDK has no in-memory mode) */
   home?: string
-  /** `/auth/token` 可选设备信息 */
+  /** optional device info for `/auth/token` */
   authDevice?: CastboardAuthDevice | (() => CastboardAuthDevice | undefined)
-  // ── 身份兜底（组合层用，§12）──────────────────────────────────
+  // ── identity fallback (composite layer, §12) ────────────────
   userId?: string
   instance?: string
   os?: 'windows' | 'linux'
-  // ── 传输 ────────────────────────────────────────────────────
-  timeoutMs?: number              // 默认 15_000；文件端点取 max(它, 60_000)
-  maxConcurrency?: number         // 默认 4（CASTBOARD_DEFAULT_MAX_CONCURRENCY）
-  retries?: number                // 默认 2（仅幂等请求）
+  // ── transport ───────────────────────────────────────────────
+  timeoutMs?: number              // default 15_000; file endpoints use max(this, 60_000)
+  maxConcurrency?: number         // default 4 (CASTBOARD_DEFAULT_MAX_CONCURRENCY)
+  retries?: number                // default 2 (idempotent requests only)
   fetchImpl?: CastboardFetch
   onRequest?: (info: { method: string; path: string; status: number; ms: number }) => void
-  // ── 能力 ────────────────────────────────────────────────────
-  probe?: boolean                 // 默认 true：GET /version 填 capabilities
-  strictProtocol?: boolean        // 默认 false：protocol 不匹配只在 probe 时告知，true 则构造失败
+  // ── capability ──────────────────────────────────────────────
+  probe?: boolean                 // default true: GET /version fills capabilities
+  strictProtocol?: boolean        // default false: protocol mismatch reported only by probe; true fails at construction
 }
 ```
 
@@ -426,13 +426,13 @@ export interface CastboardOptions {
 export interface CastboardOk<T>  { ok: true;  status: number; data: T }
 export interface CastboardFail   {
   ok: false
-  status: number                 // 0 = 网络层/本地失败；其余是服务端真实码
-  code: CastboardErrorCode         // 机器可读，用来分支
-  reason: string                 // 人可读中文，直接进日志/看板
-  field?: string; value?: string // 入参校验失败时指出字段
-  method?: string; path?: string // 请求类失败时指出打到了哪
-  body?: string                  // 服务端响应原文，截断 2KB
-  created?: string[]             // 已写入但后续步骤失败时，回传已创建的 issueId
+  status: number                 // 0 = network/local failure; otherwise the real server code
+  code: CastboardErrorCode         // machine-readable, used for branching
+  reason: string                 // human-readable text, shown directly in logs/boards
+  field?: string; value?: string // field name when input validation fails
+  method?: string; path?: string // method/path when the request itself fails
+  body?: string                  // raw server response body, truncated to 2KB
+  created?: string[]             // issueIds already created when a later step fails
 }
 export type CastboardResult<T> = CastboardOk<T> | CastboardFail
 export const castboardOk  = <T>(status: number, data: T): CastboardOk<T> => ({ ok: true, status, data })
@@ -515,22 +515,22 @@ export const isCastboardFail = <T>(r: CastboardResult<T>): r is CastboardFail =>
 ```ts
 export type CastboardHttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
 /**
- * public = 不带鉴权头
- * signed = 双头（无会话 → 本地 401 login_required，零请求）
- * admin  = 双头 + 已知角色非 administrator 时本地拦 403
- * local  = 双头 **或** X-Shutdown-Token（回环），不做本地角色拦截（服务端自己判）
+ * public = no auth headers
+ * signed = both headers (no session → local 401 login_required, zero requests)
+ * admin  = both headers + local 403 when the known role is not administrator
+ * local  = both headers **or** X-Shutdown-Token (loopback); no local role blocking (the server decides)
  */
 export type CastboardAuthMode = 'public' | 'signed' | 'admin' | 'local'
 
 export interface CastboardEndpoint {
   readonly method: CastboardHttpMethod
-  readonly path: string        // 可含 {issueId} / {id} / {accountId} / {fileId} 占位符
+  readonly path: string        // may contain {issueId} / {id} / {accountId} / {fileId} placeholders
   readonly auth: CastboardAuthMode
-  /** true = 端点本身幂等，可无条件重试；false 时调用方可凭业务幂等键逐次置 true（D15） */
+  /** true = endpoint is itself idempotent and can always be retried; when false, callers may set true per call using a business idempotency key (D15) */
   readonly retry: boolean
 }
 
-export const CASTBOARD_ENDPOINTS = { /* … 48 条 … */ } as const satisfies Record<string, CastboardEndpoint>
+export const CASTBOARD_ENDPOINTS = { /* … 48 entries … */ } as const satisfies Record<string, CastboardEndpoint>
 export type CastboardEndpointName = keyof typeof CASTBOARD_ENDPOINTS
 ```
 
@@ -782,10 +782,10 @@ export interface CastboardHealth {
 }
 
 export interface CastboardVersion {
-  protocol: string            // 必须是 'dsh-teamwork/1'
+  protocol: string            // must be 'dsh-teamwork/1'
   name: string; version: string
   dshEngine?: string; node?: string
-  endpoints: string[]         // "POST /auth/login" 形状
+  endpoints: string[]         // shape is "POST /auth/login"
 }
 ```
 
@@ -885,7 +885,7 @@ logout(options?: { allDevices?: boolean }): Promise<CastboardResult<void>>
 changePassword(input: { oldPassword: string; newPassword: string }): Promise<CastboardResult<{ accountToken: string; ttlSeconds: number }>>
 lookupAccount(accountId: string): Promise<CastboardResult<{ exists: boolean; account: CastboardAccount | null }>>
 
-// ── project（只读）──────────────────────────────────────────────────────
+// ── project (read-only) ────────────────────────────────────────────────
 list(query?: { includeArchived?: boolean }): Promise<CastboardResult<CastboardProject[]>>
 members(projectId: number | string): Promise<CastboardResult<CastboardProjectMember[]>>
 
@@ -939,7 +939,7 @@ remove(deviceId: number | string): Promise<CastboardResult<void>>
 // ── file ────────────────────────────────────────────────────────────────
 upload(input: { name: string; data: Buffer | Uint8Array | string; contentType?: string; sha256?: string }): Promise<CastboardResult<CastboardFileInfo>>
 download(fileId: string): Promise<CastboardResult<Buffer>>
-downloadPublic(fileId: string): Promise<CastboardResult<Buffer>>   // = download（同名协议无匿名口）
+downloadPublic(fileId: string): Promise<CastboardResult<Buffer>>   // = download (the protocol has no anonymous download)
 remove(fileId: string): Promise<CastboardResult<void>>
 
 // ── ops ─────────────────────────────────────────────────────────────────
@@ -953,13 +953,13 @@ setRole(accountId: string, role: CastboardGlobalRole): Promise<CastboardResult<C
 resetPassword(accountId: string, newPassword: string): Promise<CastboardResult<void>>
 shutdown(options?: { shutdownToken?: string }): Promise<CastboardResult<{ ok: boolean; stopping: boolean }>>
 
-// ── 逃生口（不进端点表，但走同一条管线：鉴权 / 闸 / 超时 / 归一）──────
+// ── escape hatch (not in the endpoint table, but shares the same pipeline: auth / gate / timeout / normalisation) ──────
 request<T>(path: string, options?: {
   method?: CastboardHttpMethod
   query?: Record<string, string | number | boolean | undefined>
   body?: unknown
   timeoutMs?: number
-  auth?: boolean            // 默认 true；false = 不带双头
+  auth?: boolean            // default true; false = send no auth headers
 }): Promise<CastboardResult<T>>
 ```
 
@@ -1172,11 +1172,11 @@ export interface CastboardProjectMemberQuery { manager?: boolean }
 
 export interface CastboardMyInstanceIssuesOptions {
   status?: CastboardIssueStatus
-  pageSize?: number        // 夹到 [1,200]，默认 200
-  maxPages?: number        // 默认 1000
-  os?: CastboardOs           // 默认按 process.platform
-  instance?: string        // 默认 env.teamworkInstanceName()
-  userId?: string          // 默认会话账号
+  pageSize?: number        // clamped to [1,200], default 200
+  maxPages?: number        // default 1000
+  os?: CastboardOs           // defaults to process.platform
+  instance?: string        // defaults to env.teamworkInstanceName()
+  userId?: string          // defaults to the session account
 }
 export interface CastboardMyInstanceIssues {
   instance: string; userId: string; os: CastboardOs
@@ -1189,14 +1189,14 @@ export type CastboardIssueAttachmentSpec =
   | { path: string; type?: CastboardAttachmentType; description?: string }
 
 export interface CastboardIssueCreateInput {
-  /** 创建时可用；不传则本地生成 UUID（重试必须复用同一个值，见 D13） */
+  /** available at creation; if omitted, generated locally as a UUID (retries must reuse the same value, see D13) */
   issueId?: string
-  title?: string                     // 顶层优先（D9）
+  title?: string                     // top-level takes precedence (D9)
   detail?: string
-  assigner?: string                  // 兼容旧 API；**必须等于当前登录账号**（D18），否则本地拒绝
-  assignee: string                   // 必填（协议 C1 必填）
+  assigner?: string                  // compatible with the old API; **must equal the current logged-in account** (D18), else rejected locally
+  assignee: string                   // required (protocol C1 requires it)
   assignerTask?: string
-  assignerMeta?: CastboardMetaInput    // 兜底提供 title/detail；原样落库
+  assignerMeta?: CastboardMetaInput    // fallback source for title/detail; stored as-is
   cwd?: string                       // ≤500
   urgency?: CastboardUrgency
   permission?: CastboardPermission | '' | null
@@ -1221,16 +1221,16 @@ export interface CastboardIssueRoutingResult { routed: string[]; failed: Castboa
 
 export interface CastboardIssueFinalizeInput {
   status: 'success' | 'failed'
-  assigneeMeta: CastboardMetaInput                       // 必填（执行结果 JSON）
+  assigneeMeta: CastboardMetaInput                       // required (execution result JSON)
   assigneeTask?: string
-  attachments?: readonly CastboardIssueAttachmentSpec[]  // 产物
+  attachments?: readonly CastboardIssueAttachmentSpec[]  // artifacts
 }
 export interface CastboardIssueFinalizeResult { issue: CastboardIssue; attachments: CastboardAttachmentInput[] }
 
 export interface CastboardIssueRoutedInput {
-  assigneeTask: string            // 必填：最终转成了哪个 task
-  cwd: string                     // 必填，≤500
-  assignerMeta: CastboardMetaInput  // 必填：诉求内容 JSON
+  assigneeTask: string            // required: which task it was ultimately converted to
+  cwd: string                     // required, ≤500
+  assignerMeta: CastboardMetaInput  // required: request payload JSON
   urgency?: CastboardUrgency
   permission?: CastboardPermission
   assignedAt?: string             // ISO-8601
@@ -1245,7 +1245,7 @@ export interface CastboardIssueAttachmentDownloadResult {
 }
 
 export interface CastboardIssueCommentInput {
-  commentId: string               // 必填（幂等键，重试必须复用）
+  commentId: string               // required (idempotency key; retries must reuse it)
   content: string
   commentAt?: string
   commentRole?: CastboardCommentRole
@@ -1258,13 +1258,13 @@ export interface CastboardWorkspaceIndexInput { detail: string; userId?: string;
 export interface CastboardWorkspacePortalInput { workspaceId: string; cwd: string; detail: string; userId?: string; instance?: string }
 export interface CastboardWorkspacePortalQuery { workspaceId: string; instance: string; userId?: string }
 
-/** E1（本协议扩展，非 兼容面）：依赖门禁用的批量状态查询 */
+/** E1 (protocol extension, not part of the compat surface): batch status lookup for dependency gating */
 export interface CastboardIssueStatusesQuery {
   issueIds: readonly string[]
-  /** 并发上限，默认 4、夹到 [1,8]；再高无意义（底座闸也是 4） */
+  /** concurrency cap, default 4, clamped to [1,8]; higher is pointless (the base gate is also 4) */
   concurrency?: number
 }
-export type CastboardIssueStatuses = Record<string, CastboardIssueStatus | null>   // null = 查不到
+export type CastboardIssueStatuses = Record<string, CastboardIssueStatus | null>   // null = not found
 ```
 
 ### 10.3 逐个方法规格
@@ -1345,7 +1345,7 @@ export type CastboardIssueStatuses = Record<string, CastboardIssueStatus | null>
 
 ```ts
 { issues: CastboardIssue[]; attachments: CastboardAttachmentInput[] }        // issueCreateMany
-{ issue: CastboardIssue;     attachments: CastboardAttachmentInput[] }       // issueCreate（长度 1 的包装）
+{ issue: CastboardIssue;     attachments: CastboardAttachmentInput[] }       // issueCreate (wrapper for a single item)
 ```
 
 **顺序保证**：先上传附件、再提交 issue、最后挂关系。任一步失败都**不会**留下"issue 存在但引用了不存在的文件"。
@@ -1493,7 +1493,7 @@ E1 把"查不到"显式折成 `null`，门禁实现变成：
 
 ```ts
 const r = await client.castboardIssueStatuses(dependsOn)
-if (!r.ok) return { found: false }                    // 拿不到 = 不做门禁（与旧行为一致）
+if (!r.ok) return { found: false }                    // not found = no gate (matches old behaviour)
 const blocked = dependsOn.filter(id => r.data[id] !== 'success')
 ```
 
@@ -1505,7 +1505,7 @@ const blocked = dependsOn.filter(id => r.data[id] !== 'success')
 
 ```
 client.<group>.<method>(...)
-  └─ transport.call(name, params, options)                        // 端点表取 method/path/auth/retry
+  └─ transport.call(name, params, options)                        // endpoint table supplies method/path/auth/retry
        ├─ ① 能力检查：probe 过且 endpoints[] 不含该端点 → unsupported（零请求）
        ├─ ② pathOf(name, params)：占位符替换 + encodeURIComponent；残留 '{' → internal_error
        ├─ ③ signed/admin：无会话 → 401 login_required（零请求）；admin 且已知非管理员 → 403 forbidden
@@ -1586,7 +1586,7 @@ client.<group>.<method>(...)
 ### 11.4 并发闸
 
 ```ts
-function createLimitedFetch(fetchImpl: CastboardFetch, limit: number): CastboardFetch   // 发布包实现
+function createLimitedFetch(fetchImpl: CastboardFetch, limit: number): CastboardFetch   // published-package implementation
 ```
 
 | 规则 | 值 |
@@ -1610,7 +1610,7 @@ function createLimitedFetch(fetchImpl: CastboardFetch, limit: number): Castboard
 ### 11.6 `dispose()`
 
 ```ts
-async dispose(): Promise<void>   // 幂等、不抛
+async dispose(): Promise<void>   // idempotent, never throws
 ```
 
 释放出站句柄（spellbook 的 Agent / 代理连接），清掉会话内存（**不删凭据文件**）。
@@ -2002,9 +2002,9 @@ node scripts/sdk-saturate.mjs --url http://10.1.2.3:3939/dsh-teamwork/v1
 ### 16.9 `scripts/sdk-saturate.mjs` —— **SDK 饱和测试（真机，上线前总验收）**
 
 ```bash
-pnpm saturate:sdk                 # 自己起本地服务（随机端口 + 临时目录），跑完自动清理
+pnpm saturate:sdk                 # starts a local server (random port + temp dir) and cleans up afterwards
 node scripts/sdk-saturate.mjs --verbose
-node scripts/sdk-saturate.mjs --url <baseUrl>   # 打已部署服务（见 §16.6）
+node scripts/sdk-saturate.mjs --url <baseUrl>   # hits a deployed server (see §16.6)
 ```
 
 跑之前先编译：`node ./node_modules/typescript/bin/tsc -p tsconfig.tests.json`（脚本会检查并在缺失时提示）。
@@ -2132,8 +2132,8 @@ node scripts/sdk-saturate.mjs --url <baseUrl>   # 打已部署服务（见 §16.
 ### 每次改动的验证命令
 
 ```bash
-pnpm --filter dsh-magica-teamwork typecheck   # src + tests 两套 tsc
-pnpm --filter dsh-magica-teamwork test        # 单进程全量
+pnpm --filter dsh-magica-teamwork typecheck   # tsc for src + tests
+pnpm --filter dsh-magica-teamwork test        # full suite in one process
 pnpm --filter dsh-magica-teamwork build       # lib/index.js + lib/index.d.ts
 ```
 

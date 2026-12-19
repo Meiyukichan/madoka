@@ -1,12 +1,12 @@
 /**
- * 枚举 → 文案键、时间格式化与小标签。
+ * Enum → copy key, time formatting, and small labels.
  *
  * @module dsh-magica-castboard/client/data/derive/format
  */
 import { isImSource, type TaskStatus, type Urgency } from '../../../shared/wire.ts'
 import type { BoardState } from '../state/types.ts'
 
-/** 列标题。 */
+/** Column titles. */
 export const COLUMN_LABEL: Record<TaskStatus, string> = {
   todo: 'status.column.todo',
   in_progress: 'status.column.in_progress',
@@ -17,7 +17,7 @@ export const COLUMN_LABEL: Record<TaskStatus, string> = {
   abandoned: 'status.column.abandoned',
 }
 
-/** 详情头部状态胶囊。 */
+/** Detail-header status pill. */
 export const PILL_LABEL: Record<TaskStatus, string> = {
   todo: 'status.pill.todo',
   in_progress: 'status.pill.in_progress',
@@ -28,7 +28,7 @@ export const PILL_LABEL: Record<TaskStatus, string> = {
   abandoned: 'status.pill.abandoned',
 }
 
-/** 移动按钮动词。 */
+/** Move-button verbs. */
 export const MOVE_LABEL: Record<TaskStatus, string> = {
   todo: 'status.move.todo',
   in_progress: 'status.move.in_progress',
@@ -39,7 +39,7 @@ export const MOVE_LABEL: Record<TaskStatus, string> = {
   abandoned: 'status.move.abandoned',
 }
 
-/** 紧急度。 */
+/** Urgency. */
 export const URGENCY_LABEL: Record<Urgency, string> = {
   runtime: 'urgency.runtime',
   direct: 'urgency.direct',
@@ -48,7 +48,7 @@ export const URGENCY_LABEL: Record<Urgency, string> = {
   relaxed: 'urgency.relaxed',
 }
 
-/** 执行结局。 */
+/** Execution outcome. */
 export const OUTCOME_LABEL: Record<string, string> = {
   running: 'outcome.running',
   succeeded: 'outcome.succeeded',
@@ -56,7 +56,7 @@ export const OUTCOME_LABEL: Record<string, string> = {
   cancelled: 'outcome.cancelled',
 }
 
-/** 执行触发方式。 */
+/** Execution trigger. */
 export const TRIGGER_LABEL: Record<string, string> = {
   user: 'trigger.user',
   manual: 'trigger.user',
@@ -69,16 +69,16 @@ export const TRIGGER_LABEL: Record<string, string> = {
   acceptance: 'trigger.acceptance',
 }
 
-/** 主列（看板主体）。 */
+/** Main columns (the board body). */
 export const MAIN_LANES: readonly TaskStatus[] = ['todo', 'in_progress', 'in_review', 'done']
 
-/** 次页签分组。 */
+/** Secondary tab groups. */
 export const SECONDARY_LANES: readonly TaskStatus[] = ['canceled', 'archived']
 
-/** 紧急度权重（越小越急）。 */
+/** Urgency weight (lower is more urgent). */
 export const URGENCY_WEIGHT: Record<Urgency, number> = { runtime: 0, direct: 1, urgent: 2, normal: 3, relaxed: 4 }
 
-/** 本地时间 `MM-DD HH:mm`。 */
+/** Local time `MM-DD HH:mm`. */
 export function stampTime(ms: number | undefined): string {
   if (ms === undefined) return ''
   const date = new Date(ms)
@@ -86,7 +86,7 @@ export function stampTime(ms: number | undefined): string {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-/** 执行时长（`1m20s` / `2h5m`）。 */
+/** Execution duration (`1m20s` / `2h5m`). */
 export function durationText(startedAt?: number, endedAt?: number): string {
   if (startedAt === undefined || endedAt === undefined) return ''
   const seconds = Math.max(0, Math.round((endedAt - startedAt) / 1000))
@@ -95,14 +95,15 @@ export function durationText(startedAt?: number, endedAt?: number): string {
   return `${String(Math.floor(seconds / 3600))}h${String(Math.floor((seconds % 3600) / 60))}m`
 }
 
-/** 会话 id 的紧凑显示（去掉公共前缀，留 8 位）。 */
+/** Compact display of a session id (drops the common prefix, keeps 8 characters). */
 export function shortSession(id: string | undefined): string {
   if (id === undefined) return ''
-  // 新会话是标准 dsh UUID；旧会话是 `session-<uuid>` / `magica-...`。只留前 8 位做 chip。
+  // New sessions use a standard dsh UUID; old sessions are `session-<uuid>` / `magica-...`.
+  // Keep only the first 8 characters for the chip.
   return id.replace(/^(session-)?(castboard-)?(magica-(ws-)?)?/, '').slice(0, 8)
 }
 
-/** 判断一个值是不是 dsh 会话 id（UUID / `session-` / 旧 `magica-`）。 */
+/** Whether the value is a dsh session id (UUID / `session-` / old `magica-`). */
 export function isSessionId(value: string | undefined): boolean {
   if (value === undefined || value === '') return false
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) return true
@@ -110,10 +111,11 @@ export function isSessionId(value: string | undefined): boolean {
 }
 
 /**
- * 一张卡关联的执行会话（去重，按出现顺序）。
+ * Execution sessions associated with a card (deduplicated, in order of appearance).
  *
- * 归档卡时「连同会话归档」用的就是这份列表：执行史里每个带会话的轮次，加上
- * 当前持有者（`claimedBy` 只在它是会话 id 时算）。执行史为空的卡返回空数组。
+ * This is the list used for "archive with sessions" when archiving a card: every execution
+ * history entry with a session, plus the current holder (`claimedBy`, only when it is a session
+ * id). Cards with no execution history return an empty array.
  */
 export function taskSessionIds(task: {
   executions?: readonly { sessionId?: string }[]
@@ -129,7 +131,7 @@ export function taskSessionIds(task: {
   return out
 }
 
-/** 等多久（交互总览用）。 */
+/** How long the wait has been (used by the interaction inbox). */
 export function waitedText(t: (key: string, params?: Record<string, string | number>) => string, since: number): string {
   const seconds = Math.max(0, Math.round((Date.now() - since) / 1000))
   if (seconds < 60) return t('time.seconds', { n: String(seconds) })
@@ -138,12 +140,12 @@ export function waitedText(t: (key: string, params?: Record<string, string | num
   return t('time.hours', { n: String(Math.round(minutes / 60)) })
 }
 
-/** 清单完成度。 */
+/** Checklist completion count. */
 export function checklistDone(task: { checklist?: readonly { done: boolean }[] }): number {
   return (task.checklist ?? []).filter(item => item.done).length
 }
 
-/** 侧栏入口读数（与 0.1.2 的四格同口径，trashed 不计）。 */
+/** Sidebar entry readout (same definition as the 0.1.2 four cells; trashed cards excluded). */
 export interface EntryStats {
   issue: number
   todo: number
@@ -152,7 +154,7 @@ export interface EntryStats {
   pending: number
 }
 
-/** 从面板快照算入口读数。IM 卡片是常驻主通道，不算待办，不计入。 */
+/** Compute the entry readout from the panel snapshot. IM cards are always-on main-channel cards, not to-dos, and are excluded. */
 export function entryStats(state: BoardState): EntryStats {
   const live = state.tasks.filter(task => task.trashedAt === undefined && !isImSource(task.source))
   return {
@@ -164,7 +166,7 @@ export function entryStats(state: BoardState): EntryStats {
   }
 }
 
-/** 一行模板的本地化名字。 */
+/** Localized name for a template row. */
 export function templateName(template: { name: { zh: string; en: string } }, lang: 'zh' | 'en'): string {
   return template.name[lang] ?? template.name.zh
 }

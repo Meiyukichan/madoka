@@ -1,5 +1,5 @@
 /**
- * 项目管理页：四页容器由 teamwork 组件库提供，castboard 只负责注入 locale。
+ * Teamwork page: the four-page container comes from the teamwork component library; castboard only injects the locale.
  *
  * @module dsh-magica-castboard/client/features/teamwork/page
  */

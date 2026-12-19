@@ -5,7 +5,7 @@
 > 本文按本仓现有代码（spellbook / teamwork / castboard / agent-dsh）逐项核对过接口，
 > 不是凭空设计稿；所有"参考实现"都指本仓已有文件。
 >
-> 脱敏约定：全文不出现任何具体 IM 平台的工号、姓名、AK、群号。示例值一律虚构，标识符统一写成
+> 脱敏约定：全文不出现任何具体 IM 平台的 account ID、姓名、访问密钥、群号。示例值一律虚构，标识符统一写成
 > `<appId>` / `<botAccount>` / `<ownerAccount>` / `<trackId>` / `<issueId>`。
 >
 > 目标读者：后续实现者（自己）与拍板人（用户）。第 9 节列出**必须由人决定**的分歧点，未拍板前不进入实现。
@@ -25,7 +25,7 @@
 7. **默认蒸馏通道**（常驻馆长消费三个默认 `queue/<channel>.jsonl` + 自定义通道）；
 8. **可注册的自定义蒸馏通道**（工具描述与 protocol 都跟着扩）。
 
-具体 IM 平台由**接入插件**（例如 QQ 助手、WeLink 助手）实现：它持有连接、凭据与收发，调用 imp 的 SDK 完成其余全部。
+具体 IM 平台由**接入插件**（例如 QQ 助手、legacy IM platform 助手）实现：它持有连接、凭据与收发，调用 imp 的 SDK 完成其余全部。
 imp 自己**不为助手频道建会话、不驱动 agent**——助手会话由 castboard 拉起，imp 只建 issue、发现会话、投上下文、转发消息；
 唯一的例外是**馆长**（临时会话，见 §8.3），它不产生 issue、不进会话列表。
 
@@ -52,7 +52,7 @@ IM 平台消息
 | `@meiyukichan/dsh-magica-teamwork` | 共享 issue 库客户端：提交 issue、写评论、上传附件、注册 source | 硬依赖 |
 | 执行器（`dsh`，由 agent-dsh 注册） | **运行时解析，不是包依赖**：`ensureAgentExecutor(ctx,'dsh')`，与 castboard 同一套 | 缺了馆长不跑，记 `agent-unavailable` |
 | `dsh-magica-castboard` | **运行时协作者，不是代码依赖**：imp 不 import castboard，只依赖它"读 `castboard-link.json`、把评论投进会话、下载附件"的既有行为 | 只读契约 |
-| 接入插件（qq / welink 等） | 用 imp SDK，`inject: ['imp']` | 反向依赖 |
+| 接入插件（qq / legacy-im 等） | 用 imp SDK，`inject: ['imp']` | 反向依赖 |
 
 **imp 不 import 任何具体频道包，也不 import castboard，更不 import 任何 agent 包。** 频道包通过 Cordis 服务 `imp` 拿 API；
 castboard 通过共享库与关系表协作；馆长会话通过 spellbook 的 `agent` 契约**在运行时解析执行器**
@@ -61,7 +61,7 @@ castboard 通过共享库与关系表协作；馆长会话通过 spellbook 的 `
 ### 1.2 包形态
 
 ```jsonc
-// dsh-magica-imp/package.json（要点）
+// dsh-magica-imp/package.json (key points)
 {
   "name": "@meiyukichan/dsh-magica-imp",
   "main": "./lib/index.js",
@@ -93,7 +93,7 @@ castboard 通过共享库与关系表协作；馆长会话通过 spellbook 的 `
 ### 1.3 对外暴露的两条面
 
 ```ts
-// ① Cordis 服务（接入插件在 apply 里 ctx.get('imp') 取）
+// 1. Cordis service (access plugins get it via ctx.get('imp') inside apply)
 export interface ImpService {
   readonly templates: TemplateRegistry
   readonly apps: AppRegistry
@@ -105,11 +105,11 @@ export interface ImpService {
   readonly interactions: InteractionBridge
   status(): ImpStatus
 }
-export const inject = ['imp']   // 接入插件侧
+export const inject = ['imp']   // access-plugin side
 ```
 
 ```ts
-// ② 纯类型 + 常量（`./sdk` 子路径，只给 import type 与纯函数）
+// 2. Pure types + constants (`./sdk` subpath, for import type and pure functions only)
 export type { ImpTemplate, ImpApp, ImpTrack, ImpRemoteAttachment, ImpLocalAttachment, ImpAttachmentDownloader, ImpPlatformCapabilities, ImpDeliver, ImpXmlNode, ... }
 export { IMP_RESPONSE_TOOL, IMP_NOTE_TOOL, DEFAULT_CHANNELS, TEMPLATE_VERSION, APP_VERSION }
 ```
@@ -125,33 +125,33 @@ export { IMP_RESPONSE_TOOL, IMP_NOTE_TOOL, DEFAULT_CHANNELS, TEMPLATE_VERSION, A
 
 ```
 <storages>/imp/
-├── imp.pid                        # 目录租约：只给"全局维护"（迁移 / 清理）用，不是每次写
-├── templates/                     # 助手模板：一个 id 一个文件
+├── imp.pid                        # directory lease: only for global maintenance (migration / cleanup), not every write
+├── templates/                     # assistant templates: one file per id
 │   └── <templateId>.json
-├── imp-apps.json                  # 助手应用表（元数据：id / 名字 / 模板 / 账号）
-├── imp-tracks.json                # 助手频道账本（trackId → issueId / previousIssueIds / 时间）
-├── imp.settings.json              # 运行期设置（只存显式键，缺省叠默认值）
-├── curator.json                   # 蒸馏台账（会话 + 各队列游标）
-├── scaffold/                      # 文档模板（随包发布，启动时落盘一次；不属于任何助手）
-│   ├── .version                   # 插件版本；一致就整份跳过
+├── imp-apps.json                  # assistant apps table (metadata: id / name / template / account)
+├── imp-tracks.json                # assistant channel ledger (trackId → issueId / previousIssueIds / timestamps)
+├── imp.settings.json              # runtime settings (only explicit keys are stored; defaults are layered in)
+├── curator.json                   # distillation ledger (sessions + per-queue cursors)
+├── scaffold/                      # document templates (shipped with the package, written once at startup; owned by no assistant)
+│   ├── .version                   # plugin version; if unchanged, skip the whole scaffold
 │   ├── index.md  skills.json
-│   ├── persona/…                  # 含 relationships/_template.md
-│   └── memory/…                   # 含 topics / projects / events 的 _template.md
-└── partner/                       # 助手库根：一个助手一个目录
-    └── <appId>/                   # = 主会话 cwd（同模板创建的两个助手各有一套，互不共享）
-        ├── index.md               # 蒸馏重建的索引
+│   ├── persona/…                  # includes relationships/_template.md
+│   └── memory/…                   # includes _template.md files for topics / projects / events
+└── partner/                       # assistant library root: one directory per assistant
+    └── <appId>/                   # = main session cwd (two assistants created from the same template each get their own, no sharing)
+        ├── index.md               # index rebuilt by distillation
         ├── persona/               # person / character / discipline / goals / places / relationships
-        ├── skills.json            # 技能库（单文件）
+        ├── skills.json            # skill library (single file)
         ├── memory/                # events / topics / projects / lessons / errors / archive
-        ├── issues.json            # 宿主维护的 issue 投影（§4.9）
-        └── queue/<channel>.jsonl   # 待蒸馏队列（工具只 append）
+        ├── issues.json            # host-maintained issue projection (§4.9)
+        └── queue/<channel>.jsonl   # queue awaiting distillation (tools append only)
 ```
 
 **三个注册表各一个文件、各一把短锁**：`imp-apps.json`、`imp-tracks.json`、`curator.json` 都是
 "读 → 改 → 原子写"的短临界区，用 `mkdir` 锁保护；**没有长期租约**——DSH 保证同一个助手的会话只有一个进程在跑。
 `imp.pid` 只用于跨注册表的维护动作（迁移、清孤儿）。
 
-**库目录按助手隔离**：无论 QQ、WeLink 还是将来的第三个平台，三库都落在 `storages/imp/partner/<appId>/`，
+**库目录按助手隔离**：无论 QQ、legacy IM platform 还是将来的第三个平台，三库都落在 `storages/imp/partner/<appId>/`，
 **不放在接入插件自己的 `storages/<plugin>/` 下**。理由：① 换实现时记忆不丢；② 备份只需拷 `storages/imp`；
 ③ 蒸馏会话的 cwd 恒定为 `storages/imp/partner`，一条会话服务所有助手——沙箱只能写这一层，
 **写不到 `templates/`、`scaffold/`、`imp-apps.json`、`imp-tracks.json`、`curator.json`**。
@@ -172,20 +172,20 @@ export { IMP_RESPONSE_TOOL, IMP_NOTE_TOOL, DEFAULT_CHANNELS, TEMPLATE_VERSION, A
 ```jsonc
 // templates/<templateId>.json
 {
-  "version": 1,                                    // 格式版本（不兼容时才升）
-  "rev": 1,                                        // 内容修订号（每次覆盖 +1）
-  "templateId": "qq-knowledge-butler",             // 插件内部静态硬编码；全局唯一
-  "label": "qq",                                   // 全英文小写、全局唯一；上下文与 section 名用它
+  "version": 1,                                    // format version (bump only on breaking changes)
+  "rev": 1,                                        // content revision (incremented on every overwrite)
+  "templateId": "qq-knowledge-butler",             // statically hardcoded inside the plugin; globally unique
+  "label": "qq",                                   // lowercase ASCII, globally unique; used in context and section names
   "name": { "zh": "知识管家", "en": "Knowledge Butler" },
   "description": "擅长整理群里的资料并归档",
-  "plugin": "@acme/dsh-im-qq",                     // 哪个插件认得它（自定义库要靠它解释）
-  "persona": "你是一个……",                          // 默认人格设定（创建时可被参数覆盖）
-  "package": {                                     // 可缺省 = 纯元数据模板
+  "plugin": "@acme/dsh-im-qq",                     // which plugin recognizes it (needed to interpret custom libraries)
+  "persona": "你是一个……",                          // default persona (overridable at creation)
+  "package": {                                     // optional = metadata-only template
     "fileId": "<teamwork-file-id>",
     "sha256": "…",
     "bytes": 123456
   },
-  "channels": {                                    // 可选：自定义通道的**文档模板**（内容，不是行为）
+  "channels": {                                    // optional: **document templates** for custom channels (content, not behavior)
     "docs": {
       "templates": { "index.md": "…", "item/_template.md": "…" }
     }
@@ -236,20 +236,20 @@ export { IMP_RESPONSE_TOOL, IMP_NOTE_TOOL, DEFAULT_CHANNELS, TEMPLATE_VERSION, A
 
 ```ts
 export interface TemplateRegistry {
-  /** 每个 id 只返回最新版本；坏文件跳过并计入 status.invalid。 */
+  /** Returns only the latest version for each id; invalid files are skipped and counted in status.invalid. */
   list(): Promise<readonly ImpTemplate[]>
   get(templateId: string): Promise<ImpTemplate | undefined>
   /**
-   * 发布 / 更新：不存在则用 `wx` 创建，存在则原子覆盖并把 `rev` 加一。
-   * 接入插件在自己的 apply 里调用（"插件内部静态硬编码属性"）。
-   * 同样的草稿重复发布是幂等的：内容没变就不改 `rev`、不写盘。
+   * Publish / update: create with `wx` if absent, otherwise overwrite atomically and bump `rev`.
+   * Called by access plugins in their own apply ("static constant inside the plugin").
+   * Publishing the same draft repeatedly is idempotent: unchanged content does not bump `rev` or write to disk.
    */
   publish(draft: ImpTemplateDraft): Promise<PublishTemplateResult>
-  /** 删除；有助手引用时拒绝。 */
+  /** Delete; refused while an assistant references it. */
   remove(templateId: string): Promise<
     { removed: boolean } | { error: 'template-in-use'; apps: readonly string[] }
   >
-  /** 纯校验，不写盘；publish 内部也跑同一套。 */
+  /** Validation only, no disk writes; publish runs the same checks internally. */
   validate(draft: ImpTemplateDraft): readonly ImpProblem[]
 }
 ```
@@ -259,8 +259,8 @@ export interface TemplateRegistry {
 ```ts
 type PublishTemplateResult =
   | { ok: true; template: ImpTemplate; created: boolean; unchanged: boolean }
-  | { ok: false; error: 'template-id-taken'; owner: string }   // 同 id 被别的插件占用
-  | { ok: false; error: 'label-taken'; owner: string }         // 同 label 被别的模板占用
+  | { ok: false; error: 'template-id-taken'; owner: string }   // same id already taken by another plugin
+  | { ok: false; error: 'label-taken'; owner: string }         // same label already taken by another template
   | { ok: false; error: 'invalid'; problems: readonly ImpProblem[] }
 
 interface ImpProblem { field: string; code: string; message: string }
@@ -318,25 +318,25 @@ interface ImpProblem { field: string; code: string; message: string }
 **助手频道按应用分**：单聊一个人一条、一个群一条。每个助手频道有自己的 issue 与会话，
 但都跑在同一个工作区、读同一套库——**一个脑子，多个对话**。
 
-**会话按助手频道命名**：`助手名 - <频道标签>`（群名 / 工号）。issue 标题用同一个串，
+**会话按助手频道命名**：`助手名 - <频道标签>`（群名 / account ID）。issue 标题用同一个串，
 castboard 建会话时取 `task.title`，自然带上。
 
 **imp 不感知群聊**：入向消息里没有 `isGroup`，imp 只负责搬运与路由；群相关行为由接入插件
 通过自定义上下文注入。
 
 ```jsonc
-// storages/imp/imp-apps.json        ← 助手元数据（唯一真源）
+// storages/imp/imp-apps.json        ← assistant metadata (single source of truth)
 {
   "version": 1,
   "updatedAt": 0,
   "apps": {
-    "3f9c2d1e-8a4b-4c6d-9e0f-1a2b3c4d5e6f": {     // key = appId（UUID v4）
+    "3f9c2d1e-8a4b-4c6d-9e0f-1a2b3c4d5e6f": {     // key = appId (UUID v4)
       "appId": "3f9c2d1e-8a4b-4c6d-9e0f-1a2b3c4d5e6f",
-      "name": "知识管家",                           // 全局唯一
-      "label": "测试群",                            // 缺省标签；助手频道可覆盖
-      "plugin": "@acme/dsh-im-qq",                 // 谁创建/维护（识别孤儿）
-      "templateId": "qq-knowledge-butler",          // 只记 id：初始化来源
-      "account": { "bot": "bot-u1001", "owner": "r1001" },   // bot = 机器人账号；owner = 主人账号
+      "name": "知识管家",                           // globally unique
+      "label": "测试群",                            // default label; assistant channels may override it
+      "plugin": "@acme/dsh-im-qq",                 // creator/maintainer (used to identify orphans)
+      "templateId": "qq-knowledge-butler",          // id only: where initialization came from
+      "account": { "bot": "bot-u1001", "owner": "r1001" },   // bot = bot account; owner = owner account
 
       "createdAt": 0,
       "updatedAt": 0
@@ -359,7 +359,7 @@ castboard 建会话时取 `task.title`，自然带上。
 主 issue 是**助手频道的运行期状态**，不放 `imp-apps.json`（元数据），而是放助手频道账本：
 
 ```
-tracks[appId][trackId].issueId = "<uuid>"      // 该助手频道第一条消息时新建并写入
+tracks[appId][trackId].issueId = "<uuid>"      // created and written on this assistant channel's first message
 ```
 
 定位规则（每条消息一次，详见 §4.4）：
@@ -399,8 +399,8 @@ imp 不保存外部 id。同一个 `(appId, label)` 重复 `create()` 会**新�
 ```jsonc
 "tracks": { "<appId>": { "<trackId>": {
   "trackId": "…", "label": "…", "issueId": "…", "previousIssueIds": [],
-  "lastMsgId": "1839203344556677889",
-  "recentMsgIds": ["1839203344556677889", "…"],
+  "lastMsgId": "100000000000000001",
+  "recentMsgIds": ["100000000000000001", "…"],
   "createdAt": 0, "updatedAt": 0, "lastTurnAt": 0
 } } }
 ```
@@ -435,7 +435,7 @@ imp 不保存外部 id。同一个 `(appId, label)` 重复 `create()` 会**新�
 2. **会话不落盘**：`sessionId` 是外部状态，运行时从 castboard 关系表 `links[issueId].assigneeSessionId` 解析；
    能连上就复用，连不上（或这一轮报错）就**换 issue**，让新卡带走新会话。
 3. **读表前必须 `await ready()`**：`imp-apps.json` 是异步加载；重启后第一条消息可能比读盘先到，
-   否则会误判"没有助手"→ 重复建应用（welink 在这个点上踩过重复建 issue）。
+   否则会误判"没有助手"→ 重复建应用（legacy IM platform 在这个点上踩过重复建 issue）。
 
 ### 4.3 并发写：单文件 + 短锁
 
@@ -491,53 +491,53 @@ export interface AppRegistry {
   ready(): Promise<void>
   list(): Promise<readonly ImpAppView[]>
   get(appId: string): Promise<ImpAppView | undefined>
-  /** 助手名 → 助手（唯一索引，忽略大小写）。 */
+  /** Assistant name -> assistant (unique index, case-insensitive). */
   byName(name: string): Promise<ImpAppView | undefined>
 
   /**
-   * 用模板资源 + 创建参数初始化一个助手：
-   * 整目录原子发布 → 写 imp-apps.json。
-   * 幂等：同名助手已存在 → { created:false, app }，不重新初始化。
+   * Initialize an assistant from template resources + creation parameters:
+   * atomically publish the whole directory -> write imp-apps.json.
+   * Idempotent: an assistant with the same name already exists -> { created:false, app }, no re-initialization.
    */
   create(input: CreateAppInput): Promise<CreateAppResult>
-  /** 改名：只改 name，校验唯一；id 与目录不变。 */
+  /** Rename: only changes name, validates uniqueness; id and directory stay unchanged. */
   rename(appId: string, name: string): Promise<RenameResult>
-  /** 换模板：只改 templateId，不动库；库的升级走 reinitialize。 */
+  /** Switch template: only changes templateId, leaves the library alone; library upgrades go through reinitialize. */
   retemplate(appId: string, templateId: string): Promise<ImpApp>
-  /** 显式重装：只补缺失文件，不覆盖已有内容。 */
+  /** Explicit reinstall: only fills missing files, never overwrites existing content. */
   reinitialize(appId: string, input?: Partial<CreateAppInput>): Promise<ReinitializeResult>
 
   /**
-   * 解析某个助手频道当前生效的会话：助手频道账本拿 `issueId` → castboard 关系表
-   * `links[issueId].assigneeSessionId` → agent 注册表确认它还活着。**不落盘。**
+   * Resolve the currently effective session for an assistant channel: read `issueId` from the channel ledger -> castboard relation table
+   * `links[issueId].assigneeSessionId` -> confirm with the agent registry that it is alive. **Not persisted.**
    */
   resolveSession(appId: string, trackId: string): Promise<{ sessionId: string; alive: boolean } | undefined>
 
   /**
-   * 新建一条助手频道（trackId 由 imp 生成）。
-   * **IM 会话 ↔ trackId 的映射由接入插件自己维护**：imp 不存外部 id，
-   * 所以"同一个 IM 会话别建两条"是插件侧的责任（它保存 externalId → trackId）。
-   * 返回足够的信息让插件立刻能写映射、能拼标题，不必再查一次。
+   * Create an assistant channel (trackId generated by imp).
+   * **The access plugin owns the IM conversation <-> trackId mapping**: imp stores no external ids,
+   * so "do not create two tracks for the same IM conversation" is the plugin's responsibility (it keeps externalId -> trackId).
+   * Returns enough information for the plugin to write the mapping and build the title immediately, without querying again.
    */
   createTrack(appId: string, input: { label?: string }): Promise<CreateTrackResult>
   getTrack(appId: string, trackId: string): Promise<ImpTrack | undefined>
-  /** 助手频道的主 issue：复用优先，坏了新建一条并轮换 `previousIssueIds`。 */
+  /** Main issue for an assistant channel: reuse when possible; create a new one and rotate `previousIssueIds` when broken. */
   ensureIssue(appId: string, trackId: string): Promise<EnsureIssueResult>
-  /** issue → 助手频道（一个 issue 只属于一个助手频道）。 */
+  /** issue -> assistant channel (one issue belongs to exactly one assistant channel). */
   trackOfIssue(issueId: string): Promise<{ app: ImpApp; track: ImpTrack } | undefined>
-  /** 列出某应用的全部助手频道。 */
+  /** List all assistant channels of an app. */
   tracks(appId: string): Promise<readonly ImpTrack[]>
-  /** 只更新助手频道的可读标签（不碰 issue、不碰标题）。 */
+  /** Update only the assistant channel's readable label (touches neither issue nor title). */
   relabel(appId: string, trackId: string, label: string): Promise<void>
   /**
-   * 用当前的 `助手名 - 频道标签` 重写 issue 标题。
-   * **要不要调、什么时候调，由接入插件决定**——imp 建单之后不会自己改标题。
+   * Rewrite the issue title using the current `assistant name - channel label`.
+   * **Whether and when to call it is the access plugin's decision** -- imp does not change the title after creating the issue.
    */
   retitle(appId: string, trackId: string): Promise<RetitleResult>
 
-  /** 删除应用：删 apps 记录、它的全部助手频道与它的库目录。`keepLibrary: true` 只删记录、留库。 */
+  /** Delete an app: remove the apps record, all its assistant channels, and its library directory. `keepLibrary: true` deletes only the record, keeping the library. */
   remove(appId: string, options?: { keepLibrary?: boolean }): Promise<RemoveResult>
-  /** 插件已卸载、没人喂消息的助手（给设置页提示用）。 */
+  /** Assistants whose plugin is unloaded and that no longer receive messages (for settings page hints). */
   listOrphans(): Promise<readonly ImpApp[]>
 }
 ```
@@ -555,49 +555,49 @@ export interface AppRegistry {
 #### 4.5.1 创建参数（接入插件页面上那些弹窗要填的东西）
 
 ```ts
-/** list / get / create / rename 都返回这个视图：元数据 + 库根的绝对路径。 */
+/** list / get / create / rename all return this view: metadata + absolute path of the library root. */
 export interface ImpAppView extends ImpApp {
-  /** = `partner/<appId>/`，绝对路径；插件要读库、要展示位置时直接用。 */
+  /** = `partner/<appId>/`, absolute path; use it directly when the plugin reads the library or displays its location. */
   readonly libraryDir: string
 }
 
 export interface CreateTrackResult {
   readonly appId: string
-  readonly trackId: string               // imp 生成的 UUID，永不变
-  readonly label: string                 // 实际落库的标签（缺省 = 模板名）
+  readonly trackId: string               // UUID generated by imp, never changes
+  readonly label: string                 // actual stored label (default = template name)
   readonly createdAt: number
-  /** 这条频道已有主 issue 时带出来（懒创建模式下通常没有）。 */
+  /** Included when the channel already has a main issue (usually absent in lazy-create mode). */
   readonly issueId?: string
 }
 
 export interface EnsureIssueResult {
   readonly issueId: string
-  readonly created: boolean              // true = 这一轮新建了 issue
-  /** 当前仍在用的旧 issue（≤5），排障时能一眼看到换代历史。 */
+  readonly created: boolean              // true = a new issue was created this round
+  /** Old issues still in use (<=5), so replacement history is visible at a glance while debugging. */
   readonly previousIssueIds: readonly string[]
 }
 
 export interface CreateAppInput {
-  /** 助手名：全局唯一（忽略大小写），用户可见；改名走 rename()。 */
+  /** Assistant name: globally unique (case-insensitive), user-visible; use rename() to change it. */
   name: string
-  /** 频道标签的缺省值：会话标题 = `助手名 - 频道标签`；缺省用模板名。 */
+  /** Default channel label: session title = `assistant name - channel label`; defaults to the template name. */
   label?: string
-  /** 插件内部静态硬编码的模板 id。 */
+  /** Template id statically hardcoded inside the plugin. */
   templateId: string
 
-  /** bot = 平台侧机器人账号；owner = 主人账号（建 issue 的 assignee/assigner）。 */
+  /** bot = bot account on the platform; owner = owner account (assignee/assigner when creating issues). */
   account: { bot: string; owner: string }
 
   /**
-   * 人设底座正文 → `partner/<appId>/persona/person.md`。
-   * **只在该模板的库首次创建时生效**：同模板的第二个应用传了也会被忽略（记 `persona-ignored`）。
-   * 缺省用模板里的 `persona`；都不给就建空文件。
+   * Persona base text -> `partner/<appId>/persona/person.md`.
+   * **Only takes effect when this template's library is first created**: passing it for a second app of the same template is ignored (logged as `persona-ignored`).
+   * Defaults to the template's `persona`; if neither is given, an empty file is created.
    */
   persona?: string
 
   /**
-   * 模板包之外的额外资源，**只在库首次创建时解包**；后续应用传入会被忽略（记 `resources-ignored`）。
-   * 这就是"页面上配置知识库 / 技能库 / 记忆库"要传的东西。
+   * Extra resources outside the template package, **unpacked only when the library is first created**; later apps pass values that are ignored (logged as `resources-ignored`).
+   * This is what "configure knowledge / skills / memory libraries on the page" passes.
    */
   resources?: {
     knowledge?: readonly ResourceSource[]
@@ -605,21 +605,21 @@ export interface CreateAppInput {
     memory?: readonly ResourceSource[]
   }
 
-  /** 一般不用传：importDirectory()/迁移旧数据时才显式指定 UUID。 */
+  /** Usually unnecessary: specify a UUID explicitly only for importDirectory()/migrating old data. */
   appId?: string
 }
 
 export type ResourceSource =
-  | { kind: 'file'; fileId: string; sha256?: string }   // teamwork 文件（zip 或单文件）
-  | { kind: 'path'; path: string }                      // 本机绝对路径（文件或目录）
+  | { kind: 'file'; fileId: string; sha256?: string }   // teamwork file (zip or single file)
+  | { kind: 'path'; path: string }                      // local absolute path (file or directory)
 
 export type CreateAppResult =
-  | { ok: true; created: true; app: ImpAppView; report: InitReport }   // 新建成功
-  | { ok: true; created: false; app: ImpAppView }                      // 同名已存在，幂等返回
+  | { ok: true; created: true; app: ImpAppView; report: InitReport }   // created successfully
+  | { ok: true; created: false; app: ImpAppView }                      // same name already exists; idempotent return
   | { ok: false; error: CreateError; detail?: string }
 
 type CreateError =
-  | 'name-taken'                                        // 同名（忽略大小写）已存在
+  | 'name-taken'                                        // same name (case-insensitive) already exists
   | 'invalid-name'
   | 'invalid-label'
   | 'template-not-found'
@@ -698,15 +698,15 @@ export type RemoveResult =
   "tracks": {
     "<appId>": {
       "<trackId>": {
-        "trackId": "…",               // imp 生成的 UUID；创建后永不变
-        "label": "测试群",              // 群名 / 工号；拼标题用
-        "issueId": "<uuid>",           // 当前主 issue
-        "previousIssueIds": ["…"],     // 换下来的，最新在前，≤5
-        "lastMsgId": "1839203…",       // 见 §4.1.2，去重游标
-        "recentMsgIds": ["…"],          // 环形，≤200
-        "createdAt": 0,                // 这条助手频道第一次来消息
-        "updatedAt": 0,                // 本记录最后一次写入
-        "lastTurnAt": 0                // 最后一次 send() 成功
+        "trackId": "…",               // UUID generated by imp; never changes after creation
+        "label": "测试群",              // group name / account ID; used to build the title
+        "issueId": "<uuid>",           // current main issue
+        "previousIssueIds": ["…"],     // replaced issues, newest first, <=5
+        "lastMsgId": "1000000…",       // see §4.1.2, deduplication cursor
+        "recentMsgIds": ["…"],          // ring buffer, <=200
+        "createdAt": 0,                // first message on this assistant channel
+        "updatedAt": 0,                // last write to this record
+        "lastTurnAt": 0                // last successful send()
       }
     }
   }
@@ -722,7 +722,7 @@ export type RemoveResult =
 | 每批消息写出成功 | `lastTurnAt` |
 | 助手频道标签变更（插件调用 `relabel()`） | 只写 `label`；标题要不要跟着改，由插件再调 `retitle()` |
 
-**换 issue 的三个触发条件**（任一命中就换，和 welink 一致）：
+**换 issue 的三个触发条件**（任一命中就换，和 legacy IM platform 一致）：
 
 1. `issue.get(issueId)` 返回 404 / not_found；
 2. issue 处于终态：`abandoned` / `failed`；
@@ -798,7 +798,7 @@ imp **不为助手频道建会话**，所以 `sessionId` 是外生的。唯一�
   "links": {
     "<issueId>": {
       "assigneeTaskId": "t-…",
-      "assigneeSessionId": "session-…",     // ← 要这个
+      "assigneeSessionId": "session-…",     // <- this is the field we need
       "assignerSessionId": "…",
       "lastSeenAt": 0, "lastCommentAt": 0
     }
@@ -806,7 +806,7 @@ imp **不为助手频道建会话**，所以 `sessionId` 是外生的。唯一�
 }
 ```
 
-**只读纪律**（照抄 welink `IssueLinkWatcher`，castboard 已有同款可直接对照）：
+**只读纪律**（照抄 legacy IM platform `IssueLinkWatcher`，castboard 已有同款可直接对照）：
 
 | 纪律 | 为什么 |
 |---|---|
@@ -817,7 +817,7 @@ imp **不为助手频道建会话**，所以 `sessionId` 是外生的。唯一�
 | `revision` 没变不重算 | 原子写（tmp+fsync+rename），任何时刻读都完整，不需要锁 |
 
 **白名单护栏**：全局 `session/event` 监听是"每个会话的每条事件"都会进来，**必须先查 `Set<sessionId>` 再做事**，
-未命中才重建一次。welink 在这踩过：14 秒 893 行日志。
+未命中才重建一次。legacy IM platform 在这踩过：14 秒 893 行日志。
 
 ---
 
@@ -935,7 +935,7 @@ persona / protocol 要进**助手会话**，但那个会话是 castboard 拉起�
 persona 末尾留一块**扩展区**，接入插件可以往里加自己的子 XML。插件只返回数据，imp 负责转义、排序、截断。
 
 ```ts
-/** 插件能看到的全部上下文；刻意不含 track / issue / 会话（persona 按助手生成、多频道共用）。 */
+/** Everything the plugin can see; deliberately excludes track / issue / session (persona is per-assistant and shared across channels). */
 export interface ImpPersonaBlockContext {
   readonly appId: string
   readonly appName: string
@@ -943,23 +943,23 @@ export interface ImpPersonaBlockContext {
   readonly libraryDir: string
 }
 
-/** 回调返回这个形状：标签、属性、正文行，没有 XML 字符串。 */
+/** The callback returns this shape: tag, attributes, body lines; no XML string. */
 export interface ImpPersonaBlockContent {
   tag: string                                    // ^[a-z][a-z0-9_]*$
-  attrs?: Readonly<Record<string, string>>       // ≤4 个
-  hint?: string                                  // 进 hint 属性
-  lines: readonly string[]                       // ≤8 行，每行单行
+  attrs?: Readonly<Record<string, string>>       // <=4
+  hint?: string                                  // becomes the hint attribute
+  lines: readonly string[]                       // <=8 lines, one line each
 }
 
 export interface ImpPersonaBlock {
-  id: string                                     // 全局唯一，重复报错 persona-block-taken
+  id: string                                     // globally unique; duplicates raise persona-block-taken
   labels: readonly string[]
-  order?: number                                 // 缺省 100
+  order?: number                                 // defaults to 100
   render: (ctx: ImpPersonaBlockContext) => ImpPersonaBlockContent | undefined
 }
 
 export interface PersonaBlockRegistry {
-  register(block: ImpPersonaBlock): () => void   // 返回 disposer
+  register(block: ImpPersonaBlock): () => void   // returns a disposer
   list(): readonly ImpPersonaBlock[]
 }
 ```
@@ -1010,17 +1010,17 @@ ctx.effect(() => imp.personaBlocks.register({
 
 ```ts
 export interface ImpContextRegistration {
-  /** 全局唯一，`[a-z0-9][a-z0-9-]{0,31}`。 */
+  /** Globally unique, `[a-z0-9][a-z0-9-]{0,31}`. */
   id: string
-  position?: 'before' | 'after'     // 默认 after；before 落在 persona 之前
-  order?: number                    // 默认 100
-  /** 具名上下文的 section 名（GUI 里显示这行）；缺省 = `imp-<label>-context-<id>`。 */
+  position?: 'before' | 'after'     // defaults to after; before places it ahead of persona
+  order?: number                    // defaults to 100
+  /** Section name for the named context (shown as this row in the GUI); defaults to `imp-<label>-context-<id>`. */
   name?: string
-  /** 适用范围：默认全部助手；给了模板 id 就只对该模板的助手生效。 */
+  /** Scope: all assistants by default; with template ids, only assistants of those templates. */
   templates?: readonly string[]
   /**
-   * 返回这个具名上下文的**子节点**；imp 用 `<imp_<label>_context_<id>>` 包起来。
-   * 返回 undefined / 空数组 = 这一轮不渲染。
+   * Return the **child nodes** of this named context; imp wraps them in `<imp_<label>_context_<id>>`.
+   * Returning undefined / an empty array means not rendered this round.
    */
   render: (input: ImpContextInput) => readonly ImpXmlNode[] | undefined
 }
@@ -1033,7 +1033,7 @@ export interface ImpContextInput {
 }
 
 export interface ContextRegistry {
-  register(registration: ImpContextRegistration): () => void   // 返回注销函数，进 ctx.effect
+  register(registration: ImpContextRegistration): () => void   // returns an unregister function; register inside ctx.effect
   list(): readonly ImpContextRegistration[]
 }
 ```
@@ -1159,9 +1159,9 @@ imp 只产出这一份平台中立的 guidance，换一个 IM 平台不需要改
 
 ```
 src/host/context/
-├── sections.ts            # section 名与 order 常量
+├── sections.ts            # section names and order constants
 ├── xml.ts                 # escapeXml / escapeXmlAttr / truncate
-├── persona-context.ts     # 人格上下文
+├── persona-context.ts     # persona context
 │     buildPersonaXml(input)   → <imp_qq_persona>
 │     assistantXml(input)      → <assistant>
 │     personaTextXml(input)    → <persona>
@@ -1169,11 +1169,11 @@ src/host/context/
 │     disciplineXml(input)     → <discipline>
 │     librariesXml(input)      → <libraries>
 │       └─ indexXml / libraryXml / skillsXml / channelXml（内部）
-├── guidance-context.ts    # 协作规则
+├── guidance-context.ts    # collaboration rules
 │     buildGuidanceXml(input)  → <imp_qq_protocol>
 │     incomingXml / conclusionXml / beforeWorkXml / issuesXml /
 │     permissionXml / rememberXml / dispatchXml / relayXml / safetyXml
-├── custom-context.ts      # 接入插件注册的自定义上下文：节点 → <imp_qq_context_<id>>
+├── custom-context.ts      # custom context registered by access plugins: nodes -> <imp_qq_context_<id>>
 └── index.ts               # barrel
 ```
 
@@ -1220,21 +1220,21 @@ attachAgentContext(agentCtx, {
 
 ```ts
 export interface ImpMessageCallbacks {
-  /** 出向：按模板 label 注册投递器，一个 label 一个；重复注册抛错。 */
+  /** Outbound: register a deliverer per template label, one per label; duplicate registration throws. */
   onResponse(label: string, deliver: ImpDeliver): () => void
 
-  /** 可选：入向附件的落地（频道自己下载/解密/签名 → 本地绝对路径）；一个 label 一个。 */
+  /** Optional: materialize inbound attachments (the channel downloads/decrypts/signs -> local absolute path); one per label. */
   onDownload(label: string, download: ImpAttachmentDownloader): () => void
 
-  /** 可选：平台能力探测（是否支持群、图片、文件、链接）。 */
+  /** Optional: platform capability probe (groups, images, files, links). */
   setCapabilities(label: string, capabilities: ImpPlatformCapabilities): () => void
 }
 
-/** 下载器签名：imp 只认「远程描述 → 本地路径」，看不懂平台句柄。 */
+/** Downloader signature: imp only understands "remote descriptor -> local path"; it does not understand platform handles. */
 export type ImpAttachmentDownloader = (attachment: ImpRemoteAttachment) => Promise<ImpLocalAttachment>
 
 export interface ImpLocalAttachment {
-  readonly path: string          // 绝对路径，唯一的必填项
+  readonly path: string          // absolute path, the only required field
   readonly name?: string
   readonly size?: number
   readonly mime?: string
@@ -1257,7 +1257,7 @@ export interface ImpPlatformCapabilities {
 ```jsonc
 {
   "text": "要发出去的正文",
-  "attachments": ["C:\\…\\a.png", "D:\\…\\report.pdf"],   // 可选，绝对路径
+  "attachments": ["C:\\…\\a.png", "D:\\…\\report.pdf"],   // optional, absolute paths
   "silent": false
 }
 ```
@@ -1288,15 +1288,15 @@ exec.agent.id (sessionId)
 ```ts
 export interface ImpInboundMessage {
   appId: string
-  /** IM 侧对话标识：单聊一个人一条、群一条；imp 不关心里面是什么。 */
+  /** IM-side conversation identifier: one per direct chat, one per group; imp does not care what it contains. */
   trackId: string
-  /** 助手频道可读标识（群名 / 工号）；拼标题用，缺省用 app.label。 */
+  /** Human-readable assistant channel label (group name / account ID); used to build the title, defaults to app.label. */
   channelLabel?: string
   text?: string
   author: { account: string; displayName?: string }
   atMe?: boolean
   attachments?: readonly ImpRemoteAttachment[]   // image | file | link
-  msgId?: string                                  // 去重键（有界集合 + 持久化游标）
+  msgId?: string                                  // deduplication key (bounded set + persisted cursor)
   at?: number
 }
 
@@ -1304,7 +1304,7 @@ export interface ImpRemoteAttachment {
   kind: 'image' | 'file' | 'link'
   name?: string
   url?: string
-  /** 频道自己下载好时直接给绝对路径。 */
+  /** Supply the absolute path directly when the channel has already downloaded the file. */
   path?: string
   size?: number
   mime?: string
@@ -1367,22 +1367,22 @@ castboard 有两条投递路径：本地工具写完评论立刻调 `deliverer.d
 ### 7.5 MessageRouter API
 
 ```ts
-/** 接入插件提供的“投递器”：把消息送到平台。 */
+/** "Deliverer" provided by the access plugin: sends a message to the platform. */
 export type ImpDeliver = (message: ImpOutboundMessage) => Promise<ImpDeliveryResult> | ImpDeliveryResult
 
 export interface ImpDeliveryResult {
   ok: boolean
-  /** 平台消息 id，仅用于日志与工具输出，不进系统提示词。 */
+  /** Platform message id, used only in logs and tool output, never in the system prompt. */
   deliveredTo?: string
   error?: string
 }
 
 export interface MessageRouter {
-  /** 入向：接入插件把一条 IM 消息交给助手。内部完成去重、建单、上传附件、写评论。 */
+  /** Inbound: the access plugin hands an IM message to the assistant. Internally handles deduplication, issue creation, attachment upload, comment writing. */
   ingest(input: ImpInboundMessage): Promise<SendResult>
-  /** 出向：按模板 label 注册投递器；一个 label 只能有一个，返回注销函数。 */
+  /** Outbound: register a deliverer per template label; at most one per label, returns an unregister function. */
   onResponse(label: string, deliver: ImpDeliver): () => void
-  /** 供工具调用：sessionId → 路由目标（拿不到就明确报错）。 */
+  /** For tool calls: sessionId -> routing target (explicit error when unavailable). */
   resolveSession(sessionId: string): Promise<ImpRoute | undefined>
   status(): MessageRouterStatus
 }
@@ -1399,7 +1399,7 @@ export interface MessageRouter {
 #### 服务面（首选）
 
 ```ts
-// castboard 侧：apply 时 provide，runtime 起来后由它自己的 InteractionService 供数
+// castboard side: provide during apply; once runtime is up, its own InteractionService supplies the data
 ctx.provide('castboard', {
   interactions: {
     list(): Promise<readonly CastboardInteraction[]>          // { id, kind, sessionId, title, body, options?, multiSelect?, createdAt }
@@ -1450,7 +1450,7 @@ Rejected: assistant sessions are read-only. Dispatch a child issue to write file
 #### 接口
 
 ```ts
-/** 接入插件提供的“提问/审批投递器”。 */
+/** "Question/approval deliverer" provided by the access plugin. */
 export type ImpInteractionDeliver = (event: ImpInteractionEvent) => Promise<void> | void
 
 export interface ImpInteractionEvent {
@@ -1467,21 +1467,21 @@ export interface ImpInteractionEvent {
     multiSelect?: boolean
     createdAt: number
   }
-  /** 仅 closed：answered / rejected / cancelled / expired */
+  /** closed only: answered / rejected / cancelled / expired */
   outcome?: string
 }
 
 export interface InteractionBridge {
-  /** 按模板 label 注册；一个 label 只能有一个，返回注销函数。 */
+  /** Register per template label; at most one per label, returns an unregister function. */
   onInteraction(label: string, deliver: ImpInteractionDeliver): () => void
-  /** 用户答复：审批给 approved，提问给 answer 或 selected。 */
+  /** User answer: approval gets approved, question gets answer or selected. */
   answer(input: {
     interactionId: string
     approved?: boolean
     answer?: string
     selected?: readonly string[]
   }): Promise<'answered' | 'not-found' | 'invalid'>
-  /** 用户忽略 / 关闭卡片。 */
+  /** User ignores / closes the card. */
   cancel(interactionId: string): Promise<'cancelled' | 'not-found'>
 }
 ```
@@ -1535,37 +1535,37 @@ ctx.effect(() => imp.interactions.onInteraction('qq', deliver))
 
 ```ts
 export interface ImpService {
-  // 模板：插件 apply 时发布一次
+  // templates: published once when the plugin applies
   readonly templates: TemplateRegistry
   //   list() / get(id) / publish(draft) / remove(id) / validate(draft)
 
-  // 助手：每个机器人 / 人格一个
+  // assistants: one per bot / persona
   readonly apps: AppRegistry
-  //   create(input) → { ok, created, app: ImpAppView, report }   libraryDir 一并返回
+  //   create(input) -> { ok, created, app: ImpAppView, report }  returns libraryDir too
   //   get(id) / list() / byName(name) / rename(id,name) / retemplate(id,templateId)
-  //   readProfile(id) → { appId, name, persona, skills }        设定只读这里
-  //   updateProfile(id,{name?,persona?,skills?}) → { ok, profile? }  设定只写这里
+  //   readProfile(id) -> { appId, name, persona, skills }        read settings here only
+  //   updateProfile(id,{name?,persona?,skills?}) -> { ok, profile? }  write settings here only
   //   reinitialize(id) / remove(id,{keepLibrary})
 
-  // 频道：接入插件自己的会话范围（单聊 / 群）对应一条
+  // channels: one per access-plugin conversation scope (direct chat / group)
   readonly tracks: TrackRegistry
-  //   createTrack(appId,{label}) → { appId, trackId, label, createdAt, issueId? }
+  //   createTrack(appId,{label}) -> { appId, trackId, label, createdAt, issueId? }
   //   tracks(appId) / trackOfIssue(issueId) / resolveSession(appId,trackId)
 
-  // 入向 / 出向
+  // inbound / outbound
   readonly messages: MessageRouter
   //   send(input) / resolveSession(sessionId) / status()
   //   onResponse(label,deliver) / onDownload(label,download) / setCapabilities(label,caps)
 
-  // 交互：审批与提问
+  // interactions: approvals and questions
   readonly interactions: InteractionBridge
   //   onInteraction(label,deliver) / answer(input) / cancel(id)
 
-  // 上下文扩展
+  // context extensions
   readonly contexts: ContextRegistry            // register(item)
   readonly personaBlocks: PersonaBlockRegistry  // register(block)
 
-  // 蒸馏通道
+  // distillation channels
   readonly distillChannels: DistillChannelRegistry   // register(channel) / list()
 
   status(): ImpStatus
@@ -1590,18 +1590,18 @@ export interface ImpService {
 
 ```
 storages/imp/partner/<appId>/
-├── index.md                 # 全局索引（蒸馏重建，覆盖 persona 与 memory）
-├── persona/                 # 人格库：我是谁、守什么、和谁
-│   ├── person.md            #   人格底座（创建参数写入，只有人能改）
-│   ├── character.md         #   性格（正文注入）
-│   ├── discipline.md        #   纪律（内置安全段 + 提取的规矩）
-│   ├── goals.md             #   目标账本
-│   ├── places.md            #   空间认知：常去的工作区 / 机器 / 群
-│   └── relationships/       #   人际关系：一人 / 一个助手一个文件
-├── skills.json              # 技能库：单文件 k/v 列表（名称 + 怎么用），记用户偏好的技能 / MCP / 工作流
-├── memory/                  # 记忆体：结构化文档树（§8.1.1）
-├── issues.json              # 宿主维护的 issue 投影（§4.9）
-└── queue/<channel>.jsonl    # 待蒸馏队列（工具只 append）
+├── index.md                 # global index (rebuilt by distillation, covers persona and memory)
+├── persona/                 # persona library: who I am, what I hold to, whom I know
+│   ├── person.md            #   persona base (written from creation parameters; only a human can edit it)
+│   ├── character.md         #   character (injected as body text)
+│   ├── discipline.md        #   discipline (built-in safety section + extracted rules)
+│   ├── goals.md             #   goals ledger
+│   ├── places.md            #   spatial awareness: workspaces / machines / groups visited often
+│   └── relationships/       #   relationships: one file per person / assistant
+├── skills.json              # skill library: single-file k/v list (name + how to use), records user-preferred skills / MCP / workflows
+├── memory/                  # memory: structured document tree (§8.1.1)
+├── issues.json              # host-maintained issue projection (§4.9)
+└── queue/<channel>.jsonl    # queue awaiting distillation (tools append only)
 ```
 
 **三库的边界（谁写什么，必须硬）**：
@@ -1622,15 +1622,15 @@ storages/imp/partner/<appId>/
 
 ```
 memory/
-├── events/                  # L2 事件流：最近 90 天，只追加
+├── events/                  # L2 event stream: last 90 days, append-only
 │   └── 2026-12/2026-12-01.md
-├── topics/                  # L1 知识页：是什么 / 结论 / 为什么
+├── topics/                  # L1 knowledge pages: what / conclusion / why
 │   └── client-bundle.md
-├── projects/                # L1 空间页：仓库 / 机器 / 长期任务
+├── projects/                # L1 space pages: repositories / machines / long-running tasks
 │   └── furina.md
-├── lessons.md               # L1 方法页：这类活怎么做
-├── errors.md                # L1 错误页：别怎么做
-└── archive/                 # 更早的：月度摘要
+├── lessons.md               # L1 method pages: how to do this kind of work
+├── errors.md                # L1 error pages: what not to do
+└── archive/                 # older material: monthly summaries
     └── 2026-11.md
 ```
 
@@ -1779,23 +1779,23 @@ DSH 本体仓库，插件源码在这。
 
 ```
 scaffold/
-├── .version                     # 插件版本号；一致就整份跳过
-├── index.md                     # 索引骨架：用法行 + 各栏表头 + 上限
-├── skills.json                  # []（空数组）
+├── .version                     # plugin version; if unchanged, skip the whole scaffold
+├── index.md                     # index skeleton: usage line + section headers + caps
+├── skills.json                  # [] (empty array)
 ├── persona/
-│   ├── person.md                # 空（创建时用参数写）
-│   ├── character.md             # 只有章节：## 习惯 / ## 雷区 / ## 偏好
-│   ├── discipline.md            # 内置安全段全文
-│   ├── goals.md                 # 表头：进行中 / 最近完成 / 停滞 / 放弃
-│   ├── places.md                # 表头：名字 / 位置 / 是什么
+│   ├── person.md                # empty (written from parameters at creation)
+│   ├── character.md             # sections only: ## Habits / ## Triggers / ## Preferences
+│   ├── discipline.md            # full built-in safety section
+│   ├── goals.md                 # headers: active / recently completed / stalled / abandoned
+│   ├── places.md                # headers: name / location / what it is
 │   └── relationships/
-│       └── _template.md         # 一人 / 一助手文件的骨架
+│       └── _template.md         # skeleton for one person / one assistant file
 └── memory/
-    ├── lessons.md               # 只有 "# 方法"
-    ├── errors.md                # 表头：日期 / 场景 / 错误 / 原因 / 避免
-    ├── topics/_template.md      # 一句话 / 结论 / 为什么 / 待验证 / 来源
-    ├── projects/_template.md    # 是什么 / 位置与入口 / 怎么跑 / 注意事项 / 我在这做过
-    └── events/_template.md      # 每条：## HH:MM · 地点 · 来源 + 四段
+    ├── lessons.md               # only "# Methods"
+    ├── errors.md                # headers: date / trigger / mistake / cause / avoid
+    ├── topics/_template.md      # one line / conclusion / why / to verify / sources
+    ├── projects/_template.md    # what it is / location and entry points / how to run / caveats / what I did here
+    └── events/_template.md      # per event: ## HH:MM · place · source + four sections
 ```
 
 **启动时落盘一次（多进程安全）**：
@@ -1852,9 +1852,9 @@ scaffold/
 ```ts
 import { ensureAgentExecutor } from '@meiyukichan/dsh-magica-spellbook/agent'
 
-const resolution = ensureAgentExecutor(ctx, 'dsh')     // 缺执行器 → 馆长不跑，记 agent-unavailable
+const resolution = ensureAgentExecutor(ctx, 'dsh')     // no executor -> curator does not run; log agent-unavailable
 const handle = await resolution.executor.start({
-  sessionId: savedSessionId,                           // undefined = 新建
+  sessionId: savedSessionId,                           // undefined = create new
   cwd: join(impRoot, 'partner'),
   title: '我的助手馆长',
   ttlMs: 2 * 60 * 60_000,
@@ -1864,8 +1864,8 @@ const handle = await resolution.executor.start({
   context: [{ name: 'imp-curator-protocol', text: buildCuratorProtocol() }],
   setup: async agentCtx => {
     const prompt = agentCtx.get('systemPrompt')
-    // 与 castboard 一样：section 已存在会抛 "already registered"，用这个探测它是否还在
-    try { prompt?.section({ name: 'imp-curator-protocol', order: 120, text: buildCuratorProtocol() }) } catch { /* 已挂 */ }
+    // same as castboard: an existing section throws "already registered", so use it to probe whether it is still there
+    try { prompt?.section({ name: 'imp-curator-protocol', order: 120, text: buildCuratorProtocol() }) } catch { /* already attached */ }
     agentCtx.on?.('session/event', (_s, event) => {
       if ((event as { type?: string } | undefined)?.type === 'compaction/end') compacted = true
     })
@@ -1903,7 +1903,7 @@ if (settlement.completed) await handle.waitForQuiescence?.()
 ```jsonc
 {
   "version": 1,
-  "sessionId": "…",                  // 空串 = 上一拍丢弃了会话，下一拍新建
+  "sessionId": "…",                  // empty string = previous tick discarded the session; create a new one next tick
   "queues": { "<appId>": { "persona": { "consumed": 12 }, "memory": { "consumed": 40 }, "skill": { "consumed": 0 } } },
   "lastDrainAt": 0,
   "lastDrainOk": true,
@@ -1952,7 +1952,7 @@ tick:
 
 ```ts
 type Snapshot = Map<string, { mtimeMs: number; size: number }>
-// written = 新增 || mtimeMs/size 变化 || 删除
+// written = added || mtimeMs/size changed || deleted
 ```
 
 - 用 `mtimeMs` 而非 `mtime`，避免同秒内两次写被判成“没变”；
@@ -2124,53 +2124,53 @@ You are ready. No batch is waiting; do nothing and wait for the next wake-up.
 自定义通道由**接入插件在自己的代码里注册**（不在模板里声明——模板是数据，不该携带行为语义）：
 
 ```ts
-/** 渲染单元：text / lines / children 三选一；由 imp 转义并截断，插件不写 XML。 */
+/** Render unit: exactly one of text / lines / children; imp escapes and truncates, plugins never write XML. */
 export interface ImpXmlNode {
   tag: string                                    // ^[a-z][a-z0-9_]*$
-  attrs?: Readonly<Record<string, string>>       // ≤4 个，键同规则
-  text?: string                                  // ≤200 字，单行
-  lines?: readonly string[]                      // ≤16 行，每行单行
-  children?: readonly ImpXmlNode[]               // ≤2 层
+  attrs?: Readonly<Record<string, string>>       // <=4; keys follow the same rule
+  text?: string                                  // <=200 chars, single line
+  lines?: readonly string[]                      // <=16 lines, one line each
+  children?: readonly ImpXmlNode[]               // <=2 levels
 }
 
 export interface ImpDistillChannel {
-  /** 全局唯一：`[a-z0-9-]{1,32}`；不能与三个默认通道（persona / skill / memory）重名。 */
+  /** Globally unique: `[a-z0-9-]{1,32}`; must not collide with the three default channels (persona / skill / memory). */
   id: string
-  /** 只对这些模板 label 的助手生效，例如 `['qq']`。 */
+  /** Applies only to assistants of these template labels, e.g. `['qq']`. */
   labels: readonly string[]
   label: { zh: string; en: string }
 
-  /** 写入目标（相对助手根），用于成功判定与越界检测；**至少一个**。 */
+  /** Write targets (relative to the assistant root), used for success checks and out-of-scope detection; **at least one**. */
   targets: readonly string[]
 
-  /** 每轮注入的通道指引：写什么、写到哪、什么算完成。 */
+  /** Per-round channel guidance: what to write, where to write it, what counts as done. */
   guidance: string | ((input: ImpChannelGuidanceInput) => string)
 
   /**
-   * protocol 扩展：返回数据节点，imp 统一转义与截断；插在 `</relay>` 之后。
+   * Protocol extension: returns data nodes; imp escapes and truncates uniformly; inserted after `</relay>`.
    */
   renderProtocol?: (input: ImpProtocolContext) => readonly ImpXmlNode[] | undefined
 
-  /** ① persona 里的摘要块：告诉助手“这个通道里有什么、什么时候去看”。 */
+  /** 1. Summary block in persona: tells the assistant what this channel contains and when to look. */
   summary?: {
-    /** 一句话：什么时候来看。 */
+    /** One line: when to come here. */
     hint: string
-    /** 条目：name + 一句话；单通道 ≤8 条，所有通道合计 ≤200 字。 */
+    /** Entries: name + one line; <=8 entries per channel, <=200 chars across all channels. */
     entries: readonly { name: string; description: string }[]
   }
 
-  /** ② 该通道的文档模板：注册时并入模板 JSON，加载后落到 `scaffold/<channelId>/`。 */
-  templates?: Readonly<Record<string, string>>   // 相对路径 → 内容；≤16 个文件，单文件 ≤32KB
+  /** 2. Document templates for this channel: merged into the template JSON at registration, written to `scaffold/<channelId>/` on load. */
+  templates?: Readonly<Record<string, string>>   // relative path -> content; <=16 files, <=32KB per file
 
-  /** ③ 每轮上下文扩展：只返回数据节点，标准字段（app_id / cwd / batch 等）由 imp 组装。 */
+  /** 3. Per-round context extension: returns data nodes only; standard fields (app_id / cwd / batch, etc.) are assembled by imp. */
   renderContext?: (input: ImpChannelContext) => readonly ImpXmlNode[] | undefined
 
-  /** 往 imp_note 工具描述里追加的一行。 */
+  /** One line appended to the imp_note tool description. */
   toolHint?: string
 }
 
 export interface DistillChannelRegistry {
-  register(channel: ImpDistillChannel): () => void   // disposer，进 ctx.effect
+  register(channel: ImpDistillChannel): () => void   // disposer; register inside ctx.effect
   list(): readonly ImpDistillChannel[]
 }
 ```
@@ -2227,7 +2227,7 @@ export interface DistillChannelRegistry {
 <index>…\scaffold\docs\index.md</index>
 <new_item>…\scaffold\docs\item\_template.md</new_item>
 </templates>
-<!-- renderContext 返回的节点插在这里 -->
+<!-- Nodes returned by renderContext are inserted here -->
 </imp_curator_context>
 ```
 
@@ -2274,13 +2274,13 @@ export interface DistillChannelRegistry {
 
 ```jsonc
 {
-  "at": "2026-12-02T10:20:00+08:00",   // ISO 8601，带时区；馆长按它分日期
+  "at": "2026-12-02T10:20:00+08:00",   // ISO 8601 with timezone; the curator uses it to assign dates
   "channel": "memory",
   "kind": "task",
   "outcome": "done",                    // done / partial / failed
   "appId": "3f9c2d1e-…",
-  "trackId": "b2c4d1e0-…",              // 可缺省
-  "issueId": "c657e05f-…",              // 可缺省
+  "trackId": "b2c4d1e0-…",              // optional
+  "issueId": "c657e05f-…",              // optional
   "who": "r1001",
   "what_done": "…",
   "errors": "…",
@@ -2350,7 +2350,7 @@ export const IMP_RESPONSE_TOOL = defineTool({
 
 export const IMP_NOTE_TOOL = defineTool({
   name: 'imp_note',
-  // 基础描述 + 每个通道一行 toolHint（三个默认通道也各有一行）
+  // base description + one toolHint line per channel (each of the three default channels has one too)
   description: [
     'Record a note into the assistant\'s libraries; a resident curator distills the queue into documents later.',
     'Call it only when the imp persona context has been injected into this session.',
@@ -2499,11 +2499,11 @@ export const IMP_NOTE_TOOL = defineTool({
 
 ```
 tests/fixtures/
-├── home/                      # 临时 DSH_HOME 的模板（每用例拷一份）
-├── link/castboard-link.json   # 假关系表：issueId → assigneeSessionId
-├── teamwork/                  # 假共享库：issue / comment / file 的内存实现
-├── platform/                  # 假接入插件：记录投递、可控失败
-└── templates/                 # 样例模板 JSON（合法 / 各种非法）
+├── home/                      # template for the temporary DSH_HOME (copied once per test case)
+├── link/castboard-link.json   # fake relation table: issueId -> assigneeSessionId
+├── teamwork/                  # fake shared store: in-memory implementation of issue / comment / file
+├── platform/                  # fake access plugin: records deliveries, supports controlled failures
+└── templates/                 # sample template JSON (valid / various invalid cases)
 ```
 
 | 夹具 | 用途 |
@@ -2642,7 +2642,7 @@ tests/fixtures/
 Cordis `Config` 只提供启动初值，优先级 **env > settings 文件 > Config > 默认值**。
 
 ```jsonc
-// storages/imp/imp.settings.json   ← 只写显式设置过的键
+// storages/imp/imp.settings.json   <- only explicitly set keys are written
 {
   "distillInterval": "1h",
   "distillFirstDelay": "15s",
@@ -2794,7 +2794,7 @@ imp 只存“结构”和“关系”，不存内容的第二份。恢复时先�
 | d.md（脱敏全景） | 装配顺序、服务依赖表、身份回调、租约、去重、附件、日志速查 | 模板/应用显式建模；接入插件作为唯一平台接入点 |
 
 `dsh-magica-imp` 与 `dsh-magica-im`（空包）的关系：**本计划落在 `dsh-magica-imp`**；
-`dsh-magica-im` 暂不处理，若将来要落地具体平台实现，可作为 `dsh-magica-imp-qq` / `-welink` 的同级包。
+`dsh-magica-im` 暂不处理，若将来要落地具体平台实现，可作为 `dsh-magica-imp-qq` / `-legacy-im` 的同级包。
 
 ---
 

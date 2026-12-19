@@ -1,10 +1,10 @@
 /**
- * 「设置 → Pwa 桌面」整页设置。
+ * Full-page "Settings → PWA Desktop" settings.
  *
- * 布局对齐邻居插件的设置页：顶部是章节标题 + 说明，中间是设置行，底部是保存按钮
- * （与官方 `SettingsForm` 的 footer 一致：只有点保存才写盘，离开页面丢弃草稿）。
- * 组件不接触 ctx：`t` 来自 slot 的 `locale: NS`；状态和写入来自 slot `inject` 的
- * `hooks.settings`（useSettings）与 `load / update / save / discard`。
+ * The layout follows neighboring plugin settings pages: section title + description at the top, setting rows in the middle,
+ * and a Save button at the bottom (same as the official `SettingsForm` footer: only Save writes to disk, leaving the page discards the draft).
+ * Components never touch ctx: `t` comes from the slot's `locale: NS`, and state and writes come from the slot `inject`'s
+ * `hooks.settings` (useSettings) and `load / update / save / discard`.
  * @module dsh-magica-pwa/client/PwaDesktopSection
  */
 import { useEffect, useRef } from 'react'
@@ -46,7 +46,7 @@ export function PwaDesktopSection({ t, useSettings, load, update, save, discard 
     load()
   }, [load])
 
-  // 官方 SettingsForm 语义：离开页面丢弃所有未保存的修改。
+  // Official SettingsForm semantics: leaving the page discards all unsaved changes.
   useEffect(() => () => { discardRef.current() }, [])
 
   const header = (

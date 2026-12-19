@@ -1,6 +1,7 @@
 /**
- * 看板设置文件（`castboard.settings.yaml`）：YAML 子集读写、整对象替换、手改即生效、
- * 坏文件降级、旧台账 settings 迁移，以及只读窗口不落盘。
+ * Board settings file (`castboard.settings.yaml`): YAML subset read/write, whole-object
+ * replacement, hand edits take effect immediately, bad-file fallback, legacy ledger settings
+ * migration, and no disk writes in a read-only window.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -26,9 +27,9 @@ test('路径：设置文件与台账同目录，叫 castboard.settings.yaml', ()
 test('YAML 子集：扁平 key: value 往返，注释/空行/文档标记/null 都可读', () => {
   const text = [
     '\uFEFF---',
-    '# 注释行',
+    '# comment line',
     "",
-    'maxConcurrent: 4   # 行尾注释',
+    'maxConcurrent: 4   # trailing comment',
     'autoRoute: false',
     'portraitRunOnStart: true',
     'commentsEnabled: TRUE',
@@ -60,7 +61,7 @@ test('YAML 子集：缩进 / 缺值 / 引号未闭合都报可读错误', () => 
 test('写出：只有显式字段，带格式头，且能被自己读回', () => {
   const value = { maxConcurrent: 5, autoRoute: false, portraitRunOnStart: true, defaultPermission: 'read-only' } as const
   const text = serializeSettingsYaml(value)
-  assert.match(text, /^# castboard 看板设置/)
+  assert.match(text, /^# castboard settings/)
   assert.match(text, /^maxConcurrent: 5$/m)
   assert.match(text, /^autoRoute: false$/m)
   assert.match(text, /^portraitRunOnStart: true$/m)
@@ -70,17 +71,18 @@ test('写出：只有显式字段，带格式头，且能被自己读回', () =>
 })
 
 test('runtime 权限上限：默认 workspace-write，可显式调高并往返', async (t) => {
-  // runtime 没有会话与审批通道，这道上限是它唯一的权限边界。
+  // runtime has no session or approval channel, so this limit is its only permission boundary.
   assert.equal(factorySettings().runtimeMaxPermission, 'workspace-write')
 
   const root = tempRoot(t)
   const store = storeAt(root)
   await store.write({ runtimeMaxPermission: 'danger-full-access' })
   assert.equal(store.get().runtimeMaxPermission, 'danger-full-access')
-  // 手改文件同样生效：面板保存走整份覆盖，但会展开现有设置，所以这个键不会丢。
+  // Hand edits to the file take effect too: panel saves overwrite the whole file but expand
+  // existing settings, so this key is not lost.
   assert.match(readFileSync(join(root, FILE_NAME), 'utf8'), /^runtimeMaxPermission: danger-full-access$/m)
 
-  // 非法取值被拒，不会静默回落。
+  // Illegal values are rejected, never silently falling back.
   await assert.rejects(store.write({ runtimeMaxPermission: 'root' }))
 })
 
@@ -108,7 +110,7 @@ test('保存：整对象替换，缺的字段回落默认，空对象清空所�
 
   await store.write({})
   const cleared = readFileSync(join(root, FILE_NAME), 'utf8')
-  assert.match(cleared, /^# castboard 看板设置/)
+  assert.match(cleared, /^# castboard settings/)
   assert.equal(/^[a-zA-Z]+:/m.test(cleared), false, '只剩格式头')
   assert.deepEqual(await store.read(), factorySettings())
 })
@@ -119,7 +121,7 @@ test('手改：不用重启，下一次 read 就是新值；未知键忽略', as
   await store.write({ maxConcurrent: 5 })
 
   writeFileSync(join(root, FILE_NAME), [
-    '# 手改',
+    '# manual edit',
     'maxConcurrent: 2',
     'autoRoute: false',
     'notAField: whatever',
@@ -153,7 +155,7 @@ test('旧台账迁移：首次读把 settings 落成 YAML，之后只认 YAML', 
   assert.equal(existsSync(join(root, FILE_NAME)), true)
   assert.match(readFileSync(join(root, FILE_NAME), 'utf8'), /^maxConcurrent: 4$/m)
 
-  // 迁移之后再改旧值也不影响：文件已经是唯一真值。
+  // Changing the old value after migration has no effect: the file is now the single source of truth.
   legacyValue = { maxConcurrent: 9, autoRoute: true }
   assert.equal((await store.read()).maxConcurrent, 4)
 })

@@ -1,10 +1,10 @@
 /**
- * 端到端集成测试：起真服务 + 用 SDK 跑完整链路。
+ * End-to-end integration test: start a real server + run the full flow with the SDK.
  *
  *   node --test lib/integration.test.js
  *
- * 覆盖：注册/登录/鉴权、项目与成员（含 private 上限与归档只读）、
- * issue 提交/认领/评论/附件、设备与工作区、来源字典、文件上传下载、错误码契约。
+ * Covers: registration/login/auth, projects and members (including the private cap and archived read-only),
+ * issue submit/claim/comments/attachments, devices and workspaces, source dictionary, file upload/download, error-code contract.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -30,7 +30,7 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
     rmSync(server.dir, { recursive: true, force: true })
   })
 
-  // ── 健康与协议
+  // ── Health and protocol
   const probe = new TeamworkClient({ host: server.host, persist: false })
   const health = await probe.health()
   assert.equal(health.ok, true)
@@ -38,7 +38,7 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
   assert.equal(version.protocol, 'dsh-teamwork/1')
   assert.ok(version.endpoints.includes('POST /issues/batch'))
 
-  // ── 注册：首个账号必须是 administrator；第二个是 user
+  // ── Registration: the first account must be administrator; the second is user
   const admin = new TeamworkClient({ host: server.host, persist: false })
   const adminSession = await admin.register({ accountId: 'alice', password: PASSWORD, displayName: 'Alice' })
   assert.equal(adminSession.account.globalRole, 'administrator')
@@ -48,11 +48,11 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
   const bobSession = await bob.register({ accountId: 'bob', password: PASSWORD })
   assert.equal(bobSession.account.globalRole, 'user')
 
-  // ── 登录拿到同一个密钥
+  // ── Login returns the same key
   const relogin = await new TeamworkClient({ host: server.host, persist: false }).login({ accountId: 'alice', password: PASSWORD })
   assert.equal(relogin.accountToken, adminSession.accountToken)
 
-  // ── 错误密码 → invalid_credentials；账号不存在 → 同一个码
+  // ── Wrong password → invalid_credentials; unknown account → the same code
   await assert.rejects(
     () => new TeamworkClient({ host: server.host, persist: false }).login({ accountId: 'alice', password: 'wrong password here' }),
     (e: unknown) => e instanceof TeamworkError && e.code === 'invalid_credentials',
@@ -62,18 +62,18 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
     (e: unknown) => e instanceof TeamworkError && e.code === 'invalid_credentials',
   )
 
-  // ── public 项目：普通用户不能建
+  // ── Public projects: regular users cannot create them
   await assert.rejects(
     () => bob.projects.create({ name: 'bob-public', visibility: 'public' }),
     (e: unknown) => e instanceof TeamworkError && e.code === 'public_project_requires_leader',
   )
 
-  // ── private 项目：普通用户可以建，且自己是 owner
+  // ── Private projects: regular users can create them and become the owner
   const priv = await bob.projects.create({ name: 'bob-private', visibility: 'private', description: '私活' })
   assert.equal(priv.owner, 'bob')
   assert.equal(priv.memberCount, 1)
 
-  // ── 成员角色：不能授予 owner
+  // ── Member roles: owner cannot be granted
   await assert.rejects(
     () => bob.projects.addMember(priv.id, { accountId: 'alice', role: 'owner' as never }),
     (e: unknown) => e instanceof TeamworkError && e.code === 'owner_role_not_assignable',
@@ -82,7 +82,7 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
   assert.equal(member.role, 'manager')
   assert.equal(member.displayName, 'Alice')
 
-  // ── private 上限 5：再加 4 个用户后第 6 个被拒
+  // ── Private cap of 5: after adding 4 more users, the 6th is rejected
   for (let i = 0; i < 3; i++) {
     const extra = new TeamworkClient({ host: server.host, persist: false })
     await extra.register({ accountId: `usr${i}`, password: PASSWORD })
@@ -95,7 +95,7 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
     (e: unknown) => e instanceof TeamworkError && e.code === 'project_member_limit',
   )
 
-  // ── public 项目（admin 建）+ 归档只读
+  // ── Public project (created by admin) + archived is read-only
   const pub = await admin.projects.create({ name: 'team-public', visibility: 'public' })
   await admin.projects.update(pub.id, { status: 'archived' })
   await assert.rejects(
@@ -104,28 +104,28 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
   )
   await admin.projects.update(pub.id, { status: 'active' })
 
-  // ── owner 转让：原 owner 降为 manager
+  // ── Owner transfer: the original owner becomes a manager
   const transferred = await bob.projects.transferOwner(priv.id, 'alice')
   assert.equal(transferred.owner, 'alice')
   assert.equal(transferred.members.find((m) => m.accountId === 'bob')?.role, 'manager')
 
-  // ── 提交 issue（含 projectId 校验）
+  // ── Submit an issue (including projectId validation)
   const issueIds = await admin.issues.create([{ title: '修复登录超时', assignee: 'bob', projectId: pub.id, urgency: 'urgent', detail: '正文' }])
   assert.equal(issueIds.length, 1)
   const issueId = issueIds[0]!
   const fetched = await bob.issues.get(issueId)
-  assert.equal(fetched.assigner, 'alice') // assigner 强制 = token 账号
+  assert.equal(fetched.assigner, 'alice') // assigner is forced to the token's account
   assert.equal(fetched.projectId, pub.id)
   assert.equal(fetched.status, 'pending')
 
-  // ── 认领：条件更新，第二次必然 status_conflict
+  // ── Claim: conditional update, so the second attempt must return status_conflict
   const first = await bob.issues.updateStatus([{ issueId, status: 'accepted', expectedStatus: 'pending', assigneeInstance: '10.0.0.1:3080' }])
   assert.equal(first.success, 1)
   const second = await admin.issues.updateStatus([{ issueId, status: 'accepted', expectedStatus: 'pending' }])
   assert.equal(second.success, 0)
   assert.equal(second.failed[0]?.reason, 'status_conflict')
 
-  // ── 评论幂等
+  // ── Comment idempotency
   const c1 = await bob.comments.add(issueId, { content: '开始处理', commentId: 'c-fixed-1' })
   const c2 = await bob.comments.add(issueId, { content: '开始处理', commentId: 'c-fixed-1' })
   assert.equal(c1.id, c2.id)
@@ -133,7 +133,7 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
   assert.equal(delta.items.length, 1)
   assert.equal(delta.nextSinceId, c1.id)
 
-  // ── 上传 + 挂附件 + 下载
+  // ── Upload + attach + download
   const bytes = Buffer.from('hello teamwork', 'utf8')
   const file = await bob.files.upload(bytes, { fileName: '报告 v1.pdf' })
   assert.equal(file.size, bytes.length)
@@ -145,7 +145,7 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
   assert.equal(downloaded.status, 200)
   assert.equal(Buffer.from(await downloaded.arrayBuffer()).toString('utf8'), 'hello teamwork')
 
-  // ── 设备与工作区
+  // ── Devices and workspaces
   const sync = await bob.devices.sync([{ host: 'laptop', port: 3080, os: 'windows' }])
   assert.equal(sync.synced, 1)
   const active = await bob.devices.listActive()
@@ -154,7 +154,7 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
   const mine = await bob.devices.mine()
   assert.equal(mine.total, 1)
 
-  // ── 设备不做资源级鉴权：普通用户能查、能删别人的设备
+  // ── Devices have no resource-level auth: regular users can view and delete other users' devices
   await admin.devices.sync([{ host: 'alice-laptop', port: 3080, os: 'windows' }])
   const aliceDevices = await bob.devices.listActive('alice')
   assert.equal(aliceDevices.length, 1)
@@ -168,7 +168,7 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
   const byPrefix = await admin.workspaces.list({ accountId: 'bob', cwdPrefix: 'D:/work/proj' })
   assert.equal(byPrefix.length, 1)
 
-  // ── 来源字典：格式约束 + upsert
+  // ── Source dictionary: format constraints + upsert
   const registered = await bob.sources.register([{ code: 'im-group', description: '群聊发起' }, { code: 'self', description: '覆盖描述' }])
   assert.equal(registered.count, 2)
   const codes = (await bob.sources.list()).map((s) => s.code)
@@ -178,19 +178,19 @@ test('完整链路：注册 → 项目 → issue → 认领 → 评论 → 附�
     (e: unknown) => e instanceof TeamworkError && e.code === 'invalid_source_code',
   )
 
-  // ── 删项目被 issue 拦住
+  // ── Project deletion is blocked by issues
   await assert.rejects(
     () => admin.projects.remove(pub.id),
     (e: unknown) => e instanceof TeamworkError && e.code === 'project_has_issues',
   )
 
-  // ── 严格请求体：未知字段
+  // ── Strict request body: unknown fields
   await assert.rejects(
     () => admin.projects.create({ name: 'x', assigner: 'bob' } as never),
     (e: unknown) => e instanceof TeamworkError && e.code === 'unknown_field',
   )
 
-  // ── 改密码：旧 token 立即失效，新密钥可用
+  // ── Password change: the old token is invalidated immediately, the new key works
   const newToken = await bob.changePassword({ oldPassword: PASSWORD, newPassword: 'brand new passphrase' })
   assert.notEqual(newToken.accountToken, bobSession.accountToken)
   const me = await bob.me()
@@ -207,7 +207,7 @@ test('鉴权契约：缺头 / 篡改签名 / 过期', async (t) => {
   await c.register({ accountId: 'carol', password: PASSWORD })
   const { accountToken } = await new TeamworkClient({ host: server.host, persist: false }).login({ accountId: 'carol', password: PASSWORD })
 
-  // 直接用裸 fetch 构造坏 token
+  // Build a bad token using raw fetch directly
   const bad = await fetch(`${server.host}/dsh-teamwork/v1/auth/me`, {
     headers: { 'dsh-teamwork-token': 'a.b.c', 'dsh-teamwork-account': 'carol' },
   })
@@ -216,7 +216,7 @@ test('鉴权契约：缺头 / 篡改签名 / 过期', async (t) => {
   const missing = await fetch(`${server.host}/dsh-teamwork/v1/auth/me`)
   assert.equal(missing.status, 401)
 
-  // 正确的 token 可以过
+  // A valid token passes
   const payload = Buffer.from(JSON.stringify({ a: 'carol', iat: Date.now(), exp: Date.now() + 60_000 })).toString('base64url')
   const head = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')
   const { createHmac } = await import('node:crypto')
@@ -226,7 +226,7 @@ test('鉴权契约：缺头 / 篡改签名 / 过期', async (t) => {
   })
   assert.equal(ok.status, 200)
 
-  // 头与 token 不一致
+  // Header disagrees with the token
   const mismatch = await fetch(`${server.host}/dsh-teamwork/v1/auth/me`, {
     headers: { 'dsh-teamwork-token': `${head}.${payload}.${sig}`, 'dsh-teamwork-account': 'alice' },
   })

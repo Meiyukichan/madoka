@@ -1,20 +1,22 @@
-﻿<#
+<#
 .SYNOPSIS
-  给 dsh-magica-pwa.exe 做 Authenticode 签名。
+  Authenticode-sign dsh-magica-pwa.exe.
 
 .DESCRIPTION
-  Windows 的 SmartScreen 只认「受信任的代码签名证书」。本脚本支持三种证书来源：
+  Windows SmartScreen only trusts "trusted code-signing certificates". This script supports three
+  certificate sources:
 
-  1. PFX 文件（CI 里最常用，证书从 Secrets 还原成临时文件）
+  1. PFX file (most common in CI; certificate restored from Secrets to a temporary file)
        ./scripts/sign.ps1 -Pfx .\cert.pfx -PfxPassword $env:CERT_PASSWORD
 
-  2. 证书存储里的指纹（证书装在 CurrentUser\My 或 LocalMachine\My）
+  2. Thumbprint in the certificate store (certificate installed in CurrentUser\My or LocalMachine\My)
        ./scripts/sign.ps1 -Thumbprint ABCDEF...
 
-  3. 自签名（**仅用于验证流水线**，别人机器上仍会警告）
+  3. Self-signed (**for pipeline verification only**; other machines will still warn)
        ./scripts/sign.ps1 -SelfSigned
 
-  时间戳是必须的：证书一般 1~3 年就过期，带时间戳的签名在过期后依然有效。
+  A timestamp is required: certificates usually expire in 1–3 years, and a timestamped
+  signature remains valid after expiry.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Pfx')]
 param(
@@ -37,7 +39,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# $PSScriptRoot 在 param 默认值里不可靠（-File 调用时可能为空），所以放到外面算。
+# $PSScriptRoot is unreliable in param defaults (may be empty when invoked with -File), so
+# compute it outside.
 if (-not $Exe) {
     $here = Split-Path -Parent $MyInvocation.MyCommand.Path
     $Exe = Join-Path $here '..\target\release\dsh-magica-pwa.exe'
@@ -82,7 +85,7 @@ switch ($PSCmdlet.ParameterSetName) {
         $arguments += @('/sha1', $Thumbprint)
     }
     'Self' {
-        # 只用于验证流水线：自签名证书不受任何其他机器信任。
+        # For pipeline verification only: a self-signed certificate is not trusted by any other machine.
         $name = "CN=dsh-magica-pwa self-signed (pipeline test)"
         $cert = Get-ChildItem Cert:\CurrentUser\My -ErrorAction SilentlyContinue |
             Where-Object { $_.Subject -eq $name } |

@@ -25,7 +25,7 @@ const session = await executor.start({
   prompt: '...',
   workspace: { id, path },
   agentOptions: { permission: 'workspace-write', model: { provider: 'deepseek', model: 'deepseek-chat' } },
-  humanInteraction: true,   // 由本方回答审批/提问时才打开
+  humanInteraction: true,   // enable only when this side answers approvals/questions
 })
 ```
 
@@ -38,7 +38,7 @@ import { getAgentExecutor, ensureAgentExecutor } from '@meiyukichan/dsh-magica-s
 
 const executor = getAgentExecutor(ctx, 'dsh')
 
-// 调用方指定了某个没装的 agent 时，回退到 dsh
+// fall back to dsh when the caller requests an agent that is not installed
 const { executor: fallback, actual, fellBack } = ensureAgentExecutor(ctx, requested, 'dsh')
 ```
 

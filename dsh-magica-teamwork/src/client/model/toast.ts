@@ -1,21 +1,21 @@
 /**
- * 模块级 toast 队列（raw u §7.1）：**不是 Provider**，卸载时靠 `resetToasts()` 收干净。
+ * Module-level toast queue (raw u §7.1): **not a Provider**, torn down cleanly by `resetToasts()` on unmount.
  *
- * 为什么用模块级：Provider 化会让"插件卸载后队列里还挂着定时器"变成常态，
- * 而模块级只有一个队列 + 一个定时器，`resetToasts()` 一次就能清空。
+ * Why module-level: a Provider would make "timers still attached to the queue after the plugin unmounts" the norm,
+ * whereas module-level has just one queue + one timer, and a single `resetToasts()` clears both.
  *
  * @module dsh-magica-teamwork/client/model/toast
  */
 
-/** toast 级别。 */
+/** Toast level. */
 export type ToastLevel = 'info' | 'success' | 'warn' | 'error'
 
-/** 一条 toast。 */
+/** One toast. */
 export interface ToastItem {
   id: number
   level: ToastLevel
   text: string
-  /** 自动消失时间（0 = 不自动消失）。 */
+  /** Auto-dismiss delay (0 = never auto-dismiss). */
   ttlMs: number
 }
 
@@ -24,12 +24,12 @@ let items: ToastItem[] = []
 let nextId = 1
 let timer: ReturnType<typeof setTimeout> | undefined
 
-/** 当前队列（只读快照）。 */
+/** Current queue (read-only snapshot). */
 export function toasts(): readonly ToastItem[] {
   return items
 }
 
-/** 订阅（返回退订函数）。 */
+/** Subscribe (returns an unsubscribe function). */
 export function subscribeToasts(listener: (items: readonly ToastItem[]) => void): () => void {
   listeners.add(listener)
   listener(items)
@@ -38,12 +38,12 @@ export function subscribeToasts(listener: (items: readonly ToastItem[]) => void)
   }
 }
 
-/** 通知全部订阅者。 */
+/** Notify every subscriber. */
 function emit(): void {
   for (const listener of listeners) listener(items)
 }
 
-/** 安排自动清理（只有一个定时器，按最早到期）。 */
+/** Schedule auto cleanup (one timer, firing at the earliest expiry). */
 function schedule(): void {
   if (timer !== undefined) {
     clearTimeout(timer)
@@ -58,12 +58,12 @@ function schedule(): void {
     emit()
     schedule()
   }, minTtl) as ReturnType<typeof setTimeout> & { unref?: () => void }
-  // Node 下不阻止进程退出；浏览器下没有 unref
+  // Do not keep the process alive under Node; browsers have no unref
   handle.unref?.()
   timer = handle
 }
 
-/** 推一条。 */
+/** Push one toast. */
 export function toast(text: string, options: { level?: ToastLevel; ttlMs?: number } = {}): ToastItem {
   const item: ToastItem = {
     id: nextId++,
@@ -77,7 +77,7 @@ export function toast(text: string, options: { level?: ToastLevel; ttlMs?: numbe
   return item
 }
 
-/** 手动关一条。 */
+/** Manually dismiss one toast. */
 export function dismissToast(id: number): void {
   const before = items.length
   items = items.filter(item => item.id !== id)
@@ -87,7 +87,7 @@ export function dismissToast(id: number): void {
   }
 }
 
-/** 全清（卸载时调用，raw u §7.1 的 teardown 纪律）。 */
+/** Clear everything (called on unmount, per the teardown rule in raw u §7.1). */
 export function resetToasts(): void {
   if (timer !== undefined) {
     clearTimeout(timer)
@@ -98,7 +98,7 @@ export function resetToasts(): void {
   emit()
 }
 
-/** 测试/诊断：还有没有定时器挂着。 */
+/** Test/diagnostic: whether a timer is still pending. */
 export function toastTimerPending(): boolean {
   return timer !== undefined
 }

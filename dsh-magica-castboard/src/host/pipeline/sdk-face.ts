@@ -34,7 +34,7 @@ type AnyFn = (...args: never[]) => unknown
 
 export interface CastboardClientLike {
   baseUrl?: string
-  /** SDK client 自身的会话状态（不是 `client.auth.*` API 面）。 */
+  /** SDK client's own session state (not the `client.auth.*` API face). */
   state?: unknown
   accountId?: string | null
   accountDisplayName?: string | null
@@ -94,23 +94,24 @@ export type SdkLoader = () => Promise<{
   mineInstance?: () => string
 }>
 
-/** 本机 DSH 的固定端口：身份里没有端口时补它。 */
+/** Fixed port of local DSH: fill it in when the identity has no port. */
 const LOCAL_DSH_PORT = 3080
 
 /**
- * 本机对外身份 ip:port：身份文件 → mineInstance() → undefined（交给调用方的配置值）。
+ * Local outward identity ip:port: identity file → mineInstance() → undefined (leave to the caller's configured value).
  *
- * 只读、不抛错：SDK 旧、文件损坏、读不到都静默走下一条。端口缺失或为 0 时补 3080。
+ * Read-only, never throws: old SDK, corrupt file, or unreadable all silently fall through. When the
+ * port is missing or 0, fill in 3080.
  *
- * @param module - 已加载的 teamwork SDK。
- * @returns 身份串；三条来源都拿不到时 undefined。
+ * @param module - The loaded teamwork SDK.
+ * @returns Identity string; undefined when all three sources fail.
  */
 export function resolveSelfDevice(module: {
-  /** SDK 的真实形状是 `{ host, os, port? }`（`teamworkDefaultDevice`）。 */
+  /** The real SDK shape is `{ host, os, port? }` (`teamworkDefaultDevice`). */
   readonly teamworkDefaultDevice?: () => { readonly host?: string; readonly port?: number } | undefined
   readonly mineInstance?: () => string
 }): string | undefined {
-  // ① 身份文件（webide 在远端实例上注入的正是这一份）。
+  // ① Identity file (what webide injects on remote instances).
   try {
     const device = module.teamworkDefaultDevice?.()
     const host = device?.host?.trim() ?? ''
@@ -118,9 +119,9 @@ export function resolveSelfDevice(module: {
     const port = rawPort === undefined || rawPort <= 0 ? LOCAL_DSH_PORT : rawPort
     if (host !== '') return `${host}:${port}`
   } catch {
-    // 文件损坏 / 没权限：走下一条
+    // Corrupt file / no permission: fall through
   }
-  // ② SDK 的网卡地址。
+  // ② SDK's NIC address.
   try {
     const instance = module.mineInstance?.()
     if (typeof instance === 'string' && instance.trim() !== '') {
@@ -132,7 +133,7 @@ export function resolveSelfDevice(module: {
       return `${instance.trim()}:${LOCAL_DSH_PORT}`
     }
   } catch {
-    // 旧 SDK：走下一条
+    // Old SDK: fall through
   }
   return undefined
 }
@@ -413,11 +414,12 @@ export async function createSdkFaces(options: {
 }): Promise<SdkFaces> {
   const module = await (options.load ?? defaultLoader)()
   const missing: string[] = []
-  // 本机实例标识的取值顺序：**身份文件优先**，其次 SDK 的 `mineInstance()`，最后配置值。
+  // Order of local instance identifier: **identity file first**, then the SDK's `mineInstance()`, then the configured value.
   //
-  // 为什么身份文件优先：远端实例（webide）的身份文件由 Windows 侧经 SSH 注入
-  // `{ 远端 IP, SSH 端口 }`（如 `7.237.89.211:32512`），而实例自己的网卡 IP + 3080 在
-  // 外部根本不可达 —— 拿它当标识，工作区索引 join 不上设备台账、派活也寻不到这台机器。
+  // Why identity file first: on remote instances (webide) the identity file is injected from the
+  // Windows side over SSH as `{ remote IP, SSH port }` (e.g. `192.0.2.10:32512`), while the
+  // instance's own NIC IP + 3080 is unreachable from outside — using it as the identifier means the
+  // workspace index cannot join the device ledger and dispatch cannot find this machine.
   const resolvedInstance = resolveSelfDevice(module) ?? options.instance
   const withPort = /:\d+$/.test(resolvedInstance) && !/:0$/.test(resolvedInstance)
     ? resolvedInstance
@@ -607,7 +609,7 @@ export async function createSdkFaces(options: {
         const page = await call<{
           items: readonly {
             id: string
-            /** 客户端生成的评论 UUID；id 只是自增行号。 */
+            /** Client-generated comment UUID; id is only an auto-increment row number. */
             commentId?: string
             content: string
             createdAt?: string
@@ -620,13 +622,14 @@ export async function createSdkFaces(options: {
           nextSinceId?: string
         }>(
           client.issue?.comment?.listSince,
-          // 服务端要求 `sinceId` 是**数字**：传字符串会被当成没传，于是永远返回第一页、
-          // `nextSinceId` 也就永远停在第一页的末尾（表现为 inbox 一直 `written=0`）。
+          // The server requires `sinceId` to be a **number**: a string is treated as absent, so it
+          // always returns the first page, and `nextSinceId` stays at the end of the first page forever
+          // (seen as the inbox at `written=0`).
           { sinceId: toCursorNumber(input.sinceId), limit: input.limit },
         )
         const items: RemoteComment[] = page.items.map(item => ({
           issueId: item.issueId ?? '',
-          // 用 UUID 而不是自增行号：附件按 commentId 挂载，取错字段就永远查不到附件。
+          // Use UUID, not the auto-increment row number: attachments hang off commentId; a wrong field means attachments can never be found.
           commentId: String(item.commentId ?? item.id),
           body: item.content,
           // `commentAt` is when the comment happened; `createdAt` is when the row landed.
@@ -1296,7 +1299,7 @@ function commentTime(row: Record<string, unknown>): number {
  * rather than letting `Date.parse` guess from the host's local zone (a machine in another
  * timezone would otherwise shift every comment by hours).
  */
-/** sinceId 必须是数字：字符串会被服务端忽略。空值按 0 处理。 */
+/** sinceId must be a number: a string is ignored by the server. Empty is treated as 0. */
 function toCursorNumber(value: string | number | undefined): number {
   const num = typeof value === 'number' ? value : Number(value)
   return Number.isFinite(num) && num > 0 ? Math.trunc(num) : 0
@@ -1313,12 +1316,14 @@ function parseCloudTime(raw: unknown): number | undefined {
 }
 
 /**
- * epoch ms -> 带时区的 UTC ISO-8601（`2025-06-16T02:12:30.000Z`），这是 `commentAt` 能接受的形状。
+ * epoch ms -> UTC ISO-8601 with timezone (`2025-06-16T02:12:30.000Z`), the shape `commentAt` accepts.
  *
- * **不要**改回「无时区的本地时间」：共享库服务端只认两种形状 —— `Instant.parse`（带 `Z`）
- * 或 `OffsetDateTime.parse`（带 `+08:00`）。无时区串两种都解析失败，服务端会回
- * `invalid_request: commentAt 必须是 ISO-8601 时间`，于是**每一条评论都发不进共享库**，
- * 只落在本地台账（看起来一切都正常，只有对面收不到）。读回方向 `parseCloudTime` 已认 `Z`。
+ * **Do not** change back to "local time without timezone": the shared-library server accepts
+ * only two shapes — `Instant.parse` (with `Z`) or `OffsetDateTime.parse` (with `+08:00`). A
+ * timezone-less string fails both, and the server returns
+ * `invalid_request: commentAt must be an ISO-8601 time`, so **every comment fails to reach the
+ * shared library** and lands only in the local ledger (looks normal, but the other side never
+ * receives it). The read-back direction `parseCloudTime` already accepts `Z`.
  */
 function isoUtc(epochMs: number): string {
   return new Date(epochMs).toISOString()

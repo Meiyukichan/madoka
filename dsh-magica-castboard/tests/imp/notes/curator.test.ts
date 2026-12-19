@@ -1,5 +1,6 @@
 /**
- * 记事与馆长的单测：追加/游标/批次、成功判定、noop 重试、停车、去重与通道过滤。
+ * Unit tests for notes and the curator: append/cursor/batch, success detection, noop retry,
+ * parking, dedupe, and channel filtering.
  */
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -151,12 +152,14 @@ describe('curator', () => {
     assert.equal(summary.succeeded, 1)
     assert.equal(summary.failed, 2)
     assert.equal(curator.status().queues['app-1']?.memory?.consumed, 1)
-    // 没写出文件的通道：游标不动，但记下这次失败，重启后计数保留。
+    // Channels that wrote no file: the cursor does not advance, but the failure is recorded,
+    // and the count survives a restart.
     assert.deepEqual(curator.status().queues['app-1']?.persona, { consumed: 0, attempts: 1 })
   })
 
   it('keeps the failure count across a restart', async () => {
-    // 失败次数记在台账里：重启后接着数，三次就停车；记在内存里的话每次重启都会清零。
+    // Failure counts live in the ledger: they keep counting after a restart and park after three;
+    // in memory they would reset on every restart.
     appendNote(root, 'app-1', entry({ channel: 'memory' }))
     mkdirSync(appDir(root, 'app-1'), { recursive: true })
     const apps = { list: () => [{ appId: 'app-1', templateId: 'qq-butler', name: 'B', label: 'L', plugin: 'p', account: { bot: 'b', owner: 'o' }, createdAt: 0, updatedAt: 0, libraryDir: '' }] }
@@ -171,7 +174,7 @@ describe('curator', () => {
     await first.tick()
     assert.equal(first.status().queues['app-1']?.memory?.attempts, 2)
 
-    // 重启：新的 Curator 实例从台账读回计数，第三次失败就停车。
+    // Restart: the new Curator instance reads the count back from the ledger and parks on the third failure.
     const second = new Curator({ root, apps, templates, channels: () => defaultChannels(), runner: failing, now: () => clock })
     clock += FAILED_OPEN_BACKOFF_MS
     const summary = await second.tick()
@@ -196,13 +199,15 @@ describe('curator', () => {
     const failed = readdirSync(join(dir, 'queue')).filter(name => name.includes('.failed-'))
     assert.equal(failed.length, 1)
     // Three failed turns, one session: the id is recorded as soon as the session opens,
-    // so every later turn resumes instead of opening another "我的助手馆长".
+    // so every later turn resumes instead of opening another "my assistant curator".
     assert.equal(opened(), 1)
   })
 
   it('never lets distillation reach person.md', () => {
-    // person.md 只来自创建参数、之后归人：它不在 writes 里，判定「写没写」时根本不参与，
-    // <writes> 告诉模型的路径里也没有它。这比指引里的一句 never-touch 更硬。
+    // person.md comes only from creation arguments and then belongs to the person: it is not
+    // in writes, so it does not participate in the "wrote or not" check, and the paths
+    // <writes> tells the model do not include it either. That is harder than a never-touch
+    // line in the guidance.
     const persona = defaultChannels().find(channel => channel.id === 'persona')
     assert.ok(persona !== undefined)
     assert.equal(persona.writes.some(path => path.includes('person.md')), false)
@@ -210,7 +215,8 @@ describe('curator', () => {
   })
 
   it('carries the character.md format in the guidance, since its template is empty', () => {
-    // character.md 的模板是空文件（底层设定不许有注释或示例），写法只能写在指引里。
+    // character.md's template is an empty file (base settings must not contain comments or
+    // examples), so the format can only live in the guidance.
     const persona = defaultChannels().find(channel => channel.id === 'persona')
     assert.ok(persona !== undefined)
     assert.ok(persona.guidance.includes('character.md'))
@@ -285,7 +291,8 @@ describe('curator', () => {
     const dir = appDir(root, 'app-1')
     mkdirSync(dir, { recursive: true })
 
-    // 首拍：台账里没有会话 → runner 新建并在打开时就报回 id → 立刻落台账。
+    // First tick: no session in the ledger → the runner creates one and reports the id as soon
+    // as it opens → immediately saved to the ledger.
     const first = setup(async () => {
       writeFileSync(join(dir, 'index.md'), 'fresh', 'utf8')
       return { completed: true }
@@ -293,7 +300,8 @@ describe('curator', () => {
     await first.curator.tick()
     assert.equal(first.curator.status().sessionId, 'session-1')
 
-    // 下一拍：台账里的 id 原样交给 runner，重启后才能续跑同一条会话。
+    // Next tick: the ledger id is passed to the runner as-is, so after a restart the same
+    // session can be resumed.
     appendNote(root, 'app-1', entry({ channel: 'memory' }))
     const seen: Array<string | undefined> = []
     const second = new Curator({
@@ -317,7 +325,7 @@ describe('curator', () => {
   })
 
   it('keeps the session id when a turn fails, so the next turn resumes instead of opening another', async () => {
-    // This is the bug that stacked up dozens of "我的助手馆长" sessions: the id used to
+    // This is the bug that stacked up dozens of "my assistant curator" sessions: the id used to
     // be recorded only after a successful turn, so each failed turn forgot the session
     // it had just opened and the next tick opened a new one.
     appendNote(root, 'app-1', entry({ channel: 'memory' }))
@@ -335,7 +343,7 @@ describe('curator', () => {
   it('clears the saved session when it is still live in another process', async () => {
     appendNote(root, 'app-1', entry({ channel: 'memory' }))
     mkdirSync(appDir(root, 'app-1'), { recursive: true })
-    // 先在台账里放一个会话 id，模拟上一拍留下的续跑目标。
+    // Seed a session id in the ledger first to simulate the resume target left by the previous tick.
     writeFileSync(
       curatorFile(root),
       JSON.stringify({ version: 1, sessionId: 'session-stale', queues: {}, failureCount: 0 }),
@@ -350,7 +358,8 @@ describe('curator', () => {
       now: () => clock,
     })
     await curator.tick()
-    // 续跑的会话被别的进程占用：清掉台账里的 id，下一拍才会新建，而不是每拍都撞同一个会话。
+    // The resumed session is held by another process: clear the ledger id so the next tick
+    // creates a new one instead of colliding with the same session every tick.
     assert.equal(curator.status().sessionId, '')
   })
 })

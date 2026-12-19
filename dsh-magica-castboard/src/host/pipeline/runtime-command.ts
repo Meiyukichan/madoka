@@ -30,14 +30,14 @@ export const RUNTIME_STDOUT_BYTES = 64 * 1024
 const PERMISSIONS: readonly PermissionMode[] = ['read-only', 'workspace-write', 'danger-full-access']
 const ARGUMENT_KEYS = new Set(['command', 'description', 'workdir', 'timeoutMs'])
 
-/** 权限的宽严次序；用来判断「申请的权限是否超过实例上限」。 */
+/** Strictness order of permissions; used to judge whether the requested permission exceeds the instance limit. */
 const PERMISSION_RANK: Readonly<Record<PermissionMode, number>> = {
   'read-only': 0,
   'workspace-write': 1,
   'danger-full-access': 2,
 }
 
-/** 没有配置上限时的默认值：允许写工作目录，不允许完全访问。 */
+/** Default when no limit is configured: may write the working directory, no full access. */
 export const DEFAULT_RUNTIME_MAX_PERMISSION: PermissionMode = 'workspace-write'
 
 export interface RuntimeCommandSpec {

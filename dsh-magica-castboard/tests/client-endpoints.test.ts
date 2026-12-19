@@ -1,6 +1,7 @@
 /**
- * 客户端端点边界：自定义文件的两种历史字段名（`name/text` ↔ `title/description`）
- * 与 issue 已读端点。防止宿主换字段名时面板静默显示空行。
+ * Client endpoint boundaries: the two historical field names for custom files
+ * (`name/text` ↔ `title/description`) and the issue mark-read endpoint. Prevents the panel
+ * from silently showing blank rows if the host renames fields.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

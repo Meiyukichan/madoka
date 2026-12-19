@@ -1,6 +1,6 @@
 /**
- * 把仓库内的 .lark-app.json 种子化到 ~/.dsh/storages/lark/lark-apps.json（secret 加密）。
- * 仅用于本地开发。
+ * Seed the repo's .lark-app.json into ~/.dsh/storages/lark/lark-apps.json (secret encrypted).
+ * For local development only.
  */
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'

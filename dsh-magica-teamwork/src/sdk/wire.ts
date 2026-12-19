@@ -1,11 +1,11 @@
 /**
- * 线格式助手：**所有"写歪就是一类线上故障"的翻译都只在这里做一次**（INV-6/INV-9）。
+ * Wire helpers: **all translations where "getting it wrong is a class of production failure" are done once, here** (INV-6/INV-9).
  *
- * 两处必须翻译（违反就被服务端 400/500 或静默写错）：
- *  1. `*Meta` 只收 **JSON 字符串**（传对象 → 服务端 `unknown_field` / 类型错）；
- *  2. `dependsOn` 线上是 `TEXT`（JSON 文本，服务端**不解析**），读回要归一成 `string[]`。
+ * Two places that must translate (violating them gets a server 400/500 or silently writes the wrong thing):
+ *  1. `*Meta` accepts only a **JSON string** (passing an object → server `unknown_field` / type error);
+ *  2. `dependsOn` is `TEXT` on the wire (JSON text, the server **does not parse**); on read it must normalize to `string[]`.
  *
- * 另有入参校验：不合格一律返回 `CastboardFail`（**零请求**），不抛异常。
+ * There is also input validation: anything invalid returns `CastboardFail` (**zero requests**) and never throws.
  */
 
 import { castboardLog } from './log.js'
@@ -16,15 +16,15 @@ import {
   type CastboardMetaInput,
 } from './types.js'
 
-/** 失败信封里 `body` 的截断长度 */
+/** Truncation length for `body` in a failure envelope */
 export const CASTBOARD_BODY_LIMIT = 2048
 
-/** 路径段编码 */
+/** Path-segment encoding */
 export function seg(value: string | number): string {
   return encodeURIComponent(String(value))
 }
 
-/** 永不抛的字符串化（`JSON.stringify` 会因循环引用 / BigInt 抛） */
+/** Stringify without throwing (`JSON.stringify` throws on circular references / BigInt) */
 export function safeJson(value: unknown): string {
   try {
     const text = JSON.stringify(value)
@@ -39,7 +39,7 @@ export function safeJson(value: unknown): string {
   }
 }
 
-/** 读响应体：失败给空串，不掩盖原始错误（调用方拿它做 `body`） */
+/** Read the response body: returns an empty string on failure, without masking the original error (the caller uses it for `body`) */
 export async function safeText(response: Response): Promise<string> {
   try {
     return await response.text()
@@ -48,7 +48,7 @@ export async function safeText(response: Response): Promise<string> {
   }
 }
 
-/** 把服务端错误响应压成一句话（优先 `message` / `errorMessage`） */
+/** Compress a server error response into one line (prefer `message` / `errorMessage`) */
 export function describeHttpFailure(status: number, text: string): string {
   const raw = text.trim()
   if (raw === '') return `HTTP ${status}`
@@ -59,13 +59,13 @@ export function describeHttpFailure(status: number, text: string): string {
       return `HTTP ${status}：${candidate.trim()}`
     }
   } catch {
-    /* 非 JSON：直接用文本 */
+    /* Non-JSON: use the text directly */
   }
   const compact = raw.replace(/\s+/g, ' ')
   return `HTTP ${status}：${compact.length > 200 ? `${compact.slice(0, 200)}…` : compact}`
 }
 
-/** `*Meta` 归一：`null` 保留（清空语义）、字符串原样、对象/数组序列化 */
+/** `*Meta` normalization: `null` preserved (clear semantics), strings as-is, objects/arrays serialized */
 export function asMetaString(meta: CastboardMetaInput | null | undefined): string | null {
   if (meta === null || meta === undefined) return null
   if (typeof meta === 'string') return meta
@@ -76,7 +76,7 @@ export function asMetaString(meta: CastboardMetaInput | null | undefined): strin
   }
 }
 
-/** `dependsOn` 上线：空清单 → `null`（**不发该字段**或显式清空，由调用方选择） */
+/** `dependsOn` on the wire: empty list → `null` (either **omit the field** or explicitly clear, caller's choice) */
 export function asDependsOnString(dependsOn: readonly string[] | null | undefined): string | null {
   if (dependsOn === null || dependsOn === undefined) return null
   const ids = dependsOn.map((id) => id.trim()).filter((id) => id !== '')
@@ -99,11 +99,11 @@ let dependsOnWarned = false
 function warnDependsOn(message: string): void {
   if (dependsOnWarned) return
   dependsOnWarned = true
-  // 服务端理论上不会产生脏数据；真的出现时只提醒一次，不刷日志
+  // The server should not produce dirty data; if it does, warn only once and do not spam logs
   castboardLog('warn', 'depends-on', `读回 depends_on 时做了归一：${message}`)
 }
 
-/** `dependsOn` 读回：非法 JSON / 顶层非数组 / 空 → `[]`（INV-12） */
+/** `dependsOn` read-back: invalid JSON / non-array top level / empty → `[]` (INV-12) */
 export function parseDependsOn(raw: unknown): string[] {
   if (raw === null || raw === undefined) return []
   if (Array.isArray(raw)) return cleanDependsOnIds(raw)
@@ -123,19 +123,19 @@ export function parseDependsOn(raw: unknown): string[] {
   }
 }
 
-/** 读回归一：只动 `dependsOn`，其它字段原样 */
+/** Read-back normalization: only touch `dependsOn`, other fields as-is */
 export function normalizeIssue(issue: CastboardIssue): CastboardIssue {
   if (issue === null || typeof issue !== 'object') return issue
   return { ...issue, dependsOn: parseDependsOn(issue.dependsOn) }
 }
 
-/** `permission`：`''` → `null`（DB CHECK 只认 3 值或 NULL；D10） */
+/** `permission`: `''` → `null` (the DB CHECK accepts only 3 values or NULL; D10) */
 export function normalizePermission(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null
   return typeof value === 'string' ? value : null
 }
 
-/** `issueId` 校验：合格返回 `null`，否则 `400 invalid_issue_id`（零请求，INV-5） */
+/** `issueId` validation: returns `null` when valid, otherwise `400 invalid_issue_id` (zero requests, INV-5) */
 export function checkIssueId(issueId: unknown, where: string): CastboardFail | null {
   if (typeof issueId !== 'string') {
     return castboardFail({
@@ -159,7 +159,7 @@ export function checkIssueId(issueId: unknown, where: string): CastboardFail | n
   return null
 }
 
-/** 主键归一：正整数（数字或纯数字串） */
+/** Primary key normalization: positive integer (number or numeric string) */
 export function toPositiveIntId(
   value: number | string,
   field: string,
@@ -195,7 +195,7 @@ export function toDeviceId(
   return toPositiveIntId(value, 'id', 'invalid_device_id', '设备 id', '若手上是 host/port，请先 teamwork.device.mine() 查出设备 id')
 }
 
-/** 账号归一：非空字符串（≤64，与 DB 一致） */
+/** Account normalization: non-empty string (≤64, aligned with the DB) */
 export function toAccount(
   value: unknown,
   field: string,
@@ -229,7 +229,7 @@ export function toAccount(
   return { ok: true, value: trimmed }
 }
 
-/** 来源 code 归一：`^[a-z]+(-[a-z]+)*$`，1..64（DB `ck_tw_source_code`） */
+/** Source code normalization: `^[a-z]+(-[a-z]+)*$`, 1..64 (DB `ck_tw_source_code`) */
 export function toSourceCode(
   value: unknown,
 ): { ok: true; value: string } | { ok: false; fail: CastboardFail } {
@@ -250,8 +250,8 @@ export function toSourceCode(
 }
 
 /**
- * `assignedAt` / `commentAt` 的 ISO-8601 本地时间校验。
- * 接受带 `Z` 或不带时区的 `YYYY-MM-DDTHH:mm:ss[.fff]`。
+ * ISO-8601 local time validation for `assignedAt` / `commentAt`.
+ * Accepts `YYYY-MM-DDTHH:mm:ss[.fff]` with a `Z` or without a timezone.
  */
 export function toIsoLocal(
   value: unknown,
@@ -274,8 +274,8 @@ export function toIsoLocal(
 }
 
 /**
- * 请求体白名单投影：只保留协议允许的键，`undefined` 直接剔除
- * （服务端是 strict schema，多一个键就 400 `unknown_field`，D26）。
+ * Request body whitelist projection: keep only keys the protocol allows; `undefined` is dropped
+ * (the server uses a strict schema; one extra key means 400 `unknown_field`, D26).
  */
 export function pick<T extends Record<string, unknown>>(
   source: T | Record<string, unknown>,
@@ -290,7 +290,7 @@ export function pick<T extends Record<string, unknown>>(
   return out
 }
 
-/** 输出文件名安全化：只取 basename，Windows 非法字符换 `_`，挡 `.` / `..` */
+/** Output filename sanitization: take only the basename, replace Windows-invalid chars with `_`, block `.` / `..` */
 export function safeFileName(raw: string, fallback: string): string {
   const base = raw.split(/[\\/]/).pop() ?? ''
   let name = base.replace(/[<>:"|?*\u0000-\u001f]/g, '_').trim()
@@ -298,7 +298,7 @@ export function safeFileName(raw: string, fallback: string): string {
   return name.slice(0, 180)
 }
 
-/** 分页参数归一（与 `api-design` §0.5 一致；非法值回落而不是报错） */
+/** Pagination parameter normalization (consistent with `api-design` §0.5; invalid values fall back instead of erroring) */
 export function pageParams(query: { pageNum?: number; pageSize?: number } = {}): {
   pageNum: number
   pageSize: number

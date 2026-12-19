@@ -70,13 +70,13 @@ git push origin pwa-v0.1.0
 ```powershell
 cd dsh-magica-pwa
 
-# PFX 文件
+# PFX file
 .\scripts\sign.ps1 -Pfx .\cert.pfx -PfxPassword '你的口令'
 
-# 或者证书存储里的指纹
+# Or the thumbprint from the certificate store
 .\scripts\sign.ps1 -Thumbprint 1A2B3C...
 
-# 脚本会自动找 signtool，并带 SHA256 时间戳（证书过期后签名仍有效）
+# The script finds signtool automatically and adds an SHA256 timestamp (the signature remains valid after the certificate expires)
 ```
 
 ## 方案 C：验证流水线（自签名）
@@ -110,7 +110,7 @@ A：三种可能——① 用的是自签名；② 证书不是受信任 CA 签�
 
 ```powershell
 (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy').VerifiedAndReputablePolicyState
-# 0=关闭  1=强制执行  2=评估
+# 0=disabled  1=enforced  2=evaluation
 ```
 
 **Q：EV 证书能立刻消除警告吗？**

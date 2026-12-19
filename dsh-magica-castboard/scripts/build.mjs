@@ -1,13 +1,15 @@
 /**
- * 构建：两个入口 → `lib/index.js`（host，ESM）+ `lib/client.js`（client，闭包工厂）。
+ * Build: two entries → `lib/index.js` (host, ESM) + `lib/client.js` (client, closure factory).
  *
- * 契约（AGENTS.md 一.1 / 一.4）：
- * - `lib/` 只允许 `index.js`、`client.js` 与 `lib/types/**`；**不产出 `*.js.map`**。
- * - client 的裸 import 只允许平台模块表里的 9 个 specifier，其余一律打进 bundle。
- * - client 必须是 `window.__ModuleLoader__.load({ id, factory })` 闭包工厂，intro/footer 不可省。
+ * Contract (AGENTS.md sections 1.1 / 1.4):
+ * - `lib/` may only contain `index.js`, `client.js`, and `lib/types/**`; **no `*.js.map`**.
+ * - The client's bare imports may only use the 9 specifiers in the platform module table;
+ *   everything else is bundled.
+ * - The client must be a `window.__ModuleLoader__.load({ id, factory })` closure factory;
+ *   intro/footer are mandatory.
  *
- * 实现说明：直接调 esbuild CLI（`spawnSync` + `stdio:'inherit'`），不用 JS API
- * ——后者在受限沙箱里会起 pipe 子进程并 EPERM。
+ * Implementation: invoke the esbuild CLI directly (`spawnSync` + `stdio:'inherit'`), not the JS API
+ * — the latter spawns pipe subprocesses in the restricted sandbox and hits EPERM.
  * @module dsh-magica-castboard/scripts/build
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
@@ -19,7 +21,7 @@ import { PKG_ROOT, REPO_ROOT, esbuildBin, findInPackages } from './deps.mjs'
 const PKG = '@meiyukichan/dsh-magica-castboard'
 const LIB = join(PKG_ROOT, 'lib')
 
-/** 平台模块表（不可增删）：这些 specifier 由 shell 注入，不打包。 */
+/** Platform module table (fixed): the shell injects these specifiers, so they are not bundled. */
 const CLIENT_EXTERNALS = [
   'react',
   'react/jsx-runtime',
@@ -33,10 +35,12 @@ const CLIENT_EXTERNALS = [
 ]
 
 /**
- * 组件库入口：优先本包 node_modules（发布形态），否则指向兄弟包源码（workspace 开发形态）。
- * 组件库不是插件、没有 client bundle，所以开发期直接编 TS 源码进我们的 bundle。
+ * Component library entry: prefer this package's node_modules (published form), otherwise
+ * point at a sibling package's source (workspace dev form).
+ * The component library is not a plugin and has no client bundle, so in dev we compile its TS
+ * source straight into our bundle.
  */
-// teamwork 已发布：直接走包导出（`./client` 指向其源码，esbuild 会编译）
+// teamwork is published: use the package export directly (`./client` points at its source, which esbuild compiles)
 
 const CLIENT_BANNER = [
   `window.__ModuleLoader__.load({ id: ${JSON.stringify(PKG)}, factory: (require) => {`,
@@ -62,7 +66,8 @@ function buildHost(bin) {
     '--legal-comments=none',
     `--outfile=${join(LIB, 'index.js')}`,
     '--external:@deepseek-ai/*',
-    // 运行时依赖保持外部：动态 import 才能拿到宿主那份（否则会被内联成第二份副本）
+    // Keep runtime dependencies external: a dynamic import must get the host's copy
+    // (otherwise it would be inlined as a second duplicate).
     '--external:@meiyukichan/dsh-magica-spellbook',
     '--external:@meiyukichan/dsh-magica-teamwork',
     '--log-level=warning',
@@ -89,7 +94,7 @@ function buildClient(bin) {
   ])
 }
 
-/** 生成 `lib/types/**`：package.json 的 types / exports["."].types 依赖它。 */
+/** Generate `lib/types/**`: package.json's types / exports["."].types depend on it. */
 function declarations() {
   const result = spawnSync(process.execPath, [join(PKG_ROOT, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.dts.json'], {
     stdio: 'inherit',
@@ -105,7 +110,7 @@ function cleanup() {
   mkdirSync(LIB, { recursive: true })
 }
 
-/** 断言 `lib/` 的产物形状：只允许 index.js / client.js（+ 将来的 types/ 目录）。 */
+/** Assert the shape of `lib/`: only index.js / client.js (plus a future types/ dir). */
 function assertShape() {
   const entries = readdirSync(LIB).sort()
   const allowed = new Set(['index.js', 'client.js', 'types'])

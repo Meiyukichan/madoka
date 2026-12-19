@@ -1,6 +1,7 @@
 /**
- * 评论链路：投递三档（直推 / 续跑 / 记欠账）、合并窗口与回声守卫；
- * 收件箱的游标推进；上云水位只发本地行、失败即停。
+ * Comment pipeline: three delivery tiers (direct push / resume / pending ledger), merge window
+ * and echo guard; inbox cursor advancement; the cloud watermark sends only local rows and stops
+ * on failure.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -265,7 +266,7 @@ test('task 自建评论（锚点是卡片 id）：不进任何会话，只落评
     now: () => 1_000,
     deliver: (source, anchorId, rows) => deliverer.deliver(source, anchorId, rows),
   })
-  // 手工卡：anchorOf(task) = t-…，关系表里没有这条锚点 —— raw 的 deliver 直接跳过。
+  // Manual card: anchorOf(task) = t-…, and the relation table has no such anchor — raw deliver skips it.
   const added = await thread.add('t-mwpx03kd-mh9o09', {
     body: '执行进展',
     role: 'assignee',
@@ -302,16 +303,18 @@ test('无目标：先记欠账，目标出现后补投', async (t) => {
 })
 
 test('欠账补投：会话已经跑完退出时，可唤醒的执行会话要重新拉起来', async (t) => {
-  // 线上踩过的形状：新助手首条消息撞上「会话已启动、sessionId 还没写回」的窗口 →
-  // 记成欠账；等 sessionId 写回来，那一轮已经 succeeded 退出，live 为 undefined。
-  // 旧逻辑在 retryPending 里就看 live，直接 continue，欠账永远发不出去 → 助手空转不回复。
+  // Shape seen in production: a new assistant's first message lands in the window where
+  // "the session has started but sessionId has not been written back yet" → recorded as pending;
+  // by the time sessionId is written back, that turn has already exited as succeeded and live is
+  // undefined. The old logic looked at live inside retryPending and continued, so the pending
+  // comment never went out → the assistant idled without replying.
   const root = tempRoot(t)
   const links = new LinkStore({ dir: root })
   await links.patch(ISSUE, { assigneeSessionId: 'session-done', assigneePendingSince: 100 })
   const resumed: Array<{ sessionId: string; hasContext: boolean }> = []
   const deliverer = new CommentDeliverer({
     links,
-    // 会话不在本进程了：上一轮已经结束。
+    // The session is no longer in this process: the previous turn has ended.
     liveSession: () => undefined,
     canResume: () => true,
     resume: async (sessionId, input) => {

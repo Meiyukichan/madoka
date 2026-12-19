@@ -1,17 +1,17 @@
 /**
- * 无状态 JWT（HS256），只用 node:crypto，不引入第三方库。
+ * Stateless JWT (HS256), using only node:crypto, with no third-party libraries.
  *
- * - 签名密钥 = 账号自己的 `accountToken`（= SHA256(accountId:password)）
- * - payload 只放 `{ a, iat, exp }`，**绝不放 accountToken**（payload 是 base64，可读）
+ * - Signing key = the account's own `accountToken` (= SHA256(accountId:password))
+ * - payload carries only `{ a, iat, exp }`; **never include accountToken** (the payload is base64 and readable)
  */
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
 export interface JwtPayload {
   /** accountId */
   a: string
-  /** issued at（毫秒） */
+  /** issued at (ms) */
   iat: number
-  /** expires at（毫秒） */
+  /** expires at (ms) */
   exp: number
 }
 
@@ -42,16 +42,16 @@ export type VerifyResult =
   | { ok: false; reason: 'malformed' | 'bad_signature' | 'bad_payload' | 'expired' | 'exp_too_long' }
 
 /**
- * 验签 + 结构校验（**不判过期策略之外的东西**；账号状态由调用方查库）。
+ * Signature verification + structural validation (**nothing beyond the expiry policy**; account status is looked up by the caller).
  *
- * @param maxTtlMs 服务端允许的最长有效期（`exp <= now + maxTtlMs`）
+ * @param maxTtlMs maximum lifetime the server allows (`exp <= now + maxTtlMs`)
  */
 export function verifyJwt(token: string, key: string, now: number, maxTtlMs: number): VerifyResult {
   const parts = token.split('.')
   if (parts.length !== 3) return { ok: false, reason: 'malformed' }
   const [head, body, sig] = parts as [string, string, string]
 
-  // 头必须是 HS256（不接受 `none`）
+  // Header must be HS256 (`none` is not accepted)
   try {
     const header = JSON.parse(Buffer.from(head, 'base64url').toString('utf8')) as Partial<JwtHeader>
     if (header.alg !== 'HS256') return { ok: false, reason: 'malformed' }

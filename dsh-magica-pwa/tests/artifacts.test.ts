@@ -1,6 +1,6 @@
 /**
- * 构建产物规则：lib/ 只有 index.js / client.js / types；无 sourcemap；client 是闭包工厂。
- * 未构建时跳过，避免「先跑测试后构建」的流水线误报。
+ * Build artifact rules: lib/ contains only index.js / client.js / types; no sourcemaps; client is a closure factory.
+ * Skipped when not built, to avoid false failures in a test-before-build pipeline.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

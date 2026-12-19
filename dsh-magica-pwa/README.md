@@ -11,11 +11,11 @@
 ```
 dsh-magica-pwa/
 ├─ package.json / cordis.patch.yml / locale/ / tsconfig*.json
-├─ src/                 # 宿主与客户端 TS 源码
-├─ tests/               # node --test 单元测试
+├─ src/                 # Host and client TS sources
+├─ tests/               # node --test unit tests
 ├─ scripts/             # pnpm build / typecheck / clean
-├─ build/               # 构建产物：DeepSeek Harness Pwa.exe（打包用）
-└─ rust/                # 原 Rust 桌面壳（Cargo workspace、crates、assets、icons、docs、历史脚本）
+├─ build/               # Build output: DeepSeek Harness Pwa.exe (for packaging)
+└─ rust/                # Original Rust desktop shell (Cargo workspace, crates, assets, icons, docs, legacy scripts)
 ```
 
 ## 构建

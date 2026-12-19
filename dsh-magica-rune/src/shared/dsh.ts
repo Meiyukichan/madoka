@@ -1,12 +1,13 @@
 /**
- * 本包用到的 dsh 运行时表面的**结构性声明**。
+ * **Structural declarations** of the dsh runtime surface used by this package.
  *
- * 为什么不用 `Context` 直接贯穿所有函数：本包只需要 Cordis Context 的一个子集，
- * 收敛成结构接口可以让测试构造最小假上下文，也不会把 cordis 的泛型/服务增强
- * 泄漏到插件内部 API。
+ * Why not thread `Context` through every function: this package only needs a subset of the
+ * Cordis Context. Narrowing it to a structural interface lets tests build minimal fake contexts
+ * and keeps cordis generics/service augmentations from leaking into the plugin's internal API.
  *
- * 但结构不能凭空手写：下面的 `_DshContextMatchesRuntime` 在编译期要求真实的
- * `Context` 必须满足 `DshContext`。dsh 0.2.1-rc.5 的 API 一变，这里就会红。
+ * But structures cannot be hand-written from thin air: `_DshContextMatchesRuntime` below requires
+ * the real `Context` to satisfy `DshContext` at compile time. When the dsh 0.2.1-rc.5 API
+ * changes, this turns red.
  * @module dsh-magica-rune/shared/dsh
  */
 
@@ -15,12 +16,12 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 
-/** `@deepseek-ai/cosmokit` 的 `Volatile<T>`：只读引用，值由 loader 原地更新。 */
+/** `@deepseek-ai/cosmokit`'s `Volatile<T>`: a read-only reference whose value the loader updates in place. */
 export interface VolatileRef<T> {
   get(): T
 }
 
-/** cordis logger（`ctx.logger`）。 */
+/** Cordis logger (`ctx.logger`). */
 export interface DshLogger {
   info(...args: unknown[]): void
   warn(...args: unknown[]): void
@@ -29,18 +30,19 @@ export interface DshLogger {
 }
 
 /**
- * cordis `Context` 的子集。
- * `effect(cb, label)` 的 cb 返回 disposer；`on` 返回 disposer；
- * `get(name)` 取可选 service 且可能 undefined（AGENTS §二.4）。
+ * Subset of Cordis `Context`.
+ * The callback of `effect(cb, label)` returns a disposer; `on` returns a disposer;
+ * `get(name)` reads an optional service and may return undefined (AGENTS §2.4).
  */
 export interface DshContext {
   get<T = unknown>(name: string): T | undefined
   /**
-   * 事件订阅。载荷按事件名不同，这里不逐一建模：listener 形参是 `unknown[]`，
-   * 由调用方按事件契约 `args[0] as XxxPayload` 收窄。
+   * Event subscription. Payloads differ by event name and are not modeled individually here:
+   * listener parameters are `unknown[]`, narrowed by the caller according to the event contract
+   * (`args[0] as XxxPayload`).
    *
-   * 注意**不能**写 `never[]`：在 `noUncheckedIndexedAccess` 下 `args[0]` 会变成
-   * `never | undefined`，`as XxxPayload` 直接被 TS 判为「类型不重叠」（TS2352）。
+   * Note: **do not** use `never[]`: with `noUncheckedIndexedAccess`, `args[0]` would become
+   * `never | undefined`, and TS rejects `as XxxPayload` as "types have no overlap" (TS2352).
    */
   on(event: string, listener: (...args: unknown[]) => unknown): () => void
   effect(callback: () => (() => unknown) | Iterable<() => unknown>, label?: string): () => void
@@ -52,23 +54,23 @@ export interface DshContext {
   readonly systemPrompt: DshSystemPrompt
 }
 
-/** `tools.schemas()` 的元素（`packages/core/tools/src/index.ts:1282-1294`）。 */
+/** Element of `tools.schemas()` (`packages/core/tools/src/index.ts:1282-1294`). */
 export interface ToolSchema {
   readonly name: string
   readonly description?: string
 }
 
-/** guard 看到的执行体（`packages/core/tools/src/index.ts:326-352, 393-398`）。 */
+/** Execution object seen by guard (`packages/core/tools/src/index.ts:326-352, 393-398`). */
 export interface ToolExecution {
   readonly name: string
   readonly arguments: unknown
   readonly agent?: DshAgent
 }
 
-/** 单调拒绝：返回 reason 即拒绝（`:723-731`）。 */
+/** Monotonic rejection: returning a reason rejects (`:723-731`). */
 export type ToolGuard = (exec: ToolExecution) => string | undefined
 
-/** 视图过滤（`:696-705`）。 */
+/** View filtering (`:696-705`). */
 export interface ToolRestriction {
   readonly allow?: readonly string[]
   readonly deny?: readonly string[]
@@ -88,7 +90,7 @@ export interface SkillInvocationPolicy {
   readonly userInvocable: boolean
 }
 
-/** `SkillRegistration`（`:94-100`）：source 必填、description 非空。 */
+/** `SkillRegistration` (`:94-100`): source is required, description must be non-empty. */
 export interface SkillRegistration {
   readonly name: string
   readonly description: string
@@ -98,7 +100,7 @@ export interface SkillRegistration {
   readonly provider?: string
 }
 
-/** `SkillSummary` 的最小子集。 */
+/** Minimal subset of `SkillSummary`. */
 export interface SkillSummary {
   readonly name: string
   readonly description?: string
@@ -106,7 +108,7 @@ export interface SkillSummary {
   readonly invocation?: SkillInvocationPolicy
 }
 
-/** `SkillCatalogSnapshot`（`:231-236`）：注意字段是 `complete`，不是 `incomplete`。 */
+/** `SkillCatalogSnapshot` (`:231-236`): note the field is `complete`, not `incomplete`. */
 export interface SkillCatalogSnapshot {
   readonly skills: SkillSummary[]
   readonly complete: boolean
@@ -120,7 +122,7 @@ export interface DshSkills {
   get(name: string, options?: SkillViewOptions): Promise<unknown>
 }
 
-/** `SkillViewOptions`（`:116-119`）：`scope` 是 ScopeKey，agent 实例即其值。 */
+/** `SkillViewOptions` (`:116-119`): `scope` is a ScopeKey, and the agent instance is its value. */
 export interface SkillViewOptions {
   readonly cwd?: string
   readonly signal?: AbortSignal
@@ -133,14 +135,14 @@ export interface SessionHeader {
   readonly cwd?: string
 }
 
-/** `Agent` 的最小子集（`packages/core/agent/src/runtime-types.ts:163-242`）。 */
+/** Minimal subset of `Agent` (`packages/core/agent/src/runtime-types.ts:163-242`). */
 export interface DshAgent {
   readonly id: string
   readonly ctx: DshContext
   readonly session: { readonly header: SessionHeader }
 }
 
-/** `PromptSection`（`packages/core/system-prompt/src/index.ts:52-76`）：没有 `title`。 */
+/** `PromptSection` (`packages/core/system-prompt/src/index.ts:52-76`): has no `title`. */
 export interface PromptSection {
   readonly name: string
   readonly order: number
@@ -149,14 +151,14 @@ export interface PromptSection {
   readonly complete?: boolean
 }
 
-/** assemble waterfall 里的 section。 */
+/** Section within the assemble waterfall. */
 export interface AssembledSection {
   readonly name: string
   text: string
   readonly interpolate?: boolean
 }
 
-/** `PromptAssembly` 的最小子集：`sections` 可变（源码就是可变数组）。 */
+/** Minimal subset of `PromptAssembly`: `sections` is mutable (it is a mutable array in the source). */
 export interface PromptAssembly {
   sections: AssembledSection[]
   readonly [key: string]: unknown
@@ -183,7 +185,7 @@ export interface DshWebServer {
   register(route: WebRoute): () => void
 }
 
-/** `Workspace`（`packages/workspace/workspace/src/types.ts:63-91`）：没有 `name`。 */
+/** `Workspace` (`packages/workspace/workspace/src/types.ts:63-91`): has no `name`. */
 export interface DshWorkspace {
   readonly id: string
   readonly path: string
@@ -193,7 +195,7 @@ export interface DshWorkspace {
 /** `ctx.workspaceRegistry`（`packages/workspace/workspace/src/index.ts:284-298, 493-506`）。 */
 export interface DshWorkspaceRegistry {
   list(): DshWorkspace[]
-  /** 路径不存在时 **reject**；存在但未被登记时返回 undefined。 */
+  /** **Rejects** if the path does not exist; returns undefined if it exists but is unregistered. */
   resolveByPath(path: string): Promise<DshWorkspace | undefined>
 }
 
@@ -203,18 +205,18 @@ export interface DshScope {
   dispose(): Promise<void>
 }
 
-/** `agent/created` 的载荷（`packages/core/agent/src/runtime-types.ts:248-261`）。 */
+/** Payload of `agent/created` (`packages/core/agent/src/runtime-types.ts:248-261`). */
 export interface AgentCreatedPayload {
   readonly agent: DshAgent
   readonly source?: string
   readonly signal?: AbortSignal
 }
 
-/** `agent/disposed` 的载荷（`:270`）。 */
+/** Payload of `agent/disposed` (`:270`). */
 export interface AgentDisposedPayload {
   readonly agent: DshAgent
 }
 
-/** 编译期护栏：真实 `Context` 必须覆盖本包用到的结构子集（反向不要求）。 */
+/** Compile-time guard: the real `Context` must cover the structural subset this package uses (not vice versa). */
 type AssertAssignable<From extends To, To> = From
 type _DshContextMatchesRuntime = AssertAssignable<Context, DshContext>

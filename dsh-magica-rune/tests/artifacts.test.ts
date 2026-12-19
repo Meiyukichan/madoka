@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url'
 const LIB = fileURLToPath(new URL('../lib', import.meta.url))
 
 /**
- * 产物规则（仓库硬约束）：
- * - `lib/` 只允许 `index.js`、`client.js` 与 `types/**`（声明文件）；
- * - **不允许任何 `*.js.map`**。
+ * Artifact rules (repo hard constraints):
+ * - `lib/` may contain only `index.js`, `client.js`, and `types/**` (declaration files);
+ * - **no `*.js.map` files are allowed**.
  *
- * 未构建时（无 `lib/`）跳过，避免「先跑测试后构建」的流水线误报。
+ * Skipped when not built (no `lib/`), to avoid false alarms in pipelines that run tests before building.
  */
 describe('构建产物', () => {
   it('lib/ 不含 *.js.map', () => {

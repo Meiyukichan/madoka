@@ -1,5 +1,6 @@
 /**
- * 消息协议的单测：入向只管写评论、出向按 label 投递、工具参数与渲染。
+ * Unit tests for the message protocol: inbound only writes comments, outbound delivers per
+ * label, tool arguments and rendering.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -34,8 +35,8 @@ const app = {
 }
 
 const gateway: MessageGateway = {
-  // 建单的 assignee 只认共享库登录账号（本机 owner）。
-  ownerAccount: () => 'yukino',
+  // The assignee for issue creation only accepts the shared library login account (this machine's owner).
+  ownerAccount: () => 'demo-account',
   async submit() {
     return { ok: true, issueId: 'issue-1' }
   },
@@ -46,7 +47,8 @@ const gateway: MessageGateway = {
     if (failComment) return { ok: false, error: 'boom' }
     const commentId = input.commentId ?? `comment-${String(comments.length + 1)}`
     comments.push({ ...input, commentId })
-    // 附件随评论一起传进来：gateway 内部「先挂附件、再写评论」（与 castboard 评论工具同序）。
+    // Attachments arrive together with the comment: inside the gateway, "attach first, write
+    // comment second" (same order as the castboard comment tool).
     for (const path of input.attachments ?? []) {
       uploads.push({ issueId: input.issueId, commentId, path })
     }
@@ -116,7 +118,7 @@ describe('send', () => {
 
   it('reminds on the first user message and every tenth after it', async () => {
     const { router, trackId } = make()
-    // 第 1、11、21… 条带提醒：新对话马上被告知规则，之后每 10 条重述一次。
+    // Items 1, 11, 21… carry a reminder: a new conversation is told the rules immediately, then restated every 10 items.
     for (let index = 1; index <= 25; index += 1) {
       await router.send(inbound(trackId, { text: `第${String(index)}条`, msgId: `m${String(index)}` }))
     }
@@ -164,12 +166,12 @@ describe('send', () => {
     const tally = new ReminderTally()
     assert.equal(tally.due('app-1/track-a', 5), true, '频道的第一条就带提醒')
     for (let index = 2; index <= 5; index += 1) assert.equal(tally.due('app-1/track-a', 5), false)
-    // 同一个助手的另一条频道自己从 1 开始数，不受上面进度影响。
+    // Another channel of the same assistant counts from 1 on its own, unaffected by the progress above.
     assert.equal(tally.due('app-1/track-b', 5), true)
     assert.equal(tally.countOf('app-1/track-b'), 1)
     assert.equal(tally.due('app-1/track-a', 5), true, 'track-a 的第 6 条')
     assert.equal(tally.countOf('app-1/track-a'), 6)
-    // every: 0 关闭，且不推进计数。
+    // every: 0 disables it and does not advance the count.
     assert.equal(tally.due('app-1/track-a', 0), false)
     assert.equal(tally.countOf('app-1/track-a'), 6)
   })
@@ -263,7 +265,7 @@ describe('send', () => {
     const failed = await router.send(inbound(trackId, { msgId: '200' }))
     assert.equal(failed.ok, false)
 
-    // 平台重投同一条消息：上一轮失败过，所以必须还能再试一次。
+    // The platform redelivers the same message: the previous round failed, so it must be retryable.
     failComment = false
     const retried = await router.send(inbound(trackId, { msgId: '200' }))
     assert.equal(retried.ok, true)

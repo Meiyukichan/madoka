@@ -1,10 +1,10 @@
 /**
- * 读取 research/inbox.jsonl 的新消息（先读后提交，避免处理前丢消息）。
+ * Read new messages from research/inbox.jsonl (read first, commit later, so nothing is lost before processing).
  *
- * 用法：
- *   node tools/inbox.mjs            读取自上次提交以来的新条目，并写入 research/pending.json
- *   node tools/inbox.mjs --commit   处理完成后推进游标（删除 pending.json）
- *   node tools/inbox.mjs --all      从头读取，不写 pending、不推进游标
+ * Usage:
+ *   node tools/inbox.mjs            read entries since the last commit and write research/pending.json
+ *   node tools/inbox.mjs --commit   advance the cursor after processing (delete pending.json)
+ *   node tools/inbox.mjs --all      read from the start, writing no pending file and not advancing the cursor
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

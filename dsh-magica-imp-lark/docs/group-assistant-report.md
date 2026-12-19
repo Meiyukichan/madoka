@@ -31,14 +31,14 @@
 ## 3. 事件
 
 ```jsonc
-// 入群
+// bot added
 { "schema": "2.0", "header": { "event_type": "im.chat.member.bot.added_v1" },
   "event": { "chat_id": "oc_…", "operator_id": { "open_id": "ou_…" }, "name": "群名" } }
 
-// 出群
+// bot removed
 { "header": { "event_type": "im.chat.member.bot.deleted_v1" }, "event": { "chat_id": "oc_…" } }
 
-// 群消息（@ 与不 @ 都走这个）
+// group messages (@-mention and plain messages both use this)
 { "header": { "event_type": "im.message.receive_v1" },
   "event": { "message": { "chat_type": "group", "chat_id": "oc_…",
     "content": "{\"text\":\"@_user_1 你好\"}",
@@ -51,8 +51,8 @@
 
 | 场景 | 操作 | 结果 |
 |---|---|---|
-| 入群事件 | 把机器人拉进群 | 收到 `bot-added`，`chatId=oc_4ee1…`，群名正确 |
-| **出群事件** | 把机器人移出群 | 收到 `bot-deleted`（`chatId=oc_4ee1…`，13:09:56）；随后本地群 `chat_id` 记录被删除，不再监听/发送该群 |
+| 入群事件 | 把机器人拉进群 | 收到 `bot-added`，`chatId=oc_example`，群名正确 |
+| **出群事件** | 把机器人移出群 | 收到 `bot-deleted`（`chatId=oc_example`，13:09:56）；随后本地群 `chat_id` 记录被删除，不再监听/发送该群 |
 | 群 @ 消息 | 群里 @ 机器人 说「晚上好」 | 收到，`chat_type=group`，mention 映射为「DSH 助手」 |
 | 不 @ 的普通消息 | 群里直接发文字 | 收到（`im:message.group_msg` 已生效） |
 | 群图片 | 群里发一张 JPEG | 下载成功，1,280×798 |
@@ -86,7 +86,7 @@
 ```ts
 'im.chat.member.bot.added_v1': async (data) => {
   const chatId = data.chat_id ?? data.event.chat_id
-  // 建 track / 记录群名 / 发欢迎语（可选）
+  // create track / record group name / send welcome message (optional)
 }
 ```
 
@@ -113,9 +113,9 @@ const isGroup = message.chat_type === 'group'
 ### 6.4 群信息与历史
 
 ```ts
-GET /open-apis/im/v1/chats/:chat_id             // 群名、头像、成员数、external
-GET /open-apis/im/v1/chats/:chat_id/members     // 成员 open_id / 名字（机器人不在内）
-GET /open-apis/im/v1/messages?container_id_type=chat&container_id=:chat_id  // 历史
+GET /open-apis/im/v1/chats/:chat_id             // group name, avatar, member count, external
+GET /open-apis/im/v1/chats/:chat_id/members     // member open_id / name (bot excluded)
+GET /open-apis/im/v1/messages?container_id_type=chat&container_id=:chat_id  // history
 ```
 
 历史拉取要**加上限**：单次最多 N 条 + 时间窗（例如最近 7 天），游标按 `create_time` 推进。

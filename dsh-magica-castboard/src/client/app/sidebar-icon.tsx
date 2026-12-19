@@ -1,10 +1,12 @@
 /**
- * 侧栏入口 glyph（shell 负责行、标签与点击）。
+ * Sidebar entry glyph (the shell owns the row, label, and click handling).
  *
- * 0.2 的 `sidebar.panellist` 只给 glyph 位（`size` / `active`），侧栏那一行的
- * 文字与数字壳不让插件画 —— 所以 0.1.2 那条「待规划｜待办｜进行中｜待验收」
- * 数字带收成 glyph 右上角一颗角标：有等你的交互就显示交互数（红），否则显示
- * 待验收数；完整四项读数放在 `title` / `aria-label` 里，信息不丢。
+ * In 0.2, `sidebar.panellist` only provides the glyph slot (`size` / `active`);
+ * the sidebar row's text and count shell are not drawable by the plugin. The 0.1.2
+ * "Planning | Todo | In Progress | Review" count strip therefore becomes a badge at
+ * the glyph's top-right: show the interaction count (red) when interactions are waiting,
+ * otherwise the review count. The full four-value readout stays in `title` / `aria-label`,
+ * so no information is lost.
  *
  * @module dsh-magica-castboard/client/app/sidebar-icon
  */
@@ -15,7 +17,7 @@ import { entryStats } from '../data/derive/index.ts'
 import type { Translate } from '../labels/index.ts'
 import { Tip } from '../kit/index.ts'
 
-/** 侧栏入口。 */
+/** Sidebar entry. */
 export function SidebarIcon({ size = 18, active, store, t }: {
   size?: number
   active?: boolean
@@ -37,9 +39,9 @@ export function SidebarIcon({ size = 18, active, store, t }: {
   // keep it in sync while the row exists.
   //
   // Collapsed rail: every panel row is 36px wide and shows only the glyph. The strip and
-  // the "待交互" hint use `margin-left:auto`, so leaving them there squeezes the icon out
-  // of the row (the numbers become the visible content). Sync by the row's real width and
-  // attach them only when the row is expanded.
+  // the "Pending interactions" hint use `margin-left:auto`, so leaving them there squeezes
+  // the icon out of the row (the numbers become the visible content). Sync by the row's
+  // real width and attach them only when the row is expanded.
   useEffect(() => {
     const glyph = anchor.current
     const row = glyph?.closest('button, a, [role="button"], li')
@@ -76,10 +78,12 @@ export function SidebarIcon({ size = 18, active, store, t }: {
       node.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') open(event)
       })
-      // 位置固定为「标题与数字之间」：数字条靠 `margin-left:auto` 贴右，
-      // 徽标必须插在它前面，否则会被挤到最右边（跟着数字走）。
-      // 注意 `strip` 这个局部变量只在本拍 ensureStrip 之后才有值；数字条往往上一拍就在 DOM 里了，
-      // 所以这里要回 DOM 里找一次，不能只看局部变量。
+      // The position is fixed between the label and the counts: the counts strip hugs
+      // the right edge via `margin-left:auto`, so the badge must be inserted before it;
+      // otherwise it gets pushed all the way right (following the counts).
+      // Note that the `strip` local only has a value after `ensureStrip` runs this tick;
+      // the counts strip is often already in the DOM from the previous tick, so look it
+      // up in the DOM again instead of relying only on the local.
       const before = strip ?? host.querySelector<HTMLElement>('.lt-entry-stats')
       if (before !== null) host.insertBefore(node, before)
       else host.append(node)
@@ -136,12 +140,13 @@ export function SidebarIcon({ size = 18, active, store, t }: {
      *
      * React owns the glyph/title and re-inserts the title when the sidebar expands; our
      * siblings are appended by hand, so without this the title can land after the counts
-     * ("0 | 2 | 0 任务面板"). Re-appending moves the siblings to the end in order.
+     * ("0 | 2 | 0 Tasks"). Re-appending moves the siblings to the end in order.
      * The hint sits before the counts: the counts strip carries `margin-left:auto` and
      * hugs the right edge, so anything appended after it ends up at the far right.
      */
     const order = (): void => {
-      // 先把数字条放回行尾，再把徽标插到它前面：结果固定是「标题 → 徽标 → 数字」。
+      // Put the counts strip back at the end of the row, then insert the badge before
+      // it: the result is always "label → badge → counts".
       if (strip !== null && host.lastElementChild !== strip) host.append(strip)
       if (hint !== null && hint.nextElementSibling !== strip) {
         if (strip !== null) host.insertBefore(hint, strip)

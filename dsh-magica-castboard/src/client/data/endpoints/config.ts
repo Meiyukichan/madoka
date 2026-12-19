@@ -1,9 +1,10 @@
 /**
- * 配置面：模板 / 设置 / 工作区指导 / Router / 验收策略 / 画像。
+ * Config surface: templates / settings / workspace notes / Router / acceptance strategies / portrait.
  *
- * 自定义文件的线格式在两代宿主之间换过字段名（落盘 `title`/`description`，
- * 0.1.2 线协议 `name`/`text`），这里在**边界**统一成面板自己的视图模型：
- * 读时两种都认，写时两种都带。面板与状态机只见一种形状。
+ * Custom-file wire formats changed field names between host generations (persisted
+ * `title`/`description`, 0.1.2 wire protocol `name`/`text`), so the **boundary** normalizes
+ * them into the panel's own view model: reads accept both, writes send both. The panel and
+ * state machine see only one shape.
  *
  * @module dsh-magica-castboard/client/data/endpoints/config
  */
@@ -95,9 +96,9 @@ export function apiUpdateSettings(settings: BoardSettings): Promise<BoardSetting
   return apiPost('/settings/update', settings)
 }
 
-// ─── 工作区指导 ──────────────────────────────────────────────────────
+// ─── Workspace notes ───────────────────────────────────────────────
 
-/** 宿主条目的两种历史形状（`{workspaceId,description}` / `{id,note}`）。 */
+/** The two historical host entry shapes (`{workspaceId,description}` / `{id,note}`). */
 interface RawWorkspaceNote {
   workspaceId?: string
   id?: string
@@ -122,7 +123,7 @@ function workspaceNotes(value: { items?: readonly RawWorkspaceNote[]; workspaces
   if (value.items !== undefined) {
     return value.items.map(item => workspaceNote(item)).filter((item): item is WorkspaceNoteEntry => item !== undefined)
   }
-  // 兼容「id → 说明」的字典形状。
+  // Also accepts the "id → description" dictionary shape.
   return Object.entries(value.workspaces ?? {}).flatMap(([id, note]) => {
     const entry = workspaceNote({ workspaceId: id, description: note })
     return entry === undefined ? [] : [entry]
@@ -149,7 +150,7 @@ export async function apiUpdateWorkspaceNotes(items: readonly WorkspaceNoteEntry
   return { items: workspaceNotes(value) }
 }
 
-// ─── Router 派活策略 ────────────────────────────────────────────────
+// ─── Router dispatch strategy ───────────────────────────────────────
 
 interface RawRouterStrategy {
   id?: string
@@ -191,9 +192,9 @@ export async function apiUpdateRouterStrategies(items: readonly RouterStrategyEn
   return { items: routerStrategies(value) }
 }
 
-// ─── 验收策略 ───────────────────────────────────────────────────────
+// ─── Acceptance strategies ──────────────────────────────────────────
 
-/** 宿主策略行的原始形状（落盘字段是 `description`；旧线协议里叫 `text`）。 */
+/** Raw host strategy row shape (persisted as `description`; called `text` in the old wire protocol). */
 interface RawAcceptanceEntry {
   id?: string
   type: 'issue' | 'close'

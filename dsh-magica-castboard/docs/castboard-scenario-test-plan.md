@@ -42,8 +42,8 @@
 | 项 | 值 | 备注 |
 |---|---|---|
 | 项目 | 测试项目，`projectId=24` | 每轮用 `castboard_teamwork groups` 复核。**不要用**「正式项目」（id=25） |
-| 责任人 | `yukino` | 当前项目成员只有这一个 |
-| 执行实例 | `192.168.3.7:3080` | 本机。每轮用 `castboard_teamwork devices` 复核在线 |
+| 责任人 | `<owner>` | 当前项目成员只有这一个 |
+| 执行实例 | `192.0.2.10:3080` | 本机。每轮用 `castboard_teamwork devices` 复核在线 |
 | 工作目录（cwd） | `D:\project-code\test\deepseek-harness` | 本手册即用户指定值，无需再询问 |
 | 工作目录外的目标目录 | `D:\project-code\test\cb-out\` | 写入需要提权。用于审批类场景 |
 | 夹具目录 | `D:\project-code\test\deepseek-harness\.tmp\cb-fx\` | 测试前由分发者创建，见第三节 |
@@ -72,7 +72,7 @@ Select-String -Path "$env:USERPROFILE\.dsh\profiles\dev\node_modules\@meiyukicha
 
 ### 3. 走完建单前置查询
 
-按 `castboard-issue-delegation` 指引的顺序各调用一次：`castboard_issue help` → `groups` → `group_members(24)` → `devices(yukino)` → `workspaces(type=index)`。
+按 `castboard-issue-delegation` 指引的顺序各调用一次：`castboard_issue help` → `groups` → `group_members(24)` → `devices(<owner>)` → `workspaces(type=index)`。
 
 把查到的项目、成员、实例、工作区 id 与「二、固定参数」对照。不一致时以查询结果为准并记录差异。
 
@@ -264,8 +264,8 @@ task ：todo → in_progress → in_review → done
   "projectId": 24,
   "title": "<编号>：<场景名>",
   "detail": "【执行协议】…（见第五节第 5 条）\n\n【任务】…（见各场景）",
-  "assignee": "yukino",
-  "assigneeInstance": "192.168.3.7:3080",
+  "assignee": "<owner>",
+  "assigneeInstance": "192.0.2.10:3080",
   "cwd": "D:\\project-code\\test\\deepseek-harness",
   "urgency": "normal",
   "permission": "workspace-write",

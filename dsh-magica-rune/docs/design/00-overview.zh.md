@@ -67,7 +67,7 @@ export class SettingsForms extends Service {
 ```ts
 // packages/settings/settings/src/index.ts:20-31
 export interface SettingsDescriptor {
-  ns: SettingsNamespace      // ← 就是 Loader entry 的 id
+  ns: SettingsNamespace      // ← the Loader entry id
   autoGenerate: boolean
   schema: unknown
   value: unknown             // resolved
@@ -86,7 +86,7 @@ export interface Config {
   tools: Volatile<AbilityKindSettings>
   skills: Volatile<AbilityKindSettings>
 }
-export const Config: z<Config> = z.object({ /* 两个 kind，全部 .volatile() */ })
+export const Config: z<Config> = z.object({ /* two kinds, all .volatile() */ })
 ```
 
 面向前端的读写走 `ctx.remote.settings.*`（`describe` / `replace`，`packages/api/settings-controller/src/index.ts:97-139`），**推送刷新可用**（`settings/document-updated` 在白名单里，`packages/api/remotes/src/remote-events.ts:45`）。**差别只在 host 侧：配置源是 entry `Config`，不是插件自注册的 namespace。**

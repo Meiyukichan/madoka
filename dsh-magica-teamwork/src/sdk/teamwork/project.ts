@@ -1,9 +1,9 @@
 /**
- * teamwork.project（B1 / B3–B6 / B8–B10）：项目管理面（可写）。
+ * teamwork.project (B1 / B3–B6 / B8–B10): project management surface (writable).
  *
- * 与 `project.ts`（只读 `projectList` / `projectMembers`）的分工：
- *  - 本文件是 `/projects*` 的完整 CRUD（旧 castboard 的 `teamwork` 分组）；
- *  - 只读视图另开一组，是为了保持 raw 里 `project.list/members` 的调用形状不变。
+ * Division with `project.ts` (read-only `projectList` / `projectMembers`):
+ *  - This file is the full CRUD for `/projects*` (legacy castboard's `teamwork` group);
+ *  - The read-only view is a separate group to keep the `project.list/members` call shape in raw unchanged.
  */
 
 import type { CastboardTransport } from '../transport.js'
@@ -33,7 +33,7 @@ const MEMBER_KEYS = ['accountId', 'role'] as const
 export class CastboardTeamworkProjectApi {
   constructor(private readonly transport: CastboardTransport) {}
 
-  /** B1 `GET /projects`：我可见的项目（分页；administrator 见全部） */
+  /** B1 `GET /projects`: projects visible to me (paginated; administrator sees all) */
   async list(query: CastboardProjectPageQuery = {}): Promise<CastboardResult<CastboardTeamworkPage<CastboardTeamworkProject>>> {
     const { pageNum, pageSize } = pageParams(query)
     const result = await this.transport.call<unknown>('teamworkProjectList', {}, {
@@ -49,8 +49,8 @@ export class CastboardTeamworkProjectApi {
   }
 
   /**
-   * B2 `GET /projects/mine`：我参与的项目。
-   * 服务端回**裸数组**（不分页），这里包成 `CastboardTeamworkPage` 以保持 raw 的返回形状。
+   * B2 `GET /projects/mine`: projects I participate in.
+   * The server returns a **bare array** (not paginated); wrap it into `CastboardTeamworkPage` to keep raw's return shape.
    */
   async mine(query: { includeArchived?: boolean } = {}): Promise<CastboardResult<CastboardTeamworkPage<CastboardTeamworkProject>>> {
     const result = await this.transport.call<CastboardTeamworkProject[] | null>('teamworkProjectMine', {}, {
@@ -60,7 +60,7 @@ export class CastboardTeamworkProjectApi {
     return castboardOk(result.status, pageOfArray(Array.isArray(result.data) ? result.data : []))
   }
 
-  /** B3 `GET /projects/{id}`：项目详情（含 members；非成员回 404，不透 403） */
+  /** B3 `GET /projects/{id}`: project detail (includes members; non-members get 404, not 403) */
   async detail(projectId: number | string): Promise<CastboardResult<CastboardProjectDetail>> {
     const id = toProjectId(projectId)
     if (!id.ok) return id.fail
@@ -71,10 +71,10 @@ export class CastboardTeamworkProjectApi {
   }
 
   /**
-   * B4 `POST /projects`：新建项目。
+   * B4 `POST /projects`: create project.
    *
-   * **`owner` 不可指定**：本协议 owner = 创建人（`created_by` 也是服务端填）。
-   * 传了不一致的 `owner` → 本地 `invalid_body`（零请求），避免"以为能代建"。
+   * **`owner` cannot be specified**: in this protocol owner = creator (`created_by` is also filled by the server).
+   * Passing a different `owner` → local `invalid_body` (zero requests), avoiding "assuming we can create on someone's behalf".
    */
   async create(input: CastboardProjectCreateInput & { owner?: string }): Promise<CastboardResult<CastboardProjectDetail>> {
     const name = typeof input.name === 'string' ? input.name.trim() : ''
@@ -111,7 +111,7 @@ export class CastboardTeamworkProjectApi {
     return castboardOk(result.status, { ...result.data, members })
   }
 
-  /** B5 `PUT /projects/{id}`：部分更新（未传字段不动；归档后只允许改 status） */
+  /** B5 `PUT /projects/{id}`: partial update (omitted fields untouched; after archiving only status may change) */
   async update(
     projectId: number | string,
     input: CastboardProjectUpdateInput,
@@ -148,7 +148,7 @@ export class CastboardTeamworkProjectApi {
     return castboardOk(result.status, { ...result.data, members })
   }
 
-  /** B6 `DELETE /projects/{id}`：硬删除（有 issue → 409 project_has_issues） */
+  /** B6 `DELETE /projects/{id}`: hard delete (has issues → 409 project_has_issues) */
   async remove(projectId: number | string): Promise<CastboardResult<void>> {
     const id = toProjectId(projectId)
     if (!id.ok) return id.fail
@@ -159,7 +159,7 @@ export class CastboardTeamworkProjectApi {
     return result
   }
 
-  /** B7a `GET /projects/{id}/accounts?q=`：成员搜索（owner/manager/admin/leader） */
+  /** B7a `GET /projects/{id}/accounts?q=`: member search (owner/manager/admin/leader) */
   async searchAccounts(
     projectId: number | string,
     keyword: string,
@@ -177,7 +177,7 @@ export class CastboardTeamworkProjectApi {
     return castboardOk(result.status, Array.isArray(result.data) ? result.data : [])
   }
 
-  /** B7 `GET /projects/{id}/members`（成员列表；本类提供是为了 `detail()` 之外的直取） */  async members(projectId: number | string): Promise<CastboardResult<CastboardProjectMember[]>> {
+  /** B7 `GET /projects/{id}/members` (member list; this class provides it for direct access outside `detail()`) */  async members(projectId: number | string): Promise<CastboardResult<CastboardProjectMember[]>> {
     const id = toProjectId(projectId)
     if (!id.ok) return id.fail
     const result = await this.transport.call<CastboardProjectMember[] | null>('projectMembers', { id: id.value })
@@ -185,7 +185,7 @@ export class CastboardTeamworkProjectApi {
     return castboardOk(result.status, Array.isArray(result.data) ? result.data : [])
   }
 
-  /** B8 `POST /projects/{id}/members`：加成员 / 改角色（upsert；`owner` 不可授予） */
+  /** B8 `POST /projects/{id}/members`: add member / change role (upsert; `owner` cannot be granted) */
   async memberAdd(
     projectId: number | string,
     input: CastboardProjectMemberInput,
@@ -219,7 +219,7 @@ export class CastboardTeamworkProjectApi {
     return result
   }
 
-  /** B9 `DELETE /projects/{id}/members/{accountId}`：路径里的 memberId 是**账号**，不是 members[].id */
+  /** B9 `DELETE /projects/{id}/members/{accountId}`: the memberId in the path is the **account**, not members[].id */
   async memberRemove(projectId: number | string, accountId: string): Promise<CastboardResult<void>> {
     const id = toProjectId(projectId)
     if (!id.ok) return id.fail
@@ -239,7 +239,7 @@ export class CastboardTeamworkProjectApi {
     return result
   }
 
-  /** B10 `PUT /projects/{id}/owner`：转让 owner（旧 owner 降为 manager） */
+  /** B10 `PUT /projects/{id}/owner`: transfer owner (the old owner becomes manager) */
   async transferOwner(projectId: number | string, accountId: string): Promise<CastboardResult<CastboardProjectDetail>> {
     const id = toProjectId(projectId)
     if (!id.ok) return id.fail
@@ -259,7 +259,7 @@ export class CastboardTeamworkProjectApi {
     return castboardOk(result.status, { ...result.data, members })
   }
 
-  /** 管理者改角色用不到本项目；保留全局角色守卫的类型出口（避免 import 未使用） */
+  /** Role management does not need this project; kept as a type outlet for the global role guard (avoids an unused import) */
   static isGlobalRole(value: unknown): boolean {
     return isCastboardGlobalRole(value)
   }

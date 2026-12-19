@@ -1,18 +1,19 @@
 /**
- * 分类 / 分组 / 配色（纯函数，照抄 docs/raw/a.md §6，可单测）。
+ * Categorization / grouping / colors (pure functions, copied from docs/raw/a.md §6, unit-testable).
  *
- * 名字来源：工具接口只给 `{ name, description }`，**没有 category 字段**，
- * 所以分类纯靠名字推断。技能用连字符前缀规则。
+ * Name source: the tool interface only gives `{ name, description }`, with **no category field**,
+ * so categories are inferred purely from names. Skills use a hyphen-prefix rule.
  * @module dsh-magica-rune/client/categorize
  */
 
 /**
- * 固定分类及其展示顺序（动态分类排在它们之前，组间按字母序）。
+ * Fixed categories and their display order (dynamic categories come before them, sorted alphabetically).
  *
- * 相对 raw 增补了 `web` / `workflow` / `plugin` 三个 dsh 原生分类：
- * raw 是 dsh-minecraft，把 web_search/web_fetch/workflow 放在 `builtinDisabled` 里，
- * 所以它们只会落进 `builtin`；rune 默认不砍原生能力（builtinDisabled 为空），
- * 必须给它们各自的归属，否则会被误判成动态分类（Web / Workflow）。
+ * Three dsh native categories were added relative to raw: `web` / `workflow` / `plugin`.
+ * raw is dsh-minecraft, which puts web_search/web_fetch/workflow in `builtinDisabled`, so they
+ * only ever land in `builtin`; rune does not cut native capabilities by default (builtinDisabled
+ * is empty), so each needs its own home, or they would be misclassified as dynamic categories
+ * (Web / Workflow).
  */
 export const FIXED_CATS: readonly string[] = [
   'plugin-other', 'mcp', 'web', 'plugin', 'workflow',
@@ -20,11 +21,11 @@ export const FIXED_CATS: readonly string[] = [
 ]
 
 /**
- * dsh 原生分类：圆点统一用 warn 橙，且禁用前要二次确认。
+ * dsh native categories: dots use warn orange uniformly, and disabling requires confirmation.
  *
- * 这就是「是不是所有内置工具一个颜色」的答案：**是**——raw §6.3 的 `catColor`
- * 对 DSH_BUILTIN_CATS 一律返回 `--dsw-alias-state-warn-primary`，颜色不承担
- * 区分子类的职责（子类由分组的名称 + 位置表达），只承担「这是 dsh 原件」的信号。
+ * This answers "is every built-in tool the same color": **yes** — raw §6.3's `catColor` returns
+ * `--dsw-alias-state-warn-primary` for all of DSH_BUILTIN_CATS; color does not distinguish
+ * subcategories (that is the group name + position), only signals "this is a dsh original".
  */
 export const DSH_BUILTIN_CATS: ReadonlySet<string> = new Set<string>([
   'web', 'plugin', 'workflow', 'file', 'shell', 'image', 'agent',
@@ -42,7 +43,7 @@ const WEB_TOOLS = ['web_search', 'web_fetch']
 const WORKFLOW_TOOLS = ['workflow']
 const PLUGIN_TOOLS = ['plugin_manager']
 
-/** 工具名 → 分类。 */
+/** Tool name → category. */
 export function categorizeTool(name: string, builtin: readonly string[]): string {
   if (builtin.includes(name)) return 'builtin'
   if (FILE_TOOLS.includes(name)) return 'file'
@@ -63,7 +64,7 @@ export function categorizeTool(name: string, builtin: readonly string[]): string
   return 'plugin-other'
 }
 
-/** 技能名 → 分类：连字符前缀（`gc-brainstorming → Gc`）。 */
+/** Skill name → category: hyphen prefix (`gc-brainstorming → Gc`). */
 export function categorizeSkill(name: string): string {
   const cut = name.indexOf('-')
   if (cut > 0) return capitalize(name.slice(0, cut))
@@ -75,7 +76,7 @@ function capitalize(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1)
 }
 
-/** 分类圆点的调色板（第 5 项由 raw 的 brand-primary 换成 0.2 的品牌蓝）。 */
+/** Category dot palette (item 5 is 0.2's brand blue instead of raw's brand-primary). */
 const CAT_PALETTE: readonly string[] = [
   'var(--dsw-alias-state-business-primary)',
   'var(--dsw-alias-state-warn-primary)',
@@ -85,7 +86,7 @@ const CAT_PALETTE: readonly string[] = [
   'var(--dsw-alias-label-caption)',
 ]
 
-/** 分类 → 圆点颜色（同分类多次渲染稳定）。 */
+/** Category → dot color (stable across renders of the same category). */
 export function catColor(category: string): string {
   if (DSH_BUILTIN_CATS.has(category)) return 'var(--dsw-alias-state-warn-primary)'
   if (category === 'mcp') return 'var(--dsw-alias-state-business-primary)'
@@ -95,26 +96,27 @@ export function catColor(category: string): string {
   return CAT_PALETTE[hash % CAT_PALETTE.length] ?? CAT_PALETTE[0]!
 }
 
-/** 一行（工具或技能）。 */
+/** One row (tool or skill). */
 export interface CategorizedRow {
   name: string
   description: string
   category: string
 }
 
-/** 一个分组：分类标识 + 组内行（行内仍带原始 category，仅作展示/调试用）。 */
+/** One group: category id + rows in the group (rows still carry their original category, for display/debug only). */
 export interface RowGroup {
   category: string
   rows: CategorizedRow[]
 }
 
 /**
- * 聚合 + 排序：
- * 1. 动态分类（不在 `FIXED_CATS`）里 < 2 个的并入 `plugin-other`（技能并入 `misc`）
- * 2. 动态分类排在前（组间字母序），其余按 `FIXED_CATS` 顺序
+ * Aggregate + sort:
+ * 1. Dynamic categories (not in `FIXED_CATS`) with fewer than 2 rows merge into `plugin-other`
+ *    (skills merge into `misc`)
+ * 2. Dynamic categories come first (alphabetical), the rest follow `FIXED_CATS` order
  *
- * 注意返回的分组**带自己的 category**：被并入的行仍保留原始 `row.category`，
- * 所以调用方绝不能用 `rows[0].category` 当分组标签。
+ * Note the returned group **carries its own category**: merged rows keep their original
+ * `row.category`, so callers must never use `rows[0].category` as the group label.
  */
 export function groupRows(rows: readonly CategorizedRow[], mode: 'tools' | 'skills'): RowGroup[] {
   const bucket = new Map<string, CategorizedRow[]>()
@@ -140,7 +142,7 @@ export function groupRows(rows: readonly CategorizedRow[], mode: 'tools' | 'skil
   }))
 }
 
-/** 组内计数 `N/M` 与「是否全启用」。 */
+/** In-group count `N/M` and "are all enabled". */
 export function groupCount(states: readonly ('enabled' | 'disabled' | 'builtin')[]): {
   enabled: number
   total: number
@@ -158,8 +160,9 @@ export function groupCount(states: readonly ('enabled' | 'disabled' | 'builtin')
 }
 
 /**
- * 搜索匹配：工具名、分类**标识**（`file`）、分类**展示名**（`文件操作`）三者任一命中。
- * 展示名要由调用方按当前语言传进来（`categoryLabel(t, row.category)`）。
+ * Search match: any of tool name, category **id** (`file`), or category **display name**
+ * (`File operations`) hits.
+ * The caller must pass the display name in the current language (`categoryLabel(t, row.category)`).
  */
 export function matchesRow(row: CategorizedRow, query: string, label: string): boolean {
   const q = query.trim().toLowerCase()

@@ -1,5 +1,6 @@
 /**
- * issue 收尾（raw/host/10）：终态映射、只认跑过的卡、幂等、产物过滤与远端回写。
+ * Issue finalization (raw/host/10): terminal-state mapping, only accepting cards that ran,
+ * idempotency, artifact filtering, and remote write-back.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -144,12 +145,12 @@ test('收尾：abandoned 本地记 abandoned，远端只收到 failed', async (t
 })
 
 test('收尾：重试策略——校验类错误不重试，临时错误退避且封顶', async (t) => {
-  // 退避与上限是纯函数决定的，直接测这两条规则比驱动定时器可靠。
-  // 认不出来的失败按临时错误处理（可能是网络抖动）。
+  // Backoff and cap are decided by pure functions; testing these two rules directly is more
+  // reliable than driving timers. Unrecognized failures are treated as transient (could be network jitter).
   assert.equal(isPermanentFinalizeFailure(new Error('fetch failed: socket hang up')), false)
   assert.equal(isPermanentFinalizeFailure(new Error('503 service unavailable')), false)
 
-  // 第一次重试等 5s，之后逐次翻倍到 60s 封顶；第 6 次（attempt=5）没有延迟 = 放弃。
+  // The first retry waits 5s, then doubles up to a 60s cap; the 6th (attempt=5) has no delay = give up.
   assert.equal(finalizeRetryDelayOf(0), 5_000)
   assert.equal(finalizeRetryDelayOf(1), 10_000)
   assert.equal(finalizeRetryDelayOf(2), 20_000)
@@ -158,7 +159,7 @@ test('收尾：重试策略——校验类错误不重试，临时错误退避�
   assert.equal(finalizeRetryDelayOf(5), undefined, '上限：首次 + 5 次重试')
   assert.equal(finalizeRetryDelayOf(99), undefined)
 
-  // 校验类错误一次都不重试。
+  // Validation errors are never retried.
   assert.equal(isPermanentFinalizeFailure(
     new Error('invalid_status: issueFinalize 的 status 只能是 success / failed'),
   ), true)

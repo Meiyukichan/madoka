@@ -1,8 +1,9 @@
 /**
- * 交互来源的「就绪」语义：未就绪不能当成「没有待决项」。
+ * "Ready" semantics for interaction sources: not ready must not be treated as "no pending items".
  *
- * 这条曾经真出过问题：服务还没建好时返回空表，桥据此把已经推到飞书的卡片判成已处理，
- * 用户点了没反应。这里把三条边界钉住。
+ * This actually caused a real problem: before the service was built it returned an empty table,
+ * and the bridge treated cards already pushed to Feishu as handled, so clicking did nothing.
+ * Three boundaries are pinned here.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -36,7 +37,7 @@ test('未就绪的来源被跳过，不算「空表」', async () => {
     source([question('native:1')], () => true),
     source([], () => false),
   ])
-  // 未就绪那个既不贡献条目，也不把整体拖成失败。
+  // The not-ready source neither contributes items nor drags the whole thing into a failure.
   assert.deepEqual((await client.list()).map(item => item.id), ['native:1'])
 })
 
@@ -72,7 +73,7 @@ test('castboard 来源读的是 refresh（最新），不是 list（快照）', 
 test('runtime 未建好时 castboard 来源报告未就绪', async () => {
   const client = createCastboardInteractionSource(() => undefined)
   assert.equal(client.ready?.(), false)
-  // 就绪后才开始读；未就绪时组合器会跳过它。
+  // Only read once ready; while not ready the composer skips it.
   const later = createCastboardInteractionSource(() => ({ async refresh() { return [] } } as unknown as InteractionService))
   assert.equal(later.ready?.(), true)
 })

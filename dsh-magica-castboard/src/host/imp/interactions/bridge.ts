@@ -1,12 +1,12 @@
 /**
- * 交互桥：把 castboard 的待决项翻译成事件送出去，把用户答复送回去。
+ * Interaction bridge: translate castboard's pending items into events sent out, and send user answers back.
  *
- * 策略（docs §7.6）：
- * - **提权审批一律拒绝**，并说明"助手会话只读"，不推卡片；
- * - 其它审批与提问推给接入插件；
- * - 超时（10 分钟）自动取消 / 拒绝，避免会话一直挂着。
+ * Policy (docs §7.6):
+ * - **Escalation approvals are always rejected**, with the explanation "assistant sessions are read-only", and no card is pushed;
+ * - Other approvals and questions are pushed to integration plugins;
+ * - Timeout (10 minutes) auto-cancels / rejects, so a session never hangs.
  *
- * 只读 HTTP 列表，不 import 任何 magica 实现（模块级 bridges 在多副本下读不到）。
+ * Read-only HTTP list; does not import any magica implementation (module-level bridges are unreadable across replicas).
  *
  * @module dsh-magica-castboard/host/imp/interactions/bridge
  */
@@ -42,17 +42,19 @@ export interface InteractionClient {
   answerQuestion(id: string, answer?: string, selected?: readonly string[]): Promise<void>
   cancelQuestion(id: string): Promise<void>
   /**
-   * 这条 id 是不是本来源发出来的。
+   * Whether this id was issued by this source.
    *
-   * 多个来源可以并起来用（宿主自己的待决表 + 其它来源）：id 互不相干，
-   * 组合器靠它把答复路由回正确的来源。省略表示「兜底来源」，认领别人没认领的 id。
+   * Multiple sources can be combined (the host's own pending table + other sources): ids are
+   * independent, and the combiner uses this to route answers back to the right source. Omitted
+   * means "fallback source", claiming ids nobody else claimed.
    */
   readonly owns?: (id: string) => boolean
   /**
-   * 本来源现在是否可读。
+   * Whether this source is currently readable.
    *
-   * **未就绪 ≠ 没有待决项**：混为一谈会让桥把已经推出去的卡片判成「已处理」，
-   * 于是用户点了没反应。未就绪的来源由组合器直接跳过，一个就绪的都没有时整拍跳过。
+   * **Not ready ≠ no pending**: conflating them would make the bridge mark already-pushed cards as
+   * handled, so the user's click does nothing. The combiner skips unready sources directly, and
+   * skips the whole tick when none is ready.
    */
   readonly ready?: () => boolean
 }
@@ -81,7 +83,7 @@ export interface InteractionBridgeOptions {
   readonly client: InteractionClient
   readonly sessions: SessionRegistry
   readonly now?: () => number
-  /** 提问/审批挂多久算超时（毫秒），缺省 10 分钟。 */
+  /** How long a question/approval counts as timed out (ms); default 10 minutes. */
   readonly ttlMs?: number
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
 }
@@ -115,7 +117,7 @@ export class InteractionBridge {
     }
   }
 
-  /** 一拍：列表 → 过滤自己的会话 → 提权拒绝 / 其它投递 / 消失则 closed / 超时取消。 */
+  /** One tick: list → filter own sessions → reject escalations / push others / close disappeared / cancel timeouts. */
   async poll(): Promise<InteractionPollSummary> {
     let items: readonly InteractionRecord[]
     try {
@@ -125,9 +127,9 @@ export class InteractionBridge {
       return { requested: 0, closed: 0, denied: 0, expired: 0 }
     }
 
-    // 一次分拣：审批直接拒绝（助手会话只读，要写就派子 issue），提问走投递。
-    // 归属来自 castboard 关系表（issueId → assigneeSessionId，见 SessionRegistry.rebuild），
-    // 别人的会话不替它拒绝、也不投递。
+    // One sorting pass: approvals are rejected directly (assistant sessions are read-only; to write, dispatch a child issue); questions go to delivery.
+    // Ownership comes from castboard's relation table (issueId → assigneeSessionId, see SessionRegistry.rebuild),
+    // other sessions are neither rejected nor delivered for on their behalf.
     const ours = new Map<string, InteractionRecord>()
     const approvals: Array<Extract<InteractionRecord, { kind: 'approval' }>> = []
     for (const item of items) {
@@ -137,7 +139,7 @@ export class InteractionBridge {
     }
 
     {
-      // 每 30s 一次心跳（含 items=0）：否则「轮询没跑」和「没有待决项」在日志上无法区分。
+      // A heartbeat every 30s (including items=0): otherwise "polling is not running" and "no pending items" are indistinguishable in logs.
       const at = (this.options.now ?? (() => Date.now()))()
       if (at - this.lastTickLog >= 30_000 || items.length > 0) {
         this.lastTickLog = at
@@ -151,9 +153,9 @@ export class InteractionBridge {
 
     for (const item of approvals) {
       try {
-        // DSH 的审批答复只有 `allowed-once | rejected | cancelled | unavailable`，
-        // **没有拒绝理由通道**：传说明也到不了模型（它看到的是 DSH 的默认文案）。
-        // 「助手会话只读、要写就派子 issue」这条纪律由 protocol 的 <permission> 承担。
+        // DSH approval answers are only `allowed-once | rejected | cancelled | unavailable`,
+        // **no rejection reason channel**: an explanation passed in never reaches the model (it sees DSH's default copy).
+        // The rule "assistant sessions are read-only; to write, dispatch a child issue" is carried by the protocol's <permission>.
         await this.options.client.answerApproval(item.id, false)
         denied += 1
         this.log('warn', 'escalation-denied', `${item.toolName}: ${item.reason ?? ''}`)
@@ -163,7 +165,7 @@ export class InteractionBridge {
     }
 
     for (const [id, item] of ours) {
-      // `known` 只服务提问：去重投递 + pending 消失时补发 closed。
+      // `known` only serves questions: dedup delivery + send closed when a pending disappears.
       if (this.known.has(id)) continue
       const delivered = await this.deliver(item, 'requested')
       if (!delivered) continue
@@ -190,7 +192,7 @@ export class InteractionBridge {
     return { requested, closed, denied, expired }
   }
 
-  /** 用户答复：审批给 `approved`，提问给 `answer` 或 `selected`。 */
+  /** User answer: `approved` for approvals, `answer` or `selected` for questions. */
   async answer(input: {
     interactionId: string
     approved?: boolean
@@ -204,7 +206,7 @@ export class InteractionBridge {
         if (typeof input.approved !== 'boolean') return 'invalid'
         await this.options.client.answerApproval(input.interactionId, input.approved)
       } else {
-        // 多选卡片只提交选项、不带文本答案：`answer` 可能是 undefined，往下传空串。
+        // A multi-select card submits only options with no text answer: `answer` may be undefined; pass an empty string on.
         if ((input.answer ?? '') === '' && (input.selected ?? []).length === 0) return 'invalid'
         await this.options.client.answerQuestion(input.interactionId, input.answer ?? '', input.selected)
       }
@@ -282,8 +284,8 @@ export class InteractionBridge {
         kind: item?.kind ?? record?.kind ?? 'question',
         title: item === undefined ? 'closed' : interactionTitle(item),
         body: item === undefined ? '' : interactionBody(item),
-        // 选项必须单独传：接入插件要用它渲染可点的单选/多选控件。
-        // 之前只把选项拼进了 body，卡片就没有按钮（真机踩过）。
+        // Options must be passed separately: integration plugins need them to render clickable single/multi-select controls.
+        // Previously only the options were concatenated into body, so cards had no buttons (hit in production).
         ...(item?.kind === 'question' && item.questions[0]?.options !== undefined
           ? {
               options: item.questions[0].options.map(option => ({
@@ -318,7 +320,7 @@ function interactionTitle(item: InteractionRecord): string {
 
 function interactionBody(item: InteractionRecord): string {
   if (item.kind === 'approval') return item.reason ?? ''
-  // 只放问题本体：选项走 `options` 字段（拼进正文会让卡片重复一遍，且没有按钮）。
+  // Put only the question itself: options go in the `options` field (concatenating them into body duplicates them and yields no buttons).
   return item.questions[0]?.question ?? ''
 }
 

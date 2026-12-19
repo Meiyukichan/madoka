@@ -1,6 +1,6 @@
 /**
- * 用 playwright 抓 Lark 官方文档：每个 URL 存一份纯文本，便于后续阅读与引用。
- * 用法：node tools/fetch-lark-docs.mjs
+ * Scrape official Lark docs with playwright: save each URL as plain text for later reading and citation.
+ * Usage: node tools/fetch-lark-docs.mjs
  */
 import { createRequire } from 'node:module'
 import { mkdirSync, writeFileSync } from 'node:fs'

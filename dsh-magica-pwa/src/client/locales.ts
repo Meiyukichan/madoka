@@ -1,17 +1,17 @@
 /**
- * 设置页文案命名空间 `dsh-magica-pwa`（zh / en 键集必须一致）。
+ * Settings page copy namespace `dsh-magica-pwa` (zh / en must have identical key sets).
  * @module dsh-magica-pwa/client/locales
  */
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
-    /** 「设置 → Pwa 桌面」页的文案。 */
+    /** Copy for the "Settings → PWA Desktop" page. */
     'dsh-magica-pwa': PwaLocaleKey
   }
 }
 
-/** 文案命名空间。 */
+/** Copy namespace. */
 export const NS = 'dsh-magica-pwa'
 
 export type PwaLocaleKey =

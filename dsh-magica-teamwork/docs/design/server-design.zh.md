@@ -41,12 +41,12 @@
 **已验证的 SQLite 行为**（直接跑过）：
 
 ```sql
--- 部分唯一索引 + 带 WHERE 的冲突目标，可命中
+-- partial unique index with a WHERE conflict target can match
 CREATE UNIQUE INDEX uk_ws_index  ON ws(account_id,instance) WHERE workspace_id IS NULL;
 INSERT INTO ws(...) VALUES(...,NULL,...)
   ON CONFLICT(account_id,instance) WHERE workspace_id IS NULL
   DO UPDATE SET detail = excluded.detail;
--- ↑ 连续两次上报同一实例，行数恒为 1（实测 c=1）
+-- ↑ reporting the same instance twice in a row still yields 1 row (measured c=1)
 ```
 
 ---
@@ -218,7 +218,7 @@ export class AccountMapper {
 export const DUMMY_HASH = sha256hex('dsh-teamwork:dummy')
 
 export interface PasswordEncoder {
-  derive(accountId: string, password: string): string   // → 64 位小写 hex
+  derive(accountId: string, password: string): string   // → 64 lowercase hex chars
   verify(storedHash: string, accountId: string, password: string): boolean
 }
 
@@ -228,7 +228,7 @@ export const passwordEncoder: PasswordEncoder = {
   verify(storedHash, accountId, password) {
     const a = Buffer.from(storedHash, 'hex')
     const b = Buffer.from(this.derive(accountId, password), 'hex')
-    return a.length === b.length && timingSafeEqual(a, b)   // 常量时间
+    return a.length === b.length && timingSafeEqual(a, b)   // constant time
   },
 }
 ```
@@ -249,7 +249,7 @@ export class AuthService {
   login(dto: LoginDto): SessionDto {
     const row = this.accounts.findByAccountId(dto.accountId)
 
-    // 账号不存在也走一次等量计算：杜绝用响应时间枚举账号（§4.1 细节 ④）
+    // even when the account doesn't exist, do an equal-work computation: no timing-based account enumeration (§4.1 detail ④)
     const stored = row ? row.accountHash : DUMMY_HASH
     const hashInputId = row ? row.accountId : dto.accountId
     const passwordOk = this.encoder.verify(stored, hashInputId, dto.password)
@@ -257,20 +257,20 @@ export class AuthService {
 
     if (row.status !== 'active') throw new BusinessError('account_disabled', 403)
 
-    this.touchLastLogin(row.accountId)              // 审计字段，写失败不影响登录
-    return this.tokens.issue(row)                   // 签发会话 token（含 createdIp/userAgent）
+    this.touchLastLogin(row.accountId)              // audit field; a write failure doesn't affect login
+    return this.tokens.issue(row)                   // issue a session token (with createdIp/userAgent)
   }
 
   register(dto: RegisterDto, ctx: RequestContext): SessionDto {
-    passwordPolicy.assert(dto.password)             // 长度 ≥12 / 无首尾空白 / 非弱口令
+    passwordPolicy.assert(dto.password)             // length ≥12 / no leading/trailing whitespace / not a weak password
     this.registrationGate.assert(dto.registrationCode)   // --registration-code / --registration=closed
     const accountToken = this.encoder.derive(dto.accountId, dto.password)
 
     return this.uow.transaction(() => {
-      // 「首个账号 = administrator」必须在事务内判定，否则并发注册会出两个 administrator
+      // "first account = administrator" must be decided in the transaction, or concurrent registration yields two administrators
       const isFirst = this.accounts.count() === 0
       const globalRole = isFirst ? 'administrator' : 'user'
-      const id = this.accounts.insert({                 // 一次 INSERT 写入角色，无第二张表
+      const id = this.accounts.insert({                 // a single INSERT writes the role; no second table
         accountId: dto.accountId,
         displayName: dto.displayName ?? null,
         accountToken,
@@ -283,7 +283,7 @@ export class AuthService {
   }
 
   private touchLastLogin(accountId: string): void {
-    try { this.accounts.touchLastLogin(accountId, this.clock.nowIso()) } catch { /* 只记日志，不抛 */ }
+    try { this.accounts.touchLastLogin(accountId, this.clock.nowIso()) } catch { /* log only, don't throw */ }
   }
 }
 ```
@@ -294,9 +294,9 @@ export class AuthService {
 // modules/auth/auth.controller.ts
 export function loginController(deps: Deps): RouteHandler<{ Body: LoginDto }> {
   return async (req, reply) => {
-    const session = deps.services.auth.login(req.body)      // ① 入参已由 schema 校验 ② 业务
-    return reply.code(200).send(toLoginResponse(session))   // ③ 组装 VO
-    // 不用 try/catch：BusinessError 由 app.setErrorHandler 统一转错误体（= @ControllerAdvice）
+    const session = deps.services.auth.login(req.body)      // ① input already validated by the schema ② business logic
+    return reply.code(200).send(toLoginResponse(session))   // ③ assemble the VO
+    // no try/catch: BusinessError is converted to the error body by app.setErrorHandler (= @ControllerAdvice)
   }
 }
 ```
@@ -363,7 +363,7 @@ export function loginController(deps: Deps): RouteHandler<{ Body: LoginDto }> {
 app.route({
   method: 'GET',
   url: '/dsh-teamwork/v1/projects',
-  config: { auth: 'signed' },                    // ← TS 版 @AuthTokenCheck
+  config: { auth: 'signed' },                    // ← TS equivalent of @AuthTokenCheck
   schema: { querystring: ProjectListQuery, response: { 200: PageProject, 400: ErrorBody } },
   handler: listProjectsController,
 })
@@ -442,7 +442,7 @@ $DSH_TEAMWORK_HOME  (默认 ~/.dsh/storages/teamwork)
   "shutdownGraceMs": 5000,
   "startTimeoutMs": 10000,
   "registration": "open",          // open | code | closed
-  "registrationCode": null,        // ← 建议留 null，用环境变量提供（见下）
+  "registrationCode": null,        // ← recommended to leave null and provide via environment variable (see below)
   "privateMemberLimit": 5,
   "authCacheTtlMs": 60000,
   "logLevel": "info"
@@ -516,7 +516,7 @@ X-Shutdown-Token: <run/server.json 里的 shutdownToken，32B 随机，0600>
 
 ```
 1. 置 stopping=true（幂等锁）→ /health 与业务接口开始返回 503
-2. await app.close()           // 停止 accept 新连接
+2. await app.close()           // stop accepting new connections
    ├─ 空闲 keep-alive 连接：Node ≥19 的 close() 会自动关掉，不阻塞（实测 1.2s 内完成）
    └─ 在飞请求（如正在流式下载附件）：会无限阻塞 close()（实测 1.5s 仍未完成）
 3. grace 超时（--shutdown-grace，默认 5s）后强制 closeAllConnections()（实测 100ms 内完成）
@@ -617,7 +617,7 @@ packages/experimental/webworker-runtime/src/node/builtin_modules/mock/sqlite.ts:
 ```ts
 // dsh-teamwork-launcher/src/index.ts
 export const name = 'dsh-teamwork-launcher'
-export const inject = []                       // 不需要任何 service
+export const inject = []                       // no services required
 export const Config = z.object({               // Schemastery + .i18n()
   autoStart:     z.boolean().default(true),
   baseUrl:       z.string().default('http://127.0.0.1:3939/dsh-teamwork/v1'),
@@ -630,18 +630,18 @@ export const Config = z.object({               // Schemastery + .i18n()
 export function apply(ctx: Context, config: Config): void {
   if (!config.autoStart) return
 
-  // ① 异步拉起，不阻塞插件加载（不 await 到健康）
-  const ready = ensureServer(config)           // spawn detached + 轮询 /health
+  // ① start asynchronously; don't block plugin loading (don't await health)
+  const ready = ensureServer(config)           // spawn detached + poll /health
 
-  // ② 失败只告警，绝不 throw —— 抛异常会让整个 profile 启动失败
+  // ② failures only warn, never throw — throwing would fail the whole profile startup
   void ready.then(
     (info) => ctx.logger.info('teamwork ready: pid=%d port=%d version=%s', info.pid, info.port, info.version),
     (err)  => ctx.logger.warn('teamwork unavailable: %s', err.message),
   )
 
-  // ③ 清理：默认不停服（插件热重载不该杀掉共享服务）
+  // ③ cleanup: by default don't stop the server (hot reload shouldn't kill the shared service)
   ctx.effect(() => () => {
-    if (config.stopOnDispose) void stopServer(config)   // 走 /admin/shutdown
+    if (config.stopOnDispose) void stopServer(config)   // calls /admin/shutdown
   })
 }
 ```
@@ -702,7 +702,7 @@ launcher 需要 `@deepseek-ai/cordis` 等 peer，而主包给普通 SDK 用户�
 | 5 | 错误码统一 `invalid_credentials`（401） | 分开报"账号不存在/密码错" → 泄露账号是否存在 |
 
 ```ts
-// service 里就是这个形状（详见 §2.3 ④）
+// this is the shape inside the service (see §2.3 ④)
 const row = this.accounts.findByAccountId(dto.accountId)
 const passwordOk = this.encoder.verify(row ? row.accountHash : DUMMY_HASH,
                                       row ? row.accountId : dto.accountId,
@@ -828,11 +828,11 @@ auth_token = header + "." + payload + "." + signature
 
 ```ts
 // server/http/route.ts
-export type AuthLevel = 'public' | 'signed' | 'admin' | 'local'   // 级别名 `admin` ≡ globalRole === 'administrator'
+export type AuthLevel = 'public' | 'signed' | 'admin' | 'local'   // level name `admin` ≡ globalRole === 'administrator'
 
 interface Base { method: 'GET'|'POST'|'PUT'|'DELETE'; path: string }
 
-// 类型上就把「public 路由没有 account」「signed 路由 account 必在」钉死
+// the type system pins down "public routes have no account" and "signed routes always have an account"
 export type Route =
   | (Base & { auth: 'public'; handler: (req: IncomingMessage, res: ServerResponse, ctx: AnonymousContext) => Promise<void> })
   | (Base & { auth: 'signed' | 'admin' | 'local'; handler: (req: IncomingMessage, res: ServerResponse, ctx: AuthenticatedContext) => Promise<void> })
@@ -855,7 +855,7 @@ export interface AuthRow {
   globalRole: 'administrator' | 'leader' | 'user'
 }
 
-// 单表 + 唯一索引命中（合并 whitelist 前是 1.85 µs 的两表 JOIN）
+// single table + unique-index hit (before merging whitelist this was a 1.85 µs two-table JOIN)
 const SQL_FIND_FOR_AUTH = `
   SELECT account_id   AS accountId,
          display_name AS displayName,
@@ -867,7 +867,7 @@ const SQL_FIND_FOR_AUTH = `
 ```
 
 ```ts
-// server/modules/auth/authenticate.ts —— 全项目唯一的鉴权实现
+// server/modules/auth/authenticate.ts — the project's only auth implementation
 export interface CurrentUser {
   accountId: string
   displayName: string | null
@@ -876,8 +876,8 @@ export interface CurrentUser {
 }
 
 export interface AuthResult {
-  user: CurrentUser                                   // ← 业务直接用的用户信息
-  token: { issuedAt: number; expiresAt: number; ip: string | null }   // ← 审计/日志用
+  user: CurrentUser                                   // ← user info used directly by business logic
+  token: { issuedAt: number; expiresAt: number; ip: string | null }   // ← for audit/logging
 }
 
 export function authenticate(req: IncomingMessage, deps: Deps, now = Date.now()): AuthResult {
@@ -885,13 +885,13 @@ export function authenticate(req: IncomingMessage, deps: Deps, now = Date.now())
   const accountId = readHeader(req, 'dsh-teamwork-account')
   if (!authToken || !accountId) throw new BusinessError('unauthorized', 401)
 
-  const row = deps.authMapper.findForAuth(accountId)        // 一条 JOIN（上面那条 SQL）
+  const row = deps.authMapper.findForAuth(accountId)        // one JOIN (the SQL above)
   if (!row) throw new BusinessError('unauthorized', 401)
 
-  const claims = verifyAuthToken({                            // 验签 + 时间校验，返回 payload
+  const claims = verifyAuthToken({                            // verify signature + timestamps, return payload
     authToken, accountId, key: row.accountToken, now,
     ttlMs: deps.config.tokenTtlMs, skewMs: 60_000,
-  })                                                          // 失败抛 unauthorized / expired / exp_too_long
+  })                                                          // on failure throws unauthorized / expired / exp_too_long
 
   if (row.status !== 'active') throw new BusinessError('account_disabled', 403)
 
@@ -906,23 +906,23 @@ export function authenticate(req: IncomingMessage, deps: Deps, now = Date.now())
 **guard 由 Fastify 的 `onRequest` 钩子统一执行**（不是每个 handler 自己判）：
 
 ```ts
-// server/hooks/auth.hook.ts —— 全项目唯一的鉴权落点
+// server/hooks/auth.hook.ts — the project's only auth entry point
 export function registerAuthHook(app: FastifyInstance, deps: Deps): void {
   app.addHook('onRequest', async (req) => {
     const level = (req.routeOptions.config as { auth?: AuthLevel }).auth
-    if (!level) throw new Error(`route ${req.url} 缺少 config.auth`)   // 启动期就该被 §4.5 保险 1 挡住
+    if (!level) throw new Error(`route ${req.url} 缺少 config.auth`)   // startup should already be blocked by §4.5 safeguard 1
 
     req.ctx = { requestId: req.id, ip: req.ip, user: null, token: null }
     if (level === 'public') return
 
-    // 停机接口：本地回环 + shutdownToken，或 administrator 签名头
+    // shutdown endpoint: local loopback + shutdownToken, or administrator signed headers
     if (level === 'local' && isLoopback(req.ip) &&
         headerEquals(req, 'x-shutdown-token', deps.lock.shutdownToken)) {
       req.ctx.user = { accountId: '__local__', displayName: null, globalRole: 'administrator', status: 'active' }
       return
     }
 
-    const { user, token } = authenticateHeaders(req.headers, deps)   // 抛 unauthorized / account_disabled
+    const { user, token } = authenticateHeaders(req.headers, deps)   // throws unauthorized / account_disabled
     if (level === 'admin' && user.globalRole !== 'administrator') throw new BusinessError('forbidden', 403)
     req.ctx.user = user
     req.ctx.token = token
@@ -954,7 +954,7 @@ export const listProjectsController: RouteHandler = async (req, reply) => {
 **`ctx.user` 与 `GET /auth/me` 返回同一个形状**（`CurrentUser`），避免两套用户 DTO：
 
 ```jsonc
-// GET /dsh-teamwork/v1/auth/me  → 200，就是 ctx.user
+// GET /dsh-teamwork/v1/auth/me  → 200, which is exactly ctx.user
 { "accountId": "alice", "displayName": "Alice", "globalRole": "administrator", "status": "active" }
 ```
 
@@ -963,7 +963,7 @@ export const listProjectsController: RouteHandler = async (req, reply) => {
 `CurrentUser` 是**领域对象**，不是"鉴权 DTO"。业务层拿到它就直接干活，**不再回头查库、不再自己拼 `accountId`**：
 
 ```ts
-// shared/types.ts —— 全项目唯一的用户形状（server / sdk / 测试都用它）
+// shared/types.ts — the project's only user shape (used by server / sdk / tests)
 export interface CurrentUser {
   accountId: string
   displayName: string | null
@@ -977,9 +977,9 @@ export interface CurrentUser {
 ```ts
 // server/modules/projects/project.service.ts
 export class ProjectService {
-  // 传 user 而不是 accountId：service 内部随时能拿到 role / displayName，不用再查
+  // pass user, not accountId: the service can always access role / displayName without another query
   list(user: CurrentUser, query: ProjectListQuery): Page<ProjectVo> { /* ... */ }
-  create(user: CurrentUser, input: CreateProjectInput): number { /* 用 canCreateFormalProject(user) */ }
+  create(user: CurrentUser, input: CreateProjectInput): number { /* uses canCreateFormalProject(user) */ }
   detail(user: CurrentUser, projectId: number): ProjectDetailVo { /* ... */ }
 }
 ```
@@ -989,11 +989,11 @@ export class ProjectService {
 ```ts
 export const isAdministrator = (u: CurrentUser) => u.globalRole === 'administrator'
 
-/** 规则：administrator / leader（全局）才能建 public（不限成员）项目；private 项目任何人可建 */
+/** rule: only administrator / leader (global) can create public (unlimited members) projects; anyone can create private projects */
 export const canCreateFormalProject = (u: CurrentUser) =>
   u.globalRole === 'administrator' || u.globalRole === 'leader'
 
-/** 项目内角色判定（需要查 project_member，一次索引查 ~2 µs） */
+/** in-project role check (requires a project_member lookup, ~2 µs with an index) */
 export const canManageMembers = (memberRole: MemberRole | null, u: CurrentUser) =>
   isAdministrator(u) || memberRole === 'owner' || memberRole === 'creator' || memberRole === 'manager'
 ```
@@ -1002,8 +1002,8 @@ export const canManageMembers = (memberRole: MemberRole | null, u: CurrentUser) 
 
 ```ts
 export const createProjectController: RouteHandler = async (req, reply) => {
-  const input = req.body as CreateProjectInput      // TypeBox 已校验
-  const id = services.projects.create(ctx.user, input)      // ← user 直接可用
+  const input = req.body as CreateProjectInput      // TypeBox already validated
+  const id = services.projects.create(ctx.user, input)      // ← user directly usable
   return reply.code(201).send({ id })
 }
 ```
@@ -1049,12 +1049,12 @@ export const createProjectController: RouteHandler = async (req, reply) => {
 interface CacheEntry {
   accountId: string
   globalRole: GlobalRole
-  exp: number          // token 自己的过期时间（不可越过）
+  exp: number          // the token's own expiry (cannot be exceeded)
   cachedUntil: number  // min(exp, now + ttl)
 }
 
 const cache = new Map<string, CacheEntry>()   // key = sha256hex(auth_token)
-const MAX_ENTRIES = 4096                       // LRU 上界，约 0.8 MB
+const MAX_ENTRIES = 4096                       // LRU upper bound, ~0.8 MB
 ```
 
 **写入/命中规则**
@@ -1215,10 +1215,10 @@ const FRAMEWORK_CODES: Record<number, string> = {
 
 export function installErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler((err: FastifyError, req: FastifyRequest, reply: FastifyReply) => {
-    if (reply.sent) return                       // 已开始写响应：交给上层，不再抢写
+    if (reply.sent) return                       // response already started: hand off to the upper layer, don't write again
     const requestId = req.id
 
-    // ① TypeBox schema 校验失败
+    // ① TypeBox schema validation failed
     if (err.validation) {
       const v = err.validation[0]
       const extra = (v.params as { additionalProperty?: string } | undefined)?.additionalProperty
@@ -1238,14 +1238,14 @@ export function installErrorHandler(app: FastifyInstance): void {
       })
     }
 
-    // ② 业务错误（BusinessError 带 status + code + details）
+    // ② business errors (BusinessError carries status + code + details)
     if (err instanceof BusinessError) {
       return reply.code(err.status).send({
         code: err.code, message: err.message, details: err.details, requestId,
       })
     }
 
-    // ③ 框架错误（413 超限 / 415 媒体类型 / 404 路由不存在）
+    // ③ framework errors (413 too large / 415 media type / 404 route not found)
     if (err.statusCode && err.statusCode < 500) {
       return reply.code(err.statusCode).send({
         code: FRAMEWORK_CODES[err.statusCode] ?? 'invalid_request',
@@ -1254,7 +1254,7 @@ export function installErrorHandler(app: FastifyInstance): void {
       })
     }
 
-    // ④ 兜底 500：不把堆栈/内部信息返回给客户端
+    // ④ fallback 500: don't return stack traces/internal info to the client
     req.log.error({ err }, 'unhandled error')
     return reply.code(500).send({ code: 'internal_error', message: '服务内部错误', requestId })
   })
@@ -1380,13 +1380,13 @@ PRAGMA foreign_keys = ON;
 决策 D5 不加列，于是「某项目的 issue」靠 **`assigner_meta` 里的 `projectId`**：
 
 ```jsonc
-// POST /issues/batch（新增三个字段）
+// POST /issues/batch (three new fields)
 { "issueId": "dsh:host:uuid", "title": "修复登录超时", "projectId": 7, "detail": "## 现象\n…",
   "assignee": "bob", "urgency": "normal", "assignerMeta": "{…扩展…}" }
 ```
 
 ```sql
--- 查询：走复合索引，过滤 + 排序一次完成（实测无 TEMP B-TREE）
+-- query: uses the composite index, filter + sort in one pass (measured: no TEMP B-TREE)
 SELECT * FROM dsh_teamwork_issue
  WHERE project_id = ?
  ORDER BY created_at DESC LIMIT ? OFFSET ?;

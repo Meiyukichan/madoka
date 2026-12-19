@@ -1,5 +1,5 @@
 /**
- * 飞书 API 客户端：tenant_access_token 缓存 + 通用 JSON 调用。
+ * Feishu API client: tenant_access_token cache + generic JSON calls.
  *
  * @module dsh-magica-imp-lark/lark/client
  */
@@ -19,10 +19,10 @@ export interface LarkResponse<T = unknown> {
 
 export class LarkClient {
   /**
-   * 自己的应用 id（`cli_…`）。
+   * Our own app id (`cli_…`).
    *
-   * 历史回填里机器人消息的 `sender.id` 是**应用 id**，用它剔除「自己发的消息」；
-   * 同一个群里其他机器人的消息要保留（两个助手需要看见对方的发言）。
+   * In history backfill, a bot message's `sender.id` is the **app id**; use it to filter out "messages we sent".
+   * Messages from other bots in the same group are kept (two assistants need to see each other's messages).
    */
   readonly appId: string
   private readonly options: LarkClientOptions
@@ -34,7 +34,7 @@ export class LarkClient {
     this.appId = options.appId
   }
 
-  /** 取 token；提前 2 分钟过期，避免边界失效。token 字段在响应顶层（不在 data 里）。 */
+  /** Get a token; expires 2 minutes early to avoid boundary failures. The token field is at the response top level (not in data). */
   async tenantToken(): Promise<string> {
     const now = this.options.now ?? (() => Date.now())
     if (this.token !== undefined && now() < this.expiresAt) return this.token
@@ -53,7 +53,7 @@ export class LarkClient {
     return this.token
   }
 
-  /** 调一个 open-apis 接口，返回 `{code,msg,data}`。 */
+  /** Call an open-apis endpoint and return `{code,msg,data}`. */
   async request<T>(
     method: string,
     path: string,
@@ -72,7 +72,7 @@ export class LarkClient {
     return body
   }
 
-  /** 业务调用：非 0 code 直接抛错，简化上层。 */
+  /** Business call: throw directly on a non-zero code to simplify callers. */
   async call<T>(method: string, path: string, payload?: unknown): Promise<T | undefined> {
     const body = await this.request<T>(method, path, payload)
     if (body.code !== 0) throw new Error(`lark api ${path} failed: ${body.code} ${body.msg}`)
@@ -80,8 +80,8 @@ export class LarkClient {
   }
 
   /**
-   * 发消息的人叫什么：contact:user.base:readonly 权限没开时返回 undefined，
-   * 调用方退回 open_id（不能因为拿不到名字就丢掉这条消息）。
+   * What the message sender is called: returns undefined when the contact:user.base:readonly permission is not granted,
+   * and the caller falls back to open_id (never drop the message just because no name is available).
    */
   /** Per-app `open_id` is only accepted here because the contact API keys on it. */
   async userName(openId: string): Promise<string | undefined> {
@@ -132,10 +132,10 @@ export class LarkClient {
     }
   }
 
-  /** 机器人身份（/bot/v3/info，不需要额外权限）：open_id 就是平台侧的 bot id。 */
+  /** Bot identity (/bot/v3/info, needs no extra permission): open_id is the platform-side bot id. */
   async botInfo(): Promise<{ openId?: string; name?: string }> {
     try {
-      // 这个接口的 `bot` 在响应**顶层**（不在 `data` 里），所以不能走 `call()`。
+      // This endpoint's `bot` is at the **top level** of the response (not in `data`), so it cannot use `call()`.
       const body = await this.request('GET', '/open-apis/bot/v3/info') as unknown as {
         bot?: { open_id?: string; app_name?: string }
       }
@@ -151,8 +151,8 @@ export class LarkClient {
   }
 
   /**
-   * 应用所有者（/application/v6/applications/:app_id）。
-   * 需要 `application:application:self_manage` 或 `admin:app.info:readonly`；没开权限返回 undefined。
+   * App owner (/application/v6/applications/:app_id).
+   * Needs `application:application:self_manage` or `admin:app.info:readonly`; returns undefined without permission.
    */
   async appOwner(): Promise<string | undefined> {
     try {

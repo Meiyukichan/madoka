@@ -1,5 +1,6 @@
 /**
- * 关系表、评论流、评论服务与两个游标：写入串行、幂等去重、红点与水位。
+ * Relation table, comment stream, comment service, and two cursors: serialized writes,
+ * idempotent dedupe, red dots, and watermarks.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -71,7 +72,7 @@ test('CommentStore：追加幂等、按时间排序、坏行跳过', async (t) =
   assert.deepEqual((await store.list(ISSUE)).map(comment => comment.id), ['c-2', 'c-1'])
   assert.deepEqual([...(await store.seenIds(ISSUE))].sort(), ['c-1', 'c-2'])
 
-  // 手改坏行与超长行：读的时候跳过，不影响好行。
+  // Hand-edited bad lines and oversized lines: skipped on read without affecting good lines.
   writeFileSync(join(root, 'comments', `${ISSUE}.jsonl`), [
     JSON.stringify(first),
     '{ half',
@@ -229,7 +230,7 @@ test('PublishCursorStore：发布水位与产物幂等表立即落盘', async (t
   assert.equal(reopened.uploadedFileId('D:/a.log'), 'file-1')
   assert.equal(existsSync(join(root, 'comment-publish-cursor.json')), true)
 
-  // 手改坏的值被过滤
+  // Hand-edited bad values are filtered out
   writeFileSync(join(root, 'comment-publish-cursor.json'), JSON.stringify({
     byAnchor: { [ISSUE]: '' },
     uploadedFiles: { 'D:/b.log': 7 },

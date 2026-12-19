@@ -1,5 +1,5 @@
 /**
- * 原子件出口。
+ * Primitives entry.
  *
  * @module dsh-magica-castboard/client/kit
  */

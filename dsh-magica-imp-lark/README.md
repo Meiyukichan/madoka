@@ -114,7 +114,7 @@ dsh plugin --profile web add @meiyukichan/dsh-magica-imp-lark
 
 ```jsonc
 // audio
-{ "file_key": "file_v2_xxx", "duration": 3200 }          // duration 是毫秒
+{ "file_key": "file_v2_xxx", "duration": 3200 }          // duration is in milliseconds
 
 // media
 { "file_key": "file_v2_xxx", "image_key": "img_xxx",
@@ -183,16 +183,16 @@ $DSH_HOME/storages/lark/attachments/<chatId>/<fileKey>/<清洗后的文件名>
 
 ```jsonc
 {
-  "appId": "cli_…",              // 已有应用时直接给
+  "appId": "cli_…",              // provide directly when reusing an existing app
   "appSecret": "…",
-  "domain": "feishu",            // 或 "lark"（国际版，open.larksuite.com）
-  "wsDomain": "http://127.0.0.1:3999", // 可选：只覆盖 WS/事件网关（例如本地 mock）；REST/出向仍用 domain
-  "label": "lark",               // imp 模板 label，出向路由的键
-  "eventPath": "/plugins/dsh-magica-imp-lark",   // 回调路由前缀
-  "maxAttachments": 10,          // 单条消息最多几个附件
-  "maxAttachmentBytes": 52428800, // 单个附件上限（字节），默认 50MB
-  "devInject": false,            // 开发用：开放 /dev/inject 直接喂消息
-  "historyBackfill": true        // 重连后按游标补历史
+  "domain": "feishu",            // or "lark" (international, open.larksuite.com)
+  "wsDomain": "http://127.0.0.1:3999", // optional WS/event-gateway override (e.g. local mock); REST still uses domain
+  "label": "lark",               // imp template label; key for outbound routing
+  "eventPath": "/plugins/dsh-magica-imp-lark",   // callback route prefix
+  "maxAttachments": 10,          // max attachments per message
+  "maxAttachmentBytes": 52428800, // max size per attachment (bytes), default 50MB
+  "devInject": false,            // dev only: enable /dev/inject to feed messages directly
+  "historyBackfill": true        // backfill history by cursor after reconnect
 }
 ```
 
@@ -215,7 +215,7 @@ $DSH_HOME/storages/lark/attachments/<chatId>/<fileKey>/<清洗后的文件名>
 
 ```
 $DSH_HOME/storages/lark/
-├─ lark-sessions.json      # chatId → 绑定信息
+├─ lark-sessions.json      # chatId → binding info
 └─ attachments/<chatId>/<fileKey>/<文件名>
 ```
 
@@ -226,9 +226,9 @@ $DSH_HOME/storages/lark/
   "appId": "cli_…",
   "chatType": "p2p" | "group",
   "label": "单聊" | "群名",
-  "impAppId": "…",          // 对应的助手
-  "impTrackId": "…",        // 对应的频道
-  "userId": "…",            // 主人
+  "impAppId": "…",          // corresponding assistant
+  "impTrackId": "…",        // corresponding channel
+  "userId": "…",            // owner
   "userName": "…",
   "currentIssueId": "…",
   "recentIssueIds": ["…"]

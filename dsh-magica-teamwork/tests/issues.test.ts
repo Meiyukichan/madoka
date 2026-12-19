@@ -1,4 +1,4 @@
-/** Issue：提交 / upsert / 查询 / 覆盖 / 遗弃 / 状态批量 / 评论 / 附件 / 来源 */
+/** Issues: submit / upsert / query / overwrite / abandon / batch status / comments / attachments / sources */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bootHarness, isCode, PASSWORD, signToken } from './helpers.js'
@@ -125,7 +125,7 @@ test('遗弃：status=abandoned，行不删；二次幂等', async (t) => {
   const [id] = await alice.issues.create([{ title: 't', assignee: 'alice' }])
   await alice.issues.abandon(id!)
   assert.equal((await alice.issues.get(id!)).status, 'abandoned')
-  await alice.issues.abandon(id!) // 幂等
+  await alice.issues.abandon(id!) // idempotent
   assert.equal((await alice.issues.list()).total, 1)
 })
 
@@ -142,8 +142,8 @@ test('状态批量：部分成功 + expectedStatus 竞态 + reason 码', async (
   assert.equal(first.success, 1)
 
   const mixed = await alice.issues.updateStatus([
-    { issueId: a!, status: 'accepted', expectedStatus: 'pending' }, // 冲突
-    { issueId: b!, status: 'accepted', expectedStatus: 'pending' }, // 成功
+    { issueId: a!, status: 'accepted', expectedStatus: 'pending' }, // conflict
+    { issueId: b!, status: 'accepted', expectedStatus: 'pending' }, // success
     { issueId: 'ghost', status: 'accepted' }, // not_found
     { issueId: b!, status: 'bogus' as never }, // invalid_status
     { issueId: b!, status: 'running', expectedStatus: 'bogus' as never }, // invalid_expected_status
@@ -160,7 +160,7 @@ test('状态批量：不做状态机与角色校验（服务端只落库）', as
   const bob = await h.register('bob')
   const [id] = await alice.issues.create([{ title: 't', assignee: 'alice' }])
 
-  // 非参与者、非法转移（pending → success）也允许
+  // Non-participants and illegal transitions (pending → success) are allowed too
   const r = await bob.issues.updateStatus([{ issueId: id!, status: 'success' }])
   assert.equal(r.success, 1)
   assert.equal((await alice.issues.get(id!)).status, 'success')
@@ -228,7 +228,7 @@ test('附件：目标 issue + 角色 assigner/assignee；按 target/role 过滤'
   assert.equal(assigners[0]?.fileName, 'a.txt')
   assert.equal((await alice.attachments.list('issue', id!, 'assignee')).length, 1)
 
-  // 保留下来的 issue 专用路径：targetType 固定 issue，role 可选
+  // The retained issue-specific path: targetType is fixed to issue, role is optional
   const token = signToken(alice.accountToken, 'alice')
   const legacy = await h.raw('GET', `/issues/${encodeURIComponent(id!)}/attachments?role=assignee`, { token, account: 'alice' })
   assert.equal(legacy.status, 200)
@@ -244,7 +244,7 @@ test('附件：目标 comment 允许先于评论行存在（弱引用），评�
   const file = await alice.files.upload(Buffer.from('hello'), { fileName: 'c.txt' })
   const commentId = 'c-att-before-row'
 
-  // 云端评论行还不存在：附件可以先挂（本地评论异步发布）
+  // The cloud comment row does not exist yet: attachments can be linked first (local comments publish asynchronously)
   const r = await alice.attachments.add([{ targetType: 'comment', targetId: commentId, fileId: file.fileId, role: 'assignee' }])
   assert.equal(r.count, 1)
 
@@ -254,13 +254,13 @@ test('附件：目标 comment 允许先于评论行存在（弱引用），评�
   assert.equal(before[0]?.targetId, commentId)
   assert.equal(before[0]?.role, 'assignee')
 
-  // 评论落库后，同一附件行仍在
+  // After the comment is persisted, the same attachment row is still there
   await alice.comments.add(id!, { content: '带附件', commentId })
   const after = await alice.attachments.list('comment', commentId)
   assert.equal(after.length, 1)
   assert.equal(after[0]?.fileId, file.fileId)
 
-  // targetId 只要形状合法（1..100）即可，不做存在性校验
+  // targetId only needs a valid shape (1..100); existence is not checked
   const orphan = await alice.attachments.add([
     { targetType: 'comment', targetId: 'no-such-comment', fileId: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', role: 'assigner' },
   ])
@@ -318,7 +318,7 @@ test('附件：枚举 / fileId / 目标校验', async (t) => {
     () => alice.attachments.add([{ targetType: 'issue', targetId: 'ghost', fileId: file.fileId, role: 'assigner' }]),
     isCode('issue_not_found'),
   )
-  // 不校验 fileId 是否存在（与契约一致）
+  // fileId existence is not checked (matches the contract)
   const ghost = await alice.attachments.add([
     { targetType: 'issue', targetId: id!, fileId: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', role: 'assignee' },
   ])

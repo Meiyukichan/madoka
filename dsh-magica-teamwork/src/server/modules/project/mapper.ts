@@ -1,4 +1,4 @@
-﻿/** 项目与成员的数据访问 */
+/** Data access for projects and members */
 import type { DatabaseSync } from 'node:sqlite'
 import { row, rows } from '../../db/rows.js'
 

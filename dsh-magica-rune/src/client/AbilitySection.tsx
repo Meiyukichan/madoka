@@ -1,12 +1,13 @@
 /**
- * 根组件：「设置 → 能力管理」页（2 个 tab：工具 / 技能）。
+ * Root component: the "Settings → Ability management" page (2 tabs: tools / skills).
  *
- * 契约（docs/design/03 §3）：
- * - `t` 由 slot 的 `locale: NS` 自动注入；
- * - `useStore` / `actions` 来自 `store:` seat（纯视图状态）；
- * - `useAbility` / `load` / `toggle` / `toggleBatch` 来自 `inject` 的 `hooks` 与回调（数据 + 写回）。
+ * Contract (docs/design/03 §3):
+ * - `t` is injected automatically by the slot's `locale: NS`;
+ * - `useStore` / `actions` come from the `store:` seat (pure view state);
+ * - `useAbility` / `load` / `toggle` / `toggleBatch` come from the `inject` hooks and callbacks (data + write-back).
  *
- * 组件不接触 ctx，也不自行订阅 locale —— 语言切换由框架重投影，`t` 的引用会换新。
+ * Components never touch ctx and never subscribe to locale themselves — a language switch
+ * reprojects through the framework and `t`'s reference changes.
  * @module dsh-magica-rune/client/AbilitySection
  */
 
@@ -25,9 +26,9 @@ import type { RowState } from './parts.tsx'
 type Translate = (key: string, params?: Record<string, unknown>) => string
 
 /**
- * `store:` 派生的 actions（措辞与 `store.ts` 的 `AbilityViewActions` 一致，但**去掉 draft**）。
- * 用具体接口而不是 `Record<string, fn>`：索引签名在 `noUncheckedIndexedAccess` 下
- * 会变成 `fn | undefined`，每个调用点都要 `!`，得不偿失。
+ * Actions derived from `store:` (same wording as `AbilityViewActions` in `store.ts`, but **without draft**).
+ * Use a concrete interface rather than `Record<string, fn>`: with `noUncheckedIndexedAccess`, an
+ * index signature becomes `fn | undefined`, forcing `!` at every call site — not worth it.
  */
 export interface AbilitySectionActions {
   selectTab(tab: AbilityTab): void
@@ -47,12 +48,12 @@ export interface AbilitySectionProps {
   toggleBatch: (
     kind: AbilityKind, names: readonly string[], scope: ScopeKind, workspaceId?: string,
   ) => Promise<void>
-  /** 提醒阈值（与 nudge controller 共享的 store，跨重挂保留）。 */
+  /** Nudge threshold (a store shared with the nudge controller, preserved across remounts). */
   useNudgeEvery: <R>(selector: (state: { everyToolCalls: number }) => R) => R
   setEveryToolCalls: (value: number) => void
 }
 
-/** 样式在模块工厂执行期注入一次（不是组件 render 里）。 */
+/** Styles are injected once when the module factory runs (not during component render). */
 installStyles()
 
 export function AbilitySection(props: AbilitySectionProps) {
@@ -61,8 +62,8 @@ export function AbilitySection(props: AbilitySectionProps) {
   const translate: Translate = typeof props.t === 'function' ? props.t : key => key
   const actions = props.actions
 
-  // 只加载一次：props.load 是 inject 工厂产出的，引用可能每次投影都变，
-  // 直接依赖它会造成重复请求。
+  // Load only once: props.load is produced by the inject factory and its reference may change on
+  // every projection; depending on it directly would cause duplicate requests.
   const loaded = useRef(false)
   useEffect(() => {
     if (loaded.current) return
@@ -80,7 +81,7 @@ export function AbilitySection(props: AbilitySectionProps) {
       scope === 'workspace' ? view.selectedWorkspaceId : undefined,
     )
 
-  /** 点击药丸：DSH 内置分类在「全局 + 当前启用」时先弹确认。 */
+  /** Clicking a pill: DSH built-in categories prompt for confirmation when "global + currently enabled". */
   const makeToggle = (kind: AbilityKind) => (name: string, scope: ScopeKind): void => {
     const current = stateAt(kind, scope)(name)
     if (current === 'builtin') return
@@ -95,9 +96,9 @@ export function AbilitySection(props: AbilitySectionProps) {
   }
 
   /**
-   * 分组批量：与单点同一条规则——**禁用** DSH 内置工具要先确认。
-   * 整组里只要有「当前启用 + 属于内置分类」的行，就走弹窗；
-   * 启用方向永不确认（不会破坏对话能力）。
+   * Group batch: same rule as single clicks — **disabling** DSH built-in tools asks first.
+   * If any row in the group is "currently enabled + built-in category", show the dialog;
+   * enabling never confirms (it cannot break conversation capability).
    */
   const makeBatch = (kind: AbilityKind) => (
     names: readonly string[], scope: ScopeKind, enable: boolean,

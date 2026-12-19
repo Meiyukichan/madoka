@@ -1,5 +1,5 @@
 /**
- * 待决交互（host 面）的公开出口。
+ * Public entry for pending interactions (host side).
  * @module dsh-magica-agent-dsh/interactions
  */
 
@@ -18,7 +18,7 @@ export type { InteractionHostFace } from './ownership.ts'
 export { MAX_BODY_BYTES, createInteractionHandler, interactionRoutes } from './route.ts'
 export type { InteractionHandlerOptions } from './route.ts'
 
-// 我们自己的线上契约（路径 / 信封 / 请求体），不是 dsh 类型镜像。
+// Our own wire contract (paths / envelope / request bodies), not a mirror of dsh types.
 export {
   INTERACTION_CHANGED_EVENT,
   INTERACTION_PATHS,

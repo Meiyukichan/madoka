@@ -1,15 +1,17 @@
-//! 后台标签的挂起与唤醒（内存方案 B）。
+//! Suspending and waking background tabs (memory approach B).
 //!
-//! WebView2 提供 `ICoreWebView2_3::TrySuspend`：真正挂起的 WebView 会释放渲染进
-//! 程里的大部分内存（实测能从 150–290 MB 掉到几十 MB），切回来时 `Resume` 再恢复。
-//! 这比销毁重建优雅得多——重建会丢滚动位置、丢输入框内容，还要等整页重载。
+//! WebView2 provides `ICoreWebView2_3::TrySuspend`: a truly suspended WebView releases most of
+//! the renderer process's memory (measured: 150–290 MB down to tens of MB), and `Resume`
+//! restores it when switching back. This is much cleaner than destroy-and-recreate, which
+//! loses scroll position and input contents and requires a full page reload.
 //!
-//! 约束（微软文档 + 实测）：
-//! - 只有**不可见**的 WebView 才能挂起，可见的会返回 `E_INVALIDARG`；
-//! - `TrySuspend` 是异步的，结果通过 `TrySuspendCompletedHandler` 回调给出；
-//! - `Resume` 是同步的，切回前台时立刻调用；
-//! - 回调在任意线程执行，所以状态用 `Arc<AtomicBool>`（Tab 会在 Vec/复用池之间移动，
-//!   裸指针会失效，实测会导致「WebView 已挂起但标志是 false」的幽灵状态）。
+//! Constraints (Microsoft docs + measurements):
+//! - Only **invisible** WebViews can be suspended; a visible one returns `E_INVALIDARG`;
+//! - `TrySuspend` is asynchronous; the result arrives via the `TrySuspendCompletedHandler` callback;
+//! - `Resume` is synchronous and is called immediately when switching back to the foreground;
+//! - The callback runs on an arbitrary thread, so state uses `Arc<AtomicBool>` (Tab moves between
+//!   Vec and the reuse pool, where a raw pointer would dangle; measurements showed a ghost state
+//!   of "WebView suspended but flag false").
 
 #[cfg(windows)]
 mod imp {
@@ -21,10 +23,10 @@ mod imp {
     use windows_core::Interface;
     use wry::{WebView, WebViewExtWindows};
 
-    /// 挂起：调用后 WebView 进入挂起流程，内存回收由 WebView2 自己完成。
+    /// Suspend: after the call the WebView enters the suspend flow, and WebView2 reclaims memory itself.
     ///
-    /// `busy` 的真值含义：`true` = 挂起请求进行中或已挂起；`false` = 活跃。
-    /// 返回 `false` 表示这次没发起（已经在挂起中、或者接口不可用）。
+    /// Meaning of `busy`: `true` = suspend request in flight or already suspended; `false` = active.
+    /// Returning `false` means no request was started this time (already suspending, or the interface is unavailable).
     pub fn suspend(view: &WebView, busy: &Arc<AtomicBool>) -> bool {
         if busy.swap(true, Ordering::SeqCst) {
             return false;
@@ -36,7 +38,8 @@ mod imp {
         };
         let flag = Arc::clone(busy);
         let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
-            // 真正进入挂起态才保持 true（直到 Resume 成功）；失败/未挂起则复位允许重试。
+            // Keep true only after actually entering the suspended state (until Resume succeeds);
+            // on failure / not suspended, reset so a retry is possible.
             flag.store(result.is_ok() && suspended, Ordering::SeqCst);
             Ok(())
         }));
@@ -47,8 +50,9 @@ mod imp {
         submitted
     }
 
-    /// 唤醒：同步生效。失败说明这个 WebView 本来就没挂起（或仍在挂起请求中）。
-    /// 成功才清标志；失败时保留标志，由后续激活/定时策略再试。
+    /// Resume: takes effect synchronously. Failure means this WebView was not suspended
+    /// (or is still suspending). Clear the flag only on success; on failure keep it so a
+    /// later activation/timer policy can retry.
     pub fn resume(view: &WebView, busy: &Arc<AtomicBool>) -> bool {
         let core = view.webview();
         let Ok(core3) = core.cast::<ICoreWebView2_3>() else {

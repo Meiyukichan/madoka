@@ -1,24 +1,29 @@
-﻿/**
- * 场景矩阵：对**正在运行的真实服务**逐端点穷举场景（成功 + 所有已知错误分支 + 边界）。
+/**
+ * Scenario matrix: exhaustively exercise every endpoint on a **real running service** (success + every known error branch + boundaries).
  *
- *   node scripts/scenarios.mjs                      # 打 http://127.0.0.1:3939
+ *   node scripts/scenarios.mjs                      # targets http://127.0.0.1:3939
  *   node scripts/scenarios.mjs http://127.0.0.1:4000
  *
- * 与 saturate.mjs 的分工：
- *   saturate.mjs  = 冒烟 + 覆盖率自检（每个端点至少一次成功）
- *   scenarios.mjs = 深水区（枚举值、长度边界、状态机、幂等、批量上限、限流）
+ * Division of labor with saturate.mjs:
+ *   saturate.mjs  = smoke + coverage self-check (each endpoint succeeds at least once)
+ *   scenarios.mjs = deep water (enum values, length boundaries, state machine, idempotency, batch limits, rate limiting)
  *
- * 结尾按端点汇总场景数，并列出**无法通过 HTTP 验证**的项。
+ * At the end, summarize scenarios per endpoint and list entries that **cannot be verified over HTTP**.
+ * Requires TEAMWORK_ADMIN_ID and TEAMWORK_ADMIN_PW to be set.
  */
 import { createHash, createHmac } from 'node:crypto'
 
 const RAW_BASE = process.argv[2] ?? 'http://127.0.0.1:3939'
 const BASE = `${RAW_BASE.replace(/\/+$/, '')}/dsh-teamwork/v1`
-const ADMIN_ID = 'meiyukichan'
-const ADMIN_PW = 'mikuloveyuki'
+const ADMIN_ID = process.env.TEAMWORK_ADMIN_ID
+const ADMIN_PW = process.env.TEAMWORK_ADMIN_PW
+if (!ADMIN_ID || !ADMIN_PW) {
+  console.error('Set TEAMWORK_ADMIN_ID and TEAMWORK_ADMIN_PW before running this script.')
+  process.exit(1)
+}
 const RUN = Date.now().toString(36).slice(-6)
 const PW = 'scenario-pass-1234'
-/** 来源 code 只允许小写字母（api-design C14），派生纯字母后缀 */
+/** Source codes may only contain lowercase letters (api-design C14), so derive an all-letter suffix */
 const RUN_ALPHA = [...RUN].map((c) => (c >= '0' && c <= '9' ? 'abcdefghij'[Number(c)] : c)).join('')
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64')
@@ -35,7 +40,7 @@ function sign(token, accountId, ttl = 3600) {
   return `${h}.${p}.${createHmac('sha256', token).update(`${h}.${p}`).digest('base64url')}`
 }
 
-/** endpooint 标签：METHOD /path/{x} → 模板 */
+/** Endpoint label: METHOD /path/{x} → template */
 function label(method, path) {
   return `${method} ${path.split('?')[0].replace(/\/\d+(?=\/|$)/g, '/{id}')}`
 }
@@ -72,7 +77,7 @@ async function call(method, path, opts = {}) {
   }
 }
 
-/** 一条场景断言 */
+/** One scenario assertion */
 async function expect(ep, name, method, path, opts, want) {
   const res = await call(method, path, opts)
   const wantStatus = Array.isArray(want.status) ? want.status : [want.status]
@@ -108,8 +113,8 @@ function safe(fn) {
 }
 
 /**
- * 登录优先（少打一次注册请求，避免触发限流）。
- * 返回 { accountId, accountToken, globalRole, password }。
+ * Try login first (saves a registration request and avoids triggering the rate limit).
+ * Returns { accountId, accountToken, globalRole, password }.
  */
 async function ensure(accountId, ...passwords) {
   for (const pw of passwords) {
@@ -133,7 +138,7 @@ async function main() {
   const helperTok = { token: helper.accountToken, accountId: helper.accountId }
   const otherTok = { token: other.accountToken, accountId: other.accountId }
 
-  // ══════════ A. 账号 ══════════
+  // ══════════ A. Accounts ══════════
   await expect('A1 POST /auth/register', '密码过短', 'POST', '/auth/register', { body: { accountId: `sc-short-${RUN}`, password: b64('12345678901') } }, { status: 400, code: 'invalid_password' })
   await expect('A1 POST /auth/register', '密码过长(129)', 'POST', '/auth/register', { body: { accountId: `sc-long-${RUN}`, password: b64('a'.repeat(129)) } }, { status: 400, code: 'invalid_password' })
   await expect('A1 POST /auth/register', '首尾空白', 'POST', '/auth/register', { body: { accountId: `sc-space-${RUN}`, password: b64(' padded password ') } }, { status: 400, code: 'invalid_password' })
@@ -181,7 +186,7 @@ async function main() {
   await expect('A6 GET /auth/accounts', '存在', 'GET', `/auth/accounts?accountId=${helper.accountId}`, adminTok, { status: 200, check: (r) => r.json.exists === true })
   await expect('A6 GET /auth/accounts', '不存在', 'GET', `/auth/accounts?accountId=ghost-${RUN}`, adminTok, { status: 200, check: (r) => r.json.exists === false && r.json.account === null })
 
-  // ══════════ B. 项目 ══════════
+  // ══════════ B. Projects ══════════
   const projName = `sc-proj-${RUN}`
   const created = await expect('B4 POST /projects', 'private 成功', 'POST', '/projects', { ...ownerTok, body: { name: projName, visibility: 'private', description: '场景矩阵' } }, { status: 201 })
   const pid = created.json.id
@@ -220,7 +225,7 @@ async function main() {
 
   await expect('B7 GET /projects/{id}/members', '成员列表', 'GET', `/projects/${pid}/members`, ownerTok, { status: 200, check: (r) => r.json.length === 3 && r.json.some((m) => m.role === 'owner') })
 
-  // 转让与回传
+  // Transfer and transfer back
   await expect('B10 PUT /projects/{id}/owner', '转给自己（幂等）', 'PUT', `/projects/${pid}/owner`, { ...ownerTok, body: { accountId: owner.accountId } }, { status: 200 })
   await expect('B10 PUT /projects/{id}/owner', '缺 accountId', 'PUT', `/projects/${pid}/owner`, { ...ownerTok, body: {} }, { status: 400, code: 'invalid_request' })
   await expect('B10 PUT /projects/{id}/owner', '目标不存在', 'PUT', `/projects/${pid}/owner`, { ...ownerTok, body: { accountId: `ghost-${RUN}` } }, { status: 404, code: 'account_not_found' })
@@ -233,8 +238,8 @@ async function main() {
   await expect('B9 DELETE /projects/{id}/members/{accountId}', '移除不存在的成员', 'DELETE', `/projects/${pid}/members/${helper.accountId}`, { ...ownerTok }, { status: 404, code: 'member_not_found' })
   await expect('B9 DELETE /projects/{id}/members/{accountId}', '不能移除 owner', 'DELETE', `/projects/${pid}/members/${owner.accountId}`, { ...ownerTok }, { status: 409, code: 'owner_cannot_be_removed' })
 
-  // 归档 / 解档
-  // 空项目可直接删（204），有 issue 的项目已在上面验证 409
+  // Archive / unarchive
+  // Empty projects can be deleted directly (204); projects with issues were verified above to return 409
   const empty = await expect('B4 POST /projects', '建空项目', 'POST', '/projects', { ...ownerTok, body: { name: `sc-empty-${RUN}`, visibility: 'private' } }, { status: 201 })
   await expect('B6 DELETE /projects/{id}', '删空项目 204', 'DELETE', `/projects/${empty.json.id}`, ownerTok, { status: 204 })
   await expect('B6 DELETE /projects/{id}', '删已删项目 404', 'DELETE', `/projects/${empty.json.id}`, ownerTok, { status: 404, code: 'project_not_found' })
@@ -246,7 +251,7 @@ async function main() {
   await expect('B1 GET /projects', '归档默认不出现在列表', 'GET', '/projects', { ...ownerTok }, { status: 200, check: (r) => r.json.items.every((p) => p.id !== pid) })
   await expect('B5 PUT /projects/{id}', '解档', 'PUT', `/projects/${pid}`, { ...ownerTok, body: { status: 'active' } }, { status: 200 })
 
-  // 可见性转换
+  // Visibility transitions
   const leader = await ensure('sc-leader', PW)
   const leaderTok = { token: leader.accountToken, accountId: leader.accountId }
   await expect('M4 PUT /admin/accounts/{id}/role', '提为 leader', 'PUT', `/admin/accounts/${leader.accountId}/role`, { ...adminTok, body: { role: 'leader' } }, { status: 200 })
@@ -256,7 +261,7 @@ async function main() {
   await expect('M4 PUT /admin/accounts/{id}/role', '降为 user（仍是 public owner）', 'PUT', `/admin/accounts/${leader.accountId}/role`, { ...adminTok, body: { role: 'user' } }, { status: 409, code: 'owner_of_public_projects' })
   await expect('B10 PUT /projects/{id}/owner', 'public 转给普通 user 被拒', 'PUT', `/projects/${pub.json.id}/owner`, { ...leaderTok, body: { accountId: owner.accountId } }, { status: 409, code: 'owner_must_be_leader' })
 
-  // ══════════ B. 设备 / 工作区 ══════════
+  // ══════════ B. Devices / workspaces ══════════
   await expect('B11 POST /devices/batch', '同步两台', 'POST', '/devices/batch', { ...ownerTok, body: { devices: [{ host: 'sc-a', port: 1, os: 'win' }, { host: 'sc-b', port: 2 }] } }, { status: 200, check: (r) => r.json.synced === 2 })
   await expect('B11 POST /devices/batch', '同批重复 host+port 去重 upsert', 'POST', '/devices/batch', { ...ownerTok, body: { devices: [{ host: 'sc-a', port: 1 }, { host: 'sc-a', port: 1 }] } }, { status: 200, check: (r) => r.json.synced === 2 })
   await expect('B11 POST /devices/batch', '空批=全下线', 'POST', '/devices/batch', { ...ownerTok, body: { devices: [] } }, { status: 200, check: (r) => r.json.synced === 0 })
@@ -282,7 +287,7 @@ async function main() {
   await expect('B14 DELETE /devices/{id}', '删他人设备', 'DELETE', '/devices/999999', ownerTok, { status: 404, code: 'device_not_found' })
 
   // ══════════ C. Issue ══════════
-  // 两条 issue：fullIssueId 只写一次（验证全字段落库），issueId 用于后面的 upsert/状态流转
+  // Two issues: fullIssueId is written once (to verify every field persists); issueId is used for later upserts/status transitions
   const issueId = `sc-issue-${RUN}`
   const fullIssueId = `sc-full-${RUN}`
   await expect('C1 POST /issues/batch', '全字段提交', 'POST', '/issues/batch', {
@@ -308,7 +313,7 @@ async function main() {
   const outsider = await ensure('sc-outsider', PW)
   await expect('C1 POST /issues/batch', '非项目成员', 'POST', '/issues/batch', { token: outsider.accountToken, accountId: outsider.accountId, body: [{ title: 'x', assignee: outsider.accountId, projectId: pid }] }, { status: 403, code: 'not_project_member' })
 
-  // 全枚举值扫一遍
+  // Sweep every enum value
   for (const urgency of ['runtime', 'direct', 'urgent', 'normal', 'relaxed']) {
     await expect('C1 POST /issues/batch', `urgency=${urgency}`, 'POST', '/issues/batch', { ...ownerTok, body: [{ title: `u-${urgency}`, assignee: owner.accountId, urgency }] }, { status: 200 })
   }
@@ -373,7 +378,7 @@ async function main() {
   await expect('C10 GET /issues/{issueId}/comments', '按时间正序', 'GET', `/issues/${issueId}/comments`, adminTok, { status: 200, check: (r) => r.json.length >= 1 })
   await expect('C10 GET /issues/{issueId}/comments', 'issue 不存在', 'GET', `/issues/ghost-${RUN}/comments`, adminTok, { status: 404, code: 'issue_not_found' })
 
-  // 附件
+  // Attachments
   const payload = Buffer.from(`scenario ${RUN}`, 'utf8')
   const sha = createHash('sha256').update(payload).digest('hex')
   const up = await expect('F1 POST /files', '不带 sha 也可', 'POST', '/files', { ...ownerTok, raw: payload, headers: { 'x-file-name': encodeURIComponent(`场景 ${RUN}.txt`) } }, { status: 201 })
@@ -392,7 +397,7 @@ async function main() {
   await expect('F2 GET /files/{fileId}', '下载内容一致', 'GET', `/files/${fid}`, adminTok, { status: 200, check: (r) => true })
   await expect('F2 GET /files/{fileId}', '非法 fileId 400', 'GET', '/files/not-a-uuid', adminTok, { status: 400, code: 'invalid_file_id' })
 
-  // 来源字典
+  // Source dictionary
   await expect('C14 POST /issue-sources/batch', '同批重复 code 去重', 'POST', '/issue-sources/batch', { ...ownerTok, body: [{ code: `sc-${RUN_ALPHA}`, description: 'first' }, { code: `sc-${RUN_ALPHA}`, description: 'second' }] }, { status: 200, check: (r) => r.json.count === 1 })
   await expect('C14 POST /issue-sources/batch', 'code 含数字被拒', 'POST', '/issue-sources/batch', { ...ownerTok, body: [{ code: 'sc1' }] }, { status: 400, code: 'invalid_source_code' })
   await expect('C14 POST /issue-sources/batch', 'code 双中划线被拒', 'POST', '/issue-sources/batch', { ...ownerTok, body: [{ code: 'a--b' }] }, { status: 400, code: 'invalid_source_code' })
@@ -417,7 +422,7 @@ async function main() {
   await expect('F3 DELETE /files/{fileId}', '普通用户 403', 'DELETE', `/files/${fid}`, ownerTok, { status: 403 })
   await expect('F3 DELETE /files/{fileId}', '管理员 204', 'DELETE', `/files/${fid}`, adminTok, { status: 204 })
 
-  // ══════════ M. 管理与运维 ══════════
+  // ══════════ M. Administration and operations ══════════
   await expect('M1 GET /health', '字段齐全', 'GET', '/health', {}, { status: 200, check: (r) => r.json.ok === true && typeof r.json.db.userVersion === 'number' })
   await expect('M2 GET /version', '47 端点', 'GET', '/version', {}, { status: 200, check: (r) => r.json.endpoints.length === 47 })
   await expect('M6 GET /admin/accounts', 'q 搜索', 'GET', `/admin/accounts?q=sc-hel`, adminTok, { status: 200, check: (r) => r.json.items.every((a) => a.accountId.includes('sc-hel')) })
@@ -434,7 +439,7 @@ async function main() {
   await expect('M3 POST /admin/shutdown', '无凭据 401', 'POST', '/admin/shutdown', {}, { status: 401 })
   await expect('M3 POST /admin/shutdown', '错误 shutdown token 401', 'POST', '/admin/shutdown', { headers: { 'x-shutdown-token': 'wrong' } }, { status: 401 })
 
-  // ══════════ 汇总 ══════════
+  // ══════════ Summary ══════════
   console.log('─'.repeat(96))
   console.log('端点'.padEnd(52) + '场景数'.padEnd(10) + '失败')
   console.log('─'.repeat(96))

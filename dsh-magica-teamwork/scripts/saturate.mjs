@@ -1,20 +1,25 @@
-﻿/**
- * 真实环境饱和测试：对着一个**已经在跑的服务**逐个打 47 个端点。
+/**
+ * Real-environment saturation test: hit all 47 endpoints on a **service that is already running**.
  *
- *   node scripts/saturate.mjs                 # 默认 http://127.0.0.1:3939
+ *   node scripts/saturate.mjs                 # defaults to http://127.0.0.1:3939
  *   node scripts/saturate.mjs http://127.0.0.1:4000
  *
- * 与 tests/ 的区别：这里不打桩、不建临时库，直接验证部署实例；
- * 每组都包含成功路径 + 至少一条错误路径（401/403/404/409/400）。
+ * Difference from tests/: no stubs and no temporary database here; this validates the deployed instance directly.
+ * Each group includes a success path plus at least one error path (401/403/404/409/400).
+ * Requires TEAMWORK_ADMIN_ID and TEAMWORK_ADMIN_PW to be set.
  */
 import { createHash, createHmac } from 'node:crypto'
 
 const BASE_RAW = process.argv[2] ?? 'http://127.0.0.1:3939'
 const BASE = `${BASE_RAW.replace(/\/+$/, '')}/dsh-teamwork/v1`
-const ADMIN_ID = 'meiyukichan'
-const ADMIN_PW = 'mikuloveyuki'
+const ADMIN_ID = process.env.TEAMWORK_ADMIN_ID
+const ADMIN_PW = process.env.TEAMWORK_ADMIN_PW
+if (!ADMIN_ID || !ADMIN_PW) {
+  console.error('Set TEAMWORK_ADMIN_ID and TEAMWORK_ADMIN_PW before running this script.')
+  process.exit(1)
+}
 const RUN = Date.now().toString(36).slice(-5)
-/** 来源 code 只允许小写字母（api-design C14），所以派生一个纯字母后缀 */
+/** Source codes may only contain lowercase letters (api-design C14), so derive an all-letter suffix */
 const RUN_ALPHA = [...RUN].map((ch) => (ch >= '0' && ch <= '9' ? 'abcdefghij'[Number(ch)] : ch)).join('')
 const PW = 'saturate-pass-2024'
 const PW_NEW = 'saturate-pass-new'
@@ -22,7 +27,7 @@ const PW_NEW = 'saturate-pass-new'
 let pass = 0
 const failures = []
 const results = []
-/** 已命中的端点模板（用来核对 47 个是否全覆盖） */
+/** Endpoint templates already hit (used to check whether all 47 are covered) */
 const hit = new Set()
 
 const TEMPLATE_RULES = [
@@ -76,7 +81,7 @@ async function http(method, path, options = {}) {
   }
   hit.add(`${method} ${templateOf(path)}`)
   let res = await fetch(BASE + path, { method, headers, body })
-  // 限流时按 Retry-After 等待重试（最多 3 次）
+  // On rate limit, wait per Retry-After and retry (up to 3 times)
   for (let attempt = 0; res.status === 429 && attempt < 3; attempt++) {
     const wait = Number(res.headers.get('retry-after') ?? 0) || 5
     await new Promise((r) => setTimeout(r, (wait + 2) * 1000))
@@ -121,7 +126,7 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64')
 async function main() {
   console.log(`目标：${BASE}\n`)
 
-  // ── 0. 准备账号 ────────────────────────────────────────────
+  // ── 0. Prepare accounts ────────────────────────────────────
   const me = await ensureAccount(ADMIN_ID, ADMIN_PW)
   const meTok = me.session.accountToken
   console.log(`主账号 ${ADMIN_ID}（${me.created ? '新建' : '已存在'}，角色 ${me.session.account.globalRole}）`)
@@ -135,7 +140,7 @@ async function main() {
   const B = { token: b.session.accountToken, accountId: b.accountId }
   const C = { token: c.session.accountToken, accountId: c.accountId }
 
-  // ── A. 账号 ───────────────────────────────────────────────
+  // ── A. Accounts ───────────────────────────────────────────
   await check('A2', '登录（主账号）', 'POST', '/auth/login', { body: { accountId: ADMIN_ID, password: b64(ADMIN_PW) } }, 200)
   await check('A2', '登录失败同码', 'POST', '/auth/login', { body: { accountId: ADMIN_ID, password: b64('wrong-password-123') } }, 401, { expectCode: 'invalid_credentials' })
   await check('A3', '当前账号', 'GET', '/auth/me', A, 200)
@@ -145,12 +150,12 @@ async function main() {
   await check('A5', '新旧密码相同', 'PUT', '/auth/password', { ...A, body: { oldPassword: b64(PW), newPassword: b64(PW) } }, 400, { expectCode: 'same_password' })
   await check('A5', '改密码', 'PUT', '/auth/password', { ...A, body: { oldPassword: b64(PW), newPassword: b64(PW_NEW) } }, 200)
   const relogin = await check('A2', '新密码可登录', 'POST', '/auth/login', { body: { accountId: a.accountId, password: b64(PW_NEW) } }, 200)
-  if (relogin.json?.accountToken) A.token = relogin.json.accountToken // 改密换了密钥，后续请求要用新 token
+  if (relogin.json?.accountToken) A.token = relogin.json.accountToken // A password change rotates the key; later requests must use the new token
   await check('A6', '查账号', 'GET', `/auth/accounts?accountId=${encodeURIComponent(b.accountId)}`, { token: meTok, accountId: ADMIN_ID }, 200)
   await check('A6', '查账号（普通用户）', 'GET', `/auth/accounts?accountId=${encodeURIComponent(b.accountId)}`, A, 403)
   await check('A4', '登出', 'POST', '/auth/logout', { ...C, body: {} }, 204)
 
-  // ── B. 项目与成员 ─────────────────────────────────────────
+  // ── B. Projects and members ──────────────────────────────
   const projName = `sat-proj-${RUN}`
   const created = await check('B4', '建 private 项目', 'POST', '/projects', { ...A, body: { name: projName, visibility: 'private', description: '饱和测试' } }, 201)
   const projectId = created.json.id
@@ -170,7 +175,7 @@ async function main() {
   await check('B10', '转让 owner', 'PUT', `/projects/${projectId}/owner`, { token: meTok, accountId: ADMIN_ID, body: { accountId: ADMIN_ID } }, 200)
   await check('B10', '转让给普通 user（public 才限制）', 'PUT', `/projects/${projectId}/owner`, { token: meTok, accountId: ADMIN_ID, body: { accountId: b.accountId } }, 200)
 
-  // ── B. 设备与工作区 ───────────────────────────────────────
+  // ── B. Devices and workspaces ────────────────────────────
   const sync = await check('B11', '设备全量同步', 'POST', '/devices/batch', { ...A, body: { devices: [{ host: 'sat-laptop', port: 3080, os: 'windows' }, { host: 'sat-nas', port: 0 }] } }, 200)
   if (sync.json) console.log(`      ↳ synced=${sync.json.synced} deactivated=${sync.json.deactivated}`)
   await check('B12', '在线设备', 'GET', '/devices', A, 200)
@@ -213,7 +218,7 @@ async function main() {
   await check('C7', '评论增量', 'GET', '/issues/comments?sinceId=0&limit=50', { token: meTok, accountId: ADMIN_ID }, 200)
   await check('C8', '评论游标', 'GET', '/issues/comments/cursor', { token: meTok, accountId: ADMIN_ID }, 200)
 
-  // 文件 + 附件
+  // Files + attachments
   const payload = Buffer.from(`saturate payload ${RUN}`, 'utf8')
   const sha = createHash('sha256').update(payload).digest('hex')
   const up = await check('F1', '上传文件', 'POST', '/files', {
@@ -233,7 +238,7 @@ async function main() {
   await check('F2', '下载文件', 'GET', `/files/${fileId}`, { token: meTok, accountId: ADMIN_ID }, 200)
   await check('F2', '下载不存在', 'GET', '/files/3f2504e0-4f89-41d3-9a0c-0305e82c3301', { token: meTok, accountId: ADMIN_ID }, 404, { expectCode: 'file_not_found' })
 
-  // 来源字典
+  // Source dictionary
   await check('C13', '来源列表', 'GET', '/issue-sources', { token: meTok, accountId: ADMIN_ID }, 200)
   const reg2 = await check('C14', '来源注册', 'POST', '/issue-sources/batch', { ...A, body: [{ code: `sat-${RUN_ALPHA}`, description: '饱和测试来源' }] }, 200)
   await check('C14', '来源格式非法', 'POST', '/issue-sources/batch', { ...A, body: [{ code: 'Bad_Code' }] }, 400, { expectCode: 'invalid_source_code' })
@@ -251,7 +256,7 @@ async function main() {
   await check('F3', '删文件（普通用户 403）', 'DELETE', `/files/${fileId}`, A, 403)
   await check('F3', '删文件（管理员）', 'DELETE', `/files/${fileId}`, { token: meTok, accountId: ADMIN_ID }, 204)
 
-  // ── M. 运维与管理 ─────────────────────────────────────────
+  // ── M. Operations and administration ─────────────────────
   await check('M1', '健康检查', 'GET', '/health', {}, 200)
   await check('M2', '版本与能力', 'GET', '/version', {}, 200)
   const version = await http('GET', '/version')
@@ -265,17 +270,17 @@ async function main() {
   await check('M5', '新密码可登录', 'POST', '/auth/login', { body: { accountId: c.accountId, password: b64('reset-pass-2024') } }, 200)
   await check('M3', '停机（无凭据 401）', 'POST', '/admin/shutdown', {}, 401)
 
-  // ── 收尾：删项目（先确认有 issue 时被拦，再清 issue） ──────
+  // ── Wrap-up: delete the project (first confirm it is blocked while issues exist, then clear issues) ──
   await check('B6', '删项目（有 issue 409）', 'DELETE', `/projects/${projectId}`, { token: meTok, accountId: ADMIN_ID }, 409, { expectCode: 'project_has_issues' })
-  // 空项目可以直接删（204，级联清成员）
+  // An empty project can be deleted directly (204, members cascade)
   const throwaway = await http('POST', '/projects', { token: meTok, accountId: ADMIN_ID, body: { name: `sat-throwaway-${RUN}`, visibility: 'private' } })
   await check('B6', '删空项目', 'DELETE', `/projects/${throwaway.json.id}`, { token: meTok, accountId: ADMIN_ID }, 204)
 
-  // ── 报告 ─────────────────────────────────────────────────
+  // ── Report ───────────────────────────────────────────────
   console.log('\n' + '─'.repeat(100))
   for (const line of results) console.log(line)
   console.log('─'.repeat(100))
-  // ── 覆盖率核对：用 /version 的能力清单反查 ────────────────
+  // ── Coverage check: verify against the capability list from /version ──
   const declared = (await http('GET', '/version')).json?.endpoints ?? []
   const missing = declared.filter((e) => !hit.has(e))
   const extra = [...hit].filter((e) => !declared.includes(e))

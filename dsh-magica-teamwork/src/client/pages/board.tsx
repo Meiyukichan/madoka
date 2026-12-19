@@ -1,6 +1,7 @@
 /**
- * 看板页：五列（主�?+ 次要可折叠）+ 筛�?+ 拖拽�? *
- * 组件�?*纯展�?*：数据与动作全部由宿主（castboard 面板）通过 props 注入�? *
+ * Board page: five columns (primary + collapsible secondary) + filter + drag-and-drop.
+ * The component is **presentation-only**: all data and actions are injected by the host (castboard panel) through props.
+ *
  * @module dsh-magica-teamwork/client/pages/board
  */
 import { useMemo, useState, type ReactNode } from 'react'
@@ -18,18 +19,18 @@ import {
 } from '../model/columns.js'
 import { labelOf, type Lang } from '../model/labels.js'
 
-/** props�?*/
+/** Props. */
 export interface BoardPageProps {
   cards: readonly BoardCard[]
   lang?: Lang
   onCreate?: () => void
   onOpen?: (taskId: string) => void
   onMove?: (taskId: string, toStatus: string) => void
-  /** 允许迁移的目标（宿主按状态机算好；空 = 本地拦截）�?*/
+  /** Allowed transition targets (computed by the host from the state machine; empty = block locally). */
   allowedTargets?: (taskId: string, toStatus: string) => boolean
 }
 
-/** 看板页�?*/
+/** Board page. */
 export function BoardPage(props: BoardPageProps): ReactNode {
   const lang = props.lang ?? 'zh'
   const [filter, setFilter] = useState<BoardFilter>({})

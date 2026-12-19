@@ -1,5 +1,5 @@
-// //! 下载：记录与落盘、Progress/State 事件、取消重试、文件夹操作、标题栏 toast 数据。
-// 本文件由 main.rs 拆分而来（纯搬移）；共享类型/常量/静态状态仍在 crate 根。
+// //! Downloads: records and persistence, Progress/State events, cancel retry, folder actions, title bar toast data.
+// This file was split out of main.rs (pure move); shared types/constants/static state remain at the crate root.
 use crate::*;
 
 pub(crate) fn downloads_store() -> &'static Mutex<DownloadsStore> {
@@ -14,26 +14,26 @@ pub(crate) fn downloads_store() -> &'static Mutex<DownloadsStore> {
     })
 }
 
-/// 拿下载记录表的锁；某个线程 panic 过也不让整张表跟着失效。
+/// Lock the download record table; a panicked thread does not invalidate the whole table.
 pub(crate) fn downloads_lock() -> std::sync::MutexGuard<'static, DownloadsStore> {
     downloads_store().lock().unwrap_or_else(|error| error.into_inner())
 }
 
-/// 下载记录的落盘路径：`~/.dsh/storages/dsh-pwa/downloads.json`（与 settings 同目录），
-/// 不可写时退回 `%LOCALAPPDATA%\dsh-magica-pwa\downloads.json`。
+/// Path where download records are persisted: `~/.dsh/storages/dsh-pwa/downloads.json` (same
+/// directory as settings); falls back to `%LOCALAPPDATA%\dsh-magica-pwa\downloads.json` if unwritable.
 pub(crate) fn downloads_store_path() -> PathBuf {
     data_dir().join("downloads.json")
 }
 
 pub(crate) fn write_downloads_atomic(path: &PathBuf, text: &str) -> std::io::Result<()> {
-    // 先写临时文件再改名：避免进程在写一半时退出把记录文件写坏。
+    // Write a temporary file then rename: prevent a crash mid-write from corrupting the record file.
     let temp = path.with_extension("json.tmp");
     std::fs::write(&temp, text)?;
     std::fs::rename(&temp, path)?;
     Ok(())
 }
 
-/// 持久化文件内容：`{"nextId": N, "downloads": [最新在前...]}`（最多 200 条）。
+/// Persisted file contents: `{"nextId": N, "downloads": [newest first...]}` (at most 200 entries).
 pub(crate) fn downloads_file_json(store: &DownloadsStore) -> String {
     let mut records: Vec<&DownloadRecord> = store.items.iter().collect();
     records.sort_by(|a, b| {
@@ -73,7 +73,8 @@ pub(crate) fn persist_downloads() -> std::io::Result<()> {
     }
 }
 
-/// 进度更新很密集：进度最多每 500ms 落盘一次，状态变化（开始/完成/失败）强制落盘。
+/// Progress updates are frequent: persist at most once every 500ms; state changes
+/// (start/finish/fail) persist immediately.
 pub(crate) fn maybe_persist_downloads(force: bool) {
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let now = now_ms();
@@ -89,7 +90,8 @@ pub(crate) fn maybe_persist_downloads(force: bool) {
     }
 }
 
-/// 从磁盘读回下载记录。上次退出时还是 running 的按「已中断（应用退出）」处理。
+/// Load download records back from disk. Records still running on last exit are treated
+/// as interrupted (app exit).
 pub(crate) fn load_downloads_into(store: &mut DownloadsStore) {
     let (path, text) = {
         let primary = downloads_store_path();
@@ -122,7 +124,7 @@ pub(crate) fn load_downloads_into(store: &mut DownloadsStore) {
         let state: &'static str = match raw_state.as_str() {
             "completed" => "completed",
             "interrupted" => "interrupted",
-            // 上次退出时还在进行中的：重启后标记为中断（原因 27 = 应用退出）。
+            // Still in progress on last exit: mark as interrupted after restart (reason 27 = app exit).
             _ => {
                 changed = true;
                 reason = 27;
@@ -159,7 +161,7 @@ pub(crate) fn load_downloads_into(store: &mut DownloadsStore) {
     }
 }
 
-/// 读 `"key": [ {...}, {...} ]` 里的每个对象文本。
+/// Read each object text inside `"key": [ {...}, {...} ]`.
 pub(crate) fn json_objects_in_array<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
     let mut out = Vec::new();
     let Some(at) = json_value_start(text, &[key]) else {
@@ -217,7 +219,7 @@ pub(crate) fn json_i64(text: &str, keys: &[&str]) -> Option<i64> {
     rest[..end].parse::<i64>().ok()
 }
 
-/// 超上限（200 条）时丢弃最旧的记录；不会丢掉正在进行的下载。
+/// When over the limit (200 entries), drop the oldest record; running downloads are never dropped.
 pub(crate) fn trim_downloads(store: &mut DownloadsStore) {
     while store.items.len() > 200 {
         let victim = store
@@ -283,7 +285,7 @@ pub(crate) fn update_download(
     Some(item.clone())
 }
 
-/// 下载中断原因码 → 给用户看的中文说明（对应 COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON）。
+/// Download interrupt reason code → user-facing text (matches COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON).
 pub(crate) fn interrupt_reason_text(code: i32) -> &'static str {
     match code {
         0 => "",
@@ -318,7 +320,7 @@ pub(crate) fn interrupt_reason_text(code: i32) -> &'static str {
     }
 }
 
-/// 一条下载记录 → JSON（`/downloads.json` 与标题栏浮层共用同一套字段）。
+/// A download record → JSON (`/downloads.json` and the title bar overlay share the same fields).
 pub(crate) fn download_record_json(record: &DownloadRecord) -> String {
     let error = if record.state == "interrupted" {
         let text = interrupt_reason_text(record.interrupt_reason);
@@ -375,7 +377,7 @@ pub(crate) fn push_download_overlay(state: &Rc<RefCell<Shell>>, record: &Downloa
     }
 }
 
-/// 取路径最后一段（文件名）。同时接受 `\` 与 `/`。
+/// Take the last path segment (file name). Accepts both `\` and `/`.
 pub(crate) fn file_name_of(path: &str) -> String {
     path.rsplit(['\\', '/'])
         .next()
@@ -384,7 +386,8 @@ pub(crate) fn file_name_of(path: &str) -> String {
         .to_string()
 }
 
-/// 「下载」目录：优先系统 Known Folder（可能被重定向），退回 `%USERPROFILE%\Downloads`。
+/// The Downloads folder: prefer the system Known Folder (may be redirected), fall back to
+/// `%USERPROFILE%\Downloads`.
 pub(crate) fn downloads_dir() -> String {
     #[cfg(windows)]
     unsafe {
@@ -422,7 +425,7 @@ pub(crate) fn downloads_dir() -> String {
     String::new()
 }
 
-/// 用 explorer 打开目录 / 在目录中选中文件。
+/// Open a folder with explorer / select a file in a folder.
 pub(crate) fn open_folder(path: &str) {
     if path.is_empty() {
         return;
@@ -435,7 +438,8 @@ pub(crate) fn open_folder(path: &str) {
     let _ = path;
 }
 
-/// 下载页 / 标题栏浮层的「在文件夹中查看」：按记录 id 找到路径并让 explorer 选中它。
+/// "Show in folder" from the downloads page / title bar overlay: find the path by record id
+/// and select it in explorer.
 pub(crate) fn reveal_download(id: u32) {
     let Some(record) = download_snapshot(id) else {
         log(&format!("downloads-reveal: 找不到下载记录 {id}"));
@@ -468,7 +472,7 @@ pub(crate) fn reveal_download(id: u32) {
     let _ = record;
 }
 
-/// 用系统默认程序打开已完成的下载文件。
+/// Open a completed download with the system default program.
 pub(crate) fn open_download(id: u32) {
     let Some(record) = download_snapshot(id) else {
         log(&format!("downloads-open: 找不到下载记录 {id}"));
@@ -497,7 +501,8 @@ pub(crate) fn open_download(id: u32) {
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        // ShellExecuteW 返回值 ≤32 表示失败；比 cmd /C start 更稳（含空格/括号/中文的路径）。
+        // ShellExecuteW returns <= 32 on failure; more reliable than cmd /C start
+        // (paths with spaces, parentheses, or Chinese characters).
         let result = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
@@ -538,7 +543,7 @@ pub(crate) fn release_download_objects(id: u32) {
     });
 }
 
-/// 「取消下载」：调用 DownloadOperation::Cancel，状态会变成 interrupted（原因码 26）。
+/// "Cancel download": call DownloadOperation::Cancel; the state becomes interrupted (reason code 26).
 pub(crate) fn cancel_download(id: u32) {
     #[cfg(windows)]
     {
@@ -550,7 +555,8 @@ pub(crate) fn cancel_download(id: u32) {
             if let Err(error) = unsafe { operation.Cancel() } {
                 log(&format!("取消下载失败（id={id}）：{error}"));
             } else {
-                // WebView2 偶发 Cancel() 成功但 StateChanged 不来：登记兜底轮询。
+                // WebView2 occasionally reports Cancel() success but never sends StateChanged:
+                // schedule a fallback poll.
                 schedule_cancel_retry(id);
             }
             }
@@ -561,7 +567,7 @@ pub(crate) fn cancel_download(id: u32) {
     let _ = id;
 }
 
-/// 登记一个取消下载的兜底检查（见 poll_cancelled_downloads）。
+/// Schedule a fallback check for a cancelled download (see poll_cancelled_downloads).
 #[cfg(windows)]
 pub(crate) fn schedule_cancel_retry(id: u32) {
     CANCEL_RETRIES.with(|slot| {
@@ -576,9 +582,11 @@ pub(crate) fn schedule_cancel_retry(id: u32) {
     });
 }
 
-/// 取消下载的兜底轮询：WebView2 偶发 Cancel() 返回成功但 StateChanged 不推送
-/// （实测连续测试里约 1/5 概率卡在 running）。事件循环每 1.2s 检查：
-/// 状态已结束就主动刷新记录；仍在进行就再发一次 Cancel，最多 4 次。
+/// Fallback polling for cancelled downloads: WebView2 occasionally returns success from
+/// Cancel() but never pushes StateChanged
+/// (measured: about 1/5 of repeated tests stick in running). The event loop checks every 1.2s:
+/// if the state has finished, refresh the record actively; if still running, send Cancel
+/// again, at most 4 times.
 #[cfg(windows)]
 pub(crate) fn poll_cancelled_downloads(state: &Rc<RefCell<Shell>>) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -627,7 +635,8 @@ pub(crate) fn poll_cancelled_downloads(state: &Rc<RefCell<Shell>>) {
 #[cfg(not(windows))]
 pub(crate) fn poll_cancelled_downloads(_state: &Rc<RefCell<Shell>>) {}
 
-/// 从 DownloadOperation 读当前状态并写回记录 + 通知标题栏。
+/// Read the current state from DownloadOperation, write it back to the record, and notify
+/// the title bar.
 #[cfg(windows)]
 pub(crate) fn refresh_download(
     state: &Rc<RefCell<Shell>>,
@@ -696,7 +705,7 @@ pub(crate) fn refresh_download(
     }
 }
 
-/// 订阅某个下载操作的进度/状态变化事件，并保留对象引用。
+/// Subscribe to progress/state change events for a download operation and retain object references.
 #[cfg(windows)]
 pub(crate) fn register_download_events(
     state: &Rc<RefCell<Shell>>,
@@ -735,19 +744,22 @@ pub(crate) fn register_download_events(
     });
 }
 
-/// 处理一次 DownloadStarting（不弹对话框、不改保存路径）：记录默认落盘路径、订阅进度事件。
+/// Handle a DownloadStarting (no dialog, no save path change): record the default save path
+/// and subscribe to progress events.
 ///
-/// wry 0.58 默认就注册了一个 DownloadStarting 处理器，把 ResultFilePath 设为 WebView2 给出的
-/// 默认路径（Downloads）并 SetHandled(true)，所以默认下载 UI 本来就不会出现。这里不碰
-/// ResultFilePath，只额外挂进度监听 + 通知标题栏 toast。
+/// wry 0.58 already registers a DownloadStarting handler by default, setting ResultFilePath
+/// to the default path WebView2 provides (Downloads) and SetHandled(true), so the default
+/// download UI never appears anyway. This does not touch
+/// ResultFilePath; it only attaches progress listeners + notifies the title bar toast.
 #[cfg(windows)]
 pub(crate) fn handle_download_starting(
     state: &Rc<RefCell<Shell>>,
     args: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadStartingEventArgs,
 ) {
     use windows_core::PWSTR;
-    // 隐藏 WebView2 默认下载 UI：Handled=true 只影响默认下载浮窗，不改保存路径、不取消下载。
-    // 不设 ResultFilePath（保持默认保存到 Downloads），不设 Cancel。
+    // Hide the default WebView2 download UI: Handled=true only affects the default download
+    // flyout; it does not change the save path or cancel the download.
+    // Do not set ResultFilePath (keep saving to Downloads by default) and do not set Cancel.
     match unsafe { args.SetHandled(true) } {
         Ok(()) => log("DownloadStarting: 默认下载 UI 已隐藏（Handled=true）"),
         Err(error) => log(&format!("DownloadStarting SetHandled 失败：{error}")),
@@ -785,8 +797,9 @@ pub(crate) fn handle_download_starting(
     }
 }
 
-/// 给标签 WebView 挂上自己的 DownloadStarting 事件（用 WebView2 原生接口，wry 0.58 的
-/// with_download_started_handler 拿不到进度，而且默认处理器静默落盘）。
+/// Attach our own DownloadStarting event to a tab WebView (using the native WebView2
+/// interface; wry 0.58's with_download_started_handler cannot get progress, and its default
+/// handler writes silently).
 #[cfg(windows)]
 pub(crate) fn install_download_handler(state: &Rc<RefCell<Shell>>, view: &WebView) {
     use webview2_com::DownloadStartingEventHandler;

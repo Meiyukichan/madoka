@@ -1,12 +1,14 @@
 /**
- * imp 设置页（client 半侧）：「设置 → 我的助手」。
+ * imp settings page (client side): "Settings → My Assistants".
  *
- * 契约（AGENTS.md 四）：
- * - `inject` 写 Cordis **服务名**；slot 注册声明 `locale: NS`，组件自动拿到 `t`；
- * - 组件不接触 ctx，也不自行订阅 locale；
- * - 样式在工厂执行期注入一次（带 `data-plugin`，卸载/HMR 由模块系统回收），见 `./styles.ts`。
+ * Contract (AGENTS.md section 4):
+ * - `inject` lists Cordis **service names**; slot registration declares `locale: NS` so the
+ *   component receives `t` automatically;
+ * - components never touch ctx and never subscribe to locale themselves;
+ * - styles are injected once at factory execution time (with `data-plugin`; unload/HMR is
+ *   reclaimed by the module system), see `./styles.ts`.
  *
- * 数据暂为静态清单，后续接 host 侧 IntegrationRegistry。
+ * Data is a static list for now, to be wired to the host-side IntegrationRegistry later.
  *
  * @module @meiyukichan/dsh-magica-imp/client
  */
@@ -66,7 +68,7 @@ export function apply(ctx: ClientContextLike): void {
     name: 'settings.section',
     id: 'imp-assistants',
     order: 21,
-    // 标签函数每次投影重读，跟随当前语言。
+    // The label function re-reads on every projection and follows the current language.
     label: () => t('title'),
     locale: NS,
   }, AssistantsSection))

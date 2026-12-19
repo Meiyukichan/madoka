@@ -50,7 +50,7 @@ DSH 有三档上下文能力：
 castboard 的 `/api/castboard/magica/*` 路由挂在 DSH 的 `connection` 服务上，每条请求先过：
 
 ```ts
-const rejection = options.connection.requestRejection(request)   // Host/Origin + 浏览器认证
+const rejection = options.connection.requestRejection(request)   // Host/Origin + browser authentication
 ```
 
 插件进程内的 `fetch` 没有浏览器 cookie，也没有 API 凭证 → `401`。这是过去用 `ctx.get('castboard')` 进程内服务的直接原因。
@@ -63,7 +63,7 @@ const rejection = options.connection.requestRejection(request)   // Host/Origin 
 
 ### 3.1 上下文：改走档位 ③
 
-照 WeLink 助手的成熟做法（`deliverContext`）：
+照 legacy IM platform 助手的成熟做法（`deliverContext`）：
 
 ```
 会话出现（全局 session/event）
@@ -110,7 +110,7 @@ ctx.connection.fetch.register({
 const api = ctx.connection.createSharedFetchHandler('/api')
 const response = await api.fetch(
   new Request(`http://host/magica-interactions`, { method: 'GET' }),
-  ctx.connection.browserPeer,     // owner peer，其它 principal 一律 403
+  ctx.connection.browserPeer,     // owner peer; any other principal gets 403
 )
 ```
 
@@ -206,7 +206,7 @@ castboard 的待决表只有在「agent-dsh 装了 answerer」时才有内容，
 
 | 风险 | 处置 |
 |---|---|
-| 档位 ③ 首轮可能晚一步（`agent/pre-step` 只影响下一个 step） | WeLink 同样的边界；助手会话首轮通常已有系统提示词兜底，可接受 |
+| 档位 ③ 首轮可能晚一步（`agent/pre-step` 只影响下一个 step） | legacy IM platform 同样的边界；助手会话首轮通常已有系统提示词兜底，可接受 |
 | 同名 `kind` 的快照互相取代 | 一个条目一个名字，不复用 |
 | Fetch 路由要求 owner peer | 非 owner 窗口（多开 `dsh web`）天然拿不到，行为是 403，不是静默失败 |
 | 两个 imp 实例 | 已有 `imp-duplicate-instance` 自检 |

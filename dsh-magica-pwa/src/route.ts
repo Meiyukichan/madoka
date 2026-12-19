@@ -1,9 +1,9 @@
 /**
- * 设置 HTTP 路由：`GET/POST /pwa-desktop/settings`。
+ * Settings HTTP route: `GET/POST /pwa-desktop/settings`.
  *
- * 用 `ctx.webServer.register({ kind: 'exact', path, handler })` 挂载（参见 rune 的
- * `/rune-ability/*` 路由与 DSH `docs/subsystems/web-server.zh.md`）；客户端同源 `fetch`
- * 直接访问该路径，不需要额外前缀。
+ * Mounted with `ctx.webServer.register({ kind: 'exact', path, handler })` (see rune's
+ * `/rune-ability/*` route and DSH `docs/subsystems/web-server.zh.md`); the client accesses the path
+ * directly via same-origin `fetch`, with no extra prefix.
  * @module dsh-magica-pwa/route
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -19,9 +19,9 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * 构造 webServer 路由处理器（直接持有 `ServerResponse`，内部全部 try/catch）。
- * @param settingsFile - 设置文件路径（测试可指向临时目录）。
- * @returns `(req, res)` 处理器。
+ * Build the webServer route handler (holds `ServerResponse` directly; everything is try/catch-guarded).
+ * @param settingsFile - Settings file path (tests may point it at a temporary directory).
+ * @returns `(req, res)` handler.
  */
 export function createPwaSettingsHandler(
   settingsFile: string,
@@ -61,7 +61,7 @@ export function createPwaSettingsHandler(
         try {
           response.end()
         } catch {
-          // 连接已断开；没有可做的补救。
+          // The connection is already gone; nothing left to do.
         }
       }
     }

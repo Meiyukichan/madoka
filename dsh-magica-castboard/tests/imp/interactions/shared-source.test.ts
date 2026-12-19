@@ -1,8 +1,10 @@
 /**
- * 一份数据、多个入口：助手宿主认领的提问并入 castboard 的待决表。
+ * One data set, multiple entry points: questions claimed by the assistant host merge into
+ * castboard's pending table.
  *
- * 这样 DSH 侧的会话卡片/交互总览/侧栏徽标与 IM 侧卡片看到的是同一批条目；
- * 谁先答，`settle()` 就把 cache 里那条删掉，另一边下一拍自然消失。
+ * Thus the DSH-side session card / interaction overview / sidebar badge and the IM-side card see
+ * the same entries; whoever answers first, `settle()` removes that entry from the cache and the
+ * other side disappears naturally on its next tick.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -44,7 +46,7 @@ test('助手认领的提问出现在同一份待决表里', async () => {
   const { items, ok } = await interactions.refreshResult()
   assert.equal(ok, true)
   assert.deepEqual(items.map(item => item.id), [`${EXTERNAL_ID_PREFIX}session-im:1`])
-  // 交互总览/侧栏徽标读的是同一个 list()
+  // The interaction overview / sidebar badge reads the same list()
   assert.equal(interactions.list().length, 1)
 })
 

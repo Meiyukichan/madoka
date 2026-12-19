@@ -22,8 +22,8 @@ import { eventLog } from '../shared/event-log.ts'
 export const MAX_BODY_BYTES = 5 * 1024 * 1024
 
 /**
- * DSH Connection 的结构面。Castboard 不把宿主类型带进 SDK：只要对象有
- * `requestRejection`，就是 DSH 的标准 Web 鉴权入口。
+ * Structural face of DSH Connection. Castboard does not bring host types into the SDK: any
+ * object with `requestRejection` is a standard DSH web auth entry point.
  */
 export interface ConnectionGuard {
   requestRejection(request: { readonly headers: IncomingMessage['headers'] }): 401 | 403 | undefined

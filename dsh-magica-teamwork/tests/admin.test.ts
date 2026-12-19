@@ -1,11 +1,11 @@
-/** 管理与运维：健康 / 版本 / 账号列表 / 改角色 / 重置密码 / 停机 */
+/** Administration and operations: health / version / account list / role change / password reset / shutdown */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bootHarness, isCode, PASSWORD, PASSWORD2, signToken } from './helpers.js'
 
 /**
- * `/health` 报的是服务端常量 `SERVICE_VERSION`，与 package.json 的版本**不是**同一条线：
- * 前者标识协议/能力面，后者是发包号。这里直接对齐常量，避免把两者混为一谈。
+ * `/health` reports the server constant `SERVICE_VERSION`, which is **not** the same track as the package.json version:
+ * the former identifies protocol/capability surface, the latter is the release number. Assert against the constant directly to keep the two distinct.
  */
 import { SERVICE_VERSION } from '../src/server/context.js'
 
@@ -64,7 +64,7 @@ test('M4 改角色：不能降级最后一个 administrator', async (t) => {
   await assert.rejects(() => admin.admin.setRole('alice', 'user'), isCode('last_administrator'))
   await assert.rejects(() => admin.admin.setRole('alice', 'leader'), isCode('last_administrator'))
 
-  // 建第二个 admin 后可以降级第一个
+  // Once a second admin exists, the first can be demoted
   const bob = await h.register('bob')
   await setRoleRaw(h, admin, 'bob', 'administrator')
   const demoted = await setRoleRaw(h, admin, 'bob', 'leader')
@@ -111,10 +111,10 @@ test('M5 重置密码：旧 token 失效，新密码可登录', async (t) => {
   })
   assert.equal(res.status, 204)
 
-  // 旧 token 失效
+  // The old token stops working
   const stale = await h.raw('GET', '/auth/me', { token: signToken(oldToken, 'bob'), account: 'bob' })
   assert.equal(stale.status, 401)
-  // 旧密码不能登录，新密码可以
+  // The old password no longer logs in; the new one does
   await assert.rejects(() => h.client().login({ accountId: 'bob', password: PASSWORD }), isCode('invalid_credentials'))
   await h.client().login({ accountId: 'bob', password: PASSWORD2 })
 })
@@ -151,18 +151,18 @@ test('M3 停机：缺 token 且非 administrator → 403；带锁文件 token �
   const server = await startServer({ dataDir: dir, port: 0, log: () => {}, rateLimit: false })
   const lock = JSON.parse(readFileSync(join(dir, 'run', 'server.json'), 'utf8')) as { shutdownToken: string }
 
-  // 不带任何凭据
+  // No credentials at all
   const denied = await fetch(`http://127.0.0.1:${server.port}/dsh-teamwork/v1/admin/shutdown`, { method: 'POST' })
   assert.equal(denied.status, 401, '既无 token 也无签名头 → 401')
 
-  // 带错误 token
+  // With a wrong token
   const wrong = await fetch(`http://127.0.0.1:${server.port}/dsh-teamwork/v1/admin/shutdown`, {
     method: 'POST',
     headers: { 'x-shutdown-token': 'nope' },
   })
   assert.equal(wrong.status, 401)
 
-  // 带锁文件 token
+  // With the lock-file token
   const ok = await fetch(`http://127.0.0.1:${server.port}/dsh-teamwork/v1/admin/shutdown`, {
     method: 'POST',
     headers: { 'x-shutdown-token': lock.shutdownToken },

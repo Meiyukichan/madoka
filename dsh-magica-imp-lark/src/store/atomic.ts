@@ -1,5 +1,5 @@
 /**
- * 原子写与目录工具（与 imp 同款，避免跨包依赖）。
+ * Atomic-write and directory helpers (same as imp, to avoid cross-package dependencies).
  *
  * @module dsh-magica-imp-lark/store/atomic
  */

@@ -1,4 +1,4 @@
-/** 文件：上传（raw body + 哈希校验 + 大小限制）/ 下载（登录即可）/ 删除（administrator） */
+/** Files: upload (raw body + hash check + size limit) / download (any signed-in user) / delete (administrator) */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -34,7 +34,7 @@ test('上传：哈希不符 → 400 且不留半成品', async (t) => {
   assert.equal(res.status, 400)
   assert.equal((res.body as { code: string }).code, 'sha256_mismatch')
 
-  // 目录里不应留下 .tmp
+  // No .tmp files should be left in the directory
   const { readdirSync } = await import('node:fs')
   const { join } = await import('node:path')
   const files = readdirSync(join(h.dir, 'files'))

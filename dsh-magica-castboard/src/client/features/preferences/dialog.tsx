@@ -1,13 +1,14 @@
 /**
- * 面板设置（五页）。
+ * Panel settings (five pages).
  *
  * @module dsh-magica-castboard/client/features/preferences/dialog
  */
 /**
- * 五个独立弹窗：健康诊断、面板设置、我派出去的、分发、导入、模板库。
+ * Standalone dialogs: health diagnostics, panel settings, dispatched by me, dispatch,
+ * import, and the template library.
  *
- * 每个弹窗只读 store 快照、只调 store 的方法；打开时才拉它需要的那份数据，
- * 关掉即丢草稿（脏数据不跨会话延续）。
+ * Each dialog only reads store snapshots and calls store methods; it fetches the data it
+ * needs on open and discards drafts on close (dirty data does not carry across sessions).
  *
  * @module dsh-magica-castboard/client/overlays
  */
@@ -21,7 +22,7 @@ import type { BoardStore } from '../../data/state/index.ts'
 import type { Translate } from '../../labels/index.ts'
 import { stampTime, templateName } from '../../data/derive/index.ts'
 
-// ─── 设置 ────────────────────────────────────────────────────────────
+// ─── Settings ───────────────────────────────────────────────────────
 
 type TabId = 'exec' | 'plan' | 'workspaces' | 'strategy' | 'accept'
 
@@ -57,11 +58,11 @@ function sameRecord(a: Record<string, string>, b: Record<string, string>): boole
   return keys.every(key => a[key] === b[key])
 }
 
-/** 面板设置（左导航 + 右内容，五页）。 */
+/** Panel settings (left navigation + right content, five pages). */
 export function SettingsSheet({ store, t, lang }: { store: BoardStore; t: Translate; lang: 'zh' | 'en' }) {
   const state = store.getSnapshot()
   const [tab, setTab] = useState<TabId>('exec')
-  // 兜底值同样取自 `shared/wire.ts` 的 DEFAULT_SETTINGS，不在组件里另抄一份。
+  // The fallback also comes from `DEFAULT_SETTINGS` in `shared/wire.ts`, not copied again here.
   const settings: BoardSettings = state.settings ?? DEFAULT_SETTINGS
   const [conc, setConc] = useState(String(settings.maxConcurrent))
   const [auto, setAuto] = useState(settings.autoRoute)
@@ -387,7 +388,7 @@ export function SettingsSheet({ store, t, lang }: { store: BoardStore; t: Transl
           </section>
         </div>
       </div>
-      {/* lang 只用于将来本地化策略标题；保持引用避免未使用告警。 */}
+      {/* lang is only for future localization of strategy titles; keep the reference to avoid unused warnings. */}
       <span hidden>{lang}</span>
     </Sheet>
   )

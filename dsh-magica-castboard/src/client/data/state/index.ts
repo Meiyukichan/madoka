@@ -1,5 +1,5 @@
 /**
- * 状态层出口。
+ * State layer entry.
  *
  * @module dsh-magica-castboard/client/data/state
  */

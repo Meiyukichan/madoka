@@ -1,7 +1,7 @@
 /**
- * imp 的 host 服务：配置、日志、注册表。
+ * imp's host service: config, logging, registries.
  *
- * 后续阶段往这里挂 TrackRegistry / 消息路由 / 交互桥 / 馆长。
+ * Later stages attach TrackRegistry / message router / interaction bridge / curator here.
  *
  * @module dsh-magica-castboard/host/imp/service
  */
@@ -39,9 +39,9 @@ export class ImpService {
   readonly channels: ChannelRegistry
   readonly integrations: IntegrationRegistry
   readonly contexts: ContextRegistry
-  /** 共享库客户端接上后才有投影。 */
+  /** Projection exists only after the shared-library client is connected. */
   projection: IssueProjection | undefined
-  /** 交互桥（审批 / 提问）；接入插件用 `onInteraction(label, deliver)` 接卡片。 */
+  /** Interaction bridge (approvals / questions); integration plugins hook cards via `onInteraction(label, deliver)`. */
   interactions: InteractionBridge | undefined
   private ready = false
   private readonly log: EventLogger
@@ -71,13 +71,13 @@ export class ImpService {
     this.contexts = new ContextRegistry(write)
   }
 
-  /** 接入插件注册自定义通道；返回注销函数（失败抛错，让插件启动即发现问题）。 */
+  /** Integration plugins register custom channels; returns an unregister function (throws on failure so plugin startup surfaces the problem). */
   readonly distillChannels = {
     register: (channel: ImpDistillChannel): (() => void) => {
       const result = this.channels.registerChannel(channel)
       if (!result.ok) throw new Error(`${result.error}${result.detail === undefined ? '' : `: ${result.detail}`}`)
-      // 库文件模板落到 `scaffold/<id>/`：建助手时再复制进 `partner/<appId>/`。
-      // 注销时**不删**这些文件，与 scaffold 既有「不删多余文件」的策略一致。
+      // Library-file templates land in `scaffold/<id>/`: copied into `partner/<appId>/` when creating an assistant.
+      // Unregistering does **not delete** these files, consistent with scaffold's existing "do not delete extra files" policy.
       if (channel.templates !== undefined) {
         const synced = writeChannelTemplates(scaffoldDir(this.config.root), channel.id, channel.templates)
         if (synced.written > 0) {
@@ -89,7 +89,7 @@ export class ImpService {
     list: () => this.channels.all(),
   }
 
-  /** 接入插件注册 persona 扩展块。 */
+  /** Integration plugins register persona extension blocks. */
   readonly personaBlocks = {
     register: (block: ImpPersonaBlock): (() => void) => {
       const result = this.channels.registerPersonaBlock(block)
@@ -98,7 +98,7 @@ export class ImpService {
     },
   }
 
-  /** 装配共享库客户端：issue 提交 / 评论 / 附件，一次设置三处。 */
+  /** Assemble the shared-library client: issue submit / comments / attachments, set in all three places at once. */
   useGateway(gateway: MessageGateway): void {
     this.tracks.setGateway(gateway)
     this.messages.setGateway(gateway)
@@ -119,7 +119,7 @@ export class ImpService {
       `root=${this.config.root} templates=${String(this.templates.list().length)} apps=${String(apps.length)} tracks=${String(tracks)}`)
   }
 
-  /** 装配后调用：缺可选服务时降级并记 `imp-degraded`（§6 日志清单）。 */
+  /** Called after assembly: degrade when optional services are missing and log `imp-degraded` (§6 log list). */
   reportDegraded(missing: readonly string[]): void {
     if (missing.length === 0) return
     this.log.logEvent('warn', 'imp-degraded', `缺少可选服务: ${missing.join(', ')}`)

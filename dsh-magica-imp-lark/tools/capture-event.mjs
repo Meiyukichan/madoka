@@ -1,8 +1,8 @@
 /**
- * 一次性事件抓取：用长连接收下一条消息事件，落盘后立即退出。
+ * One-shot event capture: receive the next message event over a long connection, write it to disk, and exit immediately.
  *
- * ⚠️ 这是研究工具，不是插件的运行方式：插件侧固定走 Webhook（AGENTS 禁止插件自建长连接）。
- * 目的只有一个——拿到真实事件的完整结构（尤其 chat_id），供 normalize 与测试用。
+ * ⚠️ This is a research tool, not how the plugin runs: the plugin always uses Webhooks (AGENTS forbids plugins from opening their own long connections).
+ * Its only purpose is to obtain the full structure of a real event (especially chat_id) for normalize and tests.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

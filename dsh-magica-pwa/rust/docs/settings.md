@@ -19,8 +19,8 @@ C:\Users\<你>\.dsh\storages\dsh-pwa\settings.json
   "barHeight": 32,
   "port": 3080,
   "logo": {
-    "light": "C:/Users/snowYuki/Pictures/logo-light.png",
-    "dark": "C:/Users/snowYuki/Pictures/logo-dark.png"
+    "light": "C:/Users/<user>/Pictures/logo-light.png",
+    "dark": "C:/Users/<user>/Pictures/logo-dark.png"
   },
   "launchCommand": "dsh web --port 3080 --no-open"
 }

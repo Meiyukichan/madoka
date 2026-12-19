@@ -1,7 +1,7 @@
 /**
- * 从助手库里读 persona 需要的材料，拼成 `PersonaContextInput`。
+ * Read the material persona needs from the assistant library and build `PersonaContextInput`.
  *
- * 只读：persona 由蒸馏写、`person.md` 由人写；这里不做任何写入。
+ * Read-only: distillation writes the persona and humans write `person.md`; nothing is written here.
  *
  * @module dsh-magica-castboard/host/imp/context/persona-source
  */
@@ -15,13 +15,13 @@ export interface PersonaSourceOptions {
   readonly app: ImpAppView
   readonly templateLabel: string
   readonly templateName: string
-  /** 模板 id（源文档的 `source="template:<id>"` 用它；缺省回落到模板名）。 */
+  /** Template id (used by the source document's `source="template:<id>"`; falls back to the template name). */
   readonly templateId?: string
-  /** 纪律文件里的可读规则（由调用方解析；缺省无）。 */
+  /** Readable rules from the discipline file (parsed by the caller; none by default). */
   readonly disciplineRules?: readonly string[]
 }
 
-/** 三库的文档清单：路径相对助手根，描述是给模型看的"这里有什么"。 */
+/** Document lists for the three libraries: paths relative to the assistant root; descriptions tell the model "what is here". */
 export const PERSONA_DOCS: readonly PersonaDocRef[] = [
   { path: 'goals.md', description: 'Goals: active / recently completed / stalled / abandoned' },
   { path: 'places.md', description: 'Places: workspaces, machines, and groups you visit often' },
@@ -52,7 +52,7 @@ export function loadPersonaContext(options: PersonaSourceOptions): PersonaContex
     personaText: readText(join(dir, 'persona', 'person.md')),
     characterText: readText(join(dir, 'persona', 'character.md')),
     disciplineRules: options.disciplineRules ?? [],
-    // 统一用正斜杠：XML 里反斜杠容易被当成转义，模型复制路径时也更稳。
+    // Always use forward slashes: backslashes are easily read as escapes in XML, and copied paths are more stable.
     disciplinePath: 'persona/discipline.md',
     indexPath: 'index.md',
     indexSummary: INDEX_SUMMARY,
@@ -64,7 +64,7 @@ export function loadPersonaContext(options: PersonaSourceOptions): PersonaContex
   }
 }
 
-/** 去掉 HTML 注释并压缩多余空行：注释是给 curator 看的说明，不占 persona 预算。 */
+/** Strip HTML comments and collapse extra blank lines: comments are notes for the curator and should not eat the persona budget. */
 export function stripComments(text: string): string {
   return text
     .replace(/<!--[\s\S]*?-->/g, '')
@@ -82,7 +82,7 @@ function readText(file: string): string | undefined {
   }
 }
 
-/** `skills.json` 是 `{ name, description }` 数组；坏文件当作没有技能。 */
+/** `skills.json` is an array of `{ name, description }`; a broken file is treated as no skills. */
 export function readSkills(file: string): readonly PersonaSkillRef[] {
   let parsed: unknown
   try {
@@ -102,7 +102,7 @@ export function readSkills(file: string): readonly PersonaSkillRef[] {
   return out
 }
 
-/** 从 `discipline.md` 里取内置段的三条（`## Built-in` 之后、空行之前）。 */
+/** Read the built-in rules from `discipline.md` (after `## Built-in`, before a blank line). */
 export function readDisciplineRules(file: string): readonly string[] {
   const text = readText(file)
   if (text === undefined) return []

@@ -1,4 +1,4 @@
-/** 统一错误处理器（server-design §6.1.1） */
+/** Unified error handler (server-design §6.1.1) */
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { BusinessError } from '../errors.js'
 
@@ -29,7 +29,7 @@ export function installErrorHandler(app: FastifyInstance): void {
       })
     }
 
-    // Fastify 自己的校验错误（当前未用 TypeBox，保留兼容）
+    // Fastify's own validation errors (TypeBox is not used yet; kept for compatibility)
     if (err.validation) {
       return reply.code(400).send({
         code: 'invalid_request',

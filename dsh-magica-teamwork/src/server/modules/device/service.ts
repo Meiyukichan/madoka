@@ -1,4 +1,4 @@
-﻿/** 设备与工作区肖像（B11–B16） */
+/** Device and workspace portraits (B11–B16) */
 import type { DatabaseSync } from 'node:sqlite'
 import { errors, nowIso } from '../../errors.js'
 import { row, rows } from '../../db/rows.js'
@@ -40,7 +40,7 @@ const WORKSPACE_COLUMNS = `id, account_id AS accountId, instance, workspace_id A
 export class DeviceService {
   constructor(private readonly deps: { db: DatabaseSync }) {}
 
-  /** B11 全量同步：先全标 inactive，再 upsert 本批为 active */
+  /** B11 full sync: mark everything inactive first, then upsert this batch as active */
   sync(user: CurrentUser, devices: unknown): { synced: number; deactivated: number } {
     if (!Array.isArray(devices)) throw errors.invalidRequest('devices 必须是数组')
     if (devices.length > 200) throw errors.invalidRequest('devices 最多 200 条')
@@ -81,7 +81,7 @@ export class DeviceService {
     }
   }
 
-  /** B12 在线设备（只返 active） */
+  /** B12 online devices (returns active only) */
   listActive(user: CurrentUser, accountIdRaw: unknown): DeviceVo[] {
     const target = this.resolveAccount(user, accountIdRaw)
     return rows<DeviceVo>(
@@ -91,7 +91,7 @@ export class DeviceService {
     )
   }
 
-  /** B13 我的设备（分页，含 inactive） */
+  /** B13 my devices (paginated, includes inactive) */
   mine(user: CurrentUser, pageNum: number, pageSize: number): { total: number; pageNum: number; pageSize: number; items: DeviceVo[] } {
     const db = this.deps.db
     const total = row<{ c: number }>(db.prepare('SELECT count(*) AS c FROM dsh_teamwork_device WHERE account_id = ?').get(user.accountId))!.c
@@ -103,7 +103,7 @@ export class DeviceService {
     return { total, pageNum, pageSize, items }
   }
 
-  /** B14 删设备（任何登录用户都能删任意设备；服务端不做资源级鉴权） */
+  /** B14 delete device (any logged-in user can delete any device; the server does no resource-level authorization) */
   remove(user: CurrentUser, id: number): void {
     void user
     const target = row<{ accountId: string }>(this.deps.db.prepare('SELECT account_id AS accountId FROM dsh_teamwork_device WHERE id = ?').get(id))
@@ -111,7 +111,7 @@ export class DeviceService {
     this.deps.db.prepare('DELETE FROM dsh_teamwork_device WHERE id = ?').run(id)
   }
 
-  /** B15 工作区 upsert（两种形状） */
+  /** B15 workspace upsert (two shapes) */
   upsertWorkspace(user: CurrentUser, body: Record<string, unknown>): WorkspaceVo {
     const instance = typeof body.instance === 'string' ? body.instance.trim() : ''
     if (!instance || instance.length > 255) throw errors.invalidRequest('instance 必填且 ≤255')
@@ -163,7 +163,7 @@ export class DeviceService {
     return saved
   }
 
-  /** B16 条件查询（`cwd` 精确 / `cwdPrefix` 前缀；不提供包含匹配） */
+  /** B16 conditional query (`cwd` exact / `cwdPrefix` prefix; no substring matching) */
   listWorkspaces(user: CurrentUser, query: Record<string, unknown>): WorkspaceVo[] {
     const accountId =
       query.accountId === undefined || query.accountId === null || query.accountId === '' ? user.accountId : String(query.accountId)
@@ -196,7 +196,7 @@ export class DeviceService {
     )
   }
 
-  /** 省略 accountId = 查自己；显式给谁都允许（服务端不做资源级鉴权） */
+  /** Omitted accountId = query yourself; an explicit one is always allowed (the server does no resource-level authorization) */
   private resolveAccount(user: CurrentUser, raw: unknown): string {
     if (raw === undefined || raw === null || raw === '') return user.accountId
     return String(raw)

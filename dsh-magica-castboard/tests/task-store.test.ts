@@ -1,5 +1,6 @@
 /**
- * 任务台账：索引/详情双文件、revision、原子落盘、串行写队列、备份与坏索引重建。
+ * Task ledger: index/detail dual files, revision, atomic persistence, serial write queue,
+ * backups, and bad-index rebuild.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -104,7 +105,8 @@ test('旧台账里的 settings 仍可读，但写台账时不再落回索引', a
     return [task]
   })
 
-  // 模拟旧版写出的索引：settings 还在台账里（现在只作为迁移来源）。
+  // Simulate an index written by an older version: settings is still in the ledger
+  // (now only used as a migration source).
   const file = join(root, 'castboard-task.json')
   const parsed = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
   parsed.settings = { maxConcurrent: 4, autoRoute: false }
@@ -209,7 +211,7 @@ test('只读进程：能载入与读，mutate 抛 ReadOnlyError', async (t) => {
     (error: unknown) => error instanceof ReadOnlyError && error.name === 'ReadOnlyError',
   )
 
-  // 磁盘 revision 前进后，只读进程显式重载能追上。
+  // Once the on-disk revision advances, an explicit reload lets the read-only process catch up.
   await writer.mutate('task-updated', (ledger) => {
     ledger.tasks[0]!.title = '改过'
     ledger.tasks[0]!.updatedAt = 9_000

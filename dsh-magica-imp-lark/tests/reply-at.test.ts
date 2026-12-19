@@ -14,6 +14,6 @@ test('targetForReply turns the at parameter into a group mention only', () => {
   })
   assert.deepEqual(targetForReply({ chatId: 'oc_1', chatType: 'group' }), { chatId: 'oc_1' })
   assert.deepEqual(targetForReply({ chatId: 'oc_1', chatType: 'group', at: '   ' }), { chatId: 'oc_1' })
-  // 私聊里不 @ 任何人。
+  // Never @ anyone in a direct chat.
   assert.deepEqual(targetForReply({ chatId: 'oc_1', chatType: 'p2p', at: 'ou_a' }), { chatId: 'oc_1' })
 })

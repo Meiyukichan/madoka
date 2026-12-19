@@ -1,8 +1,8 @@
 /**
- * `imp_<label>_protocol`：协作规则九段定稿。
+ * `imp_<label>_protocol`: the nine final collaboration-rule blocks.
  *
- * 一段一个函数，固定顺序拼接；动态值全部转义。persona 管"我是谁"，
- * 这里只管"在这条对话里怎么做事"。
+ * One function per block, concatenated in fixed order; dynamic values are all escaped.
+ * Persona covers "who I am"; this only covers "how to work in this conversation".
  *
  * @module dsh-magica-castboard/host/imp/context/protocol-context
  */
@@ -10,17 +10,18 @@ import { escapeXml, escapeXmlAttr, renderNode, TAG_PATTERN, type ImpXmlNode } fr
 
 export interface ProtocolContextInput {
   /**
-   * 模板 label（小写标识）：既是根元素名 `imp_<label>_protocol`，
-   * 也是根元素的 `label=` —— 与 §6.6 一致，例如飞书助手固定是 `lark`。
+   * Template label (lowercase identifier): both the root element name `imp_<label>_protocol`
+   * and the root element's `label=` — consistent with §6.6; for example, the chat assistant
+   * is always `lark`.
    */
   readonly label: string
   readonly trackId: string
   readonly mainIssueId: string
   readonly issuesPath: string
   readonly disciplinePath: string
-  /** 派活工具名；缺省 `castboard_issue`。 */
+  /** Dispatch tool name; defaults to `castboard_issue`. */
   readonly dispatchTool?: string
-  /** 接入插件往 `</relay>` 之后追加的节点。 */
+  /** Nodes appended by the integration plugin after `</relay>`. */
   readonly extraBlocks?: readonly ImpXmlNode[]
 }
 
@@ -35,7 +36,7 @@ export function conclusionXml(): string {
     '<arg name="attachments" required="false">absolute paths of images or files — anywhere on this machine that you can read; send them only when the recipient is the owner, and refuse otherwise</arg>',
     '<arg name="silent" required="false">true = send nothing this time</arg>',
     '<arg name="remember" required="false">true = keep this reply across context compaction — after a compaction it is re-injected into this session so you still remember what you told the user (session memory only; durable knowledge goes to imp_note; default false)</arg>',
-    // 实测有人拿 castboard_comment 回复用户：那条评论只落在 issue 上，用户永远看不到。
+    // Observed in practice: someone used castboard_comment to reply to the user; that comment only lands on the issue and the user never sees it.
     '<never tool="castboard_comment">Do not answer the user with this: a comment reaches the issue, never the conversation. It is for talking to the child issues you dispatched. Replying to the user is imp_response only.</never>',
     '</conclusion>',
   ].join('\n')
@@ -105,7 +106,7 @@ export function safetyXml(input: ProtocolContextInput): string {
   ].join('\n')
 }
 
-/** 九段定稿：固定顺序拼接，扩展块追加在 `</relay>` 之后。 */
+/** The nine final blocks: fixed-order concatenation, with extension blocks appended after `</relay>`. */
 export function buildProtocolXml(input: ProtocolContextInput): string {
   if (!TAG_PATTERN.test(`imp_${input.label}_protocol`)) {
     throw new Error(`invalid protocol label: ${input.label}`)

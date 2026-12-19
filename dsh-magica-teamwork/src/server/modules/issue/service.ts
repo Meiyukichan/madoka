@@ -1,8 +1,8 @@
 /**
- * Issue 模块（C1–C16）：issue / 评论 / 附件 / 来源字典。
+ * Issue module (C1–C16): issue / comment / attachment / source dictionary.
  *
- * 分工（api-design §5）：服务端只做 ①认证 ②枚举与格式校验 ③落库；
- * 状态转移、谁能看谁的 issue，全部由 SDK/DSH 侧负责。
+ * Division of labor (api-design §5): the server only does ① auth ② enum and format validation
+ * ③ persistence; state transitions and who can see whose issue are entirely the SDK/DSH side's job.
  */
 import type { DatabaseSync } from 'node:sqlite'
 import { errors, nowIso } from '../../errors.js'
@@ -13,9 +13,9 @@ import { normalizePage, normalizePageSize } from '../account/service.js'
 export const STATUSES = ['pending', 'accepted', 'routing', 'running', 'success', 'failed', 'abandoned'] as const
 export const URGENCIES = ['runtime', 'direct', 'urgent', 'normal', 'relaxed'] as const
 export const PERMISSIONS = ['read-only', 'workspace-write', 'danger-full-access'] as const
-/** 附件挂在哪类对象上（DB `ck_tw_attachment_target`） */
+/** Which object kind an attachment hangs on (DB `ck_tw_attachment_target`) */
 export const ATTACHMENT_TARGET_TYPES = ['issue', 'comment'] as const
-/** 附件角色：下发方提供 / 执行方交付（DB `ck_tw_attachment_role`） */
+/** Attachment role: provided by the assigner / delivered by the assignee (DB `ck_tw_attachment_role`) */
 export const ATTACHMENT_ROLES = ['assigner', 'assignee'] as const
 
 export type IssueStatus = (typeof STATUSES)[number]
@@ -117,7 +117,7 @@ export class IssueService {
     return this.deps.db
   }
 
-  // ── C1 批量提交（整批原子）────────────────────────────────
+  // ── C1 batch submit (atomic per batch) ─────────────────────
   batchCreate(user: CurrentUser, items: unknown[]): string[] {
     if (items.length > 100) throw errors.invalidRequest('一次最多 100 条')
     const ids: string[] = []
@@ -188,7 +188,7 @@ export class IssueService {
       return issueId
     }
 
-    // 已存在：发布方字段整体覆盖（服务端不做状态机判定）
+    // Already exists: publisher fields are overwritten wholesale (the server does no state-machine checks)
     this.db
       .prepare(
         `UPDATE dsh_teamwork_issue SET
@@ -210,7 +210,7 @@ export class IssueService {
     return issueId
   }
 
-  // ── C2 列表（不过滤可见性）────────────────────────────────
+  // ── C2 list (no visibility filtering) ──────────────────────
   list(query: Record<string, unknown>): { total: number; pageNum: number; pageSize: number; items: IssueVo[] } {
     const pageNum = normalizePage(query.pageNum)
     const pageSize = normalizePageSize(query.pageSize)
@@ -235,14 +235,14 @@ export class IssueService {
     return { total, pageNum, pageSize, items }
   }
 
-  // ── C3 单条 ────────────────────────────────────────────────
+  // ── C3 single ──────────────────────────────────────────────
   get(issueId: string): IssueVo {
     const found = row<IssueVo>(this.db.prepare(`SELECT ${ISSUE_COLUMNS} FROM dsh_teamwork_issue WHERE issue_id = ?`).get(issueId))
     if (!found) throw errors.issueNotFound(issueId)
     return found
   }
 
-  // ── C4 全字段覆盖 ──────────────────────────────────────────
+  // ── C4 full-field overwrite ────────────────────────────────
   overwrite(user: CurrentUser, issueId: string, raw: unknown): IssueVo {
     const existing = this.get(issueId)
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw errors.invalidRequest('请求体必须是对象')
@@ -293,13 +293,13 @@ export class IssueService {
     return this.get(issueId)
   }
 
-  // ── C5 遗弃 ────────────────────────────────────────────────
+  // ── C5 abandon ─────────────────────────────────────────────
   abandon(issueId: string): void {
     this.get(issueId)
     this.db.prepare("UPDATE dsh_teamwork_issue SET status = 'abandoned', updated_at = ? WHERE issue_id = ?").run(nowIso(), issueId)
   }
 
-  // ── C6 状态批量（部分成功）─────────────────────────────────
+  // ── C6 batch status (partial success) ──────────────────────
   statusBatch(items: unknown[]): { success: number; failed: Array<{ issueId: string; reason: string }> } {
     if (items.length > 200) throw errors.invalidRequest('一次最多 200 条')
     let success = 0
@@ -350,7 +350,7 @@ export class IssueService {
     return { success, failed }
   }
 
-  // ── C7 / C8 评论增量 ───────────────────────────────────────
+  // ── C7 / C8 incremental comments ───────────────────────────
   commentsDelta(sinceIdRaw: unknown, limitRaw: unknown): { items: CommentVo[]; nextSinceId: number; hasMore: boolean } {
     const cursor = Math.max(0, Number(sinceIdRaw ?? 0) || 0)
     const limit = Math.min(2000, Math.max(1, Number(limitRaw ?? 500) || 500))
@@ -365,7 +365,7 @@ export class IssueService {
     return { maxId: row<{ m: number | null }>(this.db.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM dsh_teamwork_issue_comment').get())!.m ?? 0 }
   }
 
-  // ── C9 追加评论（幂等）─────────────────────────────────────
+  // ── C9 append comment (idempotent) ─────────────────────────
   addComment(user: CurrentUser, issueId: string, raw: unknown): { comment: CommentVo; created: boolean } {
     this.get(issueId)
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw errors.invalidRequest('请求体必须是对象')
@@ -394,13 +394,13 @@ export class IssueService {
     return { comment: saved, created: true }
   }
 
-  // ── C10 查评论 ─────────────────────────────────────────────
+  // ── C10 list comments ──────────────────────────────────────
   listComments(issueId: string): CommentVo[] {
     this.get(issueId)
     return rows<CommentVo>(this.db.prepare(`SELECT ${COMMENT_COLUMNS} FROM dsh_teamwork_issue_comment WHERE issue_id = ? ORDER BY created_at ASC, id ASC`).all(issueId))
   }
 
-  // ── C11 批量挂附件 ─────────────────────────────────────────
+  // ── C11 batch attach files ─────────────────────────────────
   addAttachments(items: unknown[]): { count: number } {
     if (items.length > 50) throw errors.invalidRequest('一次最多 50 条')
     let count = 0
@@ -413,7 +413,7 @@ export class IssueService {
         const role = requireEnum(item.role, 'role', ATTACHMENT_ROLES)
         const fileId = requireString(item.fileId, 'fileId', 1, 36)
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(fileId)) throw errors.invalidFileId()
-        // issue 强引用必须存在；comment 只做弱引用（本地评论可能先于云端评论行上传，不能要求行已存在）
+        // issue is a hard reference and must exist; comment is a weak reference (a local comment may be uploaded before the cloud comment row, so the row cannot be required to exist)
         if (targetType === 'issue') this.get(targetId)
         const fileName = optionalString(item.fileName, 'fileName', 255) ?? fileId
         const description = optionalString(item.description, 'description', 500)
@@ -436,11 +436,11 @@ export class IssueService {
     return { count }
   }
 
-  // ── C12 查附件 ─────────────────────────────────────────────
+  // ── C12 list attachments ───────────────────────────────────
   listAttachments(targetTypeRaw: unknown, targetIdRaw: unknown, roleRaw: unknown): AttachmentVo[] {
     const targetType = requireEnum(targetTypeRaw, 'targetType', ATTACHMENT_TARGET_TYPES)
     const targetId = requireString(targetIdRaw, 'targetId', 1, 100)
-    // issue 必须存在；comment 允许「附件先于评论行」（弱引用），不过滤
+    // issue must exist; comment allows "attachment before comment row" (weak reference), no filtering
     if (targetType === 'issue') this.get(targetId)
     const role = roleRaw === undefined || roleRaw === null || roleRaw === '' ? null : requireEnum(roleRaw, 'role', ATTACHMENT_ROLES)
     const sql = `SELECT ${ATTACHMENT_COLUMNS} FROM dsh_teamwork_issue_attachment
@@ -450,7 +450,7 @@ export class IssueService {
     return rows<AttachmentVo>(this.db.prepare(sql).all(...(args as never[])))
   }
 
-  // ── C13 / C14 来源字典 ─────────────────────────────────────
+  // ── C13 / C14 source dictionary ────────────────────────────
   listSources(q: unknown): SourceVo[] {
     const keyword = typeof q === 'string' && q.trim() ? `%${q.trim()}%` : null
     const sql = keyword
@@ -461,7 +461,7 @@ export class IssueService {
 
   registerSources(items: unknown[]): { count: number } {
     if (items.length > 100) throw errors.invalidRequest('一次最多 100 条')
-    // 应用层先按 code 去重（保留最后一条）
+    // Deduplicate by code in the application layer first (keep the last one)
     const byCode = new Map<string, { description: string | null; pluginName: string | null }>()
     for (const raw of items) {
       const item = raw as Record<string, unknown>
@@ -519,7 +519,7 @@ export class IssueService {
     this.db.prepare('DELETE FROM dsh_teamwork_issue_source WHERE id = ?').run(id)
   }
 
-  // ── 辅助 ──────────────────────────────────────────────────
+  // ── Helpers ───────────────────────────────────────────────
   private accountExists(accountId: string): boolean {
     return row(this.db.prepare('SELECT 1 AS ok FROM dsh_teamwork_account WHERE account_id = ?').get(accountId)) !== undefined
   }
@@ -529,7 +529,7 @@ export class IssueService {
   }
 }
 
-// ── 校验小工具 ──────────────────────────────────────────────
+// ── Validation utilities ────────────────────────────────────
 function cryptoRandomId(): string {
   return globalThis.crypto.randomUUID()
 }

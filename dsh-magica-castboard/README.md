@@ -107,7 +107,7 @@ Agent 会通过 `castboard_issue(create)` 创建 issue。如果信息不够，�
 标题：修复登录页在移动端的布局
 详情：iPhone 13 上按钮溢出，验收标准是 375px 宽度下不横向滚动。
 
-把这个需求派给 yukino 的在线设备。
+把这个需求派给某位成员的在线设备。
 ```
 
 也可以直接在对话里补评论、回答交互：
@@ -405,22 +405,22 @@ Castboard 不只是看板——它同时是**助手宿主**：通过 `ctx.provid
 ```
 $DSH_HOME/storages/imp/partner/<appId>/
 ├─ persona/
-│  ├─ person.md          # 人格底座：创建时写一次，之后只有人能改
-│  ├─ character.md       # 性格：一行一个持久特质
-│  ├─ discipline.md      # 纪律：什么必须做、什么绝对不做
-│  ├─ goals.md           # 目标
-│  ├─ places.md          # 常去的地方（仓库、服务、路径）
-│  └─ relationships/     # 对每个人的印象
+│  ├─ person.md          # persona base: written once at creation, then human-edited only
+│  ├─ character.md       # character: one durable trait per line
+│  ├─ discipline.md      # discipline: what must be done, what must never be done
+│  ├─ goals.md           # goals
+│  ├─ places.md          # places visited often (repositories, services, paths)
+│  └─ relationships/     # impressions of each person
 ├─ memory/
-│  ├─ index.md           # 目录：先读它才知道去哪儿找
-│  ├─ lessons.md         # 经验
-│  ├─ errors.md          # 踩过的坑
-│  ├─ topics/            # 一个主题一篇
-│  ├─ projects/          # 一个项目一篇
+│  ├─ index.md           # index: read it first to know where to look
+│  ├─ lessons.md         # lessons
+│  ├─ errors.md          # mistakes made
+│  ├─ topics/            # one file per topic
+│  ├─ projects/          # one file per project
 │  └─ events/<月>/<日>.md
-├─ skills.json           # 会什么（名字 + 一句描述）
-├─ docs/ …               # 自定义通道（接入插件声明，可选）
-└─ attachments/          # 平台下载下来的图片、文件
+├─ skills.json           # skills (name + one-line description)
+├─ docs/ …               # custom channels (declared by the access plugin, optional)
+└─ attachments/          # images and files downloaded from the platform
 ```
 
 一个 IM 频道（单聊或群）对应一条 **track**，track 绑定到一条 issue——这就是「跟助手说话」的容器。
@@ -634,7 +634,7 @@ Agent 执行中如果需要审批或提问，会生成交互：
 对 Agent 说：
 
 ```text
-帮我把「修复登录超时」派给 yukino，在她在线的那台机器上执行。
+帮我把「修复登录超时」派给某位成员，在对方在线的那台机器上执行。
 ```
 
 Agent 会通过 `castboard_teamwork` 查项目、成员和设备，再用 `castboard_issue(create)` 建 issue。
@@ -645,7 +645,7 @@ Agent 会通过 `castboard_teamwork` 查项目、成员和设备，再用 `castb
 对 Agent 说：
 
 ```text
-在 yukino 的 192.168.3.7:3080 上，用 read-only 权限看当前目录和 git HEAD。
+在 192.0.2.10:3080 上，用 read-only 权限看当前目录和 git HEAD。
 ```
 
 这是 runtime 场景：不建卡、不起 Agent 会话，目标 instance 直接执行一次命令，结果作为 issue 评论回传。
@@ -686,29 +686,29 @@ Agent 在执行报告里写 `artifacts` 路径，Castboard 会在结算后：
 可以直接对 Agent 说：
 
 ```text
-# 直接建 issue
+# Direct issue creation
 帮我创建一条 issue：修复登录页在移动端的布局，项目用「试点项目」。
 
-# 带完整信息建 issue
+# Create issue with full details
 建一条待规划 issue：项目「试点项目」，标题「修复登录页在移动端的布局」，
 详情「iPhone 13 上按钮溢出，验收标准是 375px 宽度下不横向滚动」。
 
-# 建任务
+# Create task
 在「试点项目」里新建一个任务：修复登录页在移动端的布局。
 
-# 派活
-把这个需求派给 yukino 的在线设备，先让她确认目录再执行。
+# Dispatch work
+把这个需求派给某位成员的在线设备，先让对方确认目录再执行。
 
-# 查询
+# Query
 看一下我派出去的 issue 现在什么状态，有没有新的评论。
 
-# 定时
+# Schedule
 建一个每天 09:00 执行的巡检任务，检查服务健康并输出报告。
 
 # Runtime
-在 192.168.3.7:3080 上，用 workspace-write 权限执行 `git status`，工作目录用当前工作区。
+在 192.0.2.10:3080 上，用 workspace-write 权限执行 `git status`，工作目录用当前工作区。
 
-# 交互
+# Interactions
 执行方问目录选哪个，帮我回答：用 D:\project-code\test\deepseek-harness。
 ```
 
@@ -897,12 +897,12 @@ pending（待规划）
 ## 开发与测试
 
 ```bash
-pnpm typecheck      # host + tests 类型检查
-pnpm test           # 单测（当前 369 例）
+pnpm typecheck      # host + tests type check
+pnpm test           # unit tests (currently 369 cases)
 pnpm build          # lib/index.js + lib/client.js
-pnpm e2e            # Playwright 假 shell 渲染验收
-pnpm e2e:dsh        # 工作区内隔离 DSH_HOME 的真 dsh E2E
-pnpm e2e:accept     # 真机 HTTP 协议面验收（不需要浏览器）
+pnpm e2e            # Playwright fake-shell rendering acceptance
+pnpm e2e:dsh        # real dsh E2E with an isolated DSH_HOME inside the workspace
+pnpm e2e:accept     # real-machine HTTP protocol acceptance (no browser needed)
 ```
 
 本地源码调试时，才把当前目录链接进 profile：

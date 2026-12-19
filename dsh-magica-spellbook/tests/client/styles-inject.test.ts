@@ -3,8 +3,8 @@ import { afterEach, describe, it } from 'node:test'
 import { INTERACTION_STYLE_ID, injectInteractionStyles } from '../../src/client/panel/styles.ts'
 
 /**
- * 最小 DOM 桩：只实现 `injectInteractionStyles` 用到的部分。
- * Node 里没有 DOM，但这段逻辑（引用计数 + HMR 摘标签后重挂）值得单测。
+ * Minimal DOM stub: implements only the parts `injectInteractionStyles` uses.
+ * Node has no DOM, but this logic (reference counting + re-mounting after HMR removes the tag) is worth unit tests.
  */
 interface StubStyle {
   id: string
@@ -57,7 +57,7 @@ describe('injectInteractionStyles', () => {
     const tag = dom.children[0]
     assert.equal(tag?.id, INTERACTION_STYLE_ID)
     assert.equal(tag?.dataset['plugin'], '@acme/panel')
-    // 0.2 的 HMR 按这个属性回收样式产物（diff D11-3）：必须是样式 id，不能是空串
+    // 0.2 HMR reclaims the style artifact by this attribute (diff D11-3): it must be the style id, not an empty string
     assert.equal(tag?.dataset['pluginCss'], INTERACTION_STYLE_ID)
     release()
   })
@@ -77,7 +77,7 @@ describe('injectInteractionStyles', () => {
   it('HMR 摘掉标签后再注入会重新挂上（不信任缓存句柄）', () => {
     const dom = installDom()
     const a = injectInteractionStyles('a')
-    // 模拟外部 HMR 把标签摘走
+    // Simulate external HMR removing the tag
     dom.removeAll()
     assert.equal(dom.children.length, 0)
     const b = injectInteractionStyles('b')

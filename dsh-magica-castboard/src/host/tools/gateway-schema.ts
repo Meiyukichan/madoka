@@ -61,7 +61,7 @@ const branch = (
  *
  * The `type` is not decoration. OpenAI function calling requires
  * `tools[].function.parameters` to be a JSON Schema of `type: "object"`, and strict backends
- * (InferHub / Volcano-MaaS) reject the whole request — every turn — without it: a bare
+ * (the internal model gateway) reject the whole request — every turn — without it: a bare
  * `oneOf` root has no `type`, so the tool list itself is refused with 400.
  *
  * Keeping the branches alongside it is safe: `type` + `oneOf` is valid JSON Schema, and a

@@ -1,10 +1,18 @@
 /**
- * 本地服务生命周期�?*检测到 domain �?local 时，确保那份本地服务活着**�? *
- * 为什么放�?SDK 里：本地服务（`dsh-teamwork` 参考实现）�?数据�?的一部分�? * 谁用 SDK 谁就可能需要它活着。调用方（castboard 插件�?host 半侧）在装配时调一次即可�? *
- * 语义（不�?无脑 restart"，而是"保证可用"）：
- * 1. �?local �?�?`skipped`（远端服务不归我们管，绝�?ssh/pkill 别人机器）；
- * 2. `GET {baseUrl}/health` 通过 �?`already-running`�? * 3. 有记录在案的 pid（`<dataDir>/.teamwork-service.pid`）且进程已死 / 探活失败 �?先清掉再拉起�? * 4. 拉起�?*指数退避轮�?*探活，超时返�?`failed`（带最后一次错误，绝不抛）�? *
- * 所有副作用（fetch / spawn / �?pid / 时钟）都可注入，便于单测�? *
+ * Local service lifecycle: when the domain resolves to local, ensure that local service is alive.
+ *
+ * Why it lives in the SDK: the local service (`dsh-teamwork` reference implementation) is part of
+ * the local data plane; whoever uses the SDK may need it alive. The caller (castboard plugin host
+ * side) calls it once during assembly.
+ *
+ * Semantics (not "blindly restart", but "ensure availability"):
+ * 1. If local does not apply → `skipped` (remote services are not ours; never ssh/pkill someone else's machine);
+ * 2. `GET {baseUrl}/health` passes → `already-running`;
+ * 3. A recorded pid (`<dataDir>/.teamwork-service.pid`) exists and the process is dead / probe fails → clear it and start;
+ * 4. After starting, probe with **exponential backoff**; on timeout return `failed` (with the last error, never throw).
+ *
+ * All side effects (fetch / spawn / pid / clock) are injectable for unit tests.
+ *
  * @module dsh-teamwork/sdk/local-service
  */
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -17,16 +25,16 @@ import { teamworkBaseUrl, readServerConfig } from './env.js'
 import { parseDomain } from '../shared/domain.js'
 import { castboardFail, castboardOk, type CastboardResult } from './result.js'
 
-/** 只认回环地址；`0.0.0.0` 不是“本地”，绝不允许本地启动。 */
+/** Only loopback addresses are accepted; `0.0.0.0` is not "local" and never allowed for local startup. */
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 const FORBIDDEN_HOSTS = new Set(['0.0.0.0', '::', '[::]'])
 
-/** 未指定地址（会让服务暴露到所有网卡），必须拒绝。 */
+/** An unspecified address (which would expose the service on all interfaces) must be rejected. */
 function isForbiddenHost(host: string): boolean {
   return FORBIDDEN_HOSTS.has(host.toLowerCase())
 }
 
-/** URL 是否指向本机�?*/
+/** Whether the URL points at this machine. */
 export function isLocalDomain(baseUrl: string): boolean {
   try {
     const url = new URL(baseUrl)
@@ -36,7 +44,7 @@ export function isLocalDomain(baseUrl: string): boolean {
   }
 }
 
-/** �?baseUrl 里取端口（`/dsh-teamwork/v1` 这种路径前缀会被忽略）�?*/
+/** Get the port from a baseUrl (path prefixes like `/dsh-teamwork/v1` are ignored). */
 export function portOf(baseUrl: string, fallback = 3939): number {
   try {
     const url = new URL(baseUrl)
@@ -47,20 +55,20 @@ export function portOf(baseUrl: string, fallback = 3939): number {
   }
 }
 
-/** 一次探活的结果�?*/
+/** Result of one health probe. */
 export interface LocalServiceProbe {
   healthy: boolean
   status?: number
   error?: string
 }
 
-/** 拉起命令�?*/
+/** Launch command. */
 export interface LocalServiceCommand {
-  /** 可执行文件（默认 `dsh-teamwork`，即 teamwork 包的 bin）�?*/
+  /** Executable (defaults to `dsh-teamwork`, the bin of the teamwork package). */
   bin: string
-  /** 额外参数（端�?数据目录会自动追加）�?*/
+  /** Extra arguments (`--port` and the data dir are appended automatically). */
   args?: readonly string[]
-  /** 数据目录（pid 文件也放这里）�?*/
+  /** Data directory (the pid file also goes here). */
   dataDir: string
 }
 
@@ -94,35 +102,35 @@ export function localServiceCommand(dataDir: string): LocalServiceCommand {
   throw new Error('cannot locate the teamwork package root')
 }
 
-/** 选项�?*/
+/** Options. */
 export interface EnsureLocalServiceOptions {
-  /** 服务基址；omit to use this package's normal environment resolution. */
+  /** Service base URL; omit to use this package's normal environment resolution. */
   baseUrl?: string
-  /** 拉起命令；不给且未开 `autostart` 则只探活、不启动�?*/
+  /** Launch command; when omitted and `autostart` is off, only probe without starting. */
   command?: LocalServiceCommand
-  /** 探测到本地且未运行时，使用本包自己的 bin 自动拉起�?*/
+  /** Auto-start with this package's own bin when local and not running. */
   autostart?: boolean
-  /** `autostart` 使用的数据目录（默认 `~/.dsh/storages/teamwork`）�?*/
+  /** Data directory for `autostart` (default `~/.dsh/storages/teamwork`). */
   dataDir?: string
-  /** 单次探活超时（默�?1500ms）�?*/
+  /** Single probe timeout (default 1500ms). */
   probeTimeoutMs?: number
-  /** 启动后等待就绪的总时长（默认 15000ms）�?*/
+  /** Total time to wait for readiness after starting (default 15000ms). */
   startTimeoutMs?: number
-  /** 首次退避（默认 200ms，逐次 ×1.6，封�?1500ms）�?*/
+  /** Initial backoff (default 200ms, ×1.6 each time, capped at 1500ms). */
   backoffMs?: number
-  /** 注入：fetch（默认全局）�?*/
+  /** Injected fetch (defaults to global). */
   fetchImpl?: typeof fetch
-  /** 注入：spawn（默�?`node:child_process` �?detached spawn）�?*/
+  /** Injected spawn (defaults to `node:child_process` detached spawn). */
   spawnImpl?: (bin: string, args: readonly string[]) => number | undefined
-  /** 注入：时钟�?*/
+  /** Injected clock. */
   now?: () => number
-  /** 注入：sleep�?*/
+  /** Injected sleep. */
   sleep?: (ms: number) => Promise<void>
-  /** 日志�?*/
+  /** Logger. */
   log?: (level: 'info' | 'warn', event: string, detail?: unknown) => void
 }
 
-/** 结果数据�?*/
+/** Result data. */
 export interface LocalServiceState {
   baseUrl: string
   action: 'already-running' | 'started' | 'restarted' | 'skipped'
@@ -131,35 +139,39 @@ export interface LocalServiceState {
   waitedMs: number
 }
 
-/** health 端点（保�?base URL 的路径前缀；服务端只挂�?`/dsh-teamwork/v1/health`）�?*/
+/** Health endpoint (keeps the base URL path prefix; the server only mounts `/dsh-teamwork/v1/health`). */
 export function healthUrlOf(baseUrl: string): string {
   const url = new URL(baseUrl)
   const prefix = url.pathname.replace(/\/+$/, '')
   return `${url.origin}${prefix}/health`
 }
 
-/** pid 文件路径�?*/
+/** Pid file path. */
 export function pidFileOf(dataDir: string): string {
   return join(dataDir, '.teamwork-service.pid')
 }
 
 
 /**
- * 启动/重启锁文件�? *
- * 多个 dsh web 进程会同�?`ensureLocalService()`。pid 文件�?spawn 之后才写的，挡不�? * “两个进程同时探活失败、同�?spawn”的竞态；这里�?`open(..., 'wx')` 的原子创建做
- * **跨进程启动租�?*：抢到的进程负责 spawn/restart，其余进程只等健康检查�? */
+ * Startup/restart lock file.
+ *
+ * Multiple dsh web processes call `ensureLocalService()` concurrently. The pid file is written only
+ * after spawn, which does not stop the "two processes both fail the probe and spawn at once" race;
+ * here the atomic creation of `open(..., 'wx')` acts as a **cross-process startup lease**: the winner
+ * spawns/restarts, the others just wait for health.
+ */
 export function lockFileOf(dataDir: string): string {
   return join(dataDir, '.teamwork-service.lock')
 }
 
 export interface ServiceLock {
-  /** 持锁�?*插件进程** pid（不是被拉起的服�?pid）�?*/
+  /** Pid of the lock holder (**the plugin process**, not the launched service). */
   pid: number
   port: number
   at: number
 }
 
-/** 读锁文件（坏文件当没有）�?*/
+/** Read the lock file (a bad file is treated as absent). */
 export function readServiceLock(file: string): ServiceLock | undefined {
   if (!existsSync(file)) return undefined
   try {
@@ -175,7 +187,7 @@ export function readServiceLock(file: string): ServiceLock | undefined {
   }
 }
 
-/** 本机进程是否还活着（EPERM 也算活着）�?*/
+/** Whether a local process is still alive (EPERM still counts as alive). */
 export function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -186,7 +198,10 @@ export function isProcessAlive(pid: number): boolean {
 }
 
 /**
- * 尝试拿启动锁。返�?true = 本进程负责启动；false = 另一个活着的进程正在启�?重启�? * 持锁进程已死（或锁文件损坏）时清掉旧锁再抢一次�? */
+ * Try to acquire the startup lock. Returns true = this process is responsible for starting;
+ * false = another live process is starting/restarting. When the holder is dead (or the lock file is
+ * corrupt), remove the old lock and try once more.
+ */
 export function acquireServiceLock(file: string, port: number, now: () => number = Date.now): boolean {
   mkdirSync(dirname(file), { recursive: true })
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -211,14 +226,14 @@ export function acquireServiceLock(file: string, port: number, now: () => number
   return false
 }
 
-/** 释放启动锁（只删自己的锁）�?*/
+/** Release the startup lock (delete only our own lock). */
 export function releaseServiceLock(file: string): void {
   const holder = readServiceLock(file)
   if (holder !== undefined && holder.pid !== process.pid) return
   rmSync(file, { force: true })
 }
 
-/** 探活（不抛）�?*/
+/** Probe health (never throws). */
 export async function probeLocalService(
   baseUrl: string,
   options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
@@ -236,7 +251,7 @@ export async function probeLocalService(
   }
 }
 
-/** 服务已经在跑时，让它补写被删的运行期文件；旧版服务 404 就忽略。 */
+/** When the service is already running, ask it to rewrite deleted runtime files; ignore a 404 from an old service. */
 async function requestRuntimeFiles(baseUrl: string, fetchImpl: typeof fetch): Promise<void> {
   try {
     await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/admin/runtime-files`, {
@@ -249,7 +264,7 @@ async function requestRuntimeFiles(baseUrl: string, fetchImpl: typeof fetch): Pr
   }
 }
 
-/** TCP 端口是否仍被监听（比 health 更可靠：崩溃中的服务也可能拒�?health）�?*/
+/** Whether the TCP port is still listening (more reliable than health: a crashing service may also refuse health). */
 async function isPortOpen(host: string, port: number, timeoutMs = 400): Promise<boolean> {
   return new Promise(resolve => {
     const socket = createConnection({ host: host.replace(/^\[|\]$/g, ''), port })
@@ -272,7 +287,7 @@ async function waitPortFree(host: string, port: number, sleep: (ms: number) => P
   return !(await isPortOpen(host, port))
 }
 
-/** 先请�?`/admin/shutdown`，失败再 SIGTERM；参�?furina �?gracefulShutdown�?*/
+/** Request `/admin/shutdown` first, fall back to SIGTERM; follows the graceful-shutdown pattern. */
 async function stopLocalService(
   baseUrl: string,
   pid: number | undefined,
@@ -311,7 +326,7 @@ async function stopLocalService(
   return !(await isPortOpen(host, port))
 }
 
-/** 读记录的 pid（坏文件当没有）�?*/
+/** Read the recorded pid (a bad file is treated as absent). */
 export function readPid(file: string): number | undefined {
   if (!existsSync(file)) return undefined
   try {
@@ -323,7 +338,7 @@ export function readPid(file: string): number | undefined {
 }
 
 /**
- * 默认 spawn：detached + stdio ignore，绝不接管子进程的输出管道。
+ * Default spawn: detached + stdio ignore; never take over the child's output pipes.
  *
  * The `error` event must be handled: spawn failures (EACCES, ENOMEM) are reported
  * asynchronously, and an unhandled one would surface as an uncaught exception inside the
@@ -331,17 +346,20 @@ export function readPid(file: string): number | undefined {
  * never came up.
  */
 function defaultSpawn(bin: string, args: readonly string[]): number | undefined {
-  // 延迟 require：浏览器 bundle 不该解析 node:child_process
+  // Lazy require: the browser bundle must not resolve node:child_process
   const { spawn } = process.getBuiltinModule('node:child_process') as typeof import('node:child_process')
   const child = spawn(bin, [...args], { detached: true, stdio: 'ignore', windowsHide: true })
-  child.on('error', () => { /* 由健康探测兜底报告 */ })
+  child.on('error', () => { /* reported by the health probe as a fallback */ })
   child.unref()
   return child.pid
 }
 
 /**
- * 确保本地服务可用�? *
- * 返回 `CastboardResult<LocalServiceState>`�?*不抛**，失败也是信封（�?SDK 其他方法一致）�? */
+ * Ensure the local service is available.
+ *
+ * Returns `CastboardResult<LocalServiceState>`; **never throws**, failures are also envelopes
+ * (consistent with other SDK methods).
+ */
 export async function ensureLocalService(options: EnsureLocalServiceOptions): Promise<CastboardResult<LocalServiceState>> {
   const baseUrl = options.baseUrl ?? teamworkBaseUrl().value
   if (baseUrl === '') {
@@ -458,7 +476,7 @@ export async function ensureLocalService(options: EnsureLocalServiceOptions): Pr
     const occupied = await isPortOpen(url.hostname, port)
     const restarting = occupied || stalePid !== undefined
 
-    // 探活失败但端口还在：先优雅停机，绝不再起一个抢同一端口的进程。
+    // Probe failed but the port is still open: gracefully stop it first; never start another process racing for the same port.
     if (occupied) {
       log('warn', 'local-service.restarting', { port, pid: stalePid })
       const stopped = await stopLocalService(

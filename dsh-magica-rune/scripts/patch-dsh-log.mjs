@@ -1,28 +1,30 @@
 #!/usr/bin/env node
 /**
- * 把 `@deepseek-ai/dsh-llm-deepseek` 里「model listing … loaded N model(s)」那行日志
- * **整句删掉**（失败时的 warn 保留）。
+ * **Delete the whole** "model listing … loaded N model(s)" log statement in
+ * `@deepseek-ai/dsh-llm-deepseek` (the warn on failure is kept).
  *
- * ⚠️ 不要再改成 `this.dependencies.debug(...)`：该文件的依赖接口只声明了
- * `info` / `warn`（两个消费方 dsh-llm-deepseek-account / -api-key 也只传这两个），
- * 调 `.debug` 会在「/models 拉取成功」时抛 TypeError，直接把会话打崩。
- * 所以这里用 `void 0;` 替换整条语句 —— 既不打日志，也不会引入不存在的方法。
+ * ⚠️ Do not change it to `this.dependencies.debug(...)`: the dependency interface of that file
+ * declares only `info` / `warn` (both consumers dsh-llm-deepseek-account / -api-key pass only
+ * those), and calling `.debug` throws TypeError once "/models fetch succeeds", crashing the
+ * session outright. So the whole statement is replaced with `void 0;` — no logging, and no
+ * nonexistent method introduced.
  *
- * 为什么只能改安装产物：那行在插件 apply 之前就打出（provider 初始化预热模型列表），
- * 插件层拦不到；而 Cordis 的日志级别是「详细度」（ERROR=0/INFO=1/WARN=2/DEBUG=3），
- * 没有「只压 info 保留 warn」的阈值。
+ * Why only the installed artifact can be patched: that line is emitted before the plugin applies
+ * (the provider warms up the model list during initialization), and the plugin layer cannot catch
+ * it; Cordis log levels are "verbosity" (ERROR=0/INFO=1/WARN=2/DEBUG=3) with no threshold that
+ * suppresses only info while keeping warn.
  *
- * 用法：
- *   node scripts/patch-dsh-log.mjs            # 打补丁（幂等，自动备份 .bak-rune）
- *   node scripts/patch-dsh-log.mjs --restore  # 还原备份
+ * Usage:
+ *   node scripts/patch-dsh-log.mjs            # patch (idempotent, auto-backup .bak-rune)
+ *   node scripts/patch-dsh-log.mjs --restore  # restore the backup
  *
- * `npm i -g @deepseek-ai/dsh` 升级会覆盖，升级后重跑一次即可。
+ * `npm i -g @deepseek-ai/dsh` upgrades overwrite this; just rerun after upgrading.
  */
 import { execFileSync, execSync } from 'node:child_process'
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-/** 匹配「整条 info 调用语句」（模板字符串里没有反引号）。 */
+/** Match the "whole info call statement" (the template string contains no backticks). */
 const CALL = /this\.dependencies\.info\(`model listing from[^`]*`\);/g
 const SAFE = 'void 0;'
 
@@ -74,7 +76,7 @@ if (!existsSync(backup)) copyFileSync(target, backup)
 const next = text.replace(CALL, SAFE)
 writeFileSync(target, next, 'utf8')
 
-// 语法自检：语法坏了立刻还原，别让用户重启后才发现
+// Syntax self-check: restore immediately if the syntax is broken, so users don't find out after restarting
 try {
   execFileSync(process.execPath, ['--check', target], { stdio: 'pipe' })
 } catch (error) {

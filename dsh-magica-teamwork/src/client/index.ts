@@ -1,7 +1,7 @@
 /**
- * teamwork 组件库出口：model（纯 TS）+ components / pages / detail（React）。
+ * Teamwork component library entry: model (pure TS) + components / pages / detail (React).
  *
- * 宿主（castboard 面板）从这里拿组件与 `UI_CSS`，自己负责注入样式与卸载回收。
+ * The host (castboard panel) imports components and `UI_CSS` from here and owns style injection and teardown.
  *
  * @module dsh-magica-teamwork/client
  */
@@ -33,5 +33,5 @@ export * from './pages/teamwork.js'
 export * from './detail/task-detail.js'
 export * from './auth/login-modal.js'
 
-/** 组件库对外承诺的版本（与 package 版本解耦，界面侧只做能力探测）。 */
+/** Version the component library promises (decoupled from the package version; UIs only probe capabilities). */
 export const TEAMWORK_UI_VERSION = '0.2.0-alpha.8'

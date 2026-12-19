@@ -1,7 +1,9 @@
 /**
- * 助手会话的提权审批一律拒绝；非助手会话原样放行。
+ * Escalation approvals from assistant sessions are always denied; non-assistant sessions pass
+ * through unchanged.
  *
- * 审批没有待决投影，只能靠 answerer；自己认领之后，DSH 原生恢复的会话也不会挂着等超时。
+ * Approvals have no pending projection and can only rely on the answerer; once claimed, DSH
+ * natively recovered sessions do not hang until timeout either.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -39,14 +41,14 @@ test('助手会话的审批被拒绝，并留一条日志', async () => {
 
   const outcome = await agent.listeners[0]!.listener(ask('s-im'), async () => { throw new Error('must not delegate') })
   assert.equal(outcome, 'rejected')
-  // 挂载本身也记日志（便于排查「到底挂没挂上」），这里只关心拒绝那一条。
+  // Mounting itself is also logged (to help check "did it actually mount"); here we only care about the denial entry.
   assert.deepEqual(logs.filter(event => event === 'escalation-denied'), ['escalation-denied'])
 })
 
 test('普通任务会话的审批原样交给下一个 answerer', async () => {
   const denier = createApprovalDenier({ sessionIds: () => ['s-im'] })
   const agent = scope()
-  // 先挂到助手会话上，再让非助手会话的请求经过同一个监听。
+  // Attach to the assistant session first, then let a non-assistant session's request pass through the same listener.
   assert.equal(denier.attach('s-im', agent.ctx), true)
   let delegated = 0
   const outcome = await agent.listeners[0]!.listener(ask('s-task'), async () => {

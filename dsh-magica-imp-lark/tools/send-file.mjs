@@ -1,6 +1,6 @@
 /**
- * 以助手身份发一个本地文件到单聊/群。
- * 用法：node tools/send-file.mjs <文件绝对路径> [chat_id]
+ * Send a local file to a direct chat/group as the assistant.
+ * Usage: node tools/send-file.mjs <absolute file path> [chat_id]
  */
 import { readFileSync, existsSync } from 'node:fs'
 import { basename, join } from 'node:path'

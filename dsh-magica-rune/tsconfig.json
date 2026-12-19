@@ -1,7 +1,7 @@
 {
-  // @deepseek-ai/* 是 peerDependencies，运行时由宿主提供；devDependencies 钉
-  // 0.2.1-rc.5 只用于类型检查，所以这里直接走 node_modules 的真实声明，
-  // 不再维护手写 shim 或指向某台机器的全局安装路径。
+  // @deepseek-ai/* are peerDependencies provided by the host at runtime; devDependencies pin
+  // 0.2.1-rc.5 for type checking only, so here we use the real declarations in node_modules
+  // and no longer maintain hand-written shims or machine-specific global install paths.
   "compilerOptions": {
     "target": "ES2023",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],

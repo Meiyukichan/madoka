@@ -74,9 +74,9 @@ export type ContextForm = 'snapshot' | 'instructions' | 'notice'
 export interface ContextEntry {
   name: string
   text: string
-  /** 内容形态；缺省 snapshot。 */
+  /** Content form; defaults to snapshot. */
   form?: ContextForm
-  /** `notice` 必填：折叠行的一行说明。 */
+  /** Required for `notice`: a one-line description for the collapsed row. */
   summary?: string
 }
 
@@ -176,9 +176,9 @@ export interface ExecutionDeps {
   resolveDefaultModel?: () => SessionModel | undefined
   onIssueRunning?: (issueId: string) => void
   onSettled?: (input: { task: TaskRecord; record: ExecutionRecord; sessionId?: string }) => Promise<void> | void
-  /** 其它插件（如 IM 助手桥）给正式会话补的具名上下文；缺省只有 castboard 自己的。 */
+  /** Named context added to formal sessions by other plugins (such as the IM assistant bridge); by default only castboard's own. */
   taskContexts?: TaskContextRegistry
-  /** 同一份内容的系统提示词 section：压缩后仍跟着系统提示词回来。 */
+  /** System prompt section for the same content: comes back with the system prompt after compaction. */
   taskSections?: TaskSectionRegistry
   now: () => number
   /** Tells "still running here" from zombies left by another process. A new value per build (pid + uuid). */
@@ -314,7 +314,7 @@ export class ExecutionService {
   /** Comments already delivered in references (anchor → max createdAt; 0 = none). */
   private readonly seededUntil = new Map<string, number>()
   private readonly pendingTurns = new Set<Promise<unknown>>()
-  /** 因并发满没能启动的验收轮：名额释放后补跑（见 `drainPendingAcceptance`）。 */
+  /** Acceptance turn that could not start because concurrency was full: re-run after a slot frees (see `drainPendingAcceptance`). */
   private readonly pendingAcceptance = new Set<string>()
   private disposed = false
 
@@ -658,8 +658,8 @@ export class ExecutionService {
       if (result.ok) await this.markAcceptanceInjected(taskId)
       else {
         note('warn', 'acceptance-round-not-started', `${taskId}: ${result.error}`)
-        // 并发满是可以等一等的：名额一释放就补跑。其它失败（没有保留会话、任务没了）
-        // 补多少次都一样，不进队列。
+        // Concurrency-full is worth waiting for: re-run as soon as a slot frees. Other failures (no retained session, task gone)
+        // would give the same result however often retried, so they do not enter the queue.
         if (/concurrency limit/i.test(result.error)) this.pendingAcceptance.add(taskId)
       }
       return result
@@ -671,17 +671,19 @@ export class ExecutionService {
   }
 
   /**
-   * 补跑之前因并发满而没启动的验收轮。
+   * Re-run acceptance turns that could not start because concurrency was full.
    *
-   * 原先只在结算的收尾调一次 `startAcceptanceRound`，名额满就只记一条日志、之后没有任何
-   * 重试：卡片永远停在 `in_review`，依赖它的下游也永远不放行（实测 H2、I1 上游都卡住）。
-   * 这里在每次名额释放之后重试一遍；`start()` 自己会在锁内再判并发，所以多试无害。
+   * Previously `startAcceptanceRound` was called once at the end of settlement; when full it only
+   * logged and never retried, so cards stayed at `in_review` forever and their downstream
+   * dependents never got unblocked (observed: H2 and I1 upstream both stuck). This retries after
+   * every slot release; `start()` re-checks concurrency inside the lock, so extra attempts are
+   * harmless.
    */
   private drainPendingAcceptance(): void {
     if (this.pendingAcceptance.size === 0) return
     for (const taskId of [...this.pendingAcceptance]) {
       const task = this.deps.tasks.get(taskId)
-      // 卡已经离开 in_review、或已经跑过这一轮，就不用补了。
+      // The card has already left in_review, or this round already ran: no need to re-run.
       if (task === undefined
         || task.trashedAt !== undefined
         || task.status !== 'in_review'
@@ -694,7 +696,7 @@ export class ExecutionService {
           if (result.ok) this.pendingAcceptance.delete(taskId)
         })
         .catch(() => {
-          // 单张卡失败不影响其它待补的卡；下一轮名额释放时会再试。
+          // One card failing does not affect other pending cards; the next slot release retries it.
         })
     }
   }
@@ -1014,8 +1016,8 @@ export class ExecutionService {
         // agent.followup(pluginMessage) for each context entry.
         const prompt = followUpText
           ?? (canResume && namedContext !== undefined ? undefined : userInstruction(task))
-        // 其它插件（IM 助手桥）的人设/协作规则与 `castboard-task-protocol` 走同一条路：
-        // 作为具名上下文随会话创建交进去，第一轮就有。
+        // Persona/collaboration rules from other plugins (IM assistant bridge) take the same path as `castboard-task-protocol`:
+        // handed in as named context at session creation, so the first turn has them.
         const contributed = this.deps.taskContexts?.collect(
           { task, ...(issueId === undefined ? {} : { issueId }) },
           (context ?? []).map(entry => entry.name),
@@ -1023,15 +1025,16 @@ export class ExecutionService {
         ) ?? []
         note('info', 'task-contexts-requested', `${taskId}: issue=${issueId ?? '-'}`
           + ` providers=${this.deps.taskContexts?.size ?? 'none'} got=${contributed.length}`)
-        // 续跑时**不要**再送一遍具名上下文：历史里已经有了，再送就会变成排队消息，
-        // 每轮叠加一轮（实测表现为「3 条排队消息」一直挂着）。续跑靠 sections。
+        // On resume **do not** send named context again: history already has it, and sending again
+        // turns it into queued messages that pile up turn after turn (observed as "3 queued
+        // messages" hanging forever). Resume relies on sections.
         const withContributed = contributed.length === 0 || canResume
           ? context
           : [...(context ?? []), ...contributed]
         if (contributed.length > 0) {
           note('info', 'task-contexts-contributed', `${taskId}: ${contributed.map(entry => entry.name).join('、')}`)
         }
-        // 第二条腿：同一份内容作为系统提示词 section，新建与续跑都带上——压缩后自动回来。
+        // Second leg: the same content as a system prompt section, present on create and resume — comes back automatically after compaction.
         const sections = this.deps.taskSections?.collect(
           { task, ...(issueId === undefined ? {} : { issueId }) },
           [],
@@ -1252,7 +1255,7 @@ export class ExecutionService {
             // (own record, own settlement); it wakes the retained session with the named context.
             void this.startAcceptanceRound(taskId)
           }
-          // 名额刚空出来：给之前被并发挡住的验收一次机会。
+          // A slot just freed: give previously concurrency-blocked acceptance a chance.
           this.drainPendingAcceptance()
         } catch (error) {
           note('warn', 'settlement-cleanup-failed', `${taskId}: ${errorText(error)}`)

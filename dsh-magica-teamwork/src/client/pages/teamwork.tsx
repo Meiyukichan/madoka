@@ -1,8 +1,8 @@
 /**
- * 项目管理面板（四页）：我的项目 / 我的 Issue / 我的设备 / 项目管理。
+ * Project management panel (four pages): My projects / My issues / My devices / Projects.
  *
- * 放在 teamwork 组件库；数据统一走宿主同源 `/api/castboard/*`，浏览器不接触任何 token。
- * 文案全部由宿主通过 `t()` 注入。
+ * Lives in the teamwork component library; all data goes through the host's same-origin `/api/castboard/*`, and the browser never touches any token.
+ * All copy is injected by the host through `t()`.
  *
  * @module dsh-magica-teamwork/client/pages/teamwork
  */
@@ -66,12 +66,12 @@ export interface TeamworkComment {
 }
 
 export interface TeamworkPanelProps {
-  /** 宿主 locale 的翻译函数。 */
+  /** Host locale translator. */
   t: (key: string, params?: Record<string, string | number>) => string
   lang?: 'zh' | 'en'
-  /** API 前缀，默认与 castboard 客户端一致。 */
+  /** API prefix; defaults to the one used by the castboard client. */
   apiBase?: string
-  /** 宿主的交互控制评论渲染器与稳定去重键；undefined 时按普通评论显示。 */
+  /** Host renderer and stable dedupe key for interactive comments; when undefined, comments render normally. */
   describeComment?: (comment: TeamworkComment) => { key: string; node: ReactNode } | undefined
 }
 

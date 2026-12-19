@@ -57,7 +57,7 @@ describe('isMagicaSession', () => {
   it('负结果走缓存：台账后来出现时，需要 noteMagicaSession 才认', () => {
     assert.equal(isMagicaSession(ctx, 's3', dir), false)
     seed('s3')
-    // 负缓存命中：仍然 false（这正是门面写完台账要调用 noteMagicaSession 的原因）
+    // Negative cache hit: still false (this is why the facade calls noteMagicaSession after writing the ledger)
     assert.equal(isMagicaSession(ctx, 's3', dir), false)
     noteMagicaSession('s3', dir)
     assert.equal(isMagicaSession(ctx, 's3', dir), true)

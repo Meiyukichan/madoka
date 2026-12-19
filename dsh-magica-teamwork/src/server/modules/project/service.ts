@@ -1,12 +1,12 @@
 /**
- * 项目与成员业务层（B1–B10）。
+ * Project and member business layer (B1–B10).
  *
- * 不变式：
- *  - 每个项目恰好一个 owner（DB 部分唯一索引兜底）
- *  - `public` 项目的 owner 必须是 leader/administrator；`private` 不限
- *  - `private` 成员上限可配（默认 5）
- *  - `archived` 项目只读（只允许改 status 还原）
- *  - 删项目前 issue 必须为 0
+ * Invariants:
+ *  - Each project has exactly one owner (enforced by a partial unique index in the DB)
+ *  - The owner of a `public` project must be leader/administrator; `private` has no such restriction
+ *  - `private` member limit is configurable (default 5)
+ *  - `archived` projects are read-only (only status may be changed to restore)
+ *  - Before deleting a project, issue count must be 0
  */
 import type { DatabaseSync } from 'node:sqlite'
 import { errors, nowIso } from '../../errors.js'
@@ -56,7 +56,7 @@ export class ProjectService {
     return ctx
   }
 
-  /** 成员管理写路径：全局 leader 不需要先成为项目成员。 */
+  /** Member management write path: a global leader does not need to be a project member first. */
   private requireMemberManager(user: CurrentUser, projectId: number) {
     if (user.globalRole === 'leader' && !this.isAdmin(user)) {
       const project = this.mapper.findById(projectId)
@@ -124,7 +124,7 @@ export class ProjectService {
     if (body.visibility !== undefined) patch.visibility = normalizeVisibility(body.visibility, true)!
     if (body.status !== undefined) patch.status = normalizeStatus(body.status)
 
-    // 归档项目只读：只允许改 status
+    // Archived projects are read-only: only status may change
     if (project.status === 'archived') {
       const onlyStatus = Object.keys(patch).every((k) => k === 'status')
       if (!onlyStatus) throw errors.projectArchived()
@@ -163,7 +163,7 @@ export class ProjectService {
     return this.mapper.members(projectId).map(toMemberVo)
   }
 
-  /** 成员管理资格：全局 administrator / leader，或项目 owner / manager。 */
+  /** Member management eligibility: global administrator / leader, or project owner / manager. */
   canManageMembers(user: CurrentUser, projectId: number): boolean {
     const project = this.mapper.findById(projectId)
     if (!project) return false
@@ -172,7 +172,7 @@ export class ProjectService {
     return member?.role === 'owner' || member?.role === 'manager'
   }
 
-  /** 成员搜索：复用账号目录的模糊查询，只返回成员选择需要的字段。 */
+  /** Member search: reuse the account directory's fuzzy query and return only the fields the member picker needs. */
   searchAccounts(
     user: CurrentUser,
     projectId: number,
@@ -215,7 +215,7 @@ export class ProjectService {
 
     this.deps.db.exec('BEGIN IMMEDIATE')
     try {
-      // 事务内复核名额（并发加人可能越过上限）
+      // Re-check the quota inside the transaction (concurrent adds may exceed the limit)
       if (!existing && project.visibility === 'private') {
         const current = this.mapper.memberCount(projectId)
         if (current >= this.deps.privateMemberLimit) {
@@ -262,7 +262,7 @@ export class ProjectService {
     if (!this.accountExists(next)) throw errors.accountNotFound(next)
 
     const currentOwner = project.owner
-    if (currentOwner === next) return this.detail(user, projectId) // 幂等
+    if (currentOwner === next) return this.detail(user, projectId) // idempotent
 
     if (project.visibility === 'public' && !this.ownerIsLeaderOrAdmin(next)) {
       throw errors.ownerMustBeLeader(next)
@@ -279,7 +279,7 @@ export class ProjectService {
     return this.detail(user, projectId)
   }
 
-  // ── 供其他模块（降级检查）──────────────────────────────────
+  // ── For other modules (demotion checks) ────────────────────
   publicProjectsOwnedBy(accountId: string): string[] {
     return this.mapper.publicProjectsOwnedBy(accountId)
   }
@@ -297,7 +297,7 @@ export class ProjectService {
   }
 }
 
-// ── 校验 + 错误构造 ──────────────────────────────────────────
+// ── Validation + error construction ─────────────────────────
 function normalizeName(v: unknown): string {
   if (typeof v !== 'string') throw errors.invalidProjectName('必须是字符串')
   const t = v.trim()

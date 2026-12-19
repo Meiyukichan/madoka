@@ -1,10 +1,11 @@
 /**
- * 馆长的会话实现：spellbook `agent` 契约 + `followupNamedContext`。
+ * The curator's session implementation: spellbook `agent` contract + `followupNamedContext`.
  *
- * 照 castboard 的 `work-session`：静态 protocol 走 `sections`（随系统提示词重建回来），
- * 每轮把"指令 + `imp_curator_context`"合成**一条**具名上下文送进去；压缩后由调用方换会话。
+ * Follows castboard's `work-session`: static protocol travels via `sections` (it comes back
+ * when the system prompt is rebuilt), and each turn sends "instruction +
+ * `imp_curator_context`" as **one** named context; after compaction the caller swaps sessions.
  *
- * 测试可以注入 `open`（假 executor），生产走 `ensureAgentExecutor(ctx,'dsh')`。
+ * Tests can inject `open` (a fake executor); production uses `ensureAgentExecutor(ctx,'dsh')`.
  *
  * @module dsh-magica-castboard/host/imp/curator/session-runner
  */
@@ -19,15 +20,16 @@ import { buildCuratorContext, curatorInstruction } from './context.ts'
 import type { CuratorRunResult, CuratorRunner, CuratorTarget } from './service.ts'
 
 /**
- * 首轮唤醒语：会话起来后只待机，等这一拍的具名上下文。
+ * First-turn wakeup message: once the session starts, only stand by for this tick's named context.
  *
- * 只说「等待」不够——模型看到库目录会自己去翻队列、猜目标，所以这里明确禁止任何动作。
+ * "Wait" alone is not enough — the model sees the library directory and would browse the queue
+ * and guess targets, so all actions are explicitly forbidden here.
  */
 const CURATOR_IDLE_PROMPT = 'Standby. This message only wakes the session; it carries no task. '
   + 'Do nothing now: no reading, searching, listing, tool calls or writing. '
   + 'End the turn and wait for the named context that states this turn\u2019s channel.'
 
-/** agent 作用域里我们只用到这两件事。 */
+/** The only two things we use from the agent scope. */
 interface AgentScopeLike {
   get?: (name: string) => unknown
   on?: (name: string, listener: (session: unknown, event: unknown) => void) => unknown
@@ -40,21 +42,21 @@ interface SystemPromptLike {
 const SECTION_ALREADY_REGISTERED = 'already registered'
 
 export interface CuratorOpenOptions {
-  /** 续跑上次台账里的会话；省略表示新建。 */
+  /** Resume the session from the ledger; omitted means create a new one. */
   readonly sessionId?: string
   readonly cwd: string
   readonly title: string
   readonly ttlMs: number
-  /** 第一轮唤醒用的用户消息（照 castboard 的 `idlePrompt`）。 */
+  /** User message that wakes the first turn (like castboard's `idlePrompt`). */
   readonly prompt?: string
-  /** 静态 section：既作为首轮具名上下文，也挂进 agent 作用域的系统提示词。 */
+  /** Static section: both the first-turn named context and an agent-scoped system prompt section. */
   readonly sections: readonly { name: string; order: number; text: string }[]
   readonly agentOptions: Readonly<Record<string, unknown>>
   readonly contextPlugin: string
   readonly setup: (agentCtx: unknown) => void
 }
 
-/** 照 castboard 的 `ensureWorkSections`：挂在就用，重复注册等于已经挂过。 */
+/** Like castboard's `ensureWorkSections`: use what is mounted; a duplicate registration means it is already mounted. */
 function ensureSections(prompt: SystemPromptLike | undefined, sections: CuratorOpenOptions['sections']): number {
   if (prompt?.section === undefined) return 0
   let mounted = 0
@@ -90,9 +92,9 @@ export class CuratorSessionRunner implements CuratorRunner {
   private readonly options: CuratorSessionRunnerOptions
   private handle: AgentSessionHandle | undefined
   private opening: Promise<AgentSessionHandle> | undefined
-  /** 静态 protocol：首轮具名上下文 + agent 作用域 section（两处都挂，与 castboard 一致）。 */
+  /** Static protocol: first-turn named context + agent-scoped section (mounted both ways, same as castboard). */
   private sections: CuratorOpenOptions['sections'] = []
-  /** 每轮重挂用的 agent 作用域系统提示词面。 */
+  /** Agent-scoped system prompt face used to remount sections each turn. */
   private promptService: SystemPromptLike | undefined
 
   constructor(options: CuratorSessionRunnerOptions) {
@@ -105,11 +107,11 @@ export class CuratorSessionRunner implements CuratorRunner {
     onSession?: (sessionId: string, resumed: boolean) => void,
   ): Promise<CuratorRunResult> {
     try {
-      // 打开会话时已等过首轮（见 `openOnce`），这里的句柄可以直接发简报。
+      // The first turn was already awaited when the session opened (see `openOnce`), so the handle can send the briefing directly.
       const handle = await this.ensureHandle(resumeSessionId)
-      // 会话一打开就报告出去，早于本轮成败：台账据此立刻记下 id，下一拍才有会话可续。
+      // Report as soon as the session opens, before the turn's outcome: the ledger records the id immediately so the next tick has a session to resume.
       onSession?.(handle.id, handle.resumed)
-      // 照 castboard：每轮先自愈重挂静态 section（系统提示词重注入后仍要在），再送本拍简报。
+      // As in castboard: remount static sections each turn first (they must survive system prompt re-injection), then send this tick's briefing.
       try {
         ensureSections(this.promptService, this.sections)
       } catch (error) {
@@ -138,7 +140,7 @@ export class CuratorSessionRunner implements CuratorRunner {
     }
   }
 
-  /** 丢弃会话（压缩后或连续异常时由调用方触发）。 */
+  /** Drop the session (triggered by the caller after compaction or repeated errors). */
   async drop(): Promise<void> {
     const handle = this.handle
     this.handle = undefined
@@ -146,7 +148,7 @@ export class CuratorSessionRunner implements CuratorRunner {
       try {
         await handle.dispose()
       } catch {
-        // 已经释放
+        // Already released
       }
     }
   }
@@ -168,8 +170,9 @@ export class CuratorSessionRunner implements CuratorRunner {
   }
 
   /**
-   * 打开会话。`resumeSessionId` 来自台账：执行器续得上就复用，续不上会自己新建
-   * （与 castboard 肖像会话一致），两种情况都把真实会话 id 报回去落台账。
+   * Open a session. `resumeSessionId` comes from the ledger: the executor reuses it when it can
+   * resume, and creates a new one otherwise (same as castboard portrait sessions); either way
+   * the real session id is reported back to the ledger.
    */
   private async openOnce(resumeSessionId?: string): Promise<AgentSessionHandle> {
     const open = this.options.open ?? defaultOpen(this.options.ctx)
@@ -181,8 +184,8 @@ export class CuratorSessionRunner implements CuratorRunner {
       cwd: this.options.cwd,
       title: '我的助手馆长',
       ttlMs: this.options.ttlMs ?? DEFAULT_TTL_MS,
-      // 照 castboard 的 `openWorkSession`：idlePrompt 起第一轮，静态内容既作为
-      // 首轮具名上下文传进去，又在 setup 里挂成 agent 作用域的 system prompt section。
+      // As in castboard's `openWorkSession`: idlePrompt starts the first turn, and static content
+      // is both passed as first-turn named context and mounted as an agent-scoped system prompt section in setup.
       prompt: CURATOR_IDLE_PROMPT,
       sections,
       agentOptions: {
@@ -217,16 +220,17 @@ export class CuratorSessionRunner implements CuratorRunner {
       },
     })
 
-    // 预热轮（照 castboard 的 `openWorkSession`）：只负责把会话带起来。临时会话在首轮结束前
-    // 不接受后续轮次，所以这里必须等它结束；否则发简报时报「agent handle not created yet」。
-    // 预热失败不致命：真正的原因会带着本轮目标在后面暴露，信息更全。
+    // Warmup turn (as in castboard's `openWorkSession`): only starts the session. An ephemeral
+    // session rejects later turns until the first one ends, so this must await it; otherwise the
+    // briefing reports "agent handle not created yet". A failed warmup is not fatal: the real
+    // cause surfaces later with this turn's target, which is more informative.
     const first = await handle.firstTurn
     const state = handle.getState?.() as { errorCode?: string; error?: string } | undefined
     if (!first.completed) {
       this.options.log?.('warn', 'curator-warmup-incomplete',
         `kind=${String(first.kind ?? 'none')}，errorCode=${String(state?.errorCode ?? 'none')}，error=${String(state?.error ?? 'none')}`)
       if (state?.errorCode === 'SESSION_LIVE') {
-        // 会话还活在别的进程里，本进程接管不了：释放句柄，下一拍换新会话。
+        // The session is still live in another process and cannot be taken over: release the handle and use a new session next tick.
         await handle.dispose().catch(() => { /* best-effort */ })
         const error = new Error(`session "${handle.id}" is still live; retry resume after it is released`)
         Object.assign(error, { code: 'SESSION_LIVE' })
@@ -238,7 +242,7 @@ export class CuratorSessionRunner implements CuratorRunner {
   }
 }
 
-/** 生产实现：通过 spellbook agent 契约解析执行器并开会话。 */
+/** Production implementation: resolve the executor through the spellbook agent contract and open a session. */
 function defaultOpen(ctx: unknown): CuratorOpen {
   return async options => {
     const resolution = ensureAgentExecutor(ctx, 'dsh')
@@ -247,7 +251,7 @@ function defaultOpen(ctx: unknown): CuratorOpen {
       title: options.title,
       ttlMs: options.ttlMs,
       ...(options.prompt === undefined ? {} : { prompt: options.prompt }),
-      // 与 castboard 相同：静态 section 首轮也作为具名上下文投一次（可见 + 耐久）。
+      // Same as castboard: static sections also go in as first-turn named context (visible + durable).
       context: options.sections.map(section => ({ name: section.name, text: section.text })),
       sections: options.sections,
       agentOptions: options.agentOptions,

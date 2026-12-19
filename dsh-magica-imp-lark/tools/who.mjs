@@ -1,9 +1,9 @@
 /**
- * Dev 诊断：谁在跑 castboard（存储租约的持有者），以及各 dsh 进程占的端口。
+ * Dev diagnostics: who is running castboard (the holder of the storage lease), and the ports each dsh process occupies.
  *
- * 背景：castboard 的任务执行只在**租约持有者**进程里发生。同时开着 `web`（3080）和
- * `dsh dev`（3085）时，只有先拿到租约的那个进程会真的拉起助手会话；另一个进程看到的
- * 是"消息进去了、任务却不动"，非常容易误判成插件 bug。
+ * Background: castboard task execution only happens in the **lease holder** process. With `web` (3080) and
+ * `dsh dev` (3085) running at once, only the process that got the lease first actually starts assistant sessions; the other process sees
+ * "messages go in but tasks do not move", which is easily mistaken for a plugin bug.
  *
  * Usage: node tools/who.mjs [ports...]
  */

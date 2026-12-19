@@ -12,7 +12,7 @@ describe('审批结果闭集（E-154 钉住）', () => {
   it('不可变（Object.freeze）', () => {
     assert.equal(Object.isFrozen(APPROVAL_OUTCOMES), true)
     assert.throws(() => {
-      // @ts-expect-error 运行期验证冻结语义
+      // @ts-expect-error runtime check of freeze semantics
       APPROVAL_OUTCOMES.push('denied')
     }, /read only|not extensible/i)
   })

@@ -1,8 +1,8 @@
 /**
- * 类型检查：`tsc --noEmit`，优先本包 typescript，其次兄弟包。
+ * Type check: `tsc --noEmit`, preferring this package's typescript, then sibling packages.
  *
- * 依赖真实的 `@deepseek-ai/dsh-*` 类型（peerDependencies），所以**必须先 pnpm install**。
- * 这是刻意的：不装依赖就检查类型，等于用 any 骗自己。
+ * Relies on the real `@deepseek-ai/dsh-*` types (peerDependencies), so **pnpm install first**.
+ * That is deliberate: type checking without dependencies installed means fooling yourself with any.
  * @module dsh-magica-castboard/scripts/typecheck
  */
 import { spawnSync } from 'node:child_process'

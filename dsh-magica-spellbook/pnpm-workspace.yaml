@@ -1,17 +1,17 @@
-# spellbook 是单包工程：'.' 必须在列表里，否则 pnpm 不认为它是 workspace 成员。
-# packages/* 是预留位：将来把可嵌入组件（如 directory-browser）拆成独立子包时不必改这里。
+# spellbook is a single-package project: '.' must be in the list, or pnpm does not consider it a workspace member.
+# packages/* is reserved: splitting embeddable components (such as directory-browser) into their own subpackages will not require changing this.
 packages:
   - '.'
   - 'packages/*'
 
-# 所有 dsh 基线包都双写在 peer + dev；dev 钉 0.2.1-rc.5 供类型检查。
-# 关闭 peer 自动安装，避免 node_modules 出现第二套 0.2.x 类型。
+# All dsh baseline packages are listed in both peer + dev; dev pins 0.2.1-rc.5 for typechecking.
+# Disable automatic peer installation to avoid a second set of 0.2.x types in node_modules.
 autoInstallPeers: false
 
-# pnpm 11 的构建脚本白名单（写在 workspace 根才生效）。
-# 两者都设为 false：本机沙箱禁止 pnpm 用管道 spawn 子进程（EPERM），
-# esbuild 的平台二进制来自 @esbuild/win32-x64 可选依赖（不跑 postinstall 也能用），
-# @primno/dpapi 是可选原生依赖（不构建即降级 AES-256-GCM）。
+# pnpm 11 build-script allowlist (only effective at the workspace root).
+# Both are false: the local sandbox forbids pnpm from spawning child processes over pipes (EPERM),
+# esbuild's platform binary comes from the optional @esbuild/win32-x64 dependency (usable without postinstall),
+# and @primno/dpapi is an optional native dependency (degrades to AES-256-GCM when not built).
 allowBuilds:
   esbuild: false
   '@primno/dpapi': false

@@ -1,8 +1,8 @@
 name: Release PWA shell
 
-# 触发方式：
-#   1. 手动 workflow_dispatch（先验证流程）
-#   2. 推 `pwa-v*` 标签（例如 pwa-v0.1.0）
+# Trigger:
+#   1. Manual workflow_dispatch (validate the flow first)
+#   2. Push a `pwa-v*` tag (for example pwa-v0.1.0)
 on:
   workflow_dispatch:
   push:
@@ -42,7 +42,7 @@ jobs:
           Write-Host "Company=$($vi.CompanyName) Product=$($vi.ProductName) Version=$($vi.FileVersion)"
           if (-not $vi.CompanyName) { throw "缺少 CompanyName，签名会显示空白发布者" }
 
-      # 未签名产物：签名任务的输入，也是「没配签名」时的兜底发布物。
+      # Unsigned artifact: input to the signing job and fallback release when signing is not configured.
       - name: Upload unsigned artifact
         uses: actions/upload-artifact@v4
         with:
@@ -50,8 +50,8 @@ jobs:
           path: dsh-magica-pwa/target/release/dsh-magica-pwa.exe
           if-no-files-found: error
 
-  # 免费 OSS 签名（SignPath Foundation）。
-  # SIGNPATH_ORGANIZATION_ID 未配置时整步跳过，仓库照常可用。
+  # Free OSS signing (SignPath Foundation).
+  # Skip this whole job when SIGNPATH_ORGANIZATION_ID is not configured; the repo still works.
   sign:
     name: Sign (SignPath)
     needs: build

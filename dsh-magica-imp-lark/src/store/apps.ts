@@ -1,7 +1,7 @@
 /**
- * `lark-apps.json`：本机飞书应用凭据。
+ * `lark-apps.json`: local Feishu app credentials.
  *
- * 只加密 `secret` 字段（AES-256-GCM），其余字段明文，便于查看与排错。
+ * Only the `secret` field is encrypted (AES-256-GCM); the rest stays plaintext for easy inspection and troubleshooting.
  *
  * @module dsh-magica-imp-lark/store/apps
  */
@@ -18,14 +18,14 @@ export interface LarkAppRecord {
   readonly domain: 'feishu' | 'lark'
   readonly allowlist?: readonly string[]
   /**
-   * 用户是否已明确知晓「白名单为空 = 任意飞书用户都能驱动本机 Agent」。
+   * Whether the user explicitly knows that "an empty allowlist = any Feishu user can drive the local Agent".
    *
-   * 为 `false` 时空白名单**不生效**：入站消息被拒并记 `allowlist-unconfirmed`。默认因此
-   * 不是「静默开放」，而是「明确告知并确认后才开放」——群里所有人自由发言的设计保留，
-   * 但一个刚装上的助手不会在用户不知情时对全飞书开放。
+   * When `false`, an empty allowlist **does not take effect**: inbound messages are rejected and `allowlist-unconfirmed` is logged. By default this is therefore
+   * not "silently open" but "open only after clear notice and acknowledgment" — the design of everyone in the group speaking freely is preserved,
+   * but a freshly installed assistant does not open to all of Feishu without the user knowing.
    */
   readonly allowlistAcknowledged?: boolean
-  /** 这个飞书助手在 imp 侧的助手应用 id（首次来消息时创建）；设定全在 imp，lark 不存。 */
+  /** This Feishu assistant's assistant app id on the imp side (created on first message); settings all live in imp, lark stores none. */
   readonly impAppId?: string
   readonly secret: EncryptedValue
   readonly createdAt: number
@@ -47,8 +47,8 @@ export class LarkAppsStore {
     this.key = readOrCreateKey(root)
     const loaded = readJson<AppsFile>(this.file)
     if (loaded !== undefined && typeof loaded.apps === 'object' && loaded.apps !== null) {
-      // 早于这个字段的助手是在「空白名单 = 不限制」的行为下建的，也已经那样用了很久：
-      // 给它们补成已确认，免得升级后被自己的默认值锁死。新助手走创建向导里的选择。
+      // Assistants predating this field were created under "empty allowlist = unrestricted" and have used it that way for a long time:
+      // backfill them as acknowledged so the new default does not lock them out. New assistants use the choice in the creation wizard.
       this.state = Object.fromEntries(Object.entries(loaded.apps).map(([appId, record]) => [
         appId,
         record.allowlistAcknowledged === undefined ? { ...record, allowlistAcknowledged: true } : record,
@@ -64,19 +64,19 @@ export class LarkAppsStore {
     return Object.values(this.state)
   }
 
-  /** 解密某个应用的 secret（只在需要调 API 时用）。 */
+  /** Decrypt an app's secret (only used when calling the API). */
   secretOf(appId: string): string | undefined {
     const record = this.state[appId]
     return record === undefined ? undefined : decryptField(record.secret, this.key)
   }
 
-  /** 写入/更新；secret 自动加密，磁盘上不会出现明文。 */
+  /** Insert/update; the secret is encrypted automatically and never appears in plaintext on disk. */
   upsert(input: {
     appId: string
     secret: string
     label?: string
     domain?: 'feishu' | 'lark'
-    /** 创建时用户就选定了「所有人可用」：直接记为已确认，不再要求事后再点一次。 */
+    /** The user chose "open to everyone" at creation: mark it acknowledged directly, no later click required. */
     openToEveryone?: boolean
   }): LarkAppRecord {
     const now = Date.now()
@@ -105,7 +105,7 @@ export class LarkAppsStore {
     this.flush()
   }
 
-  /** 记录该助手对应的 imp 应用 id（首次建，之后复用）。 */
+  /** Record the imp app id for this assistant (created once, reused afterwards). */
   setImpAppId(appId: string, impAppId: string): void {
     const current = this.state[appId]
     if (current === undefined) return
@@ -113,7 +113,7 @@ export class LarkAppsStore {
     this.flush()
   }
 
-  /** 设置白名单（空数组表示不限制；但空数组要等 `acknowledgeAllowlist` 后才会真的放行）。 */
+  /** Set the allowlist (an empty array means unrestricted; but an empty array only takes effect after `acknowledgeAllowlist`). */
   setAllowlist(appId: string, ids: readonly string[]): void {
     const current = this.state[appId]
     if (current === undefined) return
@@ -125,10 +125,10 @@ export class LarkAppsStore {
   }
 
   /**
-   * 用户确认「白名单为空时任意飞书用户都能驱动本机 Agent」。
+   * The user acknowledges that "an empty allowlist lets any Feishu user drive the local Agent".
    *
-   * 空白名单在这一步之前是不放行的：入站被拒并记 `allowlist-unconfirmed`。确认之后行为
-   * 回到原来的「不限制」，所以群成员自由发言的用法完全保留。
+   * Before this step an empty allowlist does not allow anything: inbound messages are rejected and `allowlist-unconfirmed` is logged. After acknowledgment the behavior
+   * returns to the original "unrestricted", so the free-speaking group usage is fully preserved.
    */
   acknowledgeAllowlist(appId: string): void {
     const current = this.state[appId]

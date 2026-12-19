@@ -1,5 +1,6 @@
 /**
- * 助手会话的上下文注入（档位 ③）：会话出现投一次、压缩后重投一次、只认自己的会话。
+ * Assistant session context injection (tier ③): deliver once when the session appears, reinject
+ * once after compaction, and only for our own sessions.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -15,7 +16,7 @@ const entries: readonly DeliveryEntry[] = [
   { name: 'imp-lark-protocol', text: '<protocol/>' },
 ]
 
-/** 假 agent 作用域：记录 `agent/pre-step` 与 `session/event` 监听，可手动触发。 */
+/** Fake agent scope: records `agent/pre-step` and `session/event` listeners and can be triggered manually. */
 function make(options: { ours?: boolean; history?: readonly string[] } = {}) {
   const logs: string[] = []
   const preSteps: Array<(payload: unknown, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>> = []
@@ -32,7 +33,7 @@ function make(options: { ours?: boolean; history?: readonly string[] } = {}) {
       return () => { sessionEvents.splice(sessionEvents.indexOf(listener as never), 1) }
     },
   }
-  // 历史里已有的上下文消息（用来模拟「插件重载 / DSH 重启后历史仍在」）。
+  // Context messages already present in history (to simulate "history survives plugin reload / DSH restart").
   const history = (options.history ?? []).map(kind => ({
     type: 'user/message',
     data: { source: { kind, form: 'snapshot' } },
@@ -54,7 +55,7 @@ test('会话出现时投一次：两条上下文各一条消息', async () => {
   assert.equal(preSteps.length, 1, '每个会话只装一个投递器')
 
   const decision = await preSteps[0]!({}, continueStep)
-  // 判重挪到第一个 step 之前，所以「投了什么」这条日志也在那时才写。
+  // Dedupe moved before the first step, so the "what was delivered" log is also written only then.
   assert.ok(logs.includes('info:imp-context-delivered'))
   const messages = (decision.messages ?? []) as Array<{ source?: { kind: string; form: string } }>
   assert.equal(messages.length, 2)
@@ -137,13 +138,13 @@ test('压缩后即使历史里有也重投（压缩会把它们 shadow 掉）', 
 })
 
 test('会话恢复时无条件重投（跟着系统提示词重建走）', async () => {
-  // 首次只投了历史里缺的那条（协议）。
+  // The first pass delivered only the item missing from history (protocol).
   const { reinjector, logs, preSteps } = make({ history: ['imp-lark-persona'] })
   reinjector.attach('s-1')
   await preSteps[0]!({}, continueStep)
   logs.length = 0
 
-  // 恢复：历史如何都不影响——恢复后这一轮必须有完整上下文。
+  // Resume: history does not matter — after resuming, this turn must have the full context.
   assert.equal(reinjector.recheck('s-1', 'resume'), true)
   assert.ok(logs.includes('info:imp-context-restored'))
   const decision = await preSteps[0]!({}, continueStep)
@@ -169,8 +170,9 @@ test('卸载后监听全部撤销', () => {
 })
 
 test('关系表还没写入时按节奏重试，路由出现后补投', async () => {
-  // 引擎的顺序是「会话开跑 → 再写 assigneeSessionId」，本函数在会话刚建好时就被调用，
-  // 两者差几十毫秒：一次判空就放弃会让首轮一条上下文都投不进去。
+  // The engine's order is "session starts → then writes assigneeSessionId"; this function is
+  // called right after the session is created, so there is a gap of tens of milliseconds:
+  // giving up after one empty check would deliver no context at all on the first turn.
   const logs: string[] = []
   const preSteps: Array<(payload: unknown, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>> = []
   let routed = false
@@ -181,7 +183,7 @@ test('关系表还没写入时按节奏重试，路由出现后补投', async ()
     },
   }
   const reinjector = new ContextReinjector({
-    // 第一次判空 → 重试；重试时路由已经出现。
+    // First check is empty → retry; by the retry the route has appeared.
     routeOf: () => (routed ? { appId: 'app-1', trackId: 't-1' } : undefined),
     render: () => entries,
     agentOf: () => ({ ctx, session: { snapshotEvents: () => [] } }),

@@ -19,7 +19,7 @@ afterEach(() => {
   resetQuestions()
 })
 
-/** 逼出一次 fail-fast 提问：直接调第一个 waterfall 监听器（sessionId 必须与安装时一致）。 */
+/** Force a fail-fast question: call the first waterfall listener directly (sessionId must match the installed one). */
 function askOnce(ctx: ReturnType<typeof fakeCtx>, sessionId: string): Promise<unknown> {
   return ctx.invoke(
     'user-questions/request',
@@ -30,9 +30,10 @@ function askOnce(ctx: ReturnType<typeof fakeCtx>, sessionId: string): Promise<un
 
 describe('交互日志落盘', () => {
   /**
-   * 提到 describe 级，因为日志根目录是**进程级事实**：`questions.ts` 的 `logRoot` 在第一次
-   * 装监听时解析并记住，之后重建只沿用它（避免日志分裂成两处、原文件不再增长）。所以在同一个
-   * 进程里，第二个测试拿不到自己的 home —— 它只能沿用这个。
+   * Hoisted to describe level because the log root is a **process-level fact**: `questions.ts`'s `logRoot`
+   * is resolved and remembered on the first listener install, and rebuilds reuse it (avoiding logs splitting
+   * across two places and the original file stopping its growth). So in the same process, the second test
+   * cannot get its own home—it can only reuse this one.
    */
   const home = mkdtempSync(join(tmpdir(), 'spellbook-log-home-'))
   const SESSION = 'log-probe'
@@ -43,7 +44,7 @@ describe('交互日志落盘', () => {
     disposeInteractionLogger()
 
     installFailFastQuestionAnswerer(ctx, SESSION)
-    // fail-fast 的语义就是「拒绝并告诉模型这里不接受人类输入」
+    // fail-fast semantics: "reject and tell the model this place does not accept human input"
     await assert.rejects(askOnce(ctx, SESSION), /does not accept human input/)
     disposeInteractionLogger()
 
@@ -55,14 +56,14 @@ describe('交互日志落盘', () => {
     assert.ok(files.length >= 1)
     const text = readFileSync(join(logsRoot, 'dsh-magica-spellbook', files[0] as string), 'utf8')
     assert.match(text, /question\.fail-fast/)
-    // 事件靠 event 字段区分，而不是靠子目录
+    // Events are distinguished by the event field, not by subdirectories
     assert.match(text, /"event":"question\.fail-fast"/)
   })
 
   it('重建时沿用第一次解析出的根目录，不会落回 $DSH_HOME', async () => {
-    // 上面那个测试已经把 `logRoot` 钉在这个 home 下。这里故意不给 `dshHomePath`：
-    // 共享日志实例被回收后重建时本来就拿不到 ctx，按设计应当沿用上次的根目录。
-    // 退回默认策略会让日志落到另一处，而原文件从此不再增长——那正是要避免的。
+    // The previous test already pinned `logRoot` under this home. Here `dshHomePath` is deliberately omitted:
+    // when the shared log instance is reclaimed and rebuilt it has no ctx anyway, and by design should reuse the previous root.
+    // Falling back to the default policy would land logs elsewhere and the original file would stop growing—exactly what we avoid.
     const ctx = fakeCtx()
     disposeInteractionLogger()
     installFailFastQuestionAnswerer(ctx, SESSION2)
@@ -72,7 +73,7 @@ describe('交互日志落盘', () => {
 
     const dirs = readdirSync(join(home, 'logs'))
     assert.deepEqual(dirs, ['dsh-magica-spellbook'], '沿用同一个根目录，没有分裂出第二个')
-    // setup.mjs 把 DSH_HOME 指到了临时目录；这条顺便确认测试环境没有碰真实用户目录。
+    // setup.mjs points DSH_HOME at a temp directory; this also confirms the test environment does not touch the real user directory.
     assert.notEqual(resolveDshHome(), join(homedir(), '.dsh'))
   })
 })

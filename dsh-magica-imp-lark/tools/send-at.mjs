@@ -1,6 +1,6 @@
 /**
- * 往群/单聊发一条带 @ 的文本。
- * 用法：node tools/send-at.mjs <chat_id> <被@的open_id或"all"> <文本>
+ * Send a text with an @ mention to a group/direct chat.
+ * Usage: node tools/send-at.mjs <chat_id> <mentioned open_id or "all"> <text>
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

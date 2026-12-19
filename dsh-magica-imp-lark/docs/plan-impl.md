@@ -1,18 +1,18 @@
 # dsh-magica-imp-lark 实现计划（基于 imp 抽象）
 
 > 日期：2026-12-02。目标：用 `dsh-magica-imp` 的抽象助手 SDK，实现飞书助手模板插件，覆盖**单聊 + 群聊**。
-> 参考：`dsh-magica-imp/docs/raw/{a,b,c,d}.md`（WeLink 旧逻辑）、`dsh-magica-imp/src`（imp 抽象）、
+> 参考：`dsh-magica-imp/docs/raw/{a,b,c,d}.md`（旧 IM 平台逻辑）、`dsh-magica-imp/src`（imp 抽象）、
 > `docs/dm-assistant-report.md`、`docs/group-assistant-report.md`（联调结论）。
 
 ---
 
 ## 1. 调研结论
 
-### 1.1 WeLink 旧逻辑的可复用点
+### 1.1 旧 IM 平台逻辑的可复用点
 
-| WeLink 做法 | 对 lark 的映射 |
+| 旧 IM 平台做法 | 对 lark 的映射 |
 |---|---|
-| 会话 ↔ issue 一对活跃绑定（`welink-sessions.json`） | 会话 ↔ imp track 一对绑定（`lark-sessions.json`） |
+| 会话 ↔ issue 一对活跃绑定（`legacy-im-sessions.json`） | 会话 ↔ imp track 一对绑定（`lark-sessions.json`） |
 | 换 workspace 后 issue 退役、旧 issue 事件不串台 | 换助手/换 bot 后 track 重建；旧 chat 绑定标记 retired |
 | 消息进 issue 评论，带发言人 id + 名字 | `imp.send({ author: { account, displayName } })` |
 | 附件先落盘再上传共享库 | 下载到 `~/.dsh/storages/lark/attachments/<chatId>/`，再交给 imp |
@@ -32,9 +32,9 @@
 
 ```ts
 export interface ImpContextExtension {
-  id: string                       // 如 'lark-dm' / 'lark-group'
-  labels: readonly string[]        // 只对哪些 label 生效（lark 单聊/群聊两个）
-  order?: 'after'                  // 目前只支持 after（140）
+  id: string                       // e.g. 'lark-dm' / 'lark-group'
+  labels: readonly string[]        // which labels this applies to (lark DM/group)
+  order?: 'after'                  // only 'after' (140) is supported for now
   render(ctx: ImpContextRenderContext): readonly ImpXmlNode[]
 }
 imp.contexts.register(ext): () => void
@@ -53,21 +53,21 @@ imp.contexts.register(ext): () => void
 ```ts
 export interface ImpIntegration {
   readonly id: string                    // 'lark'
-  readonly label: LocalizedText          // 显示名（zh/en）
+  readonly label: LocalizedText          // display name (zh/en)
   readonly description: LocalizedText
-  readonly icon?: string                 // 相对路径图片
+  readonly icon?: string                 // relative image path
   readonly capabilities: readonly string[]   // 'p2p' | 'group' | 'attachments' | 'cards' …
   status(): Promise<{ state: 'ready' | 'degraded' | 'error'; detail?: string }>
   listAccounts(): Promise<readonly ImpIntegrationAccount[]>
-  addAccount?(input: unknown): Promise<void>       // 扫码/填凭据（由接入方自己实现）
+  addAccount?(input: unknown): Promise<void>       // QR scan / credential entry (implemented by the integration)
   removeAccount?(accountId: string): Promise<void>
-  openSettings?(accountId: string): Promise<void>  // 可选：跳到接入方自己的设置
+  openSettings?(accountId: string): Promise<void>  // optional: jump to the integration's own settings
 }
 
 export interface ImpIntegrationAccount {
   readonly id: string                    // appId
-  readonly label: string                 // 助手名
-  readonly detail?: string               // 状态摘要（由接入方自己算，imp 不解析）
+  readonly label: string                 // assistant name
+  readonly detail?: string               // status summary (computed by the integration; imp does not parse it)
 }
 
 imp.integrations.register(integration): () => void
@@ -121,10 +121,10 @@ imp.integrations.register(integration): () => void
 
 ```
 storages/lark/
-├─ lark-apps.json                 # 本机助手实例：appId → { appSecretRef, label, impAppId, createdAt }
-├─ lark-sessions.json             # 对话表（核心）
-├─ attachments/<chatId>/<fileKey>/<filename>   # 入向附件落盘
-└─ logs/                          # 事件与错误日志（logEvent）
+├─ lark-apps.json                 # local assistant instances: appId → { appSecretRef, label, impAppId, createdAt }
+├─ lark-sessions.json             # conversation table (core)
+├─ attachments/<chatId>/<fileKey>/<filename>   # inbound attachments on disk
+└─ logs/                          # event and error logs (logEvent)
 ```
 
 ### 3.1 `lark-sessions.json`
@@ -134,17 +134,17 @@ storages/lark/
   "version": 1,
   "chats": {
     "<appId>/<chatId>": {
-      "appId": "cli_…",              // 飞书应用
-      "chatId": "oc_…",              // 单聊或群聊
-      "chatType": "p2p | group",     // 对话类型
-      "label": "冉汆",                // 群名 / 对方名字
-      "impAppId": "app-…",           // imp 助手 id
-      "impTrackId": "track-…",       // imp 对话频道 id
-      "currentIssueId": "issue-…",   // 当前主 issue（可空）
-      "recentIssueIds": ["…"],       // 最近 5 个
-      "userId": "ou_…",              // 单聊对方 open_id（群聊可空）
-      "userName": "snowMiku",        // 显示名
-      "retired": false,              // 换绑/退群后置 true
+      "appId": "cli_…",              // Feishu app
+      "chatId": "oc_…",              // DM or group chat
+      "chatType": "p2p | group",     // chat type
+      "label": "群名",                // group name / counterpart name
+      "impAppId": "app-…",           // imp assistant id
+      "impTrackId": "track-…",       // imp conversation channel id
+      "currentIssueId": "issue-…",   // current primary issue (nullable)
+      "recentIssueIds": ["…"],       // most recent 5
+      "userId": "ou_…",              // DM counterpart open_id (nullable for groups)
+      "userName": "example-user",    // display name
+      "retired": false,              // set to true after rebinding or leaving the group
       "createdAt": 0, "updatedAt": 0
     }
   }
@@ -162,66 +162,66 @@ storages/lark/
 
 ```
 dsh-magica-imp/
-├─ src/host/context/extensions.ts        # ImpContextExtension 注册表（after）
-├─ src/host/integrations/{schema,registry}.ts   # 接入方注册表
-├─ src/host/remote/integrations.ts      # Typert remote：list / accounts / actions
+├─ src/host/context/extensions.ts        # ImpContextExtension registry (after)
+├─ src/host/integrations/{schema,registry}.ts   # integration registry
+├─ src/host/remote/integrations.ts      # Typert remote: list / accounts / actions
 ├─ src/client/
-│  ├─ index.tsx                         # client apply：locale + settings.section
-│  ├─ settings/section.tsx              # 「IM 助手」整页
-│  ├─ settings/integration-card.tsx     # 单个接入方卡片
-│  ├─ settings/account-list.tsx         # 账号/对话列表
+│  ├─ index.tsx                         # client apply: locale + settings.section
+│  ├─ settings/section.tsx              # "IM assistants" full page
+│  ├─ settings/integration-card.tsx     # single integration card
+│  ├─ settings/account-list.tsx         # account/conversation list
 │  ├─ styles/*.module.css
 │  └─ locale/{zh.ts,en.ts}
-├─ locale/{zh.json,en.json}             # 插件元信息
-└─ scripts/build.mjs                    # 增加 client bundle（lib/client.js）
+├─ locale/{zh.json,en.json}             # plugin metadata
+└─ scripts/build.mjs                    # add client bundle (lib/client.js)
 ```
 
 ### 4.2 lark 插件
 
 ```
 dsh-magica-imp-lark/
-├─ package.json                     # host-only；dsh.bundle.patch
+├─ package.json                     # host-only; dsh.bundle.patch
 ├─ cordis.patch.yml
 ├─ tsconfig.json / tsconfig.dts.json
 ├─ scripts/
 │  ├─ build.mjs / typecheck.mjs / clean.mjs
 ├─ src/
-│  ├─ index.ts                      # name/inject/apply：解析配置、同步 scaffold、装配与 ctx.effect
-│  ├─ config.ts                     # appId、appSecret(secret)、domain、label、eventPath、sessionRoot
-│  ├─ service.ts                    # LarkService：sessions 表、入向/出向、生命周期
+│  ├─ index.ts                      # name/inject/apply: parse config, sync scaffold, wire up with ctx.effect
+│  ├─ config.ts                     # appId, appSecret(secret), domain, label, eventPath, sessionRoot
+│  ├─ service.ts                    # LarkService: sessions table, inbound/outbound, lifecycle
 │  ├─ store/
-│  │  ├─ sessions.ts               # lark-sessions.json 读写（先读后改、原子写、ready()）
-│  │  └─ attachments.ts            # 下载入向附件到 attachments/<chatId>/<fileKey>/
+│  │  ├─ sessions.ts               # lark-sessions.json read/write (read-modify-write, atomic write, ready())
+│  │  └─ attachments.ts            # download inbound attachments to attachments/<chatId>/<fileKey>/
 │  ├─ lark/
-│  │  ├─ client.ts                 # tenant_access_token 缓存 + 通用 API 调用 + 限流重试
-│  │  ├─ webhook.ts                # /event 路由：challenge、签名、解密、3 秒内 200
-│  │  ├─ normalize.ts              # 事件 → { chatId, chatType, senderId, senderName, text, attachments }
-│  │  ├─ outbound.ts               # 发文本/图片/文件、<at> 提醒、长文本切分
-│  │  └─ cards.ts                  # 问题/审批卡片 JSON 2.0
+│  │  ├─ client.ts                 # tenant_access_token cache + generic API calls + rate-limit retry
+│  │  ├─ webhook.ts                # /event route: challenge, signature, decrypt, 200 within 3s
+│  │  ├─ normalize.ts              # event → { chatId, chatType, senderId, senderName, text, attachments }
+│  │  ├─ outbound.ts               # send text/image/file, <at> mentions, long-text splitting
+│  │  └─ cards.ts                  # question/approval cards JSON 2.0
 │  ├─ imp/
-│  │  ├─ integration.ts            # 注册 ImpIntegration（状态/账号/对话数/actions）
-│  │  ├─ template.ts               # templates.publish（lark-assistant）
-│  │  ├─ binding.ts                # chatId → imp app/track/issue 的绑定与换绑
-│  │  ├─ inbound.ts                # imp.messages.send（带 author.id/name）
-│  │  ├─ outbound.ts               # imp.messages.onResponse → 飞书发送
-│  │  ├─ context.ts                # 注册两个 after 上下文（dm / group）
-│  │  └─ interactions.ts           # 卡片回调 ↔ imp.interactions
+│  │  ├─ integration.ts            # register ImpIntegration (status/accounts/conversation count/actions)
+│  │  ├─ template.ts               # templates.publish (lark-assistant)
+│  │  ├─ binding.ts                # chatId → imp app/track/issue binding and rebinding
+│  │  ├─ inbound.ts                # imp.messages.send (with author.id/name)
+│  │  ├─ outbound.ts               # imp.messages.onResponse → send to Feishu
+│  │  ├─ context.ts                # register two after contexts (dm / group)
+│  │  └─ interactions.ts           # card callbacks ↔ imp.interactions
 │  └─ http/
 │     └─ route.ts                  # ctx.webServer.register(kind:'prefix')
 ├─ tests/
 │  ├─ config.test.ts
-│  ├─ sessions.test.ts             # 绑定/换绑/retired/并发
-│  ├─ normalize.test.ts            # 文本/图片/文件/富文本/@/mention 映射
-│  ├─ webhook.test.ts              # challenge、签名、解密、3s
-│  ├─ attachments.test.ts          # 路径清洗、落盘、上限
-│  ├─ outbound.test.ts             # 长文本切分、at、图片/文件
-│  ├─ context.test.ts              # after 上下文节点
-│  └─ integration.test.ts          # 注册描述/状态/账号
+│  ├─ sessions.test.ts             # bind/rebind/retired/concurrency
+│  ├─ normalize.test.ts            # text/image/file/rich-text/@/mention mapping
+│  ├─ webhook.test.ts              # challenge, signature, decrypt, 3s
+│  ├─ attachments.test.ts          # path sanitization, disk writes, limits
+│  ├─ outbound.test.ts             # long-text splitting, at, image/file
+│  ├─ context.test.ts              # after context nodes
+│  └─ integration.test.ts          # registration description/status/accounts
 ├─ docs/
-│  ├─ plan-impl.md                 # 本文
-│  ├─ dm-assistant-report.md       # 单聊联调报告
-│  └─ group-assistant-report.md    # 群聊联调报告
-└─ tools/                          # 联调脚本（保留，不随插件发布）
+│  ├─ plan-impl.md                 # this file
+│  ├─ dm-assistant-report.md       # DM integration report
+│  └─ group-assistant-report.md    # group integration report
+└─ tools/                          # integration scripts (kept, not shipped with the plugin)
 ```
 
 ## 5. 关键实现点

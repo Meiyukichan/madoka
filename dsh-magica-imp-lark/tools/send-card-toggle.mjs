@@ -1,6 +1,6 @@
 /**
- * 发一张「选项可见、点击切换勾选」的多选卡片（不依赖下拉）。
- * 用法：node tools/send-card-toggle.mjs [chat_id]
+ * Send a multi-select card with visible options that toggle on click (no dropdown).
+ * Usage: node tools/send-card-toggle.mjs [chat_id]
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

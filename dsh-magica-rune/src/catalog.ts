@@ -1,17 +1,19 @@
 /**
- * 目录 HTTP：`GET /rune-ability/catalog`。
+ * Catalog HTTP: `GET /rune-ability/catalog`.
  *
- * 为什么用 HTTP 而不是 Typert Remote：`ctx.remote.<ns>` 需要 Typert 生成物
- * （`@Remote` 装饰 + codegen），那是 monorepo 内建能力；本包在仓库外，
- * `webServer.register` 是 Service 目录里公开稳定的原生 API
- * （`packages/host/webserver/src/index.ts:42-48, 160-173`），零 codegen 依赖。
- * 配置读写不自己造 —— 直接用 shell 已生成的 `ctx.remote.settings`。
+ * Why HTTP instead of Typert Remote: `ctx.remote.<ns>` requires Typert output (`@Remote`
+ * decorators + codegen), which is a monorepo-internal capability; this package lives outside the
+ * repo, and `webServer.register` is a public, stable native API in the Service catalog
+ * (`packages/host/webserver/src/index.ts:42-48, 160-173`) with no codegen dependency.
+ * Config read/write is not reinvented — we use the shell's generated `ctx.remote.settings` directly.
  *
- * 数据源要点：
- * - `tools` 取自 `state.internalTools`（**restrict 之前**的快照，只增不减）。
- *   不能用 `tools.schemas()`（无参只有 global 层，会漏掉 preset 挂在 agent 平面的工具）。
- * - `skills` 两段式：global 层拿原始 description，再叠加 agent 层与本地缓存
- *   （preset 才有本地 provider，`snapshot({scope:undefined})` 拿不到 preset skill）。
+ * Data source notes:
+ * - `tools` comes from `state.internalTools` (the snapshot **before restrict**, grow-only).
+ *   `tools.schemas()` cannot be used (with no argument it only covers the global layer and misses
+ *   tools a preset mounts on the agent plane).
+ * - `skills` is two-stage: the global layer supplies the original description, then the agent
+ *   layer and a local cache are layered in (only presets have a local provider;
+ *   `snapshot({scope:undefined})` cannot see preset skills).
  * @module dsh-magica-rune/catalog
  */
 
@@ -24,17 +26,17 @@ import { CATALOG_PATH, ABILITY_NS } from './namespace.ts'
 import { sendJson, sendMethodNotAllowed } from './router.ts'
 import { PANEL_PLUGINS, effectivePanelDisabled, healPanelDependencies, readPanelOverrides, resolvePatchPath, writePanelOverride } from './panels.ts'
 
-/** 官方界面插件开关（读写 profile 的 cordis.patch.yml）。 */
+/** Official UI plugin switches (read/write the profile's cordis.patch.yml). */
 const PANEL_PATH = '/rune-ability/panels'
 
-/** 设置页即时改阈值的内存通道（不写盘；写盘由 client 侧延后合并）。 */
+/** In-memory channel for live threshold changes from the settings page (no disk write; the client persists it later, merged). */
 const NUDGE_PATH = '/rune-ability/nudge'
 
-/** 单段 snapshot 的超时，防止 provider 挂起把请求拖死。 */
+/** Timeout for a single snapshot stage so a hung provider cannot stall the request. */
 const SNAPSHOT_TIMEOUT_MS = 2000
 
 export function installCatalog(ctx: DshContext, state: GuardState): () => void {
-  // 记住最近一个 live agent：snapshot 的 scope 需要一个 agent 实例。
+  // Remember live agents: a snapshot's scope needs an agent instance.
   const liveAgents = new Map<string, DshAgent>()
 
   const disposeListeners = ctx.effect(() => {
@@ -58,30 +60,35 @@ export function installCatalog(ctx: DshContext, state: GuardState): () => void {
         return
       }
       try {
-        // 读取时**刷新一次**工具快照，取「全局层 ∪ 所有 live agent 视图」的并集：
-        // - 全局层：`tools.schemas()` 无参视图，覆盖 dsh-base 直接挂的工具；
-        //   进程刚起、还没有任何 agent 时也能列出东西（否则设置页是空的）。
-        // - 每个 live agent：补上 **agent 预设** 挂在自己平面的工具。不同预设的工具集
-        //   不同（例：创造模式才有 `cordis_inspect_*` / `plugin_manager`），所以必须
-        //   遍历全部 live agent，不能只取一个 —— 否则换个预设打开会话就会发现页面少了工具。
-        // 快照语义是「只增不减」，被 restrict 掉的名字不会让已有条目消失。
+        // On read, **refresh** the tool snapshot to take the union of "global layer ∪ all live
+        // agent views":
+        // - Global layer: the no-argument `tools.schemas()` view, covering tools dsh-base mounts
+        //   directly; it also lists something right after process start with no agents yet
+        //   (otherwise the settings page would be empty).
+        // - Each live agent: adds tools the **agent preset** mounts on its own plane. Different
+        //   presets have different tool sets (e.g. creation mode has `cordis_inspect_*` /
+        //   `plugin_manager`), so we must iterate all live agents, not just one — otherwise
+        //   switching presets would show missing tools on the page.
+        // Snapshot semantics are grow-only, so names removed by restrict never disappear from
+        // existing entries.
         state.updateInternalTools(readTools(ctx))
         for (const agent of liveAgents.values()) state.updateInternalTools(readTools(ctx, agent))
-        // 兜底：配置里已禁用、但当前视图看不到的工具（重挂后快照为空 / 被 mask 摘掉）
+        // Fallback: tools disabled in config but invisible in the current view (empty snapshot after remount / removed by a mask)
         state.updateInternalTools(state.allDeniedNames().map(name => ({ name, description: '' })))
 
         const payload = {
           ns: ABILITY_NS,
-          // 受保护（`toolProtected`）的名字**不下发**：UI 不该出现一个点了没用的开关。
-          // 典型例子是 `run_code`——它在 ptc 模式下确实会进 `tools.schemas(agent)`
-          // （`packages/core/tools/src/index.ts:1215-1217` 在能力过滤之外插入），
-          // 但 guard 会放行、restrict 会跳过，所以它不是一个可切换的能力。
+          // Protected names (`toolProtected`) are **not sent**: the UI should never show a switch
+          // that does nothing when clicked. The typical example is `run_code` — in ptc mode it
+          // does appear in `tools.schemas(agent)` (`packages/core/tools/src/index.ts:1215-1217`
+          // inserts it outside ability filtering), but guard lets it pass and restrict skips it,
+          // so it is not a toggleable ability.
           tools: [...state.internalTools.values()]
             .filter(entry => !state.policy.toolProtected(entry.name))
             .sort((a, b) => a.name.localeCompare(b.name)),
           skills: await collectSkills(ctx, state, firstAgent(liveAgents)),
           workspaces: collectWorkspaces(ctx),
-          // 名单仍然下发：builtin 徽章与 UI 侧二次过滤都要用
+          // Lists are still sent: the builtin badge and the UI's secondary filtering both need them
           builtinDisabled: [...state.policy.builtinTool].sort(),
           nonDisableable: [...state.policy.toolNonDisableable],
           skillNonDisableable: [...state.policy.skillNonDisableable],
@@ -94,7 +101,8 @@ export function installCatalog(ctx: DshContext, state: GuardState): () => void {
     },
   }), 'dsh-magica-rune: catalog route')
 
-  // 设置页改阈值：只改内存，立刻影响下一次计数；落盘由 client 侧延后合并。
+  // Threshold change from the settings page: memory only, affecting the next count immediately;
+  // the client persists it later, merged.
   const disposeNudgeRoute = ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: NUDGE_PATH,
@@ -120,7 +128,7 @@ export function installCatalog(ctx: DshContext, state: GuardState): () => void {
     },
   }), 'dsh-magica-rune: nudge route')
 
-  // 官方界面插件开关：GET 读 profile 覆盖，POST 写一条 { id, disabled }。
+  // Official UI plugin switches: GET reads profile overrides, POST writes one { id, disabled } row.
   const disposePanelRoute = ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: PANEL_PATH,
@@ -136,7 +144,7 @@ export function installCatalog(ctx: DshContext, state: GuardState): () => void {
       }
       try {
         if (req.method === 'GET') {
-          // 顺手自愈：provider 被禁用而 dependent 没禁用时补一条，避免下次启动 pending。
+          // Opportunistic self-heal: if a provider is disabled while a dependent is not, add one to avoid pending on next startup.
           healPanelDependencies(patchPath)
           const overrides = readPanelOverrides(patchPath)
           sendJson(res, 200, {
@@ -177,7 +185,7 @@ function firstAgent(agents: Map<string, DshAgent>): DshAgent | undefined {
   return undefined
 }
 
-/** agent 可见的工具（省略 agent 时取全局层视图）。 */
+/** Tools visible to an agent (global-layer view when the agent is omitted). */
 function readTools(ctx: DshContext, agent?: DshAgent): Array<{ name: string; description: string }> {
   try {
     const schemas = agent === undefined ? (ctx.tools.schemas() ?? []) : (ctx.tools.schemas(agent) ?? [])
@@ -196,10 +204,11 @@ export async function collectSkills(
   const skills = ctx.get<DshSkills>('skills')
   if (skills === undefined) return []
 
-  // cwd 必须传给 provider：项目级 skill 的 provider 只按 cwd 枚举（`SkillLookupOptions.cwd`，
-  // `packages/skill/skill/src/index.ts:102-108`）；官方 `tool-skill` 也是这么传的
-  // （`:222` `snapshot({ cwd: agent.session.header.cwd, signal, scope: agent })`）。
-  // 不传的后果：这些 skill 在目录里**永远不出现**（不是"晚一点出现"）。
+  // cwd must be passed to the provider: the project-level skill provider enumerates only by cwd
+  // (`SkillLookupOptions.cwd`, `packages/skill/skill/src/index.ts:102-108`); the official
+  // `tool-skill` passes it the same way (`:222`
+  // `snapshot({ cwd: agent.session.header.cwd, signal, scope: agent })`).
+  // Without it, these skills **never appear** in the catalog (not "appear later").
   let cwd: string | undefined
   try {
     cwd = agent?.session?.header?.cwd
@@ -208,17 +217,17 @@ export async function collectSkills(
   }
   const lookup = cwd === undefined || cwd === '' ? {} : { cwd }
 
-  // ① global 层：拿原始 description（不被 agent 层遮蔽成占位符）
+  // ① Global layer: take the original description (not shadowed by the agent layer into a placeholder)
   const globalSnapshot = await snapshotOrUndefined(skills, lookup)
   if (globalSnapshot !== undefined) state.updateSkillDesc(globalSnapshot)
 
-  // ② agent 层：补充 preset provider 发现的、global 视图里没有的项
+  // ② Agent layer: add items found by preset providers that are missing from the global view
   const scopedSnapshot = agent === undefined
     ? undefined
     : await snapshotOrUndefined(skills, { scope: agent, ...lookup })
   if (scopedSnapshot !== undefined) state.updateSkillDesc(scopedSnapshot)
 
-  // ③ 合并：global 优先（原始 desc），agent 补缺，最后填本地缓存里被遮蔽掉的那些
+  // ③ Merge: global wins (original desc), agent fills gaps, finally fill in shadowed ones from the local cache
   const merged = new Map<string, { name: string; description: string; source?: string }>()
   for (const summary of globalSnapshot ?? []) merged.set(summary.name, toEntry(summary))
   for (const summary of scopedSnapshot ?? []) if (!merged.has(summary.name)) merged.set(summary.name, toEntry(summary))
@@ -230,8 +239,9 @@ async function snapshotOrUndefined(
   skills: DshSkills, options: { scope?: object; cwd?: string },
 ): Promise<SkillSummary[] | undefined> {
   try {
-    // 收集期发生并发改版时 `complete === false`；这一轮仍可用已有结果，
-    // 下一轮 pre-step 的 snapshot 会自愈（skill registry 的 pull + digest 机制）。
+    // If a concurrent revision happens during collection, `complete === false`; this round still
+    // uses the available results, and the next pre-step snapshot self-heals (the skill registry's
+    // pull + digest mechanism).
     const snapshot = await skills.snapshot({ ...options, signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS) })
     return snapshot.skills
   } catch {

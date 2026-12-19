@@ -1,12 +1,12 @@
 /**
- * 自定义上下文注册表（设计 §6.4）。
+ * Custom context registry (design §6.4).
  *
- * 插件只返回 `ImpXmlNode` 数据；imp 负责包 `<imp_<label>_context_<id>>`、转义、限深与截断。
+ * Plugins only return `ImpXmlNode` data; imp wraps it in `<imp_<label>_context_<id>>`, escapes it, limits depth, and truncates.
  *
- * 约束（§6.4）：
- * - 顶层节点 ≤8、深度 ≤2、单节点文本 ≤200、合计 ≤800（超出标 `truncated="true"`）
- * - `id` 冲突：后注册覆盖前一个，记 `context-overridden`
- * - `render` 抛错：跳过该条，记 `context-render-failed`
+ * Constraints (§6.4):
+ * - At most 8 top-level nodes, depth ≤2, per-node text ≤200, total ≤800 (over-limit gets `truncated="true"`)
+ * - `id` collision: a later registration overrides the earlier one and logs `context-overridden`
+ * - `render` throws: skip that item and log `context-render-failed`
  *
  * @module dsh-magica-castboard/host/imp/context/registry
  */
@@ -36,11 +36,14 @@ export interface RenderedContext {
 }
 
 /**
- * 总字数的**软阈值**：超过只记一条 warn，**不丢内容、也不裁剪**。
+ * **Soft threshold** for total character count: exceeding it only logs a warn, **nothing is
+ * dropped or truncated**.
  *
- * 原先按节点数 / 深度 / 单节点字数 / 总量四重裁剪，超了就把整条上下文丢掉。群聊上下文渲染后
- * 约 889 字、旧预算 800，于是每个群会话都静默少了这一段——现象上只表现为「少了一段上下文」。
- * 注入什么、多长，是注册插件的行为，imp 不替它决定。
+ * It used to trim on four axes (node count / depth / per-node size / total) and discard the
+ * whole context when over budget. Group-chat context rendered at about 889 characters against
+ * a budget of 800, so every group session silently lost that block — visible only as "a
+ * context block is missing". What is injected and how long it is are the registering plugin's
+ * concern; imp does not decide for it.
  */
 const TOTAL_WARN = 1600
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/
@@ -70,7 +73,7 @@ export class ContextRegistry {
     return [...this.items.values()]
   }
 
-  /** 渲染某个助手/频道的全部自定义上下文，按 before / after 分组并各自排序。 */
+  /** Render all custom context for one assistant/channel, grouped into before / after and sorted within each. */
   renderFor(input: ImpContextInput, label: string): { before: RenderedContext[]; after: RenderedContext[] } {
     const before: RenderedContext[] = []
     const after: RenderedContext[] = []
@@ -100,13 +103,15 @@ export class ContextRegistry {
   }
 
   /**
-   * 包一层 `<imp_<label>_context_<id>>`。
+   * Wrap in `<imp_<label>_context_<id>>`.
    *
-   * **不做内容裁剪**：注入什么、多长，是注册插件的行为，imp 不替它决定。这里只做两件事：
-   * 渲染成 XML（非法节点跳过并记原因），以及在明显偏长时留一条 warn。
+   * **No content trimming**: what is injected and how long it is are the registering plugin's
+   * concern; imp does not decide for it. This only renders to XML (invalid nodes are skipped
+   * with a reason logged) and logs a warn when the result is clearly long.
    *
-   * 之前按节点数 / 深度 / 单节点字数 / 总量四重裁剪，结果群聊上下文（约 889 字）被整条丢掉，
-   * 群会话静默少一段——从现象上根本看不出是被谁截的。
+   * The earlier four-way trim (node count / depth / per-node size / total) discarded the whole
+   * group-chat context (~889 characters), so group sessions silently lost a block with no hint
+   * of what truncated it.
    */
   private wrap(label: string, id: string, nodes: readonly ImpXmlNode[]): string | undefined {
     const tag = `imp_${safeLabel(label)}_context_${id.replace(/-/g, '_')}`
@@ -115,7 +120,7 @@ export class ContextRegistry {
       try {
         rendered.push(renderNode(node))
       } catch (error) {
-        // 非法节点（tag / 属性名不合规）是插件 bug：跳过它，别拖垮同一条里的其它节点。
+        // An invalid node (non-compliant tag / attribute name) is a plugin bug: skip it, but do not break the other nodes in the same item.
         this.log?.('warn', 'context-node-invalid',
           `${id}: ${error instanceof Error ? error.message : String(error)}（跳过该节点）`)
       }

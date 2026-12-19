@@ -1,29 +1,29 @@
 /**
- * 卡片样式：以字符串注入（不是 CSS Modules）。
+ * Card styles: injected as a string (not CSS Modules).
  *
- * 三条硬约束（缺一不可，见 `docs/design/03-interactions.zh.md` §4.6）：
- * ① 组件不出包，样式要能跟着任意消费方的 bundle 走；
- * ② 这条入口由构建直编，**没有 CSS 管线**（`import css from './x.module.css'` 会原样留在产物里）；
- * ③ 消费方的打包链不保证有 CSS plugin。
+ * Three hard constraints (all required; see `docs/design/03-interactions.zh.md` §4.6):
+ * ① components do not ship as a package, so styles must travel with any consumer's bundle;
+ * ② this entry is compiled directly by the build, **with no CSS pipeline** (`import css from './x.module.css'` stays verbatim in the output);
+ * ③ the consumer's bundler is not guaranteed to have a CSS plugin.
  *
- * 因此：统一 `magica-ix-` 前缀 + 固定 `<style id>` + 引用计数 + `data-plugin`（HMR 按它回收）。
- * 不要在这段字符串里写注释。
+ * Hence: uniform `magica-ix-` prefix + a fixed `<style id>` + reference counting + `data-plugin` (HMR reclaims by it).
+ * Do not write comments inside this string.
  *
- * 提问卡部分逐条对齐 dsh `QuestionComposer`
- * （`packages/client/ui-user-questions/src/client/QuestionComposer.module.css`）。
+ * The question-card portion aligns item by item with dsh `QuestionComposer`
+ * (`packages/client/ui-user-questions/src/client/QuestionComposer.module.css`).
  *
  * @module dsh-magica-spellbook/client/panel/styles
  */
 
-/** 注入的 `<style>` 元素 id（每页一个）。 */
+/** Injected `<style>` element id (one per page). */
 export const INTERACTION_STYLE_ID = 'magica-ix-styles'
 
-/** 卡片样式本体。 */
+/** The card styles themselves. */
 export const INTERACTION_STYLES = [
   '.magica-ix-frame{display:flex;justify-content:center;padding:6px calc(var(--dsh-composer-side-clearance,16px) + 16px) 10px;}',
   '.magica-ix-card,.magica-ix-card *{box-sizing:border-box;}',
-  // 卡片与审批卡都要重绑这三个变量：dsh 的浮层在浅/深色下用不同的描边与滚动条取值，
-  // 不重绑会落回全局默认（B-043/B-044/B-045/B-062/B-074/B-075）
+  // Both the card and the approval card must rebind these three variables: dsh's overlay uses different stroke and
+  // scrollbar values in light/dark themes, and without rebinding they fall back to the global defaults (B-043/B-044/B-045/B-062/B-074/B-075)
   '.magica-ix-card{display:flex;flex-direction:column;width:100%;max-width:var(--dsh-chat-content-width,760px);max-height:min(60vh,520px);padding:0 0 10px;border:0;border-radius:var(--dsw-radius-xl,20px);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);overflow:hidden;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2-darkmode-thin);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);}',
   '.magica-ix-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-shrink:0;padding:20px 16px 0 24px;}',
   '.magica-ix-headingBlock{min-width:0;}',
@@ -90,14 +90,14 @@ interface StyleState {
 const styleState: StyleState = { refs: 0, element: null }
 
 /**
- * 注入卡片样式（幂等 + 引用计数）。
+ * Inject card styles (idempotent + reference counted).
  *
- * 两个细节是承重的（A-172 / B-053）：
- * 1. **每次进入都重新 `getElementById`**，不信任缓存——dsh HMR 可能按 `data-plugin`
- *    摘掉标签，缓存里的句柄会变成"脱管节点"，之后的 `remove()` 什么也删不掉。
- * 2. 同时写 `data-plugin` 与 `data-plugin-css`：HMR 按后者回收样式产物。
+ * Two details are load-bearing (A-172 / B-053):
+ * 1. **Call `getElementById` again on every entry** instead of trusting the cache — dsh HMR may remove the tag by
+ *    `data-plugin`, making the cached handle a "detached node" that later `remove()` calls cannot delete.
+ * 2. Write both `data-plugin` and `data-plugin-css`: HMR reclaims the style artifact by the latter.
  *
- * @param pluginId - 写进 `data-plugin`，HMR 按它回收。
+ * @param pluginId - Written to `data-plugin`; HMR reclaims by it.
  */
 export function injectInteractionStyles(pluginId: string): () => void {
   if (typeof document === 'undefined') return () => {}
@@ -113,7 +113,7 @@ export function injectInteractionStyles(pluginId: string): () => void {
   }
   const element = styleState.element
   element.dataset['plugin'] = pluginId
-  // 0.2 的 HMR 按这个属性回收样式产物：写空串等于回收不到（diff D11-3）
+  // 0.2 HMR reclaims the style artifact by this attribute: an empty string means it cannot reclaim it (diff D11-3)
   element.dataset['pluginCss'] = INTERACTION_STYLE_ID
   styleState.refs += 1
   let released = false
@@ -122,12 +122,12 @@ export function injectInteractionStyles(pluginId: string): () => void {
     released = true
     styleState.refs = Math.max(0, styleState.refs - 1)
     if (styleState.refs > 0) return
-    // 释放时也重新查一次：缓存的句柄可能已被 HMR 摘走
+    // Look it up again on release too: the cached handle may already have been removed by HMR
     const live = document.getElementById(INTERACTION_STYLE_ID) ?? styleState.element
     try {
       live?.remove()
     } catch {
-      // 已被 HMR 回收
+      // Already reclaimed by HMR
     }
     styleState.element = null
   }

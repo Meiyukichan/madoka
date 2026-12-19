@@ -1,15 +1,18 @@
 /**
- * 数据 + 写回 controller（apply 世界，持有 ctx）。
+ * Data + write-back controller (the apply world, holds ctx).
  *
- * 与视图 store 的分工：这里只放 **async 副作用**（拉目录、读配置、写配置、冲突回滚），
- * 状态用 `createSnapshotStore` 承载，经 slot `inject` 的 `hooks` 隔间暴露成 `useAbility`。
+ * Division of labor with the view store: only **async side effects** live here (fetch catalog,
+ * read config, write config, conflict rollback); state is held by `createSnapshotStore` and
+ * exposed as `useAbility` through the slot `inject` hooks.
  *
- * 写入走 shell 已生成的 `ctx.remote.settings`（0.2 不再有 `settings.register`）：
- * - 读：`describe()` → 找到 `ns === ABILITY_NS` 那条的 `value` 与 `revision`
- * - 写：`replace(ns, section, revision)`，乐观锁；失败 → 静默重载对账
+ * Writes go through the shell's generated `ctx.remote.settings` (0.2 no longer has
+ * `settings.register`):
+ * - Read: `describe()` → find the `value` and `revision` of the `ns === ABILITY_NS` entry
+ * - Write: `replace(ns, section, revision)`, optimistic locking; on failure → silent reload to reconcile
  *
- * 三张名单（builtinDisabled / nonDisableable / skillNonDisableable）不在 client 配置里，
- * 由 host 的 `/rune-ability/catalog` 下发：UI 需要它们来渲染 builtin 徽章、隐藏受保护项。
+ * The three lists (builtinDisabled / nonDisableable / skillNonDisableable) are not part of the
+ * client config; the host sends them via `/rune-ability/catalog`: the UI needs them to render the
+ * builtin badge and hide protected items.
  * @module dsh-magica-rune/client/controller
  */
 
@@ -34,7 +37,7 @@ export interface AbilityDataState {
   tools: ToolRow[]
   skills: SkillRow[]
   workspaces: WorkspaceRow[]
-  /** host 下发的名单（用于 builtin 徽章与隐藏受保护项）。 */
+  /** Lists sent by the host (for the builtin badge and hiding protected items). */
   builtinDisabled: string[]
   nonDisableable: string[]
   skillNonDisableable: string[]
@@ -66,31 +69,32 @@ interface CatalogPayload {
 }
 
 export class AbilityController {
-  /** 数据快照（组件侧通过 `useAbility` 读）。 */
+  /** Data snapshot (components read it via `useAbility`). */
   readonly store = createSnapshotStore<AbilityDataState>(emptyState(), { flush: 'sync' })
   readonly ctx: DshContextLike
   /**
-   * 进行中的写入数。
+   * Number of in-flight writes.
    *
-   * 为什么需要：`load()` 可能在某次写入**之前**发出、在写入**之后**返回，
-   * 它带回来的是旧 revision 与旧 value。若直接应用，会把刚写完的 revision 顶回去，
-   * 于是下一次 `replace` 必撞乐观锁（表现为「点一下生效、再点一下没反应」）。
-   * 所以写入期间到达的 load 只更新目录字段，不碰 `value` / `revision`。
+   * Why needed: `load()` may be issued **before** a write and return **after** it, carrying an old
+   * revision and old value. Applying that directly would roll back the revision just written, and
+   * the next `replace` would hit the optimistic lock (symptom: "one click works, the next does
+   * nothing"). So loads that arrive during a write update only the catalog fields and leave
+   * `value` / `revision` alone.
    */
   private writes = 0
-  /** load 序号：只允许最新一次 load 的结果落地，避免旧响应覆盖新响应。 */
+  /** Load sequence number: only the newest load may land, so old responses cannot overwrite new ones. */
   private loads = 0
 
   constructor(ctx: DshContextLike) {
     this.ctx = ctx
   }
 
-  /** 当前 revision（供 `document-updated` 去重）。 */
+  /** Current revision (for deduplicating `document-updated`). */
   get revision(): number {
     return this.store.getSnapshot().revision
   }
 
-  /** 拉目录 + 读配置。`silent` 用于「别处改了配置」的静默刷新（不清搜索词、不闪 loading）。 */
+  /** Fetch catalog + read config. `silent` is for a silent refresh after "config changed elsewhere" (keeps the search text, no loading flash). */
   async load(silent = false): Promise<void> {
     const seq = ++this.loads
     if (!silent) this.store.update(draft => { draft.status = 'loading'; draft.error = null })
@@ -116,7 +120,7 @@ export class AbilityController {
         draft.skillNonDisableable = catalog.skillNonDisableable ?? []
         if (writing) return
         draft.value = normalizeSettings(found.value)
-        // revision 只增不减：旧响应不能把它顶回去
+        // Revision only grows: an old response must not roll it back
         draft.revision = Math.max(draft.revision ?? 0, found.revision)
       })
     } catch (error) {
@@ -127,11 +131,12 @@ export class AbilityController {
   }
 
   /**
-   * 切换单个开关。乐观更新 → 落盘 → 冲突时对账后重试一次。
+   * Toggle a single switch. Optimistic update → persist → on conflict reconcile and retry once.
    *
-   * 为什么要重试：连续快速点两下时，第一下的 RPC 响应可能还没回来，
-   * 第二下就用旧 revision 发出 → 被乐观锁拒 → 表现为「点了没反应」。
-   * 重试是在**对账拿到新 revision 之后**重新应用同一次翻转，语义仍然是「用户想翻转」。
+   * Why retry: when clicking twice quickly, the first RPC response may not have returned yet, so
+   * the second request goes out with the old revision → rejected by the optimistic lock →
+   * symptom: "the click does nothing". Retrying re-applies the same flip **after reconciling to
+   * the new revision**; the intent is still "the user wants to flip it".
    */
   async toggle(kind: AbilityKind, name: string, scope: ScopeKind, workspaceId?: string): Promise<void> {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -141,15 +146,16 @@ export class AbilityController {
       if (!applyToggle(next[kind], scope, name, builtin, workspaceId)) return
       this.store.update(draft => { draft.value = next })
       if (await this.persist(next, previous.revision)) return
-      // 第二次**不带 revision**：0.2.1 的 `describe()` 每次调用都可能推进 revision
-      // （raw 里含 `entry.options.config` / `fiber.uid`），带锁重试会永远差一版。
-      // 整段 replace 本身就是 last-write-wins，去掉锁不会丢用户语义。
+      // The second attempt is **without a revision**: on 0.2.1 every `describe()` call may advance
+      // the revision (the raw includes `entry.options.config` / `fiber.uid`), so a locked retry is
+      // always one version behind. The whole-section replace is last-write-wins anyway, so dropping
+      // the lock does not lose the user's intent.
       if (await this.persist(next, undefined)) return
       await this.load(true)
     }
   }
 
-  /** 分组批量：不是全启用就全启用，否则全禁用。冲突时同样对账后重试一次。 */
+  /** Group batch: unless all are enabled, enable all; otherwise disable all. Same reconcile-then-retry once on conflict. */
   async toggleBatch(
     kind: AbilityKind, names: readonly string[], scope: ScopeKind, workspaceId?: string,
   ): Promise<void> {
@@ -173,32 +179,33 @@ export class AbilityController {
     }
   }
 
-  /** @returns 是否写入成功（失败时已由调用方决定是否重试）。 */
+  /** @returns Whether the write succeeded (the caller decides whether to retry on failure). */
   private async persist(value: AbilitySettingsValue, revision: number | undefined): Promise<boolean> {
     this.writes += 1
     try {
-      // 必须**始终传 3 个参数**：0.2.1 的 client api 会校验实参个数，
-      // 少传一个直接抛 `settings/replace expected 3 argument(s), got 2`。
-      // 不做乐观锁时显式传 `undefined`。
+      // **Always pass 3 arguments**: the 0.2.1 client API validates the argument count and throws
+      // `settings/replace expected 3 argument(s), got 2` when one is omitted.
+      // Pass `undefined` explicitly when not using the optimistic lock.
       const result = await this.ctx.remote.settings.replace(
         ABILITY_NS,
         value as unknown as Record<string, unknown>,
         revision,
       )
       if (!result.ok) {
-        // 结构化拒绝（冲突/覆盖层只读/字段不可写）：定位问题必须有据可查
+        // Structured rejection (conflict / read-only overlay / unwritable field): must be traceable for diagnosis
         console.warn('[rune] settings write rejected: ' + result.error.message)
         return false
       }
-      // 0.2.0 的 `replace` 会把新 revision 带回来；0.2.1（rc.5 起）声明为
-      // `Promise<void>`（`packages/settings/settings/src/index.ts:357`），远端结果是
-      // `undefined`。以前这里直接读 `result.value.revision` → TypeError 被 catch 吞掉，
-      // 于是**写盘成功却被当成失败**，调用方重试又撞乐观锁（日志里 revision 一路 +1）。
+      // 0.2.0's `replace` returned the new revision; 0.2.1 (from rc.5) declares it as
+      // `Promise<void>` (`packages/settings/settings/src/index.ts:357`), so the remote result is
+      // `undefined`. This used to read `result.value.revision` directly → TypeError swallowed by
+      // catch, so **a successful write was treated as a failure**, the caller retried and hit the
+      // optimistic lock (revision incrementing in the logs).
       const wrote = result.value as { revision?: number } | undefined
       let nextRevision = typeof wrote?.revision === 'number' ? wrote.revision : undefined
       if (nextRevision === undefined) {
-        // 自己去 describe 拿新 revision：`write()` 结尾已经 describe 过一次
-        // （`:422`），所以这次读到的是写后的值，不会再触发版本推进。
+        // Fetch the new revision via describe ourselves: `write()` already described once at its
+        // end (`:422`), so this reads the post-write value and does not advance the revision again.
         try {
           const again = await this.ctx.remote.settings.describe()
           if (again.ok) {
@@ -206,11 +213,11 @@ export class AbilityController {
             if (typeof found?.revision === 'number') nextRevision = found.revision
           }
         } catch {
-          // 拿不到就交给下一次 load 对账，不影响本次写入已生效的事实
+          // If unavailable, let the next load reconcile; the write has still taken effect
         }
       }
       if (typeof nextRevision === 'number') {
-        // 与 load 一致：revision 只增不减
+        // Same as load: revision only grows
         this.store.update(draft => { draft.revision = Math.max(draft.revision ?? 0, nextRevision) })
       }
       return true
@@ -233,7 +240,7 @@ async function fetchCatalog(): Promise<CatalogPayload> {
   }
 }
 
-/** UI 侧：该名字是否在受保护名单里（含 `*` 前缀规则）。 */
+/** UI side: whether the name is in the protected list (including `*` prefix rules). */
 export function isProtected(patterns: readonly string[], name: string): boolean {
   return matches(patterns, name)
 }

@@ -1,21 +1,24 @@
 /**
- * 把具名上下文排进会话的**下一个进入的 step**。
+ * Queues named context for the session's **next entered step**.
  *
- * 这是 dsh 的三档能力里的「档位 ③ 插件上下文消息」：普通历史消息，GUI 里显示为
- * 「上下文注入 · <source.kind>」一行，压缩会被 shadow 掉，所以要自己重投。
+ * This is tier ③ of dsh's three capabilities, plugin context messages: ordinary history
+ * messages shown in the GUI as a "context injection · <source.kind>" row. Compaction shadows
+ * them, so they have to be re-injected.
  *
- * 为什么选这一档做助手会话：会话不是 imp 建的，只有这一档能在运行时插手；
- * 档位 ①（`systemPrompt.section`）必须由建会话方注册，且在界面上根本看不见。
+ * It is chosen for assistant sessions because imp does not create the session and this is the
+ * only tier that can intervene at runtime; tier ① (`systemPrompt.section`) must be registered
+ * by whoever creates the session and is invisible in the UI.
  *
- * 实现照抄 WeLink 的 `installContextDelivery`：在 **agent 作用域**的 `agent/pre-step`
- * 瀑布上 `prepend: true` 注册，`await next()` 之后追加——于是排在 skill-catalog /
- * runtime-context / castboard 的协议之后，成为模型看到的最后几条。
+ * The implementation follows the legacy chat platform's `installContextDelivery`: register
+ * with `prepend: true` on the **agent-scoped** `agent/pre-step` waterfall and append after
+ * `await next()`, so these land after the skill-catalog / runtime-context / castboard protocol
+ * and become the last messages the model sees.
  *
  * @module dsh-magica-castboard/host/imp/context/deliver
  */
 import { randomUUID } from 'node:crypto'
 
-/** 一条要注入的具名条目。 */
+/** One named entry to inject. */
 export interface DeliveryEntry {
   readonly name: string
   readonly text: string
@@ -23,7 +26,7 @@ export interface DeliveryEntry {
   readonly order?: number
 }
 
-/** 一条 `agent/pre-step` 消费的插件上下文消息（shape 对齐 spellbook 的 `MessageSourceMap`）。 */
+/** A plugin context message consumed by `agent/pre-step` (shape aligned with spellbook's `MessageSourceMap`). */
 export interface PluginContextMessage {
   readonly id: string
   readonly role: 'user'
@@ -42,7 +45,7 @@ export interface PreStepDecision {
 
 export type PreStepListener = (payload: unknown, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>
 
-/** 宿主 agent 的窄面：只需要它的作用域 ctx。 */
+/** Narrow face of the host agent: only its scoped ctx is needed. */
 export interface AgentScope {
   readonly ctx?: {
     readonly on?: (name: string, listener: PreStepListener, options?: { prepend?: boolean }) => (() => void) | undefined
@@ -50,25 +53,27 @@ export interface AgentScope {
 }
 
 export interface DeliveryHandle {
-  /** 追加一批消息，等下一个 step 消费。 */
+  /** Append a batch of messages for the next step to consume. */
   push(entries: readonly DeliveryEntry[]): void
   /**
-   * 在**第一个进入的 step** 之前算一次「要不要补投」。
+   * Decide once, just before the **first entered step**, whether to inject again.
    *
-   * 为什么不在 `attach` 当场算：判据是「会话历史里有没有同名 `source.kind`」，而建会话时就
-   * 交进去的那批上下文，在 `attach` 那一刻往往还没进历史快照 —— 那时判必然得出「没有」，
-   * 于是同一个会话被投两遍（实测：首轮一次、第一个工具调用之后又一次）。挪到第一个 step 之前，
-   * 那批消息已经是这一步的输入，判据才准。决策只跑一次。
+   * It is not computed at `attach` time because the test is whether the session history
+   * already contains a `source.kind` with the same name, and the context handed in at
+   * session creation often is not in the history snapshot yet at `attach`. The test then
+   * always says "absent" and the same session receives it twice (observed: once on the first
+   * turn and again after the first tool call). Moving it to just before the first step makes
+   * that batch part of the step's input, so the test is accurate. The decision runs once.
    *
-   * @param decide - 返回本批要投的条目（空数组 = 不投）。
+   * @param decide - Returns the entries to inject this batch (empty array = inject nothing).
    */
   ensure(decide: () => readonly DeliveryEntry[]): void
-  /** 当前是否还有没被消费的消息。 */
+  /** Whether any messages remain unconsumed. */
   pending(): boolean
   dispose(): void
 }
 
-/** 一条 entry → 一条消息：`source.kind` 就是 section 名，同名快照在语义上互相取代。 */
+/** One entry → one message: `source.kind` is the section name, and same-named snapshots semantically supersede each other. */
 export function toContextMessage(entry: DeliveryEntry, id: string): PluginContextMessage {
   return {
     id,
@@ -82,17 +87,17 @@ export function toContextMessage(entry: DeliveryEntry, id: string): PluginContex
   }
 }
 
-/** 组装一批新消息（每次重投都要新的 id，不能复用旧对象）。 */
+/** Build a batch of fresh messages (each re-injection needs new ids; old objects cannot be reused). */
 export function buildContextMessages(entries: readonly DeliveryEntry[]): PluginContextMessage[] {
   return entries.map(entry => toContextMessage(entry, randomUUID()))
 }
 
 /**
- * 在 agent 作用域上装一个常驻投递器。
+ * Install a persistent delivery handle on the agent scope.
  *
- * @param agentCtx - 会话的 agent 作用域 ctx（要有 `on`）。
- * @param initial - 首批发出的消息。
- * @returns 投递句柄（push / pending / dispose）。
+ * @param agentCtx - The session's agent-scoped ctx (must have `on`).
+ * @param initial - Messages for the first batch.
+ * @returns Delivery handle (push / pending / dispose).
  */
 export function installContextDelivery(
   agentCtx: unknown,
@@ -106,7 +111,7 @@ export function installContextDelivery(
 
   const listener: PreStepListener = async (_payload, next) => {
     const decision: PreStepDecision = await next()
-    // 决策排在 `next()` 之后、消费 pending 之前：此时建会话交进来的那批已经在历史里了。
+    // The decision runs after `next()` and before pending is consumed: by then the batch handed in at session creation is in history.
     if (decide !== undefined) {
       const pick = decide
       decide = undefined
@@ -114,11 +119,11 @@ export function installContextDelivery(
         const entries = pick()
         if (entries.length > 0) pending.push(...buildContextMessages(entries))
       } catch {
-        // 决策抛错只影响「补不补」，不能拖垮这一步。
+        // A decision error only affects whether to re-inject; it must not break this step.
       }
     }
     if (pending.length === 0) return decision
-    // 这一步没真正进入（reject）：消息留给下一个 step，别丢。
+    // This step did not really enter (reject): keep the messages for the next step.
     if (decision.kind === 'reject') return decision
     const batch = pending
     pending = []
@@ -141,7 +146,7 @@ export function installContextDelivery(
       try {
         off?.()
       } catch {
-        // agent 作用域可能已经拆掉
+        // The agent scope may already be torn down
       }
     },
   }

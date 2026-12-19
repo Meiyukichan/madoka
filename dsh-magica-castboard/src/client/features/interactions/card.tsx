@@ -1,9 +1,10 @@
 /**
- * 待处理交互卡（提问 / 审批）。
+ * Pending interaction card (question / approval).
  *
- * 提问卡的结构、指标位（单选序号 / 多选勾选框）、自增高输入区与底栏，
- * 逐项对齐 dsh `QuestionComposer`（`packages/client/ui-user-questions`）；
- * 审批卡是另一套 strip + body + actions。
+ * The question card's structure, indicator slots (single-select numbers / multi-select
+ * checkboxes), auto-growing input area, and footer match dsh `QuestionComposer`
+ * (`packages/client/ui-user-questions`) item by item;
+ * the approval card uses a separate strip + body + actions layout.
  *
  * @module dsh-magica-castboard/client/features/interactions/card
  */
@@ -21,10 +22,11 @@ import type { InteractionView } from '../../data/index.ts'
 import type { Translate } from '../../labels/index.ts'
 
 /**
- * 自增高答案输入。
+ * Auto-growing answer input.
  *
- * 镜像层负责行高（比按 `\n` 数行更准，软换行也算），textarea 与它共用一格；
- * 镜像与 textarea 的字体、行高、内边距、换行规则必须完全一致。
+ * The mirror layer owns the row height (more accurate than counting `\n` lines, since soft
+ * wraps count too); the textarea shares one grid cell with it. The mirror and textarea must
+ * match exactly in font, line height, padding, and wrapping rules.
  */
 function AnswerField({ block, value, placeholder, disabled, onChange, onKeyDown }: {
   block: boolean
@@ -50,7 +52,7 @@ function AnswerField({ block, value, placeholder, disabled, onChange, onKeyDown 
   )
 }
 
-/** 一张交互卡。 */
+/** One interaction card. */
 export function InteractionRow({ view, store, t }: { view: InteractionView; store: BoardStore; t: Translate }) {
   const [answer, setAnswer] = useState('')
   const [selected, setSelected] = useState<readonly string[]>([])
@@ -70,7 +72,7 @@ export function InteractionRow({ view, store, t }: { view: InteractionView; stor
     settle(store.answerQuestion(view.id, text, selected))
   }
   const toggleOption = (option: string): void => {
-    // 多选保留已填的自由文本（与 dsh `choose` 同口径）；单选清空它。
+    // Multi-select keeps entered free text (same as dsh `choose`); single-select clears it.
     if (!multiSelect) setAnswer('')
     setSelected(current => {
       if (!multiSelect) return current.includes(option) ? [] : [option]

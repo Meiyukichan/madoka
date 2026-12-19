@@ -13,7 +13,7 @@ describe('larkTemplateDraft', () => {
   })
 
   it('ships no prefilled persona', () => {
-    // 模板只声明平台能力。人格是每个助手自己的事：预填一段通用人格，用户建完还得先删掉它。
+    // The template only declares platform capabilities. Persona is each assistant's own thing: a prefilled generic persona would have to be deleted after creation.
     assert.equal('persona' in larkTemplateDraft(), false)
   })
 })

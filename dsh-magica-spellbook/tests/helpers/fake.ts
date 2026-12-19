@@ -1,5 +1,5 @@
 /**
- * 测试桩：最小 ctx / ServerResponse / IncomingMessage。
+ * Test doubles: minimal ctx / ServerResponse / IncomingMessage.
  * @module dsh-magica-spellbook/tests/helpers/fake
  */
 
@@ -10,17 +10,17 @@ export interface FakeCtx {
   on(event: string, listener: (...args: any[]) => unknown, options?: { prepend?: boolean; global?: boolean }): () => void
   effect(callback: () => unknown, label?: string): () => void
   emit(event: string, ...args: unknown[]): void
-  /** 调第一个监听器并返回它的返回值（测试 waterfall 的挂起 Promise）。 */
+  /** Call the first listener and return its return value (tests the waterfall's pending Promise). */
   invoke(event: string, ...args: unknown[]): unknown
   listenerCount(event: string): number
-  /** 某个事件上各次 on() 注册的选项（按注册顺序）。 */
+  /** Options of each `on()` registration on an event (in registration order). */
   listenerOptions(event: string): Array<{ prepend?: boolean; global?: boolean } | undefined>
   effects(): number
-  /** 模拟 cordis fiber 卸载：执行并清空所有 effect 的 disposer（倒序）。 */
+  /** Simulate cordis fiber unload: run and clear all effect disposers (in reverse order). */
   disposeEffects(): void
 }
 
-/** 造一个只实现 `get` / `on` / `effect` 的 ctx。 */
+/** Build a ctx that implements only `get` / `on` / `effect`. */
 export function fakeCtx(services: Record<string, unknown> = {}): FakeCtx {
   const listeners = new Map<string, Set<(...args: any[]) => unknown>>()
   const effectDisposers: Array<() => void> = []
@@ -37,8 +37,8 @@ export function fakeCtx(services: Record<string, unknown> = {}): FakeCtx {
         listeners.set(event, set)
       }
       set.add(listener)
-      // 记下注册选项：`{prepend:true, global:true}` 是"抢在 api/remotes 之前认领"的关键，
-      // 早前 fake 丢掉第三参，导致这条承重约定无法断言（G-4）
+      // Record registration options: `{prepend:true, global:true}` is the key to "claiming before api/remotes";
+      // the fake used to drop the third argument, making this load-bearing convention untestable (G-4)
       listenerOptions.set(event, [...(listenerOptions.get(event) ?? []), options])
       return () => {
         set?.delete(listener)
@@ -64,14 +64,14 @@ export function fakeCtx(services: Record<string, unknown> = {}): FakeCtx {
     listenerCount(event) {
       return listeners.get(event)?.size ?? 0
     },
-    /** 某个事件上各次 `on()` 注册的选项（按注册顺序）。 */
+    /** Options of each `on()` registration on an event (in registration order). */
     listenerOptions(event) {
       return [...(listenerOptions.get(event) ?? [])]
     },
     effects() {
       return effectCount
     },
-    /** 模拟 fiber 卸载：倒序执行所有 effect 的 disposer。 */
+    /** Simulate fiber unload: run all effect disposers in reverse order. */
     disposeEffects() {
       const pending = effectDisposers.splice(0, effectDisposers.length)
       for (const dispose of pending.reverse()) dispose()
@@ -87,7 +87,7 @@ export interface RecordedResponse {
   json<T = unknown>(): T
 }
 
-/** 造一个记录写入的 ServerResponse 桩。 */
+/** Build a ServerResponse double that records writes. */
 export function fakeResponse(): ServerResponse & RecordedResponse {
   const recorded = {
     status: 0,
@@ -138,10 +138,10 @@ export interface FakeRequestInit {
   body?: string
 }
 
-/** 造一个可被 `for await` 读的 IncomingMessage 桩。 */
+/** Build an IncomingMessage double readable with `for await`. */
 export function fakeRequest(init: FakeRequestInit = {}): IncomingMessage {
   const body = init.body ?? ''
-  // 默认给回环 Host：路由器的 Host 围栏默认只信任回环（挡 DNS rebinding）
+  // Default to a loopback Host: the router's Host fence trusts only loopback by default (blocks DNS rebinding)
   const headers = { host: '127.0.0.1:3081', ...(init.headers ?? {}) }
   const stream = {
     method: init.method ?? 'GET',

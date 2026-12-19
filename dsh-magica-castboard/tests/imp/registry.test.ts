@@ -1,5 +1,6 @@
 /**
- * 助手注册表的单测：创建事务、幂等、名字唯一、模板缺失、改名、删除保留库。
+ * Unit tests for the assistant registry: creation transaction, idempotency, unique names,
+ * missing template, rename, and deletion keeping the library.
  */
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -62,16 +63,17 @@ describe('create', () => {
     assert.deepEqual(result.report.copied.includes('index.md'), true)
     assert.equal(readFileSync(join(dir, 'persona', 'person.md'), 'utf8').trim(), 'You are Knowledge Butler.')
     assert.equal(readFileSync(join(dir, 'skills.json'), 'utf8').trim(), '[]')
-    // `_template.md` 不复制
+    // `_template.md` is not copied
     assert.equal(existsSync(join(dir, 'memory', 'topics', '_template.md')), false)
     assert.equal(apps.byName('知识管家')?.appId, result.app.appId)
-    // 临时目录用完即清：新建成功后不留 `.staging`。
+    // Temp dir cleaned up when done: no `.staging` left after a successful creation.
     assert.equal(existsSync(join(partnerRoot(root), '.staging')), false)
   })
 
   it('adopts an existing library instead of overwriting it', async () => {
-    // 目录已被占用（外部迁移先落了库）：原地补缺、不覆盖，也不当成「本次新建」——
-    // 后面写账本失败时不能把别人的库删掉。
+    // Directory already occupied (an external migration landed the library first): fill gaps
+    // in place, do not overwrite, and do not count it as "newly created" — if the later ledger
+    // write fails, someone else's library must not be deleted.
     const appId = 'app-occupied'
     const dir = appDir(root, appId)
     ensureDir(dir)
@@ -81,9 +83,9 @@ describe('create', () => {
     assert.equal(result.ok, true)
     if (!result.ok) return
     assert.equal(result.created, true)
-    // 既有内容一个字节都不能动。
+    // Existing content must not change by a single byte.
     assert.equal(readFileSync(join(dir, 'persona', 'person.md'), 'utf8'), '既有的人格\n')
-    // 骨架补齐：scaffold 里那些文件现在应该在。
+    // Scaffold completed: the files from scaffold should now exist.
     assert.equal(existsSync(join(dir, 'skills.json')), true)
     assert.equal(existsSync(join(partnerRoot(root), '.staging')), false)
   })
@@ -158,7 +160,7 @@ describe('rename / retemplate / remove', () => {
     assert.deepEqual(updated.profile?.skills, [{ name: 'playwright', description: '打开网页看渲染' }])
     assert.equal(readFileSync(join(libraryDir, 'persona', 'person.md'), 'utf8'), '你是严谨的后端工程师。\n')
 
-    // 清空 persona 等于删掉文件（回落模板人格）。
+    // Clearing persona means deleting the file (falls back to the template persona).
     await apps.updateProfile(appId, { persona: '   ' })
     assert.equal(existsSync(join(libraryDir, 'persona', 'person.md')), false)
   })
@@ -208,26 +210,26 @@ describe('rename / retemplate / remove', () => {
   it('upgrades an owner recorded with a per-app open_id to a union_id', async () => {
     // An open_id owner can never match a group message under the same key, so the
     // upgrade to union_id must be allowed even though a "real" owner is already bound.
-    const created = await apps.create(makeApp({ account: { bot: 'bot-1', owner: 'Yuki (ou_6986abc)' } }))
+    const created = await apps.create(makeApp({ account: { bot: 'bot-1', owner: 'Alice (ou_example)' } }))
     assert.equal(created.ok, true)
     if (!created.ok) return
-    await apps.setOwner(created.app.appId, 'Yuki (on_77dedef)')
-    assert.equal(apps.get(created.app.appId)?.account.owner, 'Yuki (on_77dedef)')
+    await apps.setOwner(created.app.appId, 'Alice (on_example)')
+    assert.equal(apps.get(created.app.appId)?.account.owner, 'Alice (on_example)')
   })
 
   it('does not replace a union_id owner with another id', async () => {
-    const created = await apps.create(makeApp({ account: { bot: 'bot-1', owner: 'Yuki (on_77dedef)' } }))
+    const created = await apps.create(makeApp({ account: { bot: 'bot-1', owner: 'Alice (on_example)' } }))
     assert.equal(created.ok, true)
     if (!created.ok) return
     await apps.setOwner(created.app.appId, 'Someone else (on_0000000)')
-    assert.equal(apps.get(created.app.appId)?.account.owner, 'Yuki (on_77dedef)')
+    assert.equal(apps.get(created.app.appId)?.account.owner, 'Alice (on_example)')
   })
 
   it('replaces the bare bridge account with the real owner once', async () => {
     const created = await apps.create(makeApp())
     assert.equal(created.ok, true)
     if (!created.ok) return
-    await apps.setOwner(created.app.appId, 'Yuki (on_77dedef)', { overwrite: true })
-    assert.equal(apps.get(created.app.appId)?.account.owner, 'Yuki (on_77dedef)')
+    await apps.setOwner(created.app.appId, 'Alice (on_example)', { overwrite: true })
+    assert.equal(apps.get(created.app.appId)?.account.owner, 'Alice (on_example)')
   })
 })

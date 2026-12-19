@@ -1,8 +1,8 @@
 /**
- * client 半侧入口：注册字典 / 样式 / 控制器，并把设置页挂到 `settings.section`。
+ * Client-side entry: registers dictionaries / styles / controller and mounts the settings page on `settings.section`.
  *
- * 契约：`inject` 写 Cordis 服务名；组件不接触 ctx，`t` 由 slot 的 `locale: NS` 注入，
- * 活动状态由 slot 的 `inject`（hooks）派生。
+ * Contract: `inject` lists Cordis service names; components never touch ctx, `t` is injected by the slot's `locale: NS`,
+ * and live state is derived through the slot's `inject` (hooks).
  * @module dsh-magica-pwa/client
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -14,7 +14,7 @@ import { setupNavIcon } from './nav-icon.ts'
 import { PwaDesktopSection } from './PwaDesktopSection.tsx'
 import { installStyles } from './styles.ts'
 
-/** Cordis 服务依赖。 */
+/** Cordis service dependencies. */
 export const inject = ['slots', 'locale']
 
 interface ClientContextLike {
@@ -39,7 +39,7 @@ export function apply(ctx: Context): void {
   client.effect(() => installStyles(), 'dsh-magica-pwa: styles')
   client.effect(() => () => { controller.dispose() }, 'dsh-magica-pwa: controller')
 
-  // order 30：落在 settings 的 general(0) / models(10) / plugins(15) / ability(17) / agent-presets(20) 之后。
+  // order 30: comes after settings' general(0) / models(10) / plugins(15) / ability(17) / agent-presets(20).
   client.slots.inject('settings.section', () => client.slots.register({
     name: 'settings.section',
     id: 'pwa-desktop',

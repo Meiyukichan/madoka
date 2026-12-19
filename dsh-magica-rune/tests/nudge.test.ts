@@ -1,8 +1,8 @@
 /**
- * 「连续工具调用无文本输出」提醒的纯逻辑测试。
+ * Pure-logic tests for the "consecutive tool calls with no text output" nudge.
  *
- * 只测 `advance` / `hasTextOutput` / `isSubagentSession` / `buildContextMessage`：
- * 事件订阅与投递是接线，由 E2E 覆盖。
+ * Only `advance` / `hasTextOutput` / `isSubagentSession` / `buildContextMessage` are tested:
+ * event subscription and delivery are wiring, covered by E2E.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -16,7 +16,7 @@ const TIMING = { everyToolCalls: 7, remindEvery: 7 }
 const tool = (seq: number) => ({ type: 'tool/call', seq, data: { name: 'x' } })
 const text = (seq: number) => ({ type: 'assistant/message', seq, data: { message: { content: [{ type: 'text', text: 'done' }] } } })
 
-/** 依次喂事件，返回每一步的 `remind`（undefined 表示没触发）。 */
+/** Feed events in order and return each step's `remind` (undefined means no trigger). */
 function run(events: Array<{ type: string; seq?: number; data?: unknown }>, timing = TIMING) {
   let counters = EMPTY_COUNTERS
   const reminders: Array<string | undefined> = []
@@ -62,8 +62,8 @@ describe('advance：计数与触发', () => {
   })
 
   it('remindEvery=14 时：第一次提醒推迟到第 14 次，之后每 14 次一次', () => {
-    // remindEvery 是「两次提醒之间的最小间隔」，所以它 >= everyToolCalls 时，
-    // 第一次提醒发生在第 14 次（而不是第 7 次）。
+    // remindEvery is the "minimum gap between two reminders", so when it is >= everyToolCalls,
+    // the first reminder happens at the 14th call (not the 7th).
     const fourteen = run([...Array.from({ length: 14 }, (_, i) => tool(i + 1))], { everyToolCalls: 7, remindEvery: 14 })
     assert.equal(fourteen.reminders.filter(Boolean).length, 1, '14 次里提醒一次')
     assert.match(String(fourteen.reminders[13]), /14 consecutive tool calls/)
@@ -137,7 +137,7 @@ describe('nudgeText / buildContextMessage', () => {
     assert.match(first, /1-3 sentences/)
     assert.match(second, /previous nudge was ignored/)
     assert.match(third, /Reminder #3/)
-    // 三次都点明「连续 N 次没有文本」
+    // All three state "N consecutive calls without text"
     for (const text of [first, second, third]) assert.match(text, /consecutive tool calls|tool calls in a row/)
   })
 
@@ -152,7 +152,7 @@ describe('nudgeText / buildContextMessage', () => {
       { type: 'assistant/message', seq: 31, data: { message: { content: [{ type: 'text', text: '汇报' }] } } },
       ...Array.from({ length: 7 }, (_, i) => tool(32 + i)),
     ])
-    // 归零后从 1 开始数：第 7 次要达到 7 才触发（阈值 7），语气回到 level 1
+    // After reset, counting starts at 1: the reminder fires once the count reaches 7 (threshold 7), with tone back at level 1
     assert.match(String(after.reminders[after.reminders.length - 1] ?? ''), /1-3 sentences/)
   })
 
@@ -177,7 +177,7 @@ describe('nudgeText / buildContextMessage', () => {
 
 describe('默认值', () => {
   it('Config 里的默认是 15 次（不是 7 次）', () => {
-    // 不 import config.ts：单测环境没有 @deepseek-ai/schemastery（那是 typecheck-only 的 peer）。
+    // Do not import config.ts: the unit-test environment has no @deepseek-ai/schemastery (a typecheck-only peer).
     const source = readFileSync(new URL('../src/config.ts', import.meta.url), 'utf8')
     assert.match(source, /everyToolCalls: z\.number\(\)\.default\(15\)/)
     assert.match(source, /remindEvery: z\.number\(\)\.default\(15\)/)

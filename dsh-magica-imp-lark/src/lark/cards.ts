@@ -1,14 +1,14 @@
 /**
- * 飞书卡片：问题选择（单选/多选）、审批、回答回执。
+ * Feishu cards: question selection (single/multi), approvals, and answer receipts.
  *
- * 统一用**卡片 JSON 2.0**（`schema:'2.0'` + `config` + `header` + `body.elements`），
- * 与 `docs/dm-assistant-report.md` §4.3、`docs/group-assistant-report.md` 里验证通过的骨架一致。
- * 交互回调走 `card.action.trigger`；返回 `{ toast, card: { type: 'raw', data } }` 原地更新。
+ * All use **card JSON 2.0** (`schema:'2.0'` + `config` + `header` + `body.elements`),
+ * matching the skeletons verified in `docs/dm-assistant-report.md` §4.3 and `docs/group-assistant-report.md`.
+ * Interaction callbacks use `card.action.trigger`; return `{ toast, card: { type: 'raw', data } }` for in-place updates.
  *
- * 两条易错点（真机踩过，勿改回去）：
- * - 单选按钮放 `body.elements` 里、用 `behaviors[].value` 带身份；
- * - 多选必须 `form` + `checker` + `submit` 按钮（`form_action_type:'submit'`），
- *   提交回调靠 `behaviors.value` 拿 interaction id、靠 `form_value.chk_N` 拿勾选值。
+ * Two pitfalls (hit in real testing — do not revert):
+ * - Single-select buttons go in `body.elements` and carry identity via `behaviors[].value`;
+ * - Multi-select requires `form` + `checker` + a `submit` button (`form_action_type:'submit'`),
+ *   and the submit callback gets the interaction id from `behaviors.value` and checked values from `form_value.chk_N`.
  *
  * @module dsh-magica-imp-lark/lark/cards
  */
@@ -23,13 +23,13 @@ export interface QuestionCardInput {
   readonly title: string
   readonly question: string
   readonly options: readonly QuestionOption[]
-  /** 允许自定义输入（额外一项）。 */
+  /** Allow custom input (one extra item). */
   readonly allowCustom?: boolean
-  /** 多选。 */
+  /** Multi-select. */
   readonly multiple?: boolean
 }
 
-/** 2.0 卡片外壳。 */
+/** 2.0 card shell. */
 function card2(header: { title: string; template: string }, elements: readonly Record<string, unknown>[]): Record<string, unknown> {
   return {
     schema: '2.0',
@@ -39,7 +39,7 @@ function card2(header: { title: string; template: string }, elements: readonly R
   }
 }
 
-/** 2.0 交互按钮：身份放在 `behaviors[].value`。 */
+/** 2.0 interactive button: identity lives in `behaviors[].value`. */
 function actionButton(
   label: string,
   value: Record<string, unknown>,
@@ -56,14 +56,14 @@ function actionButton(
 
 export function questionCard(input: QuestionCardInput): Record<string, unknown> {
   const carry = { action: 'imp_pick', interaction_id: input.interactionId } as const
-  // 标题与正文常常是同一句话（imp 的 title 就取自 question）：重复时只留标题。
+  // Title and body are often the same sentence (imp takes title from question): keep only the title when duplicated.
   const bodyText = input.question.trim() === input.title.trim() ? '' : input.question
   const elements: Record<string, unknown>[] = bodyText === ''
     ? []
     : [{ tag: 'div', text: { tag: 'lark_md', content: `**${bodyText}**` } }]
 
   if (input.multiple === true) {
-    // 多选：form + checker + 提交（勾选态由客户端管理，提交时一次性回传 form_value）。
+    // Multi-select: form + checker + submit (checked state is managed client-side and submitted all at once as form_value).
     const checkers = input.options.map((option, index) => ({
       tag: 'checker',
       name: `chk_${String(index)}`,

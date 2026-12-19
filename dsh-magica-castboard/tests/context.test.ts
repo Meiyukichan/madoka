@@ -1,5 +1,6 @@
 /**
- * 提示词与具名上下文：静态段、任务 references、验收轮、router / 肖像材料与转义。
+ * Prompts and named context: static sections, task references, acceptance rounds, router /
+ * portrait material, and escaping.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -214,11 +215,11 @@ test('comments：插件附注作为 comment 的同级节点输出，正文与附
   assert.ok(xml.includes(
     '\n  <reminder>\n    Rule &lt;one&gt; &amp; two\n    Rule two\n  </reminder>\n',
   ))
-  // 与 <reply> 同级：在 </comment> 之后、</issue_comments> 之前。
+  // Sibling of <reply>: after </comment> and before </issue_comments>.
   assert.ok(xml.indexOf('</comment>') < xml.indexOf('<reminder>'))
   assert.ok(xml.indexOf('</reminder>') < xml.indexOf('</issue_comments>'))
 
-  // 没有附注的评论不会凭空多出节点；正文里的同名标签仍是普通文本。
+  // Comments without annotations do not gain extra nodes out of nowhere; same-named tags in the body remain plain text.
   const plain = commentsXml('11111111-1111-4111-8111-111111111111', [
     threadComment({ id: 'c-plain', body: '普通正文 <reminder>不是结构</reminder>' }),
   ], 'assignee', undefined, commentId => annotations.get(commentId))
@@ -285,7 +286,7 @@ test('user 消息：router / 分发 / 执行指令', () => {
   assert.ok(dispatch.includes('<target project="42" assignee="user-123"/>'))
   assert.ok(dispatch.includes('<request>拆两件事</request>'))
 
-  // `userInstruction` 是 task-derive.effectivePrompt 的别名：正文为空退标题。
+  // `userInstruction` is an alias of task-derive's effectivePrompt: empty body falls back to the title.
   const task = taskRecord({ id: 't-1', title: '修复', detail: '现象…' })
   const prompt = effectivePrompt(task)
   assert.equal(prompt, '现象…')

@@ -1,11 +1,11 @@
 /**
- * lark 的「我的助手」面板（client 半侧）：注册到 imp 的 tab 列表。
+ * lark's "My assistants" panel (client half): registered into imp's tab list.
  *
- * 包含两层视图：
- * - 列表：已连接助手 + ··· 菜单（编辑/断开/重连/白名单/删除）
- * - 创建向导：命名 + 人格设定 + 技能库（多选 skill，展示 name → description）+ 生成二维码
+ * Contains two levels of view:
+ * - List: connected assistants + a ··· menu (edit / disconnect / reconnect / allowlist / delete)
+ * - Creation wizard: name + persona + skill library (multi-select skills showing name → description) + QR code generation
  *
- * 飞书 tab 下的全部 UI 与动作都由 lark 插件提供；数据来自 lark host 的 `/lark-api`。
+ * All UI and actions under the Feishu tab are provided by the lark plugin; data comes from the lark host's `/lark-api`.
  *
  * @module @meiyukichan/dsh-magica-imp-lark/client
  */
@@ -112,7 +112,7 @@ interface AssistantState {
   readonly connected: boolean
   readonly error?: string
   readonly allowlist: readonly string[]
-  /** 用户是否确认过「空白名单 = 任意飞书用户都能驱动本机 Agent」；未确认时入站一律被拒。 */
+  /** Whether the user acknowledged that "an empty allowlist = any Feishu user can drive the local Agent"; until then all inbound messages are rejected. */
   readonly allowlistAcknowledged?: boolean
   readonly persona?: string
   readonly skills?: readonly string[]
@@ -148,7 +148,7 @@ const CSS = `
 .imp-lark-menuItem { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; font: inherit; font-size: 13px; line-height: 20px; text-align: left; color: var(--dsw-alias-label-primary); background: transparent; cursor: pointer; }
 .imp-lark-menuItem:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .imp-lark-menuItem.danger { color: var(--dsw-alias-state-error); }
-/* 助手列表：卡片之间留出间距，底部与操作按钮区也留一点空隙。 */
+/* Assistant list: spacing between cards, plus a little gap at the bottom and around the action buttons. */
 .imp-lark-list { display: flex; flex-direction: column; gap: 10px; }
 .imp-lark-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .imp-lark-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 112px; padding: 6px 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); cursor: pointer; white-space: nowrap; }
@@ -223,8 +223,8 @@ function LarkPanel(): React.ReactElement {
   const [editTarget, setEditTarget] = React.useState<string | undefined>(undefined)
   const [name, setName] = React.useState('')
   const [persona, setPersona] = React.useState('')
-  // 创建时选一次可见范围：默认「所有人可用」（群成员自由发言的原设计），点「生成二维码」
-  // 这一步就是明确确认；选「仅白名单」则要等填了 union_id 才收消息。
+  // Visibility is chosen once at creation: default "open to everyone" (the original design of free member speech); clicking "Generate QR code"
+  // is the explicit acknowledgment. Choosing "allowlist only" means waiting for union_ids before receiving messages.
   const [openToEveryone, setOpenToEveryone] = React.useState(true)
   const [skills, setSkills] = React.useState<readonly SkillInfo[]>([])
   const [picked, setPicked] = React.useState<readonly string[]>([])
@@ -363,7 +363,7 @@ function LarkPanel(): React.ReactElement {
     }
   }
 
-  /** 提交时把选中的技能补上描述：`skills.json` 需要 `{ name, description }`。 */
+  /** On submit, fill in descriptions for the selected skills: `skills.json` needs `{ name, description }`. */
   const pickedSkills = (): SkillInfo[] => picked
     .map(name => skills.find(skill => skill.name === name))
     .filter((skill): skill is SkillInfo => skill !== undefined)
@@ -549,8 +549,8 @@ function LarkPanel(): React.ReactElement {
           assistant.connected ? copy.connected : copy.disconnected)),
       React.createElement('div', { className: 'imp-lark-meta' },
         `${copy.channel} · ${copy.online(assistant.sessions)}${assistant.error === undefined ? '' : ` · ${assistant.error}`}`),
-      // 空白名单 = 对全飞书开放。确认之前入站一律被拒，所以这里必须给出明确提示与一键确认，
-      // 而不是让用户以为「装好就能用」却收不到任何消息。
+      // An empty allowlist = open to all of Feishu. Until acknowledged, all inbound messages are rejected, so this must show a clear notice and a one-click acknowledgment,
+      // rather than letting the user think "it works once installed" while receiving nothing.
       assistant.allowlist.length === 0 && assistant.allowlistAcknowledged !== true
         ? React.createElement('div', { className: 'imp-lark-warning' },
             React.createElement('div', { className: 'imp-lark-warningText' }, copy.openWarning),

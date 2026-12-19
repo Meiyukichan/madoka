@@ -1,12 +1,12 @@
-﻿/**
+/**
  * Dev driver: feed one inbound message into **lark** (same ingest path as a real Feishu push).
  *
- * 只在 `DSH_LARK_DEV_INJECT=1`（或 config.devInject）时可用；它让脚本在不伪造飞书
- * 用户身份的前提下，跑通「消息 → imp → castboard → 会话 → imp_response → 飞书」整条链路：
- * 回复会真的发到 `--chat` 指定的会话里。
+ * Only available with `DSH_LARK_DEV_INJECT=1` (or config.devInject); it lets scripts run the whole chain
+ * "message → imp → castboard → session → imp_response → Feishu" without faking a Feishu user identity:
+ * replies are really sent to the chat given by `--chat`.
  *
  * Usage:
- *   node tools/inject.mjs --chat oc_xxx --text "你好" [--app cli_xxx] [--group] [--port 3085]
+ *   node tools/inject.mjs --chat oc_xxx --text "hello" [--app cli_xxx] [--group] [--port 3085]
  */
 function argOf(name) {
   const index = process.argv.indexOf(`--${name}`)

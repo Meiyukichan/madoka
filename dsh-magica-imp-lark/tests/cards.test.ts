@@ -1,4 +1,4 @@
-﻿import test from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { answeredCard, questionCard } from '../src/lark/cards.ts'
@@ -7,7 +7,7 @@ function elementsOf(card: Record<string, unknown>): Array<Record<string, unknown
   return ((card.body as { elements?: Array<Record<string, unknown>> } | undefined)?.elements) ?? []
 }
 
-/** 递归收集所有按钮的 `behaviors[].value`（2.0 按钮可能在 form 里）。 */
+/** Recursively collect `behaviors[].value` from all buttons (2.0 buttons may live inside a form). */
 function buttonValues(card: Record<string, unknown>): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = []
   const walk = (elements: readonly Record<string, unknown>[]): void => {

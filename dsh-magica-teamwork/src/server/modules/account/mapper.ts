@@ -1,4 +1,4 @@
-/** 账号模块的数据访问（唯一碰 SQL 的地方） */
+/** Data access for the account module (the only place that touches SQL) */
 import type { DatabaseSync } from 'node:sqlite'
 import { row, rows } from '../../db/rows.js'
 
@@ -54,7 +54,7 @@ export class AccountMapper {
     return row<{ c: number }>(this.db.prepare('SELECT count(*) AS c FROM dsh_teamwork_account').get())!.c
   }
 
-  /** 插入账号；**首个账号自动成为 administrator**。调用方负责事务。 */
+  /** Insert account; **the first account automatically becomes administrator**. Caller owns the transaction. */
   insertFirstAware(accountId: string, displayName: string | null, accountToken: string, now: string): AccountRow {
     this.db
       .prepare(

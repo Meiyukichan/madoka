@@ -1,6 +1,6 @@
 /**
- * 探测：群信息 / 群成员 / 群历史消息是否可以拿到。
- * 用法：node tools/probe-group.mjs [chat_id]
+ * Probe: whether group info / group members / group history are accessible.
+ * Usage: node tools/probe-group.mjs [chat_id]
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

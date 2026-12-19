@@ -1,4 +1,4 @@
-# 单包工程：'.' 必须在列表里，否则 pnpm 不认为它是 workspace 成员。
+# Single-package project: '.' must be in the list, otherwise pnpm does not treat it as a workspace member.
 packages:
   - '.'
 autoInstallPeers: false

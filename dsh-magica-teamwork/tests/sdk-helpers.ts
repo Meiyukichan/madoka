@@ -1,7 +1,7 @@
 /**
- * 真机测试的共用脚手架：起一个真服务端 + 造 N 个已登录 client。
+ * Shared scaffolding for real-server tests: start a real server + create N signed-in clients.
  *
- * 与 `helpers.ts`（旧 CastboardClient 专用）分开：这里只依赖**新 SDK**。
+ * Kept separate from `helpers.ts` (legacy CastboardClient only): this file depends only on the **new SDK**.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,7 +12,7 @@ import { createCastboardClient, type CastboardClient } from '../src/sdk/index.js
 
 export const PASSWORD = 'correct horse battery'
 
-/** 起服务 + 返回基址 */
+/** Start the server and return its base URL */
 export async function bootServer(): Promise<{
   server: Awaited<ReturnType<typeof startServer>>
   baseUrl: string
@@ -30,7 +30,7 @@ export async function bootServer(): Promise<{
   }
 }
 
-/** 造一个持久化 client（每个 client 独立临时凭据目录，避免互相覆盖） */
+/** Build a persisting client (each client gets its own temp credential dir so they do not overwrite each other) */
 export function makeClient(baseUrl: string, extra: Parameters<typeof createCastboardClient>[0] = {}): CastboardClient {
   return createCastboardClient({
     baseUrl,
@@ -39,7 +39,7 @@ export function makeClient(baseUrl: string, extra: Parameters<typeof createCastb
   })
 }
 
-/** 注册并返回已登录 client（首个账号自动 administrator） */
+/** Register and return a signed-in client (the first account is automatically administrator) */
 export async function registeredClient(baseUrl: string, accountId: string): Promise<CastboardClient> {
   const client = makeClient(baseUrl)
   const registered = await client.auth.register({ accountId, password: PASSWORD, displayName: accountId })

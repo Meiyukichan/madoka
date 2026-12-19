@@ -1,9 +1,9 @@
 /**
- * issue.comment（C7–C10）：追加 / 列表 / 全局增量 / 游标。
+ * issue.comment (C7–C10): append / list / global increment / cursor.
  *
- * 两个"必须由本层做的事"：
- *  - `cursor()` 把协议形状 `{ maxId }` 折成 `number`（组合层与调用方都按数字用）；
- *  - `listSince()` 的 `limit` 夹到 `[1, 2000]`、默认 500（与服务端一致）。
+ * Two things this layer must do:
+ *  - `cursor()` folds the protocol shape `{ maxId }` into a `number` (both the composite layer and callers treat it as a number);
+ *  - `listSince()` clamps `limit` to `[1, 2000]`, default 500 (consistent with the server).
  */
 
 import type { CastboardTransport } from '../transport.js'
@@ -11,22 +11,22 @@ import { castboardOk, type CastboardResult } from '../result.js'
 import type { CastboardComment, CastboardCommentIncrement, CastboardCommentIncrementQuery, CastboardCommentInput } from '../types.js'
 import { checkIssueId, pick } from '../wire.js'
 
-/** 增量评论默认条数（与服务端 `api-design` §5.7 一致） */
+/** Default increment size for incremental comments (consistent with server `api-design` §5.7) */
 export const CASTBOARD_COMMENT_INCREMENT_DEFAULT_LIMIT = 500
-/** 增量评论上限 */
+/** Maximum increment size for incremental comments */
 export const CASTBOARD_COMMENT_INCREMENT_MAX_LIMIT = 2000
 
-/** C9 允许的键（**没有 `author`**：它由 token 决定） */
+/** Keys allowed for C9 (**no `author`**: it is determined by the token) */
 const COMMENT_KEYS = ['content', 'commentId', 'commentAt', 'commentRole', 'commentAuthorType'] as const
 
 export class CastboardCommentApi {
   constructor(private readonly transport: CastboardTransport) {}
 
   /**
-   * C9 `POST /issues/{issueId}/comments`：追加一条评论。
+   * C9 `POST /issues/{issueId}/comments`: append a comment.
    *
-   * **同 `commentId` 幂等**（服务端返回已存在的那条，HTTP 200 而不是 201）。
-   * 重试必须复用同一个 `commentId`。
+   * **Idempotent per `commentId`** (the server returns the existing one, HTTP 200 rather than 201).
+   * Retries must reuse the same `commentId`.
    */
   async add(issueId: string, comment: CastboardCommentInput): Promise<CastboardResult<CastboardComment>> {
     const checked = checkIssueId(issueId, 'issue.comment.add')
@@ -45,7 +45,7 @@ export class CastboardCommentApi {
     return this.transport.call<CastboardComment>('issueCommentAdd', { issueId }, { body })
   }
 
-  /** C10 `GET /issues/{issueId}/comments`：某条 issue 的全部评论（不分页，`created_at ASC`） */
+  /** C10 `GET /issues/{issueId}/comments`: all comments of one issue (not paginated, `created_at ASC`) */
   async list(issueId: string): Promise<CastboardResult<CastboardComment[]>> {
     const checked = checkIssueId(issueId, 'issue.comment.list')
     if (checked !== null) return checked
@@ -54,7 +54,7 @@ export class CastboardCommentApi {
     return castboardOk(result.status, Array.isArray(result.data) ? result.data : [])
   }
 
-  /** C7 `GET /issues/comments`：全局增量（自增 id 游标；`limit` 默认 500、上限 2000） */
+  /** C7 `GET /issues/comments`: global increment (auto-increment id cursor; `limit` default 500, max 2000) */
   async listSince(query: CastboardCommentIncrementQuery = {}): Promise<CastboardResult<CastboardCommentIncrement>> {
     const rawLimit = typeof query.limit === 'number' && Number.isFinite(query.limit) ? Math.floor(query.limit) : CASTBOARD_COMMENT_INCREMENT_DEFAULT_LIMIT
     const limit = rawLimit < 1 ? CASTBOARD_COMMENT_INCREMENT_DEFAULT_LIMIT : rawLimit > CASTBOARD_COMMENT_INCREMENT_MAX_LIMIT ? CASTBOARD_COMMENT_INCREMENT_MAX_LIMIT : rawLimit
@@ -63,7 +63,7 @@ export class CastboardCommentApi {
       query: { sinceId, limit },
     })
     if (!result.ok) return result
-    // 兼容 `{items,nextSinceId,hasMore}` 与裸数组两种形状（旧实现的经验）
+    // Supports both `{items,nextSinceId,hasMore}` and a bare array (lesson from the old implementation)
     if (Array.isArray(result.data)) {
       const items = result.data
       const nextSinceId = items.length === 0 ? sinceId : items[items.length - 1]!.id
@@ -79,10 +79,10 @@ export class CastboardCommentApi {
   }
 
   /**
-   * C8 `GET /issues/comments/cursor`：当前最大评论 id。
+   * C8 `GET /issues/comments/cursor`: current maximum comment id.
    *
-   * **协议回 `{ maxId }`，这里折成 `number`**（首次运行 / 本地游标丢失时用它当起点，
-   * 避免 `sinceId=0` 扫全表）。
+   * **The protocol returns `{ maxId }`; fold it into a `number`** (use it as the starting point on
+   * first run / when the local cursor is lost, avoiding a full-table scan with `sinceId=0`).
    */
   async cursor(): Promise<CastboardResult<number>> {
     const result = await this.transport.call<{ maxId?: number } | number>('issueCommentCursor')

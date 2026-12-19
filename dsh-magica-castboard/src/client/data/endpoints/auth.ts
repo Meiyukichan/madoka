@@ -1,7 +1,7 @@
 /**
- * 认证面：登录状态、登录、登出。
+ * Auth surface: login state, login, logout.
  *
- * `password` 只在本机 HTTP 通道上发送一次；SDK 落盘的是派生凭据，接口从不回传 token。
+ * `password` is sent once over the local HTTP channel only; the SDK stores a derived credential on disk, and the API never returns a token.
  *
  * @module dsh-magica-castboard/client/data/endpoints/auth
  */

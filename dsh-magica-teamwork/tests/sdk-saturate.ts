@@ -1,16 +1,16 @@
 /**
- * SDK 饱和测试（真机）：**起本地服务 → 用 SDK 打满每个端点 + 每个组合方法 + 各类失败场景**。
+ * SDK saturation test (real run): **start a local service → hit every endpoint + every composite method + every failure scenario with the SDK**.
  *
- * 它不是单测的替代品，而是"上线前的总验收"：
- *  1. **端点覆盖**：49 条协议端点（端点表）逐条命中（用 `onRequest` 钩子把真实请求反查到端点名）；
- *  2. **方法覆盖**：8 个原子分组 + 24 个组合方法 + E1 全部调用；
- *  3. **场景覆盖**：成功路径 + 鉴权/校验/冲突/幂等/分页/归档/上限/降级等失败路径；
- *  4. **报告**：打印覆盖率与失败清单，有失败或未覆盖 → 进程退出码 1。
+ * It is not a substitute for unit tests, but the "pre-release total acceptance":
+ *  1. **Endpoint coverage**: hit all 49 protocol endpoints (endpoint table) one by one (use the `onRequest` hook to map real requests back to endpoint names);
+ *  2. **Method coverage**: call all 8 atomic groups + 24 composite methods + E1;
+ *  3. **Scenario coverage**: success paths + auth/validation/conflict/idempotency/pagination/archive/limit/degradation failure paths;
+ *  4. **Report**: print coverage and failure list; any failure or uncovered item → process exit code 1.
  *
- * 用法：
- *   node scripts/sdk-saturate.mjs                 # 自己起本地服务（随机端口 + 临时目录）
- *   node scripts/sdk-saturate.mjs --url <baseUrl> # 打已部署的服务（第三方实现验收）
- *   node scripts/sdk-saturate.mjs --verbose       # 逐步打印
+ * Usage:
+ *   node scripts/sdk-saturate.mjs                 # starts its own local service (random port + temp dir)
+ *   node scripts/sdk-saturate.mjs --url <baseUrl> # target a deployed service (third-party implementation acceptance)
+ *   node scripts/sdk-saturate.mjs --verbose       # print step by step
  */
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -32,7 +32,7 @@ const PASSWORD2 = 'another good passphrase'
 const PASSWORD_OLD = PASSWORD
 
 // ────────────────────────────────────────────────────────────────────────────
-// 结果收集
+// Result collection
 // ────────────────────────────────────────────────────────────────────────────
 
 interface CheckResult {
@@ -64,7 +64,7 @@ function fail(name: string, fail_: { code?: string; status?: number; ok?: boolea
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 端点覆盖：把真实请求反查到端点名
+// Endpoint coverage: map real requests back to endpoint names
 // ────────────────────────────────────────────────────────────────────────────
 
 const ENDPOINT_MATCHERS: { name: string; method: string; re: RegExp }[] = Object.entries(CASTBOARD_ENDPOINTS).map(
@@ -79,7 +79,7 @@ const ENDPOINT_MATCHERS: { name: string; method: string; re: RegExp }[] = Object
 
 const covered = new Set<string>()
 
-/** 端点表里的 path 是**相对前缀**的；`onRequest` 报的是完整 pathname，这里先剥前缀 */
+/** Endpoint paths in the table are **relative to the prefix**; `onRequest` reports the full pathname, so strip the prefix first */
 let requestPrefix = ''
 
 function observe(method: string, fullPath: string): void {
@@ -91,7 +91,7 @@ function observe(method: string, fullPath: string): void {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 环境
+// Environment
 // ────────────────────────────────────────────────────────────────────────────
 
 interface Harness {
@@ -129,7 +129,7 @@ function client(baseUrl: string, extra: CastboardClientOptions = {}): CastboardC
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 主流程
+// Main flow
 // ────────────────────────────────────────────────────────────────────────────
 
 export interface SaturationReport {
@@ -172,42 +172,42 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const meA = await alice.auth.me()
     eq('me.accountId', meA.ok ? meA.data.accountId : '(fail)', 'sat-alice')
 
-    // 重复注册 → 409
+    // Duplicate registration → 409
     const dup = await track(client(baseUrl)).auth.register({ accountId: 'sat-alice', password: PASSWORD })
     fail('重复注册 → account_exists', dup, 'account_exists', 409)
 
-    // 错密码 → 401 invalid_credentials
+    // Wrong password → 401 invalid_credentials
     const badLogin = await track(client(baseUrl)).auth.login({ accountId: 'sat-alice', password: 'wrong password!!' })
     fail('错密码 → invalid_credentials', badLogin, 'invalid_credentials', 401)
 
-    // 登录既有账号
+    // Sign in to an existing account
     const relogin = track(client(baseUrl))
     const loginOk = await relogin.auth.login({ accountId: 'sat-alice', password: PASSWORD })
     check('login 成功', loginOk.ok)
     eq('登录返回同一 accountToken', loginOk.ok ? loginOk.data.accountToken : '', alice.accountToken ?? '')
 
-    // 查账号（administrator）
+    // Look up an account (administrator)
     const lookup = await alice.auth.lookupAccount('sat-bob')
     check('lookupAccount 存在', lookup.ok && lookup.data.exists === true)
     const lookupMissing = await alice.auth.lookupAccount('no-such-account')
     check('lookupAccount 不存在', lookupMissing.ok && lookupMissing.data.exists === false)
 
-    // 非管理员调用 admin 端点 → 403（本地拦，零请求）
+    // Non-admin calls an admin endpoint → 403 (blocked locally, zero requests)
     const bobAdmin = await bob.admin.accounts()
     fail('非管理员 admin 端点 → forbidden', bobAdmin, 'forbidden', 403)
 
-    // 未登录 client → login_required（本地，零请求）
+    // Anonymous client → login_required (local, zero requests)
     const anon = track(client(baseUrl))
     const anonCall = await anon.castboardMyProjects()
     fail('未登录 → login_required', anonCall, 'login_required', 401)
 
-    // 错密钥 → 401 unauthorized → login_required，并且内存会话被清
+    // Wrong key → 401 unauthorized → login_required, and the in-memory session is cleared
     const forged = track(client(baseUrl, { credentials: { accountId: 'sat-alice', accountToken: 'f'.repeat(64), ttlSeconds: 3600 } }))
     const forgedMe = await forged.auth.me()
     fail('伪造密钥 → login_required', forgedMe, 'login_required', 401)
     check('伪造密钥后内存会话被清', forged.accountToken === null)
 
-    // 改密码 → 拿新密钥 → 旧密钥失效
+    // Change password → new key → old key stops working
     const oldToken = alice.accountToken ?? ''
     const changed = await alice.auth.changePassword({ oldPassword: PASSWORD_OLD, newPassword: PASSWORD2 })
     check('changePassword 成功', changed.ok)
@@ -218,7 +218,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const reChanged = await alice.auth.changePassword({ oldPassword: PASSWORD2, newPassword: PASSWORD })
     check('改回原密码', reChanged.ok)
 
-    // 登出（清本地会话）→ 后续调用 login_required
+    // Logout (clears local session) → later calls return login_required
     const logoutClient = track(client(baseUrl))
     await logoutClient.auth.login({ accountId: 'sat-bob', password: PASSWORD })
     const loggedOut = await logoutClient.auth.logout()
@@ -226,7 +226,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     check('logout 后不再是 authenticated', logoutClient.state !== 'authenticated', `state=${logoutClient.state}`)
 
     if (harness.server !== undefined) {
-      // 凭据文件持久化：写盘 → 新 client 复用 → 换 serverKey 不复用
+      // Credential file persistence: write to disk → new client reuses → changing serverKey does not reuse
       home = mkdtempSync(join(tmpdir(), 'dsh-teamwork-creds-'))
       const persisted = createCastboardClient({
         baseUrl,
@@ -242,7 +242,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
       eq('新 client 从凭据文件恢复会话', restored.state, 'authenticated')
       const restoredMe = await restored.auth.me()
       check('恢复后的会话可用', restoredMe.ok)
-      // 端口不同的 baseUrl → 不复用
+      // A baseUrl with a different port → not reused
       const otherServerKey = createCastboardClient({ baseUrl: `${baseUrl}-other`, home })
       check('serverKey 不匹配 → 不复用凭据', otherServerKey.state !== 'authenticated')
       await persisted.dispose()
@@ -258,16 +258,16 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const projectId = project.ok ? project.data.id : 0
     check('project.owner = 创建人', project.ok && project.data.owner === 'sat-alice')
 
-    // 项目名重复 → 409
+    // Duplicate project name → 409
     const dupProject = await alice.teamwork.project.create({ name: '饱和项目' })
     fail('重名 → project_name_exists', dupProject, 'project_name_exists', 409)
 
-    // 非法 visibility → 本地 400
-    // @ts-expect-error 故意传非法值
+    // Invalid visibility → local 400
+    // @ts-expect-error deliberately pass an invalid value
     const badVisibility = await alice.teamwork.project.create({ name: 'x1', visibility: 'secret' })
     fail('非法 visibility → invalid_visibility', badVisibility, 'invalid_visibility', 400)
 
-    // owner 不可指定 → 本地 400
+    // owner cannot be specified → local 400
     const withOwner = await alice.teamwork.project.create({ name: 'x2', owner: 'sat-bob' })
     fail('指定 owner → invalid_body', withOwner, 'invalid_body', 400)
 
@@ -278,7 +278,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const projectDetail = await alice.teamwork.project.detail(projectId)
     check('project.detail 含 members', projectDetail.ok && projectDetail.data.members.length === 1)
 
-    // 成员：加 manager / 加 owner 被拒 / 非法角色 / 移除 owner 被拒
+    // Members: add manager / owner grant rejected / invalid role / owner removal rejected
     const addBob = await alice.teamwork.project.memberAdd(projectId, { accountId: 'sat-bob', role: 'manager' })
     check('memberAdd manager 成功', addBob.ok, addBob.ok ? '' : `${addBob.code}: ${addBob.reason}`)
     const addOwner = await alice.teamwork.project.memberAdd(projectId, { accountId: 'sat-bob', role: 'owner' as never })
@@ -293,7 +293,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const managerOnly = await alice.castboardProjectMembers(projectId, { manager: true })
     check('castboardProjectMembers({manager}) 过滤', managerOnly.ok && managerOnly.data.length === 2)
 
-    // 归档 → 只读
+    // Archive → read-only
     const archived = await alice.teamwork.project.update(projectId, { status: 'archived' })
     check('project.update → archived', archived.ok && archived.data.status === 'archived')
     const archWrite = await alice.teamwork.project.update(projectId, { description: '不许改' })
@@ -301,13 +301,13 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const unarchived = await alice.teamwork.project.update(projectId, { status: 'active' })
     check('project.update → active（可还原）', unarchived.ok)
 
-    // 转让 owner（Bob 先升 leader 才能接 public；此处 private 不限）
+    // Transfer owner (Bob must first be promoted to leader to take over a public project; private is unrestricted here)
     const transfer = await alice.teamwork.project.transferOwner(projectId, 'sat-bob')
     check('transferOwner → sat-bob', transfer.ok && transfer.data.owner === 'sat-bob')
     const transferBack = await bob.teamwork.project.transferOwner(projectId, 'sat-alice')
     check('transferOwner 回退给 sat-alice', transferBack.ok)
 
-    // 有 issue 的项目不能删（放在创建 issue 之后测）
+    // A project with issues cannot be deleted (tested after creating issues)
 
     // ════════════════════════════════════════════════════════════════════
     begin('设备与工作区')
@@ -318,7 +318,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     check('device.list 只含 active', devices.ok && devices.data.every((d) => d.status === 'active'))
     const devMine = await alice.teamwork.device.mine({ pageNum: 1, pageSize: 10 })
     check('teamwork.device.mine 分页', devMine.ok && devMine.data.pageNum === 1)
-    // 空同步 = 全部下线
+    // Empty sync = all offline
     const emptySync = await alice.device.sync([])
     check('device.sync([]) 把设备下线', emptySync.ok && emptySync.data.deactivated >= 1)
     const afterDown = await alice.device.list()
@@ -327,7 +327,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     check('重新上线成功', resync.ok && resync.data.synced >= 1)
     const badDevice = await alice.device.sync([{ host: '' }])
     fail('空 host → invalid_body', badDevice, 'invalid_body', 400)
-    // 删设备（自己刚上报的 + 不存在的）
+    // Delete devices (the one just reported + a non-existent one)
     const mineAll = await alice.teamwork.device.mine({ pageNum: 1, pageSize: 50 })
     const ownDevice = mineAll.ok ? mineAll.data.items.find((d) => d.host === '10.5.5.5') : undefined
     if (ownDevice !== undefined) {
@@ -412,7 +412,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const miss = await alice.issue.get('sat-no-such-issue')
     fail('不存在 → issue_not_found', miss, 'issue_not_found', 404)
 
-    // 列表过滤 + 分页夹取
+    // List filtering + pagination clamping
     const byStatus = await alice.issue.list({ status: 'pending', pageSize: 1000 })
     check('issue.list pageSize 夹到 200', byStatus.ok && byStatus.data.pageSize === 200)
     const byProject = await alice.issue.list({ projectId, pageNum: 1, pageSize: 5 })
@@ -424,7 +424,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const badStatus = await alice.issue.list({ status: 'nope' as never })
     fail('非法 status → invalid_status', badStatus, 'invalid_status', 400)
 
-    // 覆盖（部分字段 + 清空 detail）
+    // Overwrite (partial fields + clear detail)
     const replaced = await alice.issue.replace(issueId, { urgency: 'relaxed' })
     check('issue.replace 只改 urgency', replaced.ok && replaced.data.urgency === 'relaxed')
     const cleared = await alice.issue.replace(issueId, { detail: null })
@@ -432,7 +432,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const restSet = await alice.issue.replace(issueId, { detail: '又写回来' })
     check('issue.replace detail 写回', restSet.ok && restSet.data.detail === '又写回来')
 
-    // 状态批量：部分成功（服务端 200 + failed[]）
+    // Batch status: partial success (server 200 + failed[])
     const st1 = await alice.issue.updateStatuses([
       { issueId, status: 'accepted', expectedStatus: 'pending', assigneeInstance: '10.5.5.5:3080' },
       { issueId: 'sat-missing', status: 'accepted' },
@@ -441,13 +441,13 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     if (st1.ok) check('逐条失败原因 not_found', st1.data.failed.some((f) => f.reason === 'not_found'))
     const st2 = await alice.issue.updateStatuses([{ issueId, status: 'accepted', expectedStatus: 'pending' }])
     check('并发抢 → status_conflict', st2.ok && st2.data.failed[0]?.reason === 'status_conflict')
-    // 非法 status / 空 issueId 在客户端就拦下（零请求），不会走到服务端
+    // Invalid status / empty issueId are blocked on the client (zero requests) and never reach the server
     const st3 = await alice.issue.updateStatuses([{ issueId: '', status: 'accepted' }])
     fail('空 issueId → invalid_issue_id（本地）', st3, 'invalid_issue_id', 400)
     const st4 = await alice.issue.updateStatuses([{ issueId, status: 'bogus' as never }])
     fail('非法 status → invalid_status（本地）', st4, 'invalid_status', 400)
 
-    // 附件 + 评论
+    // Attachments + comments
     const fileBytes = Buffer.from('sat file payload', 'utf8')
     const uploaded = await alice.file.upload({ name: '饱和 输入.txt', data: fileBytes })
     check('file.upload', uploaded.ok, uploaded.ok ? '' : `${uploaded.code}: ${uploaded.reason}`)
@@ -467,7 +467,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     if (attachList.ok) eq('attachment.list 角色已覆盖', attachList.data[0]?.role, 'assignee')
     const attachByRole = await alice.issue.attachment.list({ targetType: 'issue', targetId: issueId, role: 'assigner' })
     check('attachment.list(role=assigner) 为空', attachByRole.ok && attachByRole.data.length === 0)
-    // 保留路径（GET /issues/{issueId}/attachments）仍要覆盖
+    // The retained path (GET /issues/{issueId}/attachments) still needs coverage
     const legacyAttachList = await alice.raw(`/issues/${encodeURIComponent(issueId)}/attachments?role=assignee`)
     check('legacy issue 附件列表仍可用', legacyAttachList.ok)
     const badAttach = await alice.issue.attachment.add([
@@ -495,7 +495,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const sinceTail = await alice.issue.comment.listSince({ sinceId: cursor.ok ? cursor.data : 0 })
     check('comment.listSince 空批 nextSinceId 不倒退', sinceTail.ok && sinceTail.data.nextSinceId >= (cursor.ok ? cursor.data : 0))
 
-    // 文件下载 / 别名 / 非法 id / 删除
+    // File download / alias / invalid id / delete
     const dl = await alice.file.download(fileId)
     check('file.download 字节一致', dl.ok && Buffer.compare(dl.data, fileBytes) === 0)
     const dlPublic = await alice.file.downloadPublic(fileId)
@@ -504,7 +504,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     fail('非法 fileId → invalid_file_id', dlBad, 'invalid_file_id', 400)
     const dlMissing = await alice.file.download('11111111-1111-4111-8111-111111111111')
     fail('不存在的文件 → file_not_found', dlMissing, 'file_not_found', 404)
-    // 删文件（administrator）：会先清附件引用，幂等
+    // Delete file (administrator): clears attachment references first; idempotent
     const fileRemoved = await alice.file.remove(fileId)
     check('file.remove', fileRemoved.ok, fileRemoved.ok ? '' : `${fileRemoved.code}: ${fileRemoved.reason}`)
     const fileRemovedAgain = await alice.file.remove(fileId)
@@ -512,13 +512,13 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const dlDeleted = await alice.file.download(fileId)
     fail('删后下载 → file_not_found', dlDeleted, 'file_not_found', 404)
 
-    // 遗弃
+    // Abandon
     const abandoned = await alice.issue.abandon(issueId)
     check('issue.abandon', abandoned.ok)
     const afterAbandon = await alice.issue.get(issueId)
     check('遗弃后状态 abandoned', afterAbandon.ok && afterAbandon.data.status === 'abandoned')
 
-    // 有 issue 的项目不能删
+    // A project with issues cannot be deleted
     const delProject = await alice.teamwork.project.remove(projectId)
     fail('有 issue 的项目 → project_has_issues', delProject, 'project_has_issues', 409)
 
@@ -533,7 +533,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const aliceCLogin = await aliceC.auth.login({ accountId: 'sat-alice', password: PASSWORD })
     check('组合层 alice 重新登录', aliceCLogin.ok, aliceCLogin.ok ? '' : `${aliceCLogin.code}: ${aliceCLogin.reason}`)
 
-    // 新项目 + 新 issue 走完整链路
+    // A new project + new issue go through the full flow
     const project2 = await aliceC.teamwork.project.create({ name: '组合项目', visibility: 'private' })
     const project2Id = project2.ok ? project2.data.id : 0
     await aliceC.teamwork.project.memberAdd(project2Id, { accountId: 'sat-bob', role: 'manager' })
@@ -582,7 +582,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const missingFile = await aliceC.issueCreate({ title: 't', assignee: 'sat-bob', attachments: [join(workdir, 'nope.txt')] })
     fail('附件不存在 → invalid_attachment', missingFile, 'invalid_attachment', 400)
 
-    // 派活四步
+    // Four dispatch steps
     const myProjects = await aliceC.castboardMyProjects()
     check('castboardMyProjects', myProjects.ok && myProjects.data.some((p) => p.id === project2Id))
     const bobDeviceSync = await bobC.device.sync([{ host: '10.6.6.6', port: 3090, os: 'linux' }])
@@ -602,7 +602,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const noInstance = await aliceC.castboardWorkspacePortal({ workspaceId: 'ws-bob', instance: '' })
     fail('缺 instance → invalid_body', noInstance, 'invalid_body', 400)
 
-    // 本机待办
+    // Local machine todos
     const pending = await bobC.castboardMyInstanceIssues({ status: 'pending' })
     check('castboardMyInstanceIssues 命中', pending.ok && pending.data.items.some((i) => i.issueId === compId))
     if (pending.ok) {
@@ -612,14 +612,14 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const truncated = await bobC.castboardMyInstanceIssues({ maxPages: 1, pageSize: 1 })
     check('castboardMyInstanceIssues maxPages 生效', truncated.ok && truncated.data.pages <= 1)
 
-    // 认领仲裁（并发）
+    // Claim arbitration (concurrent)
     const [claimA, claimB] = await Promise.all([aliceC.issueClaim([compId]), bobC.issueClaim([compId])])
     const claimedTotal = (claimA.ok ? claimA.data.claimed.length : 0) + (claimB.ok ? claimB.data.claimed.length : 0)
     eq('并发认领恰好一个成功', claimedTotal, 1)
     const winner = claimA.ok && claimA.data.claimed.length === 1 ? aliceC : bobC
     const winnerInstance = winner === aliceC ? '10.5.5.5:3080' : '10.6.6.6:3090'
 
-    // 状态推进
+    // Status progression
     const routing = await winner.issueRouting([compId])
     check('issueRouting', routing.ok && routing.data.routed.length === 1)
     const routed = await winner.issueRouted(compId, {
@@ -657,7 +657,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const badFinalizeStatus = await winner.issueFinalize(compId, { status: 'running' as never, assigneeMeta: {} })
     fail('finalize 非法 status → invalid_status', badFinalizeStatus, 'invalid_status', 400)
 
-    // 评论（组合层）
+    // Comments (composite layer)
     const cid = `sat-comp-c-${Date.now()}`
     const added = await winner.castboardAddIssueComments(compId, [
       { commentId: cid, content: '执行完成', commentRole: 'assignee', commentAuthorType: 'agent' },
@@ -676,14 +676,14 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const cursorComp = await aliceC.castboardCommentCursor()
     check('castboardCommentCursor', cursorComp.ok && cursorComp.data > 0)
 
-    // 产物下载（只取 output）
+    // Artifact download (output only)
     const outDir = join(workdir, 'products')
     mkdirSync(outDir, { recursive: true })
     const downloaded = await aliceC.castboardDownloadIssueAttachments(compId, outDir, { role: 'assignee' })
     check('castboardDownloadIssueAttachments', downloaded.ok && downloaded.data.downloaded.length === 1)
     if (downloaded.ok) eq('下载失败列表为空', downloaded.data.failed.length, 0)
-    // 部分失败：删掉文件后再下载
-    // 部分失败：服务端允许挂一个"磁盘上不存在"的 fileId（死链），下载时进 failed[]
+    // Partial failure: delete the file, then download
+    // Partial failure: the server allows attaching a fileId that does not exist on disk (dead link); downloads land in failed[]
     const deadFileId = '22222222-2222-4222-8222-222222222222'
     const deadAttach = await aliceC.issue.attachment.add([
       { targetType: 'issue', targetId: compId, fileId: deadFileId, role: 'assignee', fileName: '死链.bin' },
@@ -698,17 +698,17 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
         : `${partial.code}: ${partial.reason}`,
     )
 
-    // E1 依赖门禁
+    // E1 dependency gate
     const statuses = await aliceC.castboardIssueStatuses({ issueIds: [compId, 'sat-missing', compId] })
     check('castboardIssueStatuses 去重 + null', statuses.ok && statuses.data[compId] === 'success' && statuses.data['sat-missing'] === null)
     const badE1 = await aliceC.castboardIssueStatuses({ issueIds: ['x'.repeat(101)] })
     fail('E1 非法 id → invalid_issue_id', badE1, 'invalid_issue_id', 400)
 
-    // 单条状态更新（组合层）
+    // Single status update (composite layer)
     const one = await aliceC.issueUpdateStatus({ issueId: compId, status: 'failed' })
     check('issueUpdateStatus（success → failed 服务端不拦）', one.ok && one.data.status === 'failed')
 
-    // 放弃
+    // Abandon
     const abandonComp = await aliceC.issueAbandon([compId])
     check('issueAbandon', abandonComp.ok && abandonComp.data.abandoned.length === 1)
 
@@ -732,7 +732,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const afterReset = await track(client(baseUrl)).auth.login({ accountId: 'sat-bob', password: PASSWORD2 })
     check('重置后用新密码登录', afterReset.ok)
 
-    // 能力闸：清单里只留一个端点
+    // Capability gate: leave only one endpoint in the list
     const gated = track(client(baseUrl))
     await gated.auth.login({ accountId: 'sat-alice', password: PASSWORD })
     gated.setCapabilities(['GET /projects/mine'])
@@ -741,7 +741,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const gatedOk = await gated.castboardMyProjects()
     check('能力闸放行已声明端点', gatedOk.ok)
 
-    // 逃生口
+    // Escape hatches
     const rawVersion = await aliceC.request<{ protocol: string }>('/version', { auth: 'public' })
     check('client.request 逃生口', rawVersion.ok && rawVersion.data.protocol === 'dsh-teamwork/1')
     const rawHealth = await aliceC.raw('/health', { auth: 'public' })
@@ -749,18 +749,18 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     const unmatched = await aliceC.request('/no-such-route', { method: 'GET' })
     check('未知路径 → http 错误（不抛）', unmatched.ok === false)
 
-    // 空项目可删（新项目，无 issue）
+    // An empty project can be deleted (new project, no issues)
     const emptyProject = await aliceC.teamwork.project.create({ name: '可删项目', visibility: 'private' })
     if (emptyProject.ok) {
       const removed = await aliceC.teamwork.project.remove(emptyProject.data.id)
       check('空项目可删', removed.ok)
     }
 
-    // 停机（最后）：X-Shutdown-Token 需要回环 + 锁文件 token；这里用 administrator 双头
+    // Shutdown (last): X-Shutdown-Token needs loopback + lock-file token; here we use the administrator dual headers
     if (harness.server !== undefined) {
       const shutdown = await aliceC.admin.shutdown()
       check('admin.shutdown 走 administrator 头', shutdown.ok)
-      // 停机后 health 应 503 / 失败
+      // After shutdown, health should be 503 / fail
       const afterShutdown = await aliceC.ops.health()
       check('停机后 health 失败或 503', afterShutdown.ok === false || afterShutdown.status === 503)
     }
@@ -777,12 +777,12 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
     try {
       await harness.close()
     } catch {
-      /* 已停机 */
+      /* Already shut down */
     }
   }
 
   const coveredEndpoints = [...covered].sort()
-  // 外部模式不碰别人的进程：`shutdown` 不计入必须覆盖（也真的没调）
+  // External mode does not touch other people's processes: `shutdown` is not required for coverage (and is indeed not called)
   const skippedInExternal = external ? ['shutdown'] : []
   const uncoveredEndpoints = Object.keys(CASTBOARD_ENDPOINTS)
     .filter((name) => !covered.has(name) && !skippedInExternal.includes(name))
@@ -799,7 +799,7 @@ export async function runSaturation(options: { baseUrl?: string; verbose?: boole
   }
 }
 
-/** 报告打印（CLI 用；测试也能直接调） */
+/** Report printing (for the CLI; tests can call it directly) */
 export function formatReport(report: SaturationReport, verbose = false): string {
   const lines: string[] = []
   const sections = [...new Set(report.checks.map((r) => r.section))]
@@ -826,7 +826,7 @@ export function formatReport(report: SaturationReport, verbose = false): string 
   return lines.join('\n')
 }
 
-/** 判断一条 issue 是否终态（内部用，避免未使用告警） */
+/** Determine whether an issue is terminal (internal, to avoid unused warnings) */
 export function isTerminal(issue: CastboardIssue): boolean {
   return issue.status === 'success' || issue.status === 'failed' || issue.status === 'abandoned'
 }

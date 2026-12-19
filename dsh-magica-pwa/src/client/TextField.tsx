@@ -1,6 +1,6 @@
 /**
- * 文本设置行：输入框用官方 Input 原语；`TextFieldRow` 受控于 store，
- * `LogoFieldRow` 额外把空配置显示为 `default`，清空 / 输入 `default` 都保存为空（不配置）。
+ * Text settings row: the input uses the official Input primitive; `TextFieldRow` is controlled by the store,
+ * and `LogoFieldRow` additionally shows an empty setting as `default`; clearing it or entering `default` both save as empty (unconfigured).
  * @module dsh-magica-pwa/client/TextField
  */
 import { useEffect, useRef, useState } from 'react'
@@ -15,7 +15,7 @@ export interface TextFieldRowProps {
   onChange: (value: string) => void
 }
 
-/** 普通文本行（launchCommand）：空值显示 placeholder，保存空字符串。 */
+/** Regular text row (launchCommand): empty values show the placeholder and save as an empty string. */
 export function TextFieldRow({ title, value, placeholder, onChange }: TextFieldRowProps) {
   return (
     <div className={cls.row}>
@@ -44,12 +44,12 @@ export function TextFieldRow({ title, value, placeholder, onChange }: TextFieldR
 export interface LogoFieldRowProps {
   title: string
   value: string
-  /** 未配置时显示的默认值（`default`）。 */
+  /** Default value shown when unconfigured (`default`). */
   defaultLabel: string
   onChange: (value: string) => void
 }
 
-/** Logo 路径行：空配置显示 default，聚焦编辑时不强制回填。 */
+/** Logo path row: empty settings show default; focusing for editing does not force a refill. */
 export function LogoFieldRow({ title, value, defaultLabel, onChange }: LogoFieldRowProps) {
   const [text, setText] = useState(value === '' ? defaultLabel : value)
   const focused = useRef(false)

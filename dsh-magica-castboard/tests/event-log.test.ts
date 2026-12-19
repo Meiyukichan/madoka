@@ -1,5 +1,5 @@
 /**
- * 日志契约：host 事件只走 spellbook 的 logEvent，绝不污染 dsh web 的终端。
+ * Logging contract: host events only go through spellbook's logEvent and never pollute the dsh web terminal.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

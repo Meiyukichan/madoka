@@ -1,53 +1,53 @@
 /**
- * 界面侧权限判据（pure，六条；与 SDK 的 `effectiveRoleOf` 对齐但不做 I/O）。
+ * UI-side permission checks (pure, six of them; aligned with the SDK's `effectiveRoleOf` but with no I/O).
  *
- * 命名与 SDK 一致：`canEditProject` / `canDeleteProject` / `canManageMembers` /
- * `canAssignRole` / `canCreateProject` / `canEditIssue`。
+ * Names match the SDK: `canEditProject` / `canDeleteProject` / `canManageMembers` /
+ * `canAssignRole` / `canCreateProject` / `canEditIssue`.
  *
  * @module dsh-magica-teamwork/client/model/permissions
  */
 
-/** 角色。 */
+/** Role. */
 export type ClientRole = 'owner' | 'admin' | 'member' | 'viewer'
 
-/** 判据输入。 */
+/** Check input. */
 export interface PermissionInput {
   role: ClientRole | undefined
-  /** 是否全局管理员。 */
+  /** Whether the user is a global admin. */
   globalAdmin?: boolean
-  /** 项目是否私有。 */
+  /** Whether the project is private. */
   private?: boolean
-  /** 是否是项目创建者。 */
+  /** Whether the user is the project creator. */
   creator?: boolean
 }
 
-/** 管理员或更高。 */
+/** Manager or higher. */
 function isManaging(input: PermissionInput): boolean {
   return input.globalAdmin === true || input.role === 'owner' || input.role === 'admin'
 }
 
-/** 能建项目：任何人（含 viewer? 不行）。 */
+/** Can create a project: anyone (including viewer? no). */
 export function canCreateProject(input: PermissionInput): boolean {
   return input.role !== undefined && input.role !== 'viewer'
 }
 
-/** 能编辑项目：管理级，或私有项目的创建者。 */
+/** Can edit a project: manager-level, or the creator of a private project. */
 export function canEditProject(input: PermissionInput): boolean {
   if (isManaging(input)) return true
   return input.private === true && input.creator === true
 }
 
-/** 能删项目：**只有 owner 或全局管理员**。 */
+/** Can delete a project: **only the owner or a global admin**. */
 export function canDeleteProject(input: PermissionInput): boolean {
   return input.globalAdmin === true || input.role === 'owner'
 }
 
-/** 能管成员：管理级。 */
+/** Can manage members: manager-level. */
 export function canManageMembers(input: PermissionInput): boolean {
   return isManaging(input)
 }
 
-/** 能改别人的角色：管理级，且不能改 owner。 */
+/** Can change someone else's role: manager-level, and never the owner. */
 export function canAssignRole(input: PermissionInput, targetRole: ClientRole): boolean {
   if (input.globalAdmin === true) return true
   if (!isManaging(input)) return false
@@ -55,12 +55,12 @@ export function canAssignRole(input: PermissionInput, targetRole: ClientRole): b
   return true
 }
 
-/** 能编辑 issue：非 viewer。 */
+/** Can edit issues: non-viewer. */
 export function canEditIssue(input: PermissionInput): boolean {
   return input.role !== undefined && input.role !== 'viewer'
 }
 
-/** 能切换可见性：**仅全局管理员**（raw v 两条产品规则之一）。 */
+/** Can switch visibility: **global admins only** (one of the two product rules in raw v). */
 export function canSwitchVisibility(input: PermissionInput): boolean {
   return input.globalAdmin === true
 }

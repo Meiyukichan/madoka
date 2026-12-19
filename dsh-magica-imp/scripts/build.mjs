@@ -1,10 +1,11 @@
 /**
- * 构建：类型声明 `lib/types/**` + **只含常量的** `lib/index.js`。
+ * Build: type declarations `lib/types/**` + a **constants-only** `lib/index.js`.
  *
- * 为什么不是空 js：`IMP_SDK_VERSION` 这类常量是运行时值，接入方 `import { IMP_SDK_VERSION }`
- * 时必须真的能取到。常量无状态，重复副本没有副作用——这与「把实现放进 SDK」是两件事。
+ * Why not an empty js: constants like `IMP_SDK_VERSION` are runtime values, and access plugins must actually get
+ * them from `import { IMP_SDK_VERSION }`. Constants are stateless, so duplicate copies have no side effects — that is
+ * different from "putting the implementation into the SDK".
  *
- * 契约（AGENTS.md 一.1）：`lib/` 只有 `index.js` 与 `types/`，**不产出 `*.js.map`**。
+ * Contract (AGENTS.md section 1.1): `lib/` contains only `index.js` and `types/`, and **no `*.js.map`**.
  *
  * @module dsh-magica-imp/scripts/build
  */
@@ -27,7 +28,7 @@ function cleanup() {
   mkdirSync(LIB, { recursive: true })
 }
 
-/** 断言 `lib/` 的产物形状。 */
+/** Assert the shape of the `lib/` output. */
 function assertShape() {
   const entries = readdirSync(LIB).sort()
   const allowed = new Set(['index.js', 'types'])
@@ -37,7 +38,7 @@ function assertShape() {
 }
 
 cleanup()
-// 常量：真实的运行时产物（只有常量，没有实现）。
+// Constants: the real runtime output (constants only, no implementation).
 run('constants', [
   esbuildBin(),
   join(PKG_ROOT, 'src', 'index.ts'),
@@ -50,7 +51,7 @@ run('constants', [
   `--outfile=${join(LIB, 'index.js')}`,
   '--log-level=warning',
 ])
-// 类型：只有声明。
+// Types: declarations only.
 run('declarations', [tscBin(), '-p', 'tsconfig.dts.json'])
 assertShape()
 

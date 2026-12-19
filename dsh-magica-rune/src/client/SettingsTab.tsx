@@ -1,4 +1,4 @@
-/** 「设置」tab：官方界面插件开关 + 提醒阈值（都走 host 的内存/补丁通道）。 */
+/** "Settings" tab: official UI plugin switches + reminder threshold (both use host memory/patch channels). */
 import { useEffect, useState } from 'react'
 import {
   IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, Switch,
@@ -16,7 +16,7 @@ interface PanelsPayload {
   nudgeEveryCalls?: number
 }
 
-/** 各开关的展示文案（host 只给 id/状态，文案走 i18n）。 */
+/** Display text for each switch (host only gives id/state; text comes from i18n). */
 const PANEL_KEYS: ReadonlyArray<{ id: string; title: string; hint: string }> = [
   { id: 'ui-plugin-manager', title: 'panel.plugins', hint: 'panel.pluginsHint' },
   { id: 'entry-customization', title: 'panel.more', hint: 'panel.moreHint' },
@@ -24,7 +24,7 @@ const PANEL_KEYS: ReadonlyArray<{ id: string; title: string; hint: string }> = [
   { id: 'ui-settings-account', title: 'panel.accountPage', hint: 'panel.accountPageHint' },
   { id: 'account-controller', title: 'panel.accountRpc', hint: 'panel.accountRpcHint' },
   { id: 'deepseek-account', title: 'panel.accountHost', hint: 'panel.accountHostHint' },
-  // 遥测 / 反馈 / 会话日志上报
+  // Telemetry / feedback / session-log upload
   { id: 'desktop-product-telemetry', title: 'panel.telemetryHost', hint: 'panel.telemetryHostHint' },
   { id: 'product-analytics', title: 'panel.analyticsClient', hint: 'panel.analyticsClientHint' },
   { id: 'session-log-deepseek', title: 'panel.sessionLogUpload', hint: 'panel.sessionLogUploadHint' },
@@ -44,12 +44,13 @@ async function readState(): Promise<PanelsPayload | undefined> {
 }
 
 /**
- * 设置视图：上半是六个官方界面插件的开关（写 profile patch），下半是提醒阈值（改内存 + 延后落盘）。
- * @param props - 只用到 `t`。
+ * Settings view: the top half has the official UI plugin switches (writes the profile patch); the
+ * bottom half is the reminder threshold (memory update + deferred persistence).
+ * @param props - Only `t` is used.
  */
 export function SettingsTab({ t, useEveryToolCalls, setEveryToolCalls }: {
   t: (key: string, params?: Record<string, string>) => string
-  /** 与 nudge controller 共享的 store：跨 tab 重挂保留用户刚改的值。 */
+  /** Store shared with the nudge controller: preserves values the user just changed across tab remounts. */
   useEveryToolCalls: <R>(selector: (state: { everyToolCalls: number }) => R) => R
   setEveryToolCalls: (value: number) => void
 }) {
@@ -102,8 +103,9 @@ export function SettingsTab({ t, useEveryToolCalls, setEveryToolCalls }: {
         ? <div className="rune-setting-desc" style={{ padding: '12px 0' }}>{t('loading')}</div>
         : PANEL_KEYS.map(key => {
           const row = panels.find(item => item.id === key.id)
-          // 缺字段（旧宿主 / 未覆盖）按「默认已关」处理：我们这 6 个里 5 个默认关，
-          // 只有账号 Host 默认开，它由 host 端 effectivePanelDisabled 显式返回 false。
+          // A missing field (old host / no override) is treated as "off by default": 5 of these 6
+          // are off by default; only the account host is on by default, and the host's
+          // effectivePanelDisabled explicitly returns false for it.
           const disabled = row?.disabled !== false
           return (
             <div key={key.id} className="rune-setting-row">

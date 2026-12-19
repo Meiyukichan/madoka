@@ -1,8 +1,8 @@
 /**
- * 拉取会话历史：把 WS 没连上的那段时间里用户发的消息补回来。
+ * Fetch chat history: recover user messages sent while the WebSocket was disconnected.
  *
- * 飞书推送是「连不上就丢」，所以桥必须能自己补：按 `imp-tracks.json` 里记的时间游标
- * （`lastMsgAt`）往前翻，把之后的消息按发送顺序重新走一遍 ingest（`messageId` 去重）。
+ * Feishu push is "lost if not connected", so the bridge must catch up on its own: use the time cursor
+ * (`lastMsgAt`) in `imp-tracks.json` and replay later messages through ingest in send order (`messageId` dedupes).
  *
  * @module dsh-magica-imp-lark/lark/history
  */
@@ -40,11 +40,11 @@ export interface ListChatHistoryOptions {
 }
 
 /**
- * 拉一页或多页历史（按时间升序），返回归一化后的入向消息。
+ * Fetch one or more pages of history (ascending by time) and return normalized inbound messages.
  *
- * @param client - 飞书客户端。
- * @param chatId - 会话 id（`oc_…`）。
- * @param sinceMs - 只保留这个时间之后的消息；undefined = 不限。
+ * @param client - Feishu client.
+ * @param chatId - Chat id (`oc_…`).
+ * @param sinceMs - Keep only messages after this time; undefined = no limit.
  * @param options - Optional newest-first read and result limit.
  */
 export async function listChatHistory(
@@ -77,9 +77,9 @@ export async function listChatHistory(
     if (response.code !== 0) throw new Error(`lark history failed: ${String(response.code)} ${response.msg}`)
     const items = response.data?.items ?? []
     for (const item of items) {
-      // 只跳过**自己**发的消息：自己的回复已经作为评论存在，补回来会重复。
-      // 群里其他机器人的消息要保留——两个助手要靠它看见对方说了什么。
-      // 机器人消息的 `sender.id` 是应用 id（`cli_…`），不是 open_id。
+      // Skip only messages **we** sent: our replies already exist as comments, so backfilling them would duplicate.
+      // Keep messages from other bots in the group — the two assistants rely on this to see each other.
+      // A bot message's `sender.id` is the app id (`cli_…`), not an open_id.
       if (item.sender?.sender_type === 'app' && item.sender.id === client.appId) continue
       const normalized = normalizeMessage({
         message: {
@@ -106,7 +106,7 @@ export async function listChatHistory(
     if (response.data?.has_more !== true || response.data.page_token === undefined || items.length === 0) break
     pageToken = response.data.page_token
   }
-  // 按时间升序；没有时间的保持接口顺序。
+  // Ascending by time; messages without a time keep the API order.
   out.sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
   return limit === undefined ? out : out.slice(-limit)
 }

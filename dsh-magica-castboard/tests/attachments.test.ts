@@ -1,5 +1,6 @@
 /**
- * 附件清单（raw/host/2）：目标模型、落盘路径、派生 kind、宽松解析与去重/上限。
+ * Attachment manifest (raw/host/2): target model, on-disk paths, derived kinds,
+ * lenient parsing, and dedupe/limits.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

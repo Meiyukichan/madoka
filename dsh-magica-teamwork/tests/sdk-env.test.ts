@@ -1,7 +1,7 @@
 /**
- * 环境与实例发现：baseUrl 六级回退 / config.json 注释容错 / 身份文件缓存 / 实例口径。
+ * Environment and instance discovery: six-level baseUrl fallback / config.json comment tolerance / identity-file cache / instance conventions.
  *
- * 对应设计文档 §16.5。
+ * Corresponds to design doc §16.5.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -88,23 +88,23 @@ test('baseUrl 回退链：显式参数 > 环境变量 > config.json > 默认值'
       process.env['DSH_TEAMWORK_DATA'] = dir
       writeFileSync(
         join(dir, 'config.json'),
-        ['{', '  // 端口由运维改过', '  "host": "127.0.0.1",', '  "port": 4321', '}'].join('\n'),
+        ['{', '  // port changed by ops', '  "host": "127.0.0.1",', '  "port": 4321', '}'].join('\n'),
         'utf8',
       )
       resetEnvCache()
 
-      // ① 只有 config.json
+      // ① config.json only
       const fromConfig = teamworkBaseUrl()
       assert.equal(fromConfig.ok, true)
       if (fromConfig.ok) assert.equal(fromConfig.value, `http://127.0.0.1:4321${CASTBOARD_DEFAULT_PREFIX}`)
 
-      // ② 环境变量覆盖 config.json
+      // ② Environment variables override config.json
       process.env['DSH_TEAMWORK_URL'] = 'https://team.example.com'
       const fromEnv = teamworkBaseUrl()
       assert.equal(fromEnv.ok, true)
       if (fromEnv.ok) assert.equal(fromEnv.value, `https://team.example.com${CASTBOARD_DEFAULT_PREFIX}`)
 
-      // ③ host/port 环境变量
+      // ③ host/port environment variables
       delete process.env['DSH_TEAMWORK_URL']
       process.env['DSH_TEAMWORK_HOST'] = '10.0.0.5'
       process.env['DSH_TEAMWORK_PORT'] = '5000'
@@ -112,7 +112,7 @@ test('baseUrl 回退链：显式参数 > 环境变量 > config.json > 默认值'
       assert.equal(fromHostEnv.ok, true)
       if (fromHostEnv.ok) assert.equal(fromHostEnv.value, `http://10.0.0.5:5000${CASTBOARD_DEFAULT_PREFIX}`)
 
-      // ④ 显式参数最高
+      // ④ Explicit arguments win
       const explicit = teamworkBaseUrl({ baseUrl: 'http://explicit:9/dsh-teamwork/v1' })
       assert.equal(explicit.ok, true)
       if (explicit.ok) assert.equal(explicit.value, 'http://explicit:9/dsh-teamwork/v1')
@@ -177,7 +177,7 @@ test('身份文件：读 host/port → 实例名 ip:port；文件变了会重新
       assert.equal(device.port, 3080)
       assert.equal(device.os, process.platform)
 
-      // 改内容 → mtime 变 → 重新解析
+      // Change the content → mtime changes → re-parse
       writeFileSync(file, JSON.stringify({ host: '10.9.9.9', port: 4000 }), 'utf8')
       assert.equal(teamworkInstanceName(), '10.9.9.9:4000')
     } finally {
@@ -219,7 +219,7 @@ test('DSH_TEAMWORK_INSTANCE 显式覆盖一切', () => {
   })
 })
 
-/** 造一张 `os.networkInterfaces()` 形状的网卡表；`internal` 默认 false。 */
+/** Build an interface table shaped like `os.networkInterfaces()`; `internal` defaults to false. */
 function nic(address: string, options: { internal?: boolean; family?: 'IPv4' | 'IPv6' } = {}) {
   return {
     address,
@@ -232,14 +232,14 @@ function nic(address: string, options: { internal?: boolean; family?: 'IPv4' | '
 }
 
 test('getLocalIp：开着代理 TUN 时不会把假 IP 当本机地址', () => {
-  // 这台机器的真实网卡表：CordC（代理 TUN）198.18.0.1 排在 WLAN 前面。
+  // A real interface table: CordC (proxy TUN) 198.18.0.1 comes before LAN.
   const interfaces = {
     'CordC': [nic('198.18.0.1')],
-    'WLAN': [nic('192.168.3.7')],
+    'LAN': [nic('192.168.1.10')],
     '以太网': [nic('169.254.43.61')],
     '本地连接* 10': [nic('169.254.207.56')],
   }
-  assert.equal(pickLocalIp(interfaces), '192.168.3.7')
+  assert.equal(pickLocalIp(interfaces), '192.168.1.10')
 })
 
 test('getLocalIp：只有代理假 IP 时回落 127.0.0.1', () => {
@@ -260,17 +260,17 @@ test('getLocalIp：私网段优先级 192.168 > 10 > 172.16/12', () => {
     'CordC': [nic('198.18.0.1')],
     'vEthernet (WSL)': [nic('172.28.0.1')],
     '以太网': [nic('10.1.2.3')],
-    'WLAN': [nic('192.168.3.7')],
-  }), '192.168.3.7')
+    'LAN': [nic('192.168.1.10')],
+  }), '192.168.1.10')
   assert.equal(pickLocalIp({ '以太网': [nic('10.1.2.3')], 'vEthernet (WSL)': [nic('172.28.0.1')] }), '10.1.2.3')
 })
 
 test('getLocalIp：同分段里物理网卡优先于虚拟网卡', () => {
-  // 两块都是 192.168：代理/虚拟机网卡名字命中虚拟特征，排在后面。
+  // Both are in 192.168: proxy/VM interface names hit the virtual pattern, so they sort later.
   assert.equal(pickLocalIp({
     'VMware Network Adapter VMnet8': [nic('192.168.3.9')],
-    'WLAN': [nic('192.168.3.7')],
-  }), '192.168.3.7')
+    'LAN': [nic('192.168.1.10')],
+  }), '192.168.1.10')
 })
 
 test('getLocalIp：忽略 internal / IPv6 / 回环', () => {
@@ -283,13 +283,13 @@ test('getLocalIp：忽略 internal / IPv6 / 回环', () => {
 })
 
 test('getLocalIp：Linux 网卡名与数值型 family 也认', () => {
-  // Node 18.4 之前 family 是数字 4；老运行时上跑不能把物理网卡漏掉。
+  // Before Node 18.4, family was the number 4; running on older runtimes must not drop physical interfaces.
   const numeric = {
     eth0: [{ address: '192.168.1.5', family: 4, internal: false, netmask: '255.255.255.0', mac: '', cidr: '' } as never],
     tun0: [nic('198.18.0.1')],
   }
   assert.equal(pickLocalIp(numeric), '192.168.1.5')
-  // Linux 上常见的虚拟网卡：docker0 / br-xxx / vethxxx / virbr0 / wg0，同分段时让位给 eth0。
+  // Common Linux virtual interfaces: docker0 / br-xxx / vethxxx / virbr0 / wg0; on a tie they yield to eth0.
   assert.equal(pickLocalIp({
     'docker0': [nic('10.0.0.1')],
     'br-3f2a': [nic('10.0.0.2')],
@@ -298,12 +298,12 @@ test('getLocalIp：Linux 网卡名与数值型 family 也认', () => {
     'wg0': [nic('10.8.0.1')],
     'eth0': [nic('10.0.0.5')],
   }), '10.0.0.5')
-  // 只有 wg0 可用时也不能返回空。
+  // Even when only wg0 is available, the result must not be empty.
   assert.equal(pickLocalIp({ 'wg0': [nic('10.8.0.1')] }), '10.8.0.1')
 })
 
 test('getLocalIp：本机真实网卡表上不落在代理假 IP 段', () => {
-  // 这条跑在真实环境上：开着代理的机器必须仍然给出局域网地址（本机是 192.168.3.7）。
+  // This one runs against the real environment: a machine with a proxy must still report a LAN address.
   const actual = getLocalIp()
   const [a, b] = actual.split('.').map(part => Number.parseInt(part, 10))
   assert.ok(

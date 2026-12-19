@@ -1,6 +1,7 @@
 /**
- * imp_response 的新参数：remember（当前压缩区间内的助手回复，压缩后注入并清空，
- * 历史按日期归档到助手库 remember/<trackId>/archive/）与 at（群聊 @）。
+ * New imp_response parameters: remember (assistant replies in the current compaction window; after
+ * compaction they are injected and cleared, and history is archived by date under
+ * remember/<trackId>/archive/) and at (group chat @).
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -71,12 +72,12 @@ test('RememberedStore keeps now.json per track inside the assistant library and 
     assert.equal(saved.trackId, 'track-1')
     assert.deepEqual(saved.messages.map(message => message.text), ['first', 'second'])
 
-    // 重开 store（模拟进程重启）后仍能读到未压缩的消息。
+    // After reopening the store (simulating a process restart), uncompacted messages are still readable.
     const reloaded = new RememberedStore()
     assert.deepEqual(reloaded.read(libraryDir, 'track-1').map(message => message.text), ['first', 'second'])
     assert.deepEqual(reloaded.read(libraryDir, 'track-2').map(message => message.text), ['other'])
 
-    // 压缩：取走并清空 now；同一天归档成第一个 batch。
+    // Compaction: take and clear now; same-day entries archive into the first batch.
     const firstCompaction = new Date(2026, 11, 16, 13, 0, 0).getTime()
     assert.deepEqual(
       reloaded.consume(libraryDir, 'track-1', firstCompaction).map(message => message.text),
@@ -97,7 +98,7 @@ test('RememberedStore keeps now.json per track inside the assistant library and 
     assert.equal(archive.batches[0]?.compactedAt, firstCompaction)
     assert.deepEqual(archive.batches[0]?.messages.map(message => message.text), ['first', 'second'])
 
-    // 下一次压缩只取新窗口，同时同一天的旧 batch 仍保留。
+    // The next compaction takes only the new window, while the same day's old batch is kept.
     reloaded.remember(libraryDir, 'track-1', 'third', 4_000)
     const secondCompaction = new Date(2026, 11, 16, 18, 0, 0).getTime()
     assert.deepEqual(
@@ -110,8 +111,8 @@ test('RememberedStore keeps now.json per track inside the assistant library and 
       ['first', 'second'],
       ['third'],
     ])
-    // 另一条 track 的窗口不受影响，且各自归档。
-    assert.deepEqual(reloaded.consume(libraryDir, 'track-2').map(message => message.text), ['other'])
+    // Another track's window is unaffected, and each archives separately.
+    assert.deepEqual(reloaded.consume(libraryDir, 'track-2', secondCompaction).map(message => message.text), ['other'])
     assert.equal(existsSync(join(libraryDir, 'remember', 'track-2', 'archive', '2026-12', '16.json')), true)
   } finally {
     rmSync(libraryDir, { recursive: true, force: true })

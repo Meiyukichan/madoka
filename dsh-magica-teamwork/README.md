@@ -24,10 +24,10 @@ DSH 的本地协作服务 + 客户端 SDK：**issue 派发与追踪**、项目�
 pnpm install
 pnpm build
 
-# 起服务（零手工步骤：目录、数据库、表结构自动就绪）
-pnpm start                      # 默认 127.0.0.1:3939，数据在 ~/.dsh/storages/teamwork/server
-pnpm start -- --port 4000       # 换端口
-pnpm start -- --help            # 全部参数
+# start the server (zero manual setup: dirs, DB, schema ready automatically)
+pnpm start                      # default 127.0.0.1:3939; data in ~/.dsh/storages/teamwork/server
+pnpm start -- --port 4000       # use another port
+pnpm start -- --help            # show all options
 ```
 
 第一个注册的账号自动成为 `administrator`。
@@ -35,10 +35,10 @@ pnpm start -- --help            # 全部参数
 ```ts
 import { createCastboardClient } from 'dsh-magica-teamwork'
 
-const client = createCastboardClient()                  // 默认连 127.0.0.1:3939
+const client = createCastboardClient()                  // connects to 127.0.0.1:3939 by default
 const registered = await client.auth.register({ accountId: 'alice', password: 'correct horse battery' })
 if (!registered.ok) throw new Error(registered.reason)
-// 或 client.auth.login({ accountId, password })
+// or client.auth.login({ accountId, password })
 
 const project = await client.teamwork.project.create({ name: '试点', visibility: 'private' })
 if (!project.ok) throw new Error(project.reason)
@@ -80,25 +80,25 @@ $DSH_TEAMWORK_HOME（默认 ~/.dsh/storages/teamwork）
 ## 运维
 
 ```bash
-curl -s localhost:3939/dsh-teamwork/v1/health   # 健康 + 版本 + 鉴权缓存统计
-curl -s localhost:3939/dsh-teamwork/v1/version  # 协议 + 已实现端点清单
+curl -s localhost:3939/dsh-teamwork/v1/health   # health + version + auth cache stats
+curl -s localhost:3939/dsh-teamwork/v1/version  # protocol + implemented endpoint list
 ```
 
 停机只有一条正常通道（跨平台可靠）：
 
 ```bash
-# 回环 + 锁文件里的 token，或 administrator 的 auth headers
+# loopback + token from the lock file, or administrator auth headers
 curl -X POST localhost:3939/dsh-teamwork/v1/admin/shutdown
 ```
 
 ## 开发与测试
 
 ```bash
-pnpm typecheck      # src + tests 两套 tsc --noEmit
-pnpm build          # → lib/index.js（压缩单文件） + lib/index.d.ts
-pnpm smoke          # 数据库自动迁移的 14 项断言
-pnpm test           # tests/ 下 124 个用例，同进程跑完
-pnpm saturate:sdk   # SDK 饱和测试：自起本地服务 → 打满每个端点与每个组合方法（183 断言 / 48 端点）
+pnpm typecheck      # tsc --noEmit for src + tests
+pnpm build          # → lib/index.js (single minified file) + lib/index.d.ts
+pnpm smoke          # 14 assertions for automatic DB migration
+pnpm test           # 124 test cases under tests/, run in one process
+pnpm saturate:sdk   # SDK saturation test: starts a local server → hits every endpoint and composite method (183 assertions / 48 endpoints)
 pnpm start          # node lib/index.js
 ```
 
@@ -142,9 +142,11 @@ node scripts/sdk-saturate.mjs --url http://<host>:<port>/dsh-teamwork/v1
 ### 对已部署实例做饱和测试
 
 ```bash
-node scripts/saturate.mjs                      # 打 http://127.0.0.1:3939
+node scripts/saturate.mjs                      # hits http://127.0.0.1:3939
 node scripts/saturate.mjs http://127.0.0.1:4000
 ```
+
+运行前先设置 `TEAMWORK_ADMIN_ID` 和 `TEAMWORK_ADMIN_PW` 环境变量（脚本不再内置管理员凭据）。
 
 它会真注册账号、真建项目/issue/文件，跑完打印每条请求的状态，并在结尾用 `/version`
 的能力清单反查覆盖率（当前 **47/47**，84 项断言）。注意它会写入真实数据，别对生产实例跑。

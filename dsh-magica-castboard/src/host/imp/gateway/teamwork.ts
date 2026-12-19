@@ -1,8 +1,8 @@
 /**
- * imp 的默认共享库网关：直接用 teamwork SDK 建 issue / 写评论 / 查状态。
+ * imp's default shared-library gateway: creates issues / writes comments / queries status directly with the teamwork SDK.
  *
- * 设计（docs/plan-imp-sdk.md §共享库客户端）：核心机制在 imp 内；
- * 接入插件不需要知道 teamwork。`useGateway` 仍可覆盖（测试或换库）。
+ * Design (docs/plan-imp-sdk.md §shared-library client): core mechanics live in imp; integration
+ * plugins do not need to know teamwork. `useGateway` can still override (tests or a different library).
  *
  * @module dsh-magica-castboard/host/imp/gateway/teamwork
  */
@@ -13,32 +13,34 @@ import { CastboardClient } from '@meiyukichan/dsh-magica-teamwork'
 import type { MessageGateway } from '../messages/types.ts'
 
 export interface TeamworkGatewayOptions {
-  /** 直接给一个客户端（测试用）。运行时优先用 `clientOf` 懒取。 */
+  /** Supply a client directly (for tests). At runtime `clientOf` is preferred for lazy access. */
   readonly client?: CastboardClient
   /**
-   * 懒取主 SDK 客户端。
+   * Lazily obtain the main SDK client.
    *
-   * 为什么懒取：宿主（castboard）的 SDK 客户端要等 `ready()` 之后才有，而网关在装配期就建好了。
-   * 另外自建客户端没有鉴权，`client.accountId` 为空 → 建单直接 `owner-account-missing`。
+   * Why lazy: the host's (castboard's) SDK client only exists after `ready()`, while the gateway is
+   * built at assembly time. Also a self-made client has no auth and `client.accountId` is empty →
+   * issue creation fails with `owner-account-missing`.
    */
   readonly clientOf?: () => CastboardClient | undefined
-  /** 本机实例标识（身份文件优先，见 `resolveSelfDevice`）。 */
+  /** Local instance identifier (identity file takes priority; see `resolveSelfDevice`). */
   readonly instanceOf?: () => string | undefined
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
 }
 
-/** 用 teamwork 客户端实现 imp 的消息网关。 */
+/** Implement imp's message gateway with the teamwork client. */
 /**
- * client.raw 在运行时自己把 body JSON 序列化，但 SDK 的 ody 类型只写了 string | Uint8Array；
- * 传数组才是对的（传 JSON 字符串会被二次编码，服务端报 \ttachments 必须是 JSON 数组\）。
- * 把这个唯一的类型放宽收在一处，调用点就不用写 `as unknown as string`。
+ * client.raw serializes the body to JSON by itself at runtime, but the SDK's body type only says
+ * string | Uint8Array; passing an array is the right way (a JSON string gets double-encoded and the
+ * server reports "attachments must be a JSON array"). Keep this single type widening in one place
+ * so call sites do not write `as unknown as string`.
  */
 function jsonBody(value: unknown): string {
   return value as unknown as string
 }
 
 export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): MessageGateway {
-  // 每次调用时取一次：宿主客户端可能比网关晚就绪；都没有才自建（自建仅供离线/测试）。
+  // Fetch once per call: the host client may become ready later than the gateway; build one only if both are absent (offline/tests only).
   const clientOf = (): CastboardClient => options.client ?? options.clientOf?.() ?? new CastboardClient()
   const log = options.log
 
@@ -48,7 +50,7 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
         issueId: input.issueId,
         title: input.title,
         detail: input.detail,
-        // castboard 的 `remoteInputOf`：assignerMeta 始终给对象（含标题与正文副本）。
+        // castboard's `remoteInputOf`: assignerMeta is always an object (including copies of title and body).
         assignerMeta: { title: input.assignerMetaTitle, detail: input.detail },
         assignee: input.assignee,
         assigneeInstance: input.assigneeInstance,
@@ -60,7 +62,7 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
         onExist: 'skip',
       })
       if (!result.ok) {
-        // 设计 §4.4：写成功但读回失败不算失败，issueId 是幂等键。
+        // Design §4.4: a successful write with a failed read-back is not a failure; issueId is the idempotency key.
         if (result.code === 'read_back_failed') return { ok: true, issueId: input.issueId }
         log?.('warn', 'gateway-submit-failed', `${result.code}: ${result.reason}`)
         return { ok: false, error: `${result.code}: ${result.reason}` }
@@ -75,19 +77,19 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
       throw new Error(`${result.code}: ${result.reason}`)
     },
 
-    /** 共享库当前登录账号就是 issue 的 assignee/assigner。 */
+    /** The shared library's current login account is the issue's assignee/assigner. */
     ownerAccount() {
       return clientOf().accountId ?? undefined
     },
 
-    /** 本机实例（`ip:port`）：shared library 按它决定派给哪台机器。 */
+    /** Local instance (`ip:port`): the shared library uses it to decide which machine receives the work. */
     ownerInstance() {
-      // 宿主解析出来的实例优先（身份文件 → 网卡地址，见 `resolveSelfDevice`）：
-      // SDK 客户端自己的 `mineInstance` 只是网卡 IP，远端实例在外部不可达。
+      // The host-resolved instance takes priority (identity file → NIC address, see `resolveSelfDevice`):
+      // the SDK client's own `mineInstance` is only a NIC IP, and remote instances are unreachable from outside.
       return options.instanceOf?.() ?? clientOf().mineInstance
     },
 
-    async retitle(issueId, title) {      // PUT 是全字段覆盖但「未传字段保留原值」，所以只给 title 就只改标题。
+    async retitle(issueId, title) {      // PUT overwrites all fields but "fields not passed keep their old values", so supplying only title changes only the title.
       try {
         const result = await clientOf().issue.replace(issueId, { title })
         if (result.ok) return { ok: true }
@@ -95,28 +97,28 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
         log?.('warn', 'gateway-retitle-failed', `${issueId}: ${result.code}: ${result.reason}`)
         return { ok: false, error: 'rejected', detail: `${result.code}: ${result.reason}` }
       } catch (error) {
-        // 接口抛错（网络/参数）不能变成静默失败：上面的调用方会吞掉 promise 异常。
+        // An API throw (network/params) must not become a silent failure: callers above swallow promise rejections.
         log?.('warn', 'gateway-retitle-failed', `${issueId}: ${error instanceof Error ? error.message : String(error)}`)
         return { ok: false, error: 'rejected', detail: error instanceof Error ? error.message : String(error) }
       }
     },
 
-    /** 换单后把旧 issue 收口成终态：留着它调度器会当成待办再拉一次会话。 */
+    /** After replacing the issue, finalize the old one: keeping it would make the scheduler pull it again as pending. */
     async abandon(issueId) {
       const result = await clientOf().issue.replace(issueId, { status: 'abandoned' })
       if (result.ok) return { ok: true }
-      // 已经不存在（或已被别人收口）不算失败：目标是「它不再是待办」。
+      // Already gone (or finalized by someone else) is not a failure: the goal is "it is no longer pending".
       if (result.code === 'not_found') return { ok: true }
       log?.('warn', 'gateway-abandon-failed', `${issueId}: ${result.code}: ${result.reason}`)
       return { ok: false, error: `${result.code}: ${result.reason}` }
     },
 
     async addComment(input) {
-      // commentId 优先用调用方预分配的（附注要先于发布挂好）；没有就自己生成。
+      // Prefer the caller-preallocated commentId (annotations must be attached before publishing); generate one otherwise.
       const commentId = input.commentId ?? randomUUID()
-      // 顺序与 castboard 的评论工具一致：**附件先就绪，评论后可见**。
-      // 服务端允许先给一个还不存在的 commentId 挂附件（实测 200），
-      // 这样 castboard 的 inbox 一发现评论就能同步到附件；反过来就会漏（真机踩过）。
+      // Order matches castboard's comment tool: **attachments ready first, comment visible after**.
+      // The server allows attaching to a commentId that does not exist yet (observed 200),
+      // so castboard's inbox can sync attachments as soon as it discovers the comment; the reverse would miss them (hit in production).
       for (const path of input.attachments ?? []) {
         const bound = await attachFile(clientOf(), log, commentId, path)
         if (!bound.ok) return { ok: false, error: bound.error }
@@ -136,7 +138,7 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
       return { ok: true, commentId }
     },
 
-    /** 单独挂附件（正文分段等场景仍走这条）；写评论时优先用 `addComment({ attachments })`。 */
+    /** Attach files separately (still used for split-body scenarios); use `addComment({ attachments })` when writing comments. */
     async uploadAttachment(input) {
       return await attachFile(clientOf(), log, input.commentId, input.path)
     },
@@ -144,8 +146,8 @@ export function createTeamworkGateway(options: TeamworkGatewayOptions = {}): Mes
 }
 
 /**
- * 两步挂附件，照抄 castboard 的 `attachArtifact`（`src/index.ts`）：
- * ① `file.upload` 拿 fileId；② `issue.attachment.add([{ targetType:'comment', … }])`。
+ * Two-step attach, copied from castboard's `attachArtifact` (`src/index.ts`):
+ * ① `file.upload` gets fileId; ② `issue.attachment.add([{ targetType:'comment', … }])`.
  */
 async function attachFile(
   client: CastboardClient,

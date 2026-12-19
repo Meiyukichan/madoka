@@ -1,13 +1,13 @@
-﻿/**
- * 卡片回调 → imp 交互的翻译层。
+/**
+ * Translation layer from card callbacks to imp interactions.
  *
- * 只做纯函数解析；真正调用 imp 交互桥由 service 负责。
+ * Only pure parsing here; the service is responsible for actually calling the imp interaction bridge.
  *
  * @module dsh-magica-imp-lark/imp/interactions
  */
 export type CardActionKind = 'pick' | 'approve' | 'unknown'
 
-/** imp 交互事件里 lark 需要的那部分（与 `ImpInteractionEvent` 同形，不 import imp 实现）。 */
+/** The part of an imp interaction event that lark needs (same shape as `ImpInteractionEvent`; does not import the imp implementation). */
 export interface LarkInteractionEvent {
   readonly event: 'requested' | 'closed'
   readonly trackId?: string
@@ -29,9 +29,9 @@ export interface ParsedCardAction {
   readonly messageId?: string
   readonly operatorId?: string
   readonly choice?: string
-  /** 多选的「提交」。 */
+  /** The "submit" action for multi-select. */
   readonly submit?: boolean
-  /** 多选表单的原始提交值（chk_0: true 之类）。 */
+  /** Raw submitted multi-select form values (e.g. chk_0: true). */
   readonly formValues?: Readonly<Record<string, unknown>>
   readonly custom?: string
   readonly choices: readonly string[]
@@ -88,7 +88,7 @@ export function parseCardAction(raw: unknown): ParsedCardAction {
       kind: 'pick',
       ...(choice === undefined ? {} : { choice }),
       ...(submit ? { submit: true } : {}),
-      // 多选：`chk_<index>: true/false` 原样带出，由 service 按题面翻回选项文字。
+      // Multi-select: pass `chk_<index>: true/false` through as-is; the service maps them back to option labels from the question.
       ...(Object.keys(form).length === 0 ? {} : { formValues: form }),
       ...(custom === undefined || custom.trim() === '' ? {} : { custom }),
       choices: strings(value.choices),

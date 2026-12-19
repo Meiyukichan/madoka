@@ -1,8 +1,10 @@
 /**
- * 群名改了以后，三处标题都要跟着改。
+ * After a group name changes, all three titles must change with it.
  *
- * 这条曾经漏了一半：`retitle` 只改共享库的 issue 标题，而用户在侧栏看到的是**会话标题**
- * （建会话时钉住、之后不会自己变），于是群名明明改了，侧栏还挂着旧群名。
+ * This used to be missed halfway: `retitle` only changed the shared library's issue title, while
+ * what the user sees in the sidebar is the **session title** (pinned when the session is created
+ * and never changes afterwards), so even though the group name changed, the sidebar still showed
+ * the old one.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -31,8 +33,9 @@ function make(options: { issueId?: string } = {}) {
     log: (_level, event) => { logs.push(event) },
   })
   tracks.setGateway({
-    // 建单必须有共享库账号，否则 ensureIssue 直接拒绝（`ownerAccount` 缺失）。
-    ownerAccount: () => 'yukino',
+    // Issue creation requires a shared library account, or ensureIssue rejects immediately
+    // (missing `ownerAccount`).
+    ownerAccount: () => 'demo-account',
     async submit() { return { ok: true, issueId: options.issueId ?? 'issue-1' } },
     async retitle(issueId: string, title: string) { retitled.push({ issueId, title }); return { ok: true } },
   } as never)
@@ -44,14 +47,14 @@ function make(options: { issueId?: string } = {}) {
 test('改群名时 issue 标题与会话标题一起改', async () => {
   const { tracks, retitled, renamed } = make()
   const created = tracks.createTrack('app-1', { label: '旧群名' })
-  // 先建 issue：`createTrack` 只建频道，`ensureIssue` 才落 issueId。
+  // Create the issue first: `createTrack` only creates the channel; `ensureIssue` is what records issueId.
   await tracks.ensureIssue('app-1', created.trackId)
   tracks.relabel('app-1', created.trackId, '新群名')
 
   const result = await tracks.retitle('app-1', created.trackId)
   assert.equal(result.ok, true)
   assert.deepEqual(retitled, [{ issueId: 'issue-1', title: '助手 - 新群名' }])
-  // 侧栏显示的是会话标题，必须同步，否则用户看到的还是旧群名。
+  // The sidebar shows the session title, so it must be synced, or the user still sees the old group name.
   assert.deepEqual(renamed, [{ issueId: 'issue-1', title: '助手 - 新群名' }])
 })
 

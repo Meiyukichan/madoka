@@ -197,6 +197,6 @@
 ```bash
 pnpm typecheck    # 0 error
 pnpm test         # 69/69
-pnpm build        # exit 0，lib/ 无 *.js.map
-pnpm e2e          # 35/35，真开浏览器（含视觉数值、落盘、两级作用域、搜索、技能与目录契约）
+pnpm build        # exit 0, no *.js.map in lib/
+pnpm e2e          # 35/35, real browser (visual values, persistence, two-level scope, search, skills, and catalog contract)
 ```

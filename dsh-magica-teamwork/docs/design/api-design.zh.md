@@ -27,8 +27,8 @@
 需要鉴权的端点带两个头，缺一不可：
 
 ```
-dsh-teamwork-token:   <auth_token>      # HS256 JWT，客户端用 accountToken 签
-dsh-teamwork-account: <accountId>       # 必须与 JWT payload 的 a 一致
+dsh-teamwork-token:   <auth_token>      # HS256 JWT, signed client-side with accountToken
+dsh-teamwork-account: <accountId>       # must match the a claim in the JWT payload
 ```
 
 服务端**不信任** `dsh-teamwork-account` 单独存在：必须验证它等于 token 内的 `a`，
@@ -39,7 +39,7 @@ dsh-teamwork-account: <accountId>       # 必须与 JWT payload 的 a 一致
 ```jsonc
 // header
 { "alg": "HS256", "typ": "JWT" }
-// payload ← 只放这三个字段，绝不放 account_token
+// payload ← only these three fields; never include account_token
 { "a": "alice", "iat": 1762861554829, "exp": 1763120754829 }
 ```
 
@@ -96,8 +96,8 @@ dsh-teamwork-account: <accountId>       # 必须与 JWT payload 的 a 一致
 
 ```jsonc
 {
-  "code": "invalid_password",           // 稳定标识，客户端按它分支
-  "message": "密码长度必须是 12 到 128 个字符",  // 可直接展示给人
+  "code": "invalid_password",           // stable code; clients branch on it
+  "message": "密码长度必须是 12 到 128 个字符",  // safe to show to the user
   "details": { "field": "password", "min": 12, "max": 128 },
   "requestId": "01J..."
 }
@@ -373,13 +373,13 @@ X-Registration-Code: s3cr3t
 **示例**
 
 ```jsonc
-// 200 命中
+// 200 found
 { "exists": true, "account": { "accountId": "alice", "displayName": "Alice",
     "globalRole": "leader", "status": "active",
     "lastLoginAt": "2026-11-11T11:05:54.829Z",
     "createdAt": "2026-11-01T02:00:00.000Z", "updatedAt": "2026-11-11T11:05:54.829Z" } }
 
-// 200 未命中
+// 200 not found
 { "exists": false, "account": null }
 ```
 
@@ -705,9 +705,9 @@ X-Registration-Code: s3cr3t
 
 ```sql
 BEGIN IMMEDIATE;
-  -- ① 先降旧 owner，否则新 owner 插入时两个 owner 同时存在 → uk_tw_member_owner 冲突
+  -- ① demote the old owner first; otherwise inserting the new owner would violate uk_tw_member_owner
   UPDATE project_member SET role='manager' WHERE project_id=? AND role='owner' AND account_id<>?;
-  -- ② 再升新 owner（upsert）
+  -- ② then promote the new owner (upsert)
   INSERT INTO project_member(project_id, account_id, role) VALUES(?,?,'owner')
     ON CONFLICT(project_id, account_id) DO UPDATE SET role='owner';
 COMMIT;
@@ -730,9 +730,9 @@ COMMIT;
 
 ```sql
 BEGIN IMMEDIATE;
-  -- ① 我名下所有设备先全标 inactive
+  -- ① mark all devices owned by this account inactive first
   UPDATE device SET status='inactive' WHERE account_id=? AND status='active';
-  -- ② 再 upsert 本批为 active（(account_id, host, port) 唯一）
+  -- ② then upsert this batch as active ((account_id, host, port) is unique)
   INSERT INTO device(account_id, host, port, os, status, last_active_at) VALUES(?,?,?,?,'active',now)
     ON CONFLICT(account_id, host, port) DO UPDATE SET
       os=COALESCE(excluded.os, os), status='active', last_active_at=now;
@@ -1155,7 +1155,7 @@ SELECT * FROM dsh_teamwork_issue_comment
 
 ```sql
 -- comment.mapper.ts :: listSinceIdVisible
--- 参数：(sinceId, accountId, accountId, limit)
+-- args: (sinceId, accountId, accountId, limit)
 SELECT c.id, c.comment_id, c.issue_id, c.author, c.content,
        c.comment_role, c.comment_author_type, c.comment_at,
        c.created_at, c.updated_at
@@ -1477,9 +1477,9 @@ SELECT * FROM dsh_teamwork_issue_comment WHERE id > ? ORDER BY id ASC LIMIT ?;
 
 ```sql
 BEGIN IMMEDIATE;
-  DELETE FROM dsh_teamwork_issue_attachment WHERE file_id = ?;   -- 先清引用，避免死链
+  DELETE FROM dsh_teamwork_issue_attachment WHERE file_id = ?;   -- clear references first to avoid dangling links
 COMMIT;
--- 再 fs.unlink(files/<fileId>)，忽略 ENOENT
+-- then fs.unlink(files/<fileId>), ignoring ENOENT
 ```
 
 > 先清附件引用再删文件：否则 issue 详情里会留下指向已删文件的记录。

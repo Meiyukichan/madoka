@@ -1,6 +1,6 @@
 /**
- * Dev 检查：把某个助手的 `<imp_<label>_persona>` 原样渲染出来，用来核对
- * 技能库 / memory 库 / character / bot 这些细节（不依赖跑一轮会话）。
+ * Dev check: render an assistant's `<imp_<label>_persona>` verbatim to inspect
+ * details like the skill library / memory library / character / bot (without running a session).
  *
  * Usage: node tools/render-persona.mjs <impAppId> [label]
  */
@@ -45,7 +45,7 @@ const personaInput = loadPersonaContext({
   templateLabel: label,
   templateId: app.templateId,
   templateName: '飞书助手',
-  // 纪律规则和运行时一样从文件里解析，样例才和真实注入一致。
+  // Parse discipline rules from the file just like the runtime, so the sample matches real injection.
   disciplineRules: imp.readDisciplineRules(join(dir, 'persona', 'discipline.md')),
 })
 const xml = buildPersonaXml({ ...personaInput, channels: [], blocks: [] })

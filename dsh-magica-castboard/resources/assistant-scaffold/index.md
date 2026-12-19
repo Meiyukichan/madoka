@@ -5,7 +5,7 @@
      Keep the section headings and table columns; the curator only fills rows.
      Reading order: Recent 7 days → Open questions → Topics → Projects → Methods / mistakes → Archive.
      No row cap — when a section gets long, list the newest 50 and write
-     "共 N 个，用 glob 找 <dir>" so the reader can enumerate the rest. -->
+     "N total; use glob to find <dir>" so the reader can enumerate the rest. -->
 
 ## Recent 7 days
 

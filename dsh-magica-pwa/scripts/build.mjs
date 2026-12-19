@@ -1,11 +1,11 @@
 /**
- * 构建：
- * 1. esbuild 编 host `lib/index.js` + client `lib/client.js`（闭包工厂，无 sourcemap）；
- * 2. 在 `rust/` 里 `cargo build --release`；
- * 3. 把 exe 复制到 `build/DeepSeek Harness Pwa.exe` 与桌面；
- * 4. 构建前清空 `lib/` 与 `build/`。
+ * Build:
+ * 1. esbuild compiles host `lib/index.js` + client `lib/client.js` (closure factory, no sourcemap);
+ * 2. run `cargo build --release` in `rust/`;
+ * 3. copy the exe to `build/DeepSeek Harness Pwa.exe` and the desktop;
+ * 4. clear `lib/` and `build/` before building.
  *
- * 产物契约（AGENTS.md 一.1 / 一.4）：`lib/` 只允许 `index.js`、`client.js` 与 `lib/types/**`。
+ * Artifact contract (AGENTS.md sections 1.1 / 1.4): `lib/` may only contain `index.js`, `client.js`, and `lib/types/**`.
  * @module dsh-magica-pwa/scripts/build
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
@@ -21,7 +21,7 @@ const LIB = join(PKG_ROOT, 'lib')
 const BUILD = join(PKG_ROOT, 'build')
 const RUST = join(PKG_ROOT, 'rust')
 
-/** 平台模块表（不可增删）：这些 specifier 由 shell 注入，不打包。 */
+/** Platform module list (do not add or remove): these specifiers are injected by the shell and are not bundled. */
 const CLIENT_EXTERNALS = [
   'react',
   'react/jsx-runtime',
@@ -70,7 +70,7 @@ function buildHost(esbuild) {
     '--legal-comments=none',
     `--outfile=${join(LIB, 'index.js')}`,
     '--external:@deepseek-ai/*',
-    // 与宿主共享日志器实例：动态 import 到 profile 里那一份，不内联第二份副本。
+    // Share the logger instance with the host: dynamically import the profile's copy instead of inlining a second one.
     '--external:@meiyukichan/dsh-magica-spellbook',
     '--log-level=warning',
   ])

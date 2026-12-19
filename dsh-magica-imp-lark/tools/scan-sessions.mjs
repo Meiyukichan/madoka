@@ -1,8 +1,8 @@
 /**
- * Dev 检查：在最近 10 分钟的会话日志里找某段文本（默认 `imp_lark_persona`）。
+ * Dev check: find a piece of text in session logs from the last 10 minutes (default `imp_lark_persona`).
  *
- * 会话日志是 zstd 压缩的 `session.v4.jsonl.zstd`；这里解压后按子串搜，用来验证
- * 「首轮的具名上下文里到底有没有 imp 的 persona/protocol」。
+ * Session logs are zstd-compressed `session.v4.jsonl.zstd`; this decompresses and searches by substring to verify
+ * "whether the first turn's named context actually contains imp's persona/protocol".
  *
  * Usage: node tools/scan-sessions.mjs [needle] [minutes]
  */

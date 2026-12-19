@@ -1,5 +1,5 @@
 /**
- * 派生层出口。
+ * Derive layer entry.
  *
  * @module dsh-magica-castboard/client/data/derive
  */

@@ -1,20 +1,25 @@
 /**
- * 助手会话的上下文注入：**档位 ③ 插件上下文消息**。
+ * Context injection for assistant sessions: **tier ③ plugin context messages**.
  *
- * 一句话流程：会话出现 → 装一个常驻投递器并投一次 → 压缩完成后重新组装再投一次。
+ * In one line: session appears → install a persistent delivery handle and inject once → after
+ * compaction reassemble and inject again.
  *
- * 为什么不是 `systemPrompt.section`（档位 ①）：档位 ① 必须由**建会话方**注册，而助手会话
- * 可能是 DSH 自己恢复出来的（重启后从侧栏点开），那一刻没人注册；而且它在界面上不可见，
- * 「到底注入没有」根本无法用肉眼验证。
+ * Not `systemPrompt.section` (tier ①) because tier ① must be registered by whoever **creates
+ * the session**, and an assistant session may be restored by DSH itself (opened from the
+ * sidebar after a restart) when nobody registers it; it is also invisible in the UI, so
+ * "was it injected at all" cannot be checked by eye.
  *
- * 为什么是「每会话一次 + 压缩重投」：消息是历史，不重复投；压缩会把它 shadow 掉，所以
- * `compaction/end` 之后必须重新组装（不能复用旧消息对象，id 要新）。
+ * "Once per session + re-inject after compaction" because the messages are history and must
+ * not be injected repeatedly; compaction shadows them, so after `compaction/end` they have to
+ * be reassembled (old message objects cannot be reused; ids must be new).
  *
- * **为什么不用管「系统提示词重新注入」**：这一档是历史消息，系统提示词重建只换提示词，
- * 历史一条不动。之前那种「重建后就没了」是档位 ①（`systemPrompt.section`）的症状，
- * 换成档位 ③ 之后这个场景自然不存在，不需要额外监听 `system-prompt/change`。
+ * **No need to handle "system prompt re-injection"**: this tier is history messages, and
+ * rebuilding the system prompt only replaces the prompt without touching history. The old
+ * "gone after rebuild" symptom belonged to tier ① (`systemPrompt.section`); with tier ③ that
+ * scenario cannot occur, so no `system-prompt/change` listener is needed.
  *
- * 只处理 imp 自己的助手会话（`routeOf` 判白名单），普通任务会话一律不碰。
+ * Only handles imp's own assistant sessions (`routeOf` is the allowlist); ordinary task
+ * sessions are never touched.
  *
  * @module dsh-magica-castboard/host/imp/context/reinject
  */
@@ -33,18 +38,18 @@ export type {
   PreStepListener,
 } from './deliver.ts'
 
-/** 兼容旧名：一条要注入的具名条目。 */
+/** Backwards-compatible name: one named entry to inject. */
 export type ReinjectEntry = DeliveryEntry
 
-/** 宿主 agent 的窄面：作用域 ctx + 读历史用的 session。 */
+/** Narrow face of the host agent: scoped ctx plus the session used to read history. */
 export interface AgentWithHistory extends AgentScope {
   readonly session?: {
-    /** 会话全部事件（含已被压缩 shadow 的）。 */
+    /** All session events (including those shadowed by compaction). */
     readonly snapshotEvents?: () => readonly unknown[]
   }
 }
 
-/** 会话历史里已经投过的上下文 kind（用来避免重载后重复投递）。 */
+/** Context kinds already injected in the session history (used to avoid duplicate delivery after reload). */
 function deliveredKinds(agent: AgentWithHistory | undefined): Set<string> {
   const kinds = new Set<string>()
   let events: readonly unknown[] = []
@@ -62,29 +67,30 @@ function deliveredKinds(agent: AgentWithHistory | undefined): Set<string> {
   return kinds
 }
 
-/** 关系表还没写入时的重试节奏（毫秒）：总量约 1.3 秒，够跨过引擎那几十毫秒的时序差。 */
+/** Retry schedule (ms) while the relation table is not yet written: about 1.3 s total, enough to cover the engine's tens-of-milliseconds race. */
 export const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [0, 30, 100, 300, 800]
 
 export interface ReinjectOptions {
-  /** 会话 → 我们的路由；undefined 表示不是我们的会话。 */
+  /** Session → our route; undefined means it is not our session. */
   readonly routeOf: (sessionId: string) => { readonly appId: string; readonly trackId: string } | undefined
-  /** 关系表还没写入时的重试节奏；缺省 `DEFAULT_RETRY_DELAYS_MS`。 */
+  /** Retry schedule while the relation table is not yet written; defaults to `DEFAULT_RETRY_DELAYS_MS`. */
   readonly retryDelaysMs?: readonly number[]
   /**
-   * 按会话渲染上下文（每次重算，含 bot/owner/issueId/群名等动态值）。
-   * `afterCompaction` 只在压缩完成后的重投时为 true：此时额外带上助手用
-   * imp_response remember:true 记住的回复（首次注入 / 恢复不需要，历史里已有）。
+   * Render context for a session (recomputed each time, including dynamic values such as
+   * bot/owner/issueId/group name). `afterCompaction` is true only for re-injection after
+   * compaction: that adds the replies the assistant kept with imp_response remember:true
+   * (the first injection / restore does not need them; they are already in history).
    */
   readonly render: (
     sessionId: string,
     options?: { readonly afterCompaction?: boolean },
   ) => readonly DeliveryEntry[]
-  /** 宿主 agent（`agents.get(sessionId)`）。 */
+  /** Host agent (`agents.get(sessionId)`). */
   readonly agentOf: (sessionId: string) => AgentWithHistory | undefined
   readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
 }
 
-/** 一个助手会话的投递状态。 */
+/** Delivery state for one assistant session. */
 interface SessionDelivery {
   readonly handle: DeliveryHandle
   readonly offCompaction: (() => void) | undefined
@@ -93,7 +99,7 @@ interface SessionDelivery {
 export class ContextReinjector {
   private readonly options: ReinjectOptions
   private readonly sessions = new Map<string, SessionDelivery>
-  /** 关系表还没写入时的重试计数与定时器（按会话）。 */
+  /** Retry counts and timers while the relation table is not yet written (per session). */
   private readonly retries = new Map<string, number>()
   private readonly retryTimers = new Map<string, unknown>()
   private readonly exhausted = new Set<string>()
@@ -103,31 +109,35 @@ export class ContextReinjector {
   }
 
   /**
-   * 会话出现时调用：装投递器、必要时投一次、并挂上压缩重投。
+   * Called when a session appears: install the delivery handle, inject once if needed, and
+   * attach compaction re-injection.
    *
-   * **幂等判据是历史，不是内存**：上下文是普通历史消息，插件重载 / DSH 重启之后它还在，
-   * 用「本进程投过没有」判断会导致每重载一次就再投一遍（实测）。
+   * **Idempotency is judged by history, not memory**: the context is ordinary history
+   * messages that survive plugin reload / DSH restart, so judging by "did this process inject
+   * it" would inject again on every reload (observed).
    *
-   * - 历史里已经有这些 `source.kind` → 不投，只挂压缩监听；
-   * - 没有（新会话）→ 投一次；
-   * - 压缩后 → 无条件重投（压缩会把它们 shadow 掉，这是唯一必须补的场景）。
+   * - History already has these `source.kind` → do not inject, only attach the compaction listener;
+   * - Not present (new session) → inject once;
+   * - After compaction → always re-inject (compaction shadows them; the only case that must be repaired).
    *
-   * @param sessionId - 会话 id。
-   * @param options - `force` 跳过历史判断（会话恢复时用，保证恢复后上下文一定在）。
-   * @returns 这次是否真的投出去了（非本会话 / agent 未就绪 / 已有则为 false）。
+   * @param sessionId - Session id.
+   * @param options - `force` skips the history check (used when restoring a session, guaranteeing the context is there after restore).
+   * @returns Whether it was actually delivered (false for another session / agent not ready / already present).
    */
   attach(sessionId: string, options: { readonly force?: boolean } = {}): boolean {
     if (this.sessions.has(sessionId)) return false
     if (this.options.routeOf(sessionId) === undefined) {
-      // 引擎的顺序是「会话开跑 → 再写 assigneeSessionId」，而会话刚建好就触发本函数，
-      // 两者差几十毫秒。只等下一个事件的话，一轮「你好」可能只有一步，等到下一事件时首轮
-      // 已经结束了。这里按节奏重试几次（总量约 1.3 秒，对普通会话只是几次空判断）。
+      // The engine runs "start the session → then write assigneeSessionId", while this function
+      // fires as soon as the session is created; the two are tens of milliseconds apart. Waiting
+      // only for the next event could miss a one-step "hello" turn because the first round ends
+      // before the next event. Retry a few times on a schedule (about 1.3 s total; for ordinary
+      // sessions these are just a few empty checks).
       this.retryLater(sessionId, options)
       return false
     }
     const agent = this.options.agentOf(sessionId)
     if (agent?.ctx?.on === undefined) {
-      // 静默返回会让「为什么这次没投」无从判断：时序问题与配置问题的处理方向完全不同。
+      // Returning silently would make "why was nothing delivered" undiagnosable: timing issues and configuration issues call for completely different fixes.
       this.options.log('info', 'imp-context-skipped', `${sessionId}: agent 作用域还没就绪（没有 ctx.on）`)
       return false
     }
@@ -140,8 +150,9 @@ export class ContextReinjector {
     this.clearRetry(sessionId)
 
     const handle = installContextDelivery(agent.ctx, [])
-    // 判重放在**第一个 step 之前**算：建会话交进来的那批此刻还没进历史快照，当场判会得出
-    // 「没有」，于是同一个会话被投两遍。会话恢复（force）例外，见 `recheck`。
+    // Deduplication runs **before the first step**: the batch handed in at session creation is
+    // not in the history snapshot yet, so judging on the spot would say "absent" and inject
+    // twice into the same session. Session restore (force) is the exception; see `recheck`.
     if (options.force === true) {
       handle.push(entries)
       this.options.log('info', 'imp-context-delivered', `${sessionId}: ${entries.map(entry => entry.name).join('、')}`)
@@ -153,7 +164,7 @@ export class ContextReinjector {
         return missing
       })
     }
-    // 压缩把上下文消息 shadow 掉：在本会话的 agent 作用域上监听，重投一次。
+    // Compaction shadows the context messages: listen on this session's agent scope and inject once more.
     const offCompaction = agent.ctx.on('session/event', ((_session: unknown, event: unknown): void => {
       if ((event as { type?: unknown } | undefined)?.type !== 'compaction/end') return
       if ((event as { data?: { error?: unknown } }).data?.error !== undefined) return
@@ -164,15 +175,18 @@ export class ContextReinjector {
   }
 
   /**
-   * 会话恢复时**强制重投一次**（`agent/created`）。
+   * **Force one re-injection** on session restore (`agent/created`).
    *
-   * 为什么这里不看历史：会话恢复会让宿主重建系统提示词，用户要的是「恢复后这一轮确实有」，
-   * 而历史判断只能说明「投过」，不能说明「当前生效」。恢复是低频事件（点开会话、进程重启），
-   * 宁可再投一次——`snapshot` 语义下后写的同 kind 取代先写的，模型以最新为准。
+   * History is not consulted here because restore makes the host rebuild the system prompt,
+   * and the user wants "it is really there in this round after restore"; a history check only
+   * says "it was injected", not "it is currently in effect". Restore is rare (opening a
+   * session, process restart), so injecting once more is preferable — under `snapshot`
+   * semantics a later write of the same kind replaces the earlier one and the model uses the
+   * latest.
    *
-   * 普通轮次走 `attach` 的历史判断，所以不会每轮堆积。
+   * Ordinary rounds use `attach`'s history check, so nothing accumulates per round.
    *
-   * @returns 是否投出。
+   * @returns Whether it was delivered.
    */
   recheck(sessionId: string, source?: string): boolean {
     if (this.options.routeOf(sessionId) === undefined) {
@@ -182,9 +196,10 @@ export class ContextReinjector {
     const entries = this.options.render(sessionId)
     if (entries.length === 0) return false
     const delivery = this.sessions.get(sessionId)
-    // 口径是「每次 agent/created 投一次，不是每轮」。新建会话的内容已由创建腿交进去了，
-    // 再推一遍就是同一轮两份（实测踩过）；只有 resume（重新打开会话 / 重启后点开）必须
-    // 无条件补一次 —— 用户要的是「恢复后这一轮确实有」。
+    // The rule is "once per agent/created, not once per round". A new session's content was
+    // already handed in by the creation leg, so pushing it again duplicates it in the same
+    // round (observed); only resume (reopening a session / opening after restart) must
+    // re-inject unconditionally, because the user wants it present in the restored round.
     const force = source === 'resume'
     if (delivery === undefined) {
       this.retries.delete(sessionId)
@@ -198,7 +213,7 @@ export class ContextReinjector {
     return true
   }
 
-  /** 关系表还没写入时的重试节奏：总量约 1.3 秒，够跨过引擎那几十毫秒的时序差。 */
+  /** Retry schedule while the relation table is not yet written: about 1.3 s total, enough to cover the engine's tens-of-milliseconds race. */
   private retryLater(sessionId: string, options: { readonly force?: boolean }): void {
     const delays = this.options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
     const used = this.retries.get(sessionId) ?? 0
@@ -216,7 +231,7 @@ export class ContextReinjector {
       this.retryTimers.delete(sessionId)
       this.attach(sessionId, options)
     }, delays[used])
-    // 不拖住进程退出。
+    // Do not hold the process open on exit.
     ;(timer as { unref?: () => void }).unref?.()
     this.retryTimers.set(sessionId, timer)
   }
@@ -229,10 +244,10 @@ export class ContextReinjector {
   }
 
   /**
-   * 压缩后重投。仅测试与显式调用使用——生产路径由 `attach` 里挂的
-   * `session/event` 监听触发，不需要外部再调一次。
+   * Re-inject after compaction. For tests and explicit calls only — the production path is
+   * triggered by the `session/event` listener attached in `attach`, with no external call.
    *
-   * @returns 是否投出。
+   * @returns Whether it was delivered.
    */
   onCompaction(sessionId: string): boolean {
     return this.reinject(sessionId, '压缩完成')
@@ -243,7 +258,7 @@ export class ContextReinjector {
       try {
         delivery.offCompaction?.()
       } catch {
-        // 已随作用域回收
+        // Already disposed with the scope
       }
       delivery.handle.dispose()
     }
@@ -252,8 +267,8 @@ export class ContextReinjector {
 
   private reinject(sessionId: string, reason: string): boolean {
     const delivery = this.sessions.get(sessionId)
-    // 先确认投递器已挂上再渲染：`afterCompaction` 的渲染会消费 remember 窗口，
-    // 不能消费完才发现没地方投。
+    // Confirm the handle is attached before rendering: rendering with `afterCompaction`
+    // consumes the remember window, and it must not be consumed before knowing where to deliver.
     if (delivery === undefined) return this.attach(sessionId)
     const entries = this.options.render(sessionId, { afterCompaction: true })
     if (entries.length === 0) return false

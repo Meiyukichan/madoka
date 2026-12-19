@@ -1,5 +1,5 @@
 /**
- * 清掉构建产物与 e2e 临时目录。
+ * Remove build artifacts and the e2e temp directory.
  * @module dsh-magica-castboard/scripts/clean
  */
 import { existsSync, rmSync } from 'node:fs'

@@ -1,5 +1,5 @@
 /**
- * 会话运行内核门面（`sessions` 一级模块的公开出口）。
+ * Session runtime kernel facade (public entry of the top-level `sessions` module).
  * @module dsh-magica-agent-dsh/sessions
  */
 

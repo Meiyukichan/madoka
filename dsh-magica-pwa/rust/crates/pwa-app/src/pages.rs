@@ -1,12 +1,12 @@
-// //! 壳自己的 loopback 页面服务（chrome.html / downloads.html，模板注入）。
-// 本文件由 main.rs 拆分而来（纯搬移）；共享类型/常量/静态状态仍在 crate 根。
+// //! The shell's own loopback page service (chrome.html / downloads.html, template injection).
+// This file was split out of main.rs (pure move); shared types/constants/static state remain at the crate root.
 use crate::*;
 
 pub(crate) fn shell_origin() -> String {
     SHELL_ORIGIN.get().cloned().unwrap_or_default()
 }
 
-/// 是不是壳自己的「我的下载」页（当前壳 origin + `/downloads`）。
+/// Whether this is the shell's own "My Downloads" page (current shell origin + `/downloads`).
 pub(crate) fn is_downloads_url(url: &str) -> bool {
     let origin = shell_origin();
     if origin.is_empty() || !url.starts_with(&origin) {
@@ -19,8 +19,10 @@ pub(crate) fn is_downloads_url(url: &str) -> bool {
     path.trim_end_matches('/') == "/downloads"
 }
 
-/// 识别会话里保存过的壳「我的下载」地址（壳端口每次启动由系统分配，旧版本还用过 3084）。
-/// 只认 `http://127.0.0.1:<端口>/downloads`；DSH 自己的同路径页面由调用方按 origin 排除。
+/// Recognize a shell "My Downloads" address saved in a session (the shell port is assigned by
+/// the system on each launch; older versions used 3084).
+/// Only `http://127.0.0.1:<port>/downloads` is accepted; DSH's own page at the same path is
+/// excluded by the caller using the origin.
 pub(crate) fn looks_like_downloads_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
         return false;
@@ -38,8 +40,10 @@ pub(crate) fn looks_like_downloads_url(url: &str) -> bool {
         == "downloads"
 }
 
-/// 只发壳自己的静态页：标题栏 HTML/JS、鲸鱼图标、下载页（/downloads + /downloads.json）。
-/// 绑定 127.0.0.1:0 由系统分派空闲端口，避免与 dsh（3080）或其它进程的固定端口冲突。
+/// Serve only the shell's own static pages: title bar HTML/JS, whale icon, downloads page
+/// (/downloads + /downloads.json).
+/// Binding 127.0.0.1:0 lets the system assign a free port, avoiding conflicts with fixed ports
+/// used by dsh (3080) or other processes.
 pub(crate) fn serve_shell_pages(page: String) -> Result<String, Box<dyn std::error::Error>> {
     let server = tiny_http::Server::http(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .map_err(|error| format!("壳页面服务启动失败：{error}"))?;
@@ -52,7 +56,8 @@ pub(crate) fn serve_shell_pages(page: String) -> Result<String, Box<dyn std::err
     thread::spawn(move || {
         for request in server.incoming_requests() {
             let path = request.url().split('?').next().unwrap_or("/").to_string();
-            // 测试钩子：设了 DSH_PWA_TEST_SLOW_DOWNLOAD 才提供 4MB 慢速下载，用来验证进度条/百分比。
+            // Test hook: only when DSH_PWA_TEST_SLOW_DOWNLOAD is set, provide a 4MB slow
+            // download to verify the progress bar/percentage.
             if path == "/__slow_download_test"
                 && std::env::var_os("DSH_PWA_TEST_SLOW_DOWNLOAD").is_some()
             {
@@ -80,10 +85,11 @@ pub(crate) fn serve_shell_pages(page: String) -> Result<String, Box<dyn std::err
                     Some(total),
                     None,
                 )
-                // tiny_http 默认对 ≥32KB 的响应改用 chunked；测试要验证「已知总大小 → 百分比」，
-                // 所以强制按 Content-Length 发。
+                // tiny_http switches to chunked for responses >= 32KB by default; the test
+                // verifies "known total size -> percentage", so force Content-Length.
                 .with_chunked_threshold(usize::MAX);
-                // 慢下载会占住服务线程；放到独立线程里，免得 /downloads.json 轮询被它堵住。
+                // A slow download occupies the server thread; run it on its own thread so
+                // /downloads.json polling is not blocked.
                 thread::spawn(move || {
                     let _ = request.respond(response);
                 });

@@ -94,7 +94,7 @@ describe('createJsonRouter', () => {
         },
       }],
     })(
-      // Host 不是回环、也没有 Origin；若还走本地 trust 会被拒绝。
+      // The Host is not loopback and there is no Origin; if it still used local trust it would be rejected.
       fakeRequest({ method: 'GET', url: '/api/items', headers: { host: 'dsh.example:3080' } }),
       response,
     )
@@ -204,7 +204,7 @@ describe('createJsonRouter', () => {
       fakeRequest({ method: 'GET', url: '/api/items/abc' }),
       fakeResponse(),
     )
-    // 尾斜杠归一：/api/items// 落回 /items（不是 :id 的空参数）
+    // Trailing-slash normalization: /api/items// resolves to /items (not an empty :id param)
     await createJsonRouter({ prefix: '/api', routes: routes(hits), trust: 'browser' })(
       fakeRequest({ method: 'GET', url: '/api/items//' }),
       fakeResponse(),
@@ -314,7 +314,7 @@ describe('queryOf / isTrustedInbound', () => {
 
   it('queryOf 跳过解码失败的 pair，取下一条能解码的（C-120 回归）', () => {
     assert.equal(queryOf(fakeRequest({ url: '/x?a=%E0%A4&a=2' }), 'a'), '2')
-    // 全部解码失败 → null（绝不把乱码当值返回）
+    // All decoding fails → null (never return garbage as the value)
     assert.equal(queryOf(fakeRequest({ url: '/x?a=%E0%A4' }), 'a'), null)
   })
 
@@ -334,7 +334,7 @@ describe('query 与路径参数的 + 语义（diff C20）', () => {
     const seen: Array<{ query: string | null; param: string | undefined }> = []
     const router = createJsonRouter({
       prefix: '/api',
-      // 默认 strict 档要求同源 Origin；这条只测解码，用 browser 档放行裸 GET
+      // The default strict level requires a same-origin Origin; this only tests decoding, so browser level allows a bare GET
       trust: 'browser',
       routes: [
         {

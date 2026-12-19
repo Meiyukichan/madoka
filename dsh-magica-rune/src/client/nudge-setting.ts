@@ -1,8 +1,10 @@
 /**
- * 通用设置里的「提醒阈值」：读 `dsh-magica-rune` 命名空间的 `nudge.everyToolCalls`。
+ * The "reminder threshold" in general settings: reads `nudge.everyToolCalls` from the
+ * `dsh-magica-rune` namespace.
  *
- * 写回沿用能力页的 `settings.replace`（整段替换 + 乐观锁），因为 0.2.1 的 client 面
- * 只暴露 describe / replace / mutate 这一组；`mutate` 的 path 语义更绕，这里没必要。
+ * Write-back reuses the ability page's `settings.replace` (whole-section replace + optimistic
+ * lock), because the 0.2.1 client surface only exposes describe / replace / mutate; `mutate`'s
+ * path semantics are more convoluted and unnecessary here.
  */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { DshContextLike } from './face.ts'
@@ -31,13 +33,13 @@ const FALLBACK = 15
 export class NudgeSettingController {
   readonly store = createSnapshotStore<NudgeSettingState>({ everyToolCalls: FALLBACK, revision: 0, busy: false })
   private readonly ctx: DshContextLike
-  /** 待写入的最新值（连点时只保留最后一个）。 */
+  /** Latest value waiting to be written (rapid clicks keep only the last one). */
   private pending: number | undefined
-  /** 去抖定时器：连点合并成一次写盘。 */
+  /** Debounce timer: rapid clicks merge into one disk write. */
   private timer: ReturnType<typeof setTimeout> | undefined
-  /** 是否已有写盘在飞：在飞期间的点击排队，不并发。 */
+  /** Whether a write is already in flight: clicks during it queue instead of running concurrently. */
   private inFlight = false
-  /** 落盘去抖（比内存推送长得多：先把效果做出来，再慢慢写盘）。 */
+  /** Persistence debounce (much longer than the memory push: make the effect visible first, persist later). */
   private saveTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(ctx: DshContextLike) {
@@ -56,25 +58,26 @@ export class NudgeSettingController {
         draft.revision = Math.max(draft.revision, found.revision)
       })
     } catch {
-      // 读不到就保持默认显示
+      // If it cannot be read, keep showing the default
     }
   }
 
   /**
-   * 改阈值：**先改本地 store 立刻回显**，再合并成一次写盘。
+   * Change the threshold: **update the local store for instant echo first**, then merge into one write.
    *
-   * 为什么不能点一下写一次：一次交互原本是 describe → replace → describe 三个往返，
-   * 而 replace 会让宿主写配置并触发 volatile 更新（实测 1~2s），连点就卡成幻灯片。
-   * 现在：乐观更新 + 250ms 去抖 + 单飞，连点只写最后一次，界面无延迟。
+   * Why not write on every click: one interaction was describe → replace → describe (three round
+   * trips), and replace makes the host write config and fire a volatile update (1–2s observed), so
+   * rapid clicks froze like slides. Now: optimistic update + 250ms debounce + single-flight;
+   * rapid clicks write only the last value and the UI has no latency.
    */
   setEveryToolCalls(value: number): void {
     this.store.update((draft) => {
       draft.everyToolCalls = value
       draft.busy = true
     })
-    // 1) 内存即时生效：POST 一个轻量路由，宿主只改 state.nudgeEvery，不碰磁盘。
+    // 1) Immediate in-memory effect: POST a lightweight route; the host only changes state.nudgeEvery, no disk.
     void this.pushRuntime(value)
-    // 2) 落盘延后：连点期间不写盘，停手 1s 后合并成一次 settings.replace。
+    // 2) Deferred persistence: no disk write during rapid clicks; 1s after stopping, merge into one settings.replace.
     this.pending = value
     if (this.saveTimer !== undefined) clearTimeout(this.saveTimer)
     this.saveTimer = setTimeout(() => {
@@ -88,13 +91,14 @@ export class NudgeSettingController {
   }
 
   /**
-   * 真正落盘：**串行**消费 pending。
+   * Actually persist: consume pending **serially**.
    *
-   * 并发是卡顿/回跳的根源：两个 write 同时飞会撞乐观锁，其中一个失败后 load() 会把
-   * 屏幕上的新值拉回旧值（看到 7→5 又跳回 6）。所以同一时刻只允许一个 write，
-   * 期间的新点击只更新 pending，写完后再接着写最后一个。
+   * Concurrency is the root of jank/rebounds: two writes in flight collide on the optimistic
+   * lock; when one fails, load() pulls the new on-screen value back to the old one (7→5 jumping
+   * back to 6). So only one write is allowed at a time; clicks during it only update pending, and
+   * the last one is written after it finishes.
    */
-  /** 把阈值推给宿主的**内存**通道（即时生效，不写盘）。失败无所谓：落盘那条路兜底。 */
+  /** Push the threshold to the host's **memory** channel (takes effect immediately, no disk). Failure is fine: the persistence path covers it. */
   private async pushRuntime(value: number): Promise<void> {
     try {
       await fetch('/rune-ability/nudge', {
@@ -104,7 +108,7 @@ export class NudgeSettingController {
         body: JSON.stringify({ everyToolCalls: value }),
       })
     } catch {
-      // 离线/宿主未挂载：忽略，等落盘后的 volatile 更新生效
+      // Offline / host not mounted: ignore and wait for the volatile update after persistence
     }
   }
   private async flush(): Promise<void> {
@@ -117,7 +121,7 @@ export class NudgeSettingController {
         try {
           await this.write(value, this.store.getSnapshot().revision)
         } catch {
-          // 失败才对账；对账后如果用户又点了，循环会带着最新值继续写
+          // Reconcile only on failure; if the user clicked again after that, the loop keeps writing the latest value
           await this.load()
         }
       }
@@ -133,7 +137,7 @@ export class NudgeSettingController {
     }
   }
 
-  /** 单次 replace：读回整段 value → 改 nudge.everyToolCalls → 写回。 */
+  /** One replace: read back the whole value → change nudge.everyToolCalls → write back. */
   private async write(value: number, revision: number): Promise<void> {
     const described = await this.ctx.remote.settings.describe() as RemoteResult<{ namespaces?: Descriptor[] }>
     if (!described.ok) throw new Error(described.error?.message ?? 'settings describe failed')
@@ -149,7 +153,7 @@ export class NudgeSettingController {
     ) as RemoteResult<unknown>
     if (!written.ok) throw new Error(written.error?.message ?? 'settings replace failed')
     this.store.update((draft) => {
-      // 用户在写盘期间又点了：屏幕以他的最新意图为准，别被这次响应拉回去
+      // The user clicked again during the write: trust their latest intent, don't let this response pull it back
       if (this.pending === undefined) draft.everyToolCalls = value
       draft.revision = Math.max(draft.revision, found.revision + 1)
     })
@@ -157,7 +161,7 @@ export class NudgeSettingController {
 
   }
 
-/** 从命名空间的 value 里取 `nudge.everyToolCalls`（读不到给默认值）。 */
+/** Read `nudge.everyToolCalls` from the namespace value (default if unreadable). */
 export function readThreshold(value: unknown): number {
   const nudge = (value as { nudge?: { everyToolCalls?: unknown } } | undefined)?.nudge
   const raw = nudge?.everyToolCalls

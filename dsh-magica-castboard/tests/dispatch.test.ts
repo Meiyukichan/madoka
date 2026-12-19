@@ -1,5 +1,6 @@
 /**
- * 调度链路：五段 cron（数字时刻入参）、单定时器放行、过期窗口、待办派发顺序与并发名额。
+ * Dispatch pipeline: five-field cron (numeric time inputs), single-timer gating, expiry window,
+ * todo dispatch order, and concurrency slots.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

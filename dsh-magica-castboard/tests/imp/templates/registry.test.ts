@@ -1,5 +1,6 @@
 /**
- * 模板注册表的单测：首发 `wx`、覆盖 `rev+1`、幂等不写盘、id / label 冲突、删除保护。
+ * Unit tests for the template registry: first publish `wx`, overwrite bumps `rev+1`, idempotent
+ * without disk writes, id / label conflicts, and deletion protection.
  */
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

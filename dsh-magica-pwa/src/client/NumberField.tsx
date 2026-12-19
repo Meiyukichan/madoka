@@ -1,9 +1,9 @@
 /**
- * 可键盘编辑、可滚轮步进的数字行。
+ * Numeric row that supports keyboard editing and wheel stepping.
  *
- * 滚轮用原生 `wheel` 监听并显式 `{ passive: false }`（React 的 onWheel 在根节点上是 passive，
- * preventDefault 会被忽略）；只有输入框聚焦时才接管滚轮，避免抢页面滚动。
- * 视觉照抄官方 `ui-theme/FontSizeRow` 的 stepper pill（hover/focus 显示上下箭头）。
+ * The wheel uses a native `wheel` listener with explicit `{ passive: false }` (React's onWheel is passive at the root,
+ * so preventDefault would be ignored); only take over the wheel while the input is focused, to avoid stealing page scrolling.
+ * The visuals mirror the official `ui-theme/FontSizeRow` stepper pill (up/down arrows shown on hover/focus).
  * @module dsh-magica-pwa/client/NumberField
  */
 import { useEffect, useRef, useState } from 'react'
@@ -24,7 +24,7 @@ export interface NumberFieldProps {
   value: number
   min: number
   max: number
-  /** 单位（如 px）；不传则不显示。 */
+  /** Unit (e.g. px); not shown when omitted. */
   unit?: string
   t: Translate
   onCommit: (value: number) => void
@@ -49,7 +49,7 @@ export function NumberField({ title, value, min, max, unit, t, onCommit }: Numbe
       const current = latest.current
       const next = clampNumber(current.value + (event.deltaY < 0 ? 1 : -1), current.min, current.max)
       if (next === current.value) return
-      // 连续滚轮事件可能早于下一次 render：先更新 ref（乐观值），避免同一帧内丢步。
+      // Rapid wheel events may arrive before the next render: update the ref first (optimistic value) so steps are not lost within a frame.
       current.value = next
       setDraft(String(next))
       current.onCommit(next)

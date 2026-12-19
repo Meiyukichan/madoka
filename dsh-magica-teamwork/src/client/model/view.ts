@@ -1,35 +1,35 @@
 /**
- * 看板视图状态（teamwork 组件库的 model 层，**纯函数**，不依赖 React/DOM）。
+ * Board view state (teamwork component library model layer, **pure functions**, no React/DOM).
  *
- * 五字段与四个动作对应 raw t §4 的 `ViewController`：
- * `open` / `page` / `detailId` / `issue` / `layout`。
+ * Five fields and four actions mirror raw t §4's `ViewController`:
+ * `open` / `page` / `detailId` / `issue` / `layout`.
  *
  * @module dsh-magica-teamwork/client/model/view
  */
 
-/** 页面。 */
+/** Page. */
 export type TeamworkPage = 'board' | 'projects' | 'members' | 'settings'
 
-/** 布局。 */
+/** Layout. */
 export type BoardLayout = 'columns' | 'list'
 
-/** 视图状态。 */
+/** View state. */
 export interface ViewState {
   open: boolean
   page: TeamworkPage
-  /** 打开的卡片详情 id。 */
+  /** ID of the open card detail. */
   detailId?: string
-  /** 从 issue 视角打开的详情。 */
+  /** Detail opened from an issue's perspective. */
   issue?: string
   layout: BoardLayout
 }
 
-/** 初始状态。 */
+/** Initial state. */
 export function initialView(page: TeamworkPage = 'board'): ViewState {
   return { open: false, page, layout: 'columns' }
 }
 
-/** 动作。 */
+/** Action. */
 export type ViewAction =
   | { type: 'open'; page?: TeamworkPage }
   | { type: 'close' }
@@ -37,7 +37,7 @@ export type ViewAction =
   | { type: 'detail'; id?: string; issue?: string }
   | { type: 'layout'; layout: BoardLayout }
 
-/** 归约。 */
+/** Reducer. */
 export function reduceView(state: ViewState, action: ViewAction): ViewState {
   switch (action.type) {
     case 'open':
@@ -55,7 +55,7 @@ export function reduceView(state: ViewState, action: ViewAction): ViewState {
   }
 }
 
-/** 详情是否开着。 */
+/** Whether the detail is open. */
 export function detailOpen(state: ViewState): boolean {
   return state.detailId !== undefined || state.issue !== undefined
 }

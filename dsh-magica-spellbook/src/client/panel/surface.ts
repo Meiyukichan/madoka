@@ -1,8 +1,8 @@
 /**
- * 会话页接管装配：轮询 → 发布载体 → 占位 `conversation.composer` → 注入样式 → runtime。
+ * Conversation-page takeover wiring: poll → publish carrier → occupy `conversation.composer` → inject styles → runtime.
  *
- * 不订阅任何 dsh 事件：待决状态活在 host 的调用栈上，而插件规则禁 SSE 长连接，
- * 所以只能"前端短轮询 + 发布进 uiSession 注册表"。
+ * Subscribes to no dsh events: pending state lives on the host's call stack, and plugin rules forbid SSE long
+ * connections, so the only option is "front-end short polling + publish into the uiSession registry".
  *
  * @module dsh-magica-spellbook/client/panel/surface
  */
@@ -22,35 +22,35 @@ import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation
 export type { InteractionScopeFace } from './services.ts'
 const serviceOf = pickService
 
-/** 轮询缺省间隔（也是硬下限：不得低于 5 s）。 */
+/** Default polling interval (also a hard floor: must not go below 5 s). */
 export const INTERACTION_POLL_MS = 5_000
 
 
 
-/** 装配选项。 */
+/** Wiring options. */
 export interface InteractionSurfaceOptions {
   t: InteractionTranslate
   pluginId: string
   intervalMs?: number
   prefix?: string
   transport?: InteractionTransport
-  /** 诊断钩子：每轮轮询/发布后回调（消费方可以据此打日志或断言）。 */
+  /** Diagnostic hook: called after each polling/publish round (consumers can log or assert from it). */
   debug?: (state: InteractionDebugState) => void
 }
 
-/** 一轮轮询的诊断快照。 */
+/** Diagnostic snapshot of one polling round. */
 export interface InteractionDebugState {
-  /** 本轮拿到的待决记录数（取不到时为 undefined）。 */
+  /** Number of pending records received this round (undefined if unavailable). */
   records?: number
-  /** 当前已发布的会话（按 sessionId）。 */
+  /** Currently published sessions (by sessionId). */
   published?: readonly string[]
-  /** 轮询失败的原因。 */
+  /** Reason the poll failed. */
   error?: string
 }
 
-/** 装配结果。 */
+/** Wiring result. */
 export interface InteractionSurface {
-  /** 手动补一拍（回前台 / 应答后）。 */
+  /** Manually trigger a round (on returning to the foreground / after answering). */
   refresh(): void
   dispose(): void
 }
@@ -61,14 +61,14 @@ export interface InteractionSurface {
 
 
 
-/** 同一会话只保留等得最久的那条载体（实现与测试都在 registry.ts）。 */
+/** Keep only the longest-waiting carrier per session (implementation and tests both in registry.ts). */
 const claim = claimRecords
 
 /**
- * 装配会话页接管。
- * @param scope - 客户端 context（只要 `get` / `effect`）。
- * @param options - 翻译、pluginId、轮询间隔。
- * @returns 句柄；`uiSession` 不可用时返回 `undefined`。
+ * Wire up conversation-page takeover.
+ * @param scope - Client context (only needs `get` / `effect`).
+ * @param options - Translation, pluginId, polling interval.
+ * @returns A handle; returns `undefined` when `uiSession` is unavailable.
  */
 export function createInteractionSurface(
   scope: InteractionScopeFace,
@@ -89,7 +89,7 @@ export function createInteractionSurface(
 
   let disposed = false
   let inFlight = false
-  /** 世代号：每次应答/摘卡 +1，用来丢弃"过期响应"（A-224）。 */
+  /** Generation counter: increments on every answer/removal to discard "stale responses" (A-224). */
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   let disposeSlot: (() => void) | null = null
@@ -100,8 +100,8 @@ export function createInteractionSurface(
   }
 
   function drop(record: PendingInteractionRecord): void {
-    // 摘卡 = 世界变了：把在途轮询作废，否则"应答前发出的那次 list"回来时
-    // 会把刚摘掉的卡片按旧数据重新发布一拍（用户会看到卡片"复活"）
+    // Removing a card = the world changed: invalidate in-flight polling, or "the list sent before answering"
+    // would, when it returns, re-publish the just-removed card from old data (users see the card "revive")
     generation += 1
     registry.drop(record)
   }
@@ -121,7 +121,7 @@ export function createInteractionSurface(
   }
 
   async function pollOnce(): Promise<void> {
-    // 在途互斥（A-224）：定时器 / 回前台 / refresh() 三路并发时只允许一次 list()
+    // In-flight mutual exclusion (A-224): only one list() may run even when timer / foreground / refresh() all fire
     if (disposed || isHidden() || inFlight) return
     inFlight = true
     const startedAt = generation
@@ -130,17 +130,17 @@ export function createInteractionSurface(
       try {
         records = await transport.list()
       } catch (error) {
-        // 网络抖动：保留上一份
+        // Network jitter: keep the previous copy
         options.debug?.({ error: `list failed: ${String(error)}`, published: registry.keys() })
         return
       }
       if (disposed) return
-      // 世代守卫（A-224）：请求在途期间发生过应答/摘卡，这份响应已经过期，整份丢弃
+      // Generation guard (A-224): if an answer/removal happened while the request was in flight, this response is stale and discarded entirely
       if (startedAt !== generation) {
         options.debug?.({ records: records.length, error: 'stale response discarded', published: registry.keys() })
         return
       }
-      // 后半段也要兜住：publish 抛错不能变成 unhandled rejection（A-227）
+      // Cover the second half too: a publish throw must not become an unhandled rejection (A-227)
       try {
         publishRecords(records)
       } catch (error) {
@@ -188,21 +188,21 @@ export function createInteractionSurface(
         slots.register(
           {
             name: 'conversation.composer',
-            // 只认带标记的载体，绝不抢 dsh 自己的提问/审批卡片
+            // Only accept tagged carriers; never hijack dsh's own question/approval cards
             select: (owner: ComposerChainProps) => {
               const candidate = owner.pendingInteraction
               return isInteractionCarrier(candidate) ? candidate.view : null
             },
             locale: INTERACTION_LOCALE_NS,
-            // 注意：**不要**写 0.1.6 的 `registrant` 选项——0.2 的 Slot 注册不接受它，
-            // 传了会让 register 抛错，而这里如果静默 catch 就等于「接管面永远不出现」。
+            // Note: **do not** write the 0.1.6 `registrant` option — 0.2 Slot registration does not accept it,
+            // passing it makes register throw, and silently catching here would mean "the takeover surface never appears".
           },
           InteractionComposer,
         ),
       )
     } catch (error) {
       disposeSlot = null
-      // 立刻可见：真机上这类失败必须能在控制台看到，而不是安静地什么都不发生
+      // Immediately visible: in production this class of failure must show in the console instead of failing silently
       if (typeof console !== 'undefined') {
         console.warn('[spellbook] conversation.composer takeover failed to register:', error)
       }
@@ -238,7 +238,7 @@ export function createInteractionSurface(
       try {
         disposeSlot?.()
       } catch {
-        // 已注销
+        // Already unregistered
       }
       disposeSlot = null
       releaseInteractionRuntime(runtimeWithActions)

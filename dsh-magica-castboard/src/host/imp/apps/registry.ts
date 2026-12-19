@@ -1,12 +1,13 @@
 /**
- * 助手注册表：整表一个文件 + 短锁 + 原子写；创建走"staging → rename"事务。
+ * Assistant registry: one file for the whole table + short lock + atomic write; creation is a
+ * "staging → rename" transaction.
  *
- * 创建顺序（docs §4.6）：
+ * Creation order (docs §4.6):
  * ```
- * ① 校验名字 / 标签 / 模板
- * ② 在 partner/.staging/<appId>-<rand>/ 里组装库（复制骨架 + 写 person.md）
- * ③ rename 到 partner/<appId>/           ← 目标目录一次成形，不留半套库
- * ④ 锁内写 imp-apps.json；写失败就删掉 ③ 的目录（回滚）
+ * ① Validate name / tag / template
+ * ② Assemble the library in partner/.staging/<appId>-<rand>/ (copy skeleton + write person.md)
+ * ③ rename to partner/<appId>/           ← the target directory appears whole, never half a library
+ * ④ Write imp-apps.json under the lock; if that fails, delete the directory from ③ (rollback)
  * ```
  *
  * @module dsh-magica-castboard/host/imp/apps/registry
@@ -45,7 +46,7 @@ export interface RemoveAppResult {
   readonly error?: 'app-not-found'
 }
 
-/** 技能库上限（§8.1：`skills.json` ≤15 条）。 */
+/** Skill library cap (§8.1: `skills.json` ≤15 entries). */
 export const MAX_SKILLS = 15
 
 export interface ImpProfileSkill {
@@ -53,7 +54,7 @@ export interface ImpProfileSkill {
   readonly description: string
 }
 
-/** 助手的「设定」：名字 + 人格底座 + 技能库（只含属于人的那两份文件）。 */
+/** Assistant "settings": name + persona base + skill library (only the two files that belong to a human). */
 export interface ImpAppProfile {
   readonly appId: string
   readonly name: string
@@ -71,7 +72,7 @@ export type UpdateProfileResult =
   | { ok: true; profile?: ImpAppProfile }
   | { ok: false; error: 'app-not-found' | 'invalid-name' | 'name-taken' | 'skills-too-many' }
 
-/** 读设定文件；不存在或为空当没有。 */
+/** Read the settings file; missing or empty is treated as absent. */
 function readProfileText(file: string): string | undefined {
   try {
     const text = readFileSync(file, 'utf8').trim()
@@ -81,7 +82,7 @@ function readProfileText(file: string): string | undefined {
   }
 }
 
-/** 写设定文件；空白内容等于清空（删掉文件，让 persona 回落模板）。 */
+/** Write the settings file; blank content clears it (delete the file so persona falls back to the template). */
 function writeProfileText(file: string, text: string): void {
   const trimmed = text.trim()
   if (trimmed === '') {
@@ -92,7 +93,7 @@ function writeProfileText(file: string, text: string): void {
   writeFileAtomic(file, `${trimmed}\n`)
 }
 
-/** `skills.json` 是 `{ name, description }` 数组；坏文件当作没有技能。 */
+/** `skills.json` is an array of `{ name, description }`; a broken file is treated as no skills. */
 function readProfileSkills(file: string): readonly ImpProfileSkill[] {
   let parsed: unknown
   try {
@@ -120,13 +121,13 @@ function writeProfileSkills(file: string, skills: readonly ImpProfileSkill[]): v
   writeJsonAtomic(file, rows)
 }
 
-/** 老版本把技能库写进 `person.md` 的尾巴（`技能库：\n- name`），这里把那段摘出来。 */
+/** Old versions appended the skill library to the end of `person.md` (`skills:\n- name`); extract that part here. */
 const LEGACY_SKILLS_BLOCK = /\n*技能库[：:]\s*\n((?:-\s*.+\n?)+)\s*$/
 
 /**
- * 迁移早期版本的设定文件：`person.md` 里混进的「技能库」段落搬到 `skills.json`。
+ * Migrate early-version settings files: move the "skill library" section mixed into `person.md` to `skills.json`.
  *
- * 只做一次（迁移后就匹配不到了），坏文件保持原样。返回是否改动过。
+ * Runs once (after migration it no longer matches); broken files are left as-is. Returns whether anything changed.
  */
 export function migrateLegacyProfile(dir: string): boolean {
   const personaFile = join(dir, 'persona', 'person.md')
@@ -151,7 +152,7 @@ export function migrateLegacyProfile(dir: string): boolean {
   for (const name of names) {
     if (known.has(name) || merged.length >= MAX_SKILLS) continue
     known.add(name)
-    // 老数据只有名字：描述留空，渲染时只出名字（见 persona-context 的 skills 段）。
+    // Old data has only the name: leave the description empty; rendering then shows only the name (see the skills block in persona-context).
     merged.push({ name, description: '' })
   }
 
@@ -167,11 +168,11 @@ export class AppRegistry {
   private readonly log: (level: 'info' | 'warn', event: string, detail: string) => void
   private apps = new Map<string, ImpApp>()
   private loaded = false
-  /** 上次读盘时文件的 mtime（0 = 文件不存在）。 */
+  /** File mtime at the last read (0 = file does not exist). */
   private loadedMtime = 0
   private readonly listeners = new Set<() => void>()
 
-  /** 助手表变化（新建 / 改名 / 删模板 / 设定更新 / 主人账号绑定）时通知。 */
+  /** Notifies when the assistant table changes (create / rename / template delete / settings update / owner binding). */
   onChange(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => {
@@ -184,7 +185,7 @@ export class AppRegistry {
       try {
         listener()
       } catch {
-        // 监听器失败不影响写入
+        // A failing listener does not affect the write
       }
     }
   }
@@ -199,7 +200,7 @@ export class AppRegistry {
     )
   }
 
-  /** 首次读盘（坏文件备份后空表）。之后的读走内存。 */
+  /** First disk read (empty table after backing up a broken file). Later reads use memory. */
   ready(): void {
     if (this.loaded) return
     this.loaded = true
@@ -209,10 +210,12 @@ export class AppRegistry {
   }
 
   /**
-   * 外部（IM 接入插件）可能在本宿主 `ready()` 之后才写 `imp-apps.json`：插件 `apply` 的顺序
-   * 不保证，读一次就锁死的实现会一直 `app-not-found`。这里按 mtime 补读一次。
+   * An external (IM integration plugin) may write `imp-apps.json` after this host's `ready()`:
+   * plugin `apply` order is not guaranteed, and an implementation that locks in after one read
+   * would be stuck on `app-not-found`. Re-read once by mtime here.
    *
-   * 文件被写成空 / 坏的时候**保留内存**：不能因为一次坏写把正在跑的助手抹掉。
+   * **Keep memory** when the file is written empty / broken: a bad write must not wipe a
+   * running assistant.
    */
   refreshIfChanged(): void {
     this.ready()
@@ -230,18 +233,18 @@ export class AppRegistry {
       try {
         listener()
       } catch {
-        // 一个监听器出错不能影响其他监听器
+        // One failing listener must not affect other listeners
       }
     }
   }
 
-  /** 读盘之后的收尾：补齐骨架、迁移早期格式。 */
+  /** Post-read finishing: fill in missing skeleton files and migrate early formats. */
   private afterLoad(): void {
-    // 早期版本把技能库拼在 `person.md` 尾巴：启动时迁移一次，之后再匹配不到就是幂等的。
+    // Early versions appended the skill library to the end of `person.md`: migrate once at startup; not matching afterwards is idempotent.
     for (const app of this.apps.values()) {
       try {
-        // 外部迁移（IM 接入插件）只写了 persona，骨架文件可能缺：只补缺、不覆盖。
-        // 只补缺、不覆盖：外部迁移可能已经写好内容。
+        // External migration (IM integration plugin) may have written only persona; skeleton files can be missing: fill gaps only, never overwrite.
+        // Fill gaps only, never overwrite: external migration may have written the content already.
         copyScaffoldContent(scaffoldDir(this.root), appDir(this.root, app.appId))
         if (migrateLegacyProfile(appDir(this.root, app.appId))) {
           this.log('info', 'profile-migrated', `${app.appId}: 技能库从 person.md 搬到 skills.json`)
@@ -300,9 +303,9 @@ export class AppRegistry {
     }
 
     const target = appDir(this.root, appId)
-    // 目标目录已存在有两种来源：① 外部迁移（IM 接入插件）已经落好库；② 重试同一个 appId。
-    // 两种情况都**不能覆盖**：只补缺（骨架 + 缺失的 person.md），也不把它记成「本次新建」，
-    // 否则后面写账本失败时会把别人的库删掉。
+    // An existing target directory has two sources: ① external migration (IM integration plugin) already populated the library; ② a retry for the same appId.
+    // Neither case **may overwrite**: fill gaps only (skeleton + missing person.md), and do not record it as "created in this run",
+    // or a later ledger write failure would delete someone else's library.
     let createdDir = false
     let copied: readonly string[] = []
     if (existsSync(target)) {
@@ -311,7 +314,7 @@ export class AppRegistry {
         const person = join(target, 'persona', 'person.md')
         if (!existsSync(person)) {
           ensureDir(join(target, 'persona'))
-          // 空文件而不是塞一段默认人格：人格归用户，宿主不替他决定。
+          // An empty file rather than a default persona: persona belongs to the user; the host does not decide for them.
           writeFileAtomic(person, '')
         }
       } catch (error) {
@@ -319,7 +322,7 @@ export class AppRegistry {
       }
     } else {
       const staged = join(partnerRoot(this.root), '.staging', `${appId}-${randomUUID()}`)
-      // 临时目录用完即清：成功时 staged 已被改名移走，失败时先删 staged；两种情况都不留 `.staging`。
+      // Clean up the temp dir in both cases: on success staged was renamed away, on failure delete staged first; no `.staging` is left.
       const clearStaging = (): void => {
         rmSync(staged, { recursive: true, force: true })
         rmSync(join(partnerRoot(this.root), '.staging'), { recursive: true, force: true })
@@ -348,7 +351,7 @@ export class AppRegistry {
       }
     }
 
-    // 人格：目录已存在时不覆盖（用户的库归用户）；新建时按入参 / 模板写。
+    // persona: do not overwrite when the directory exists (the user's library belongs to the user); for a new one, write from the input / template.
     const persona = input.persona ?? template.persona
     let personaWritten = false
     if (!createdDir) {
@@ -405,8 +408,8 @@ export class AppRegistry {
   }
 
   /**
-   * 读助手的「设定」：名字（账本）+ 人格底座（`persona/person.md`）+ 技能库（`skills.json`）。
-   * 接入插件的设置页只读这里，不自己存一份。
+   * Read the assistant's "settings": name (ledger) + persona base (`persona/person.md`) + skill library (`skills.json`).
+   * Integration plugin settings pages read only this and do not keep their own copy.
    */
   readProfile(appId: string): ImpAppProfile | undefined {
     this.ready()
@@ -422,10 +425,11 @@ export class AppRegistry {
   }
 
   /**
-   * 改助手的「设定」：名字 / 人格底座 / 技能库。
+   * Change the assistant's "settings": name / persona base / skill library.
    *
-   * 只写属于「人」的那两份文件（§8.1 三库边界）：`persona/person.md` 与 `skills.json`；
-   * 蒸馏产物（character / discipline / memory）一概不碰。
+   * Only the two files that belong to a human (§8.1 three-library boundary) are written:
+   * `persona/person.md` and `skills.json`; distillation output (character / discipline / memory)
+   * is never touched.
    */
   async updateProfile(appId: string, patch: UpdateProfilePatch): Promise<UpdateProfileResult> {
     this.ready()
@@ -455,7 +459,7 @@ export class AppRegistry {
   /**
    * Bind the owner (one owner per assistant; once a real person is bound it stays).
    *
-   * The shared-library account (e.g. yukino) is the bridge's identity, not the owner,
+   * The shared-library account (e.g. demo-account) is the bridge's identity, not the owner,
    * so an adapter that knows the real person may replace it once.
    *
    * One more replacement is allowed: an owner recorded with a per-app `open_id`
@@ -492,8 +496,8 @@ export class AppRegistry {
 
 
   /**
-   * 绑定机器人身份（§6.3.1 `<assistant bot="…" />`）：接入插件把平台侧的机器人 id 写进来。
-   * 已经绑过就不覆盖（换机器人属于换助手，不该悄悄发生）。
+   * Bind the bot identity (§6.3.1 `<assistant bot="…" />`): the integration plugin writes the platform-side bot id here.
+   * Do not overwrite if already bound (swapping bots means swapping assistants and should not happen silently).
    */
   async setBot(appId: string, bot: string): Promise<void> {
     this.ready()
@@ -511,7 +515,7 @@ export class AppRegistry {
     this.log('info', 'app-bot-bound', `${appId} → ${trimmed}`)
   }
 
-  /** 换模板：只改 templateId，不动库；库的升级走 reinitialize。 */
+  /** Change template: only templateId changes, the library stays; library upgrades go through reinitialize. */
   async retemplate(appId: string, templateId: string): Promise<ImpAppView | undefined> {
     this.ready()
     const app = this.apps.get(appId)
@@ -526,7 +530,7 @@ export class AppRegistry {
     return this.viewOf(updated)
   }
 
-  /** 显式重装：只补缺失的骨架文件，绝不覆盖已有内容；顺手迁移早期版本的设定文件。 */
+  /** Explicit reinstall: fill in missing skeleton files only, never overwrite existing content; also migrate early-version settings files. */
   reinitialize(appId: string): readonly string[] {
     this.ready()
     if (!this.apps.has(appId)) return []
@@ -537,7 +541,7 @@ export class AppRegistry {
     return copied
   }
 
-  /** 删除助手：记录 + 库目录（`keepLibrary` 只删记录）。 */
+  /** Delete an assistant: record + library directory (`keepLibrary` deletes only the record). */
   async remove(appId: string, options: { keepLibrary?: boolean } = {}): Promise<RemoveAppResult> {
     this.ready()
     if (!this.apps.has(appId)) return { ok: false, error: 'app-not-found' }
@@ -576,7 +580,7 @@ export class AppRegistry {
         this.log('warn', 'app-invalid', String(raw?.appId ?? '?'))
         continue
       }
-      // 老记录可能没有 account（早期接入插件没传）：补默认值，避免下游解引用崩溃。
+      // Old records may lack account (early integration plugins did not pass it): default it so downstream dereferences do not crash.
       const app = raw as ImpApp
       map.set(app.appId, app.account === undefined ? { ...app, account: { bot: '', owner: '' } } : app)
     }
@@ -590,9 +594,9 @@ export class AppRegistry {
       apps: Object.fromEntries(apps),
     }
     writeJsonAtomic(appsFile(this.root), file)
-    // 同上：自己的写入不该触发下一次重载。
+    // Same as above: our own writes should not trigger the next reload.
     this.loadedMtime = mtimeOf(appsFile(this.root))
-    // 所有写入路径都经过这里：建助手 / 改名 / 换模板 / 绑主人 / 删除。
+    // All write paths go through here: create / rename / change template / bind owner / delete.
     this.changed()
   }
 }
@@ -613,12 +617,12 @@ function idInOwner(owner: string): string | undefined {
   return owner.match(/\(([^()]+)\)\s*$/)?.[1]?.trim()
 }
 
-/** 目录是否存在（给排障/测试用）。 */
+/** Whether a directory exists (for diagnostics/tests). */
 export function appDirExists(root: string, appId: string): boolean {
   return existsSync(appDir(root, appId))
 }
 
-/** 文件 mtime（毫秒）；不存在或不可读返回 0。 */
+/** File mtime (ms); returns 0 when missing or unreadable. */
 function mtimeOf(file: string): number {
   try {
     return statSync(file).mtimeMs

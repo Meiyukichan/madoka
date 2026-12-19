@@ -1,10 +1,10 @@
 /**
- * 鉴权结果缓存（api-design / server-design §4.6）。
+ * Auth result cache (api-design / server-design §4.6).
  *
- * - key = `sha256(token)`（不把原始 token 当 map key，避免堆转储泄露）
- * - 命中条件：未超过 cachedUntil、未超过 token 自身 exp、accountId 一致
- * - 上界 4096 条，按插入顺序淘汰最旧的（近似 LRU）
- * - 任何影响鉴权的写操作（改密码/改角色/禁用）都应调用 `clear()`
+ * - key = `sha256(token)` (never use the raw token as a map key; avoids leaking it in a heap dump)
+ * - Hit condition: not past cachedUntil, not past the token's own exp, matching accountId
+ * - Max 4096 entries; evict the oldest by insertion order (approximate LRU)
+ * - Any write that affects auth (password change / role change / disable) should call `clear()`
  */
 import { createHash } from 'node:crypto'
 import type { CurrentUser } from './guard.js'
@@ -42,7 +42,7 @@ export class AuthCache {
       return undefined
     }
     this.hits++
-    // 命中后移到末尾（近似 LRU）
+    // Move to the end on hit (approximate LRU)
     this.map.delete(key)
     this.map.set(key, e)
     return e.user
@@ -65,12 +65,12 @@ export class AuthCache {
     }
   }
 
-  /** 单个 token 失效（logout） */
+  /** Invalidate a single token (logout) */
   invalidateToken(token: string): void {
     this.map.delete(fingerprint(token))
   }
 
-  /** 账号级失效：清掉该账号的所有缓存项 */
+  /** Account-level invalidation: remove all cache entries for this account */
   invalidateAccount(accountId: string): number {
     let n = 0
     for (const [k, e] of this.map) {

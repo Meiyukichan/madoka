@@ -1,13 +1,13 @@
 /**
- * **真机联调**：起真实服务端（Fastify + SQLite + 真 HTTP），用传输层逐条调协议端点。
+ * **Real-server integration**: start a real server (Fastify + SQLite + real HTTP) and call the protocol endpoints one by one through the transport layer.
  *
- * 与 `sdk-transport.test.ts`（mock fetch）的分工：
- *  - 那边证明"管线逻辑对不对"；
- *  - 这边证明"**和真实服务端真的通**"：现签 JWT 能被 guard 验过、路径/字段/状态码/错误码全对上、
- *    幂等与并发仲裁在真库上生效。
+ * Division of labor with `sdk-transport.test.ts` (mock fetch):
+ *  - That side proves "the pipeline logic is right";
+ *  - This side proves "**the real server really talks back**": freshly signed JWTs pass the guard, paths/fields/status codes/error codes all line up,
+ *    and idempotency and concurrency arbitration take effect on the real database.
  *
- * 覆盖：version 探测 → 注册 → authMe → 建项目 → 建 issue → 认领仲裁 → 评论幂等 → 增量游标 →
- *       文件上传/下载 → 挂附件（类型映射）→ 工作区 → 设备 → 分页 → 局部覆盖 → 管理面 → 错误归一。
+ * Covers: version probe → register → authMe → create project → create issue → claim arbitration → comment idempotency → delta cursor →
+ *       file upload/download → attach (type mapping) → workspace → device → pagination → partial overwrite → admin surface → error normalization.
  */
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -78,7 +78,7 @@ after(async () => {
 })
 
 test('真机联调：一条完整链路（注册→项目→issue→认领→评论→附件→工作区→设备）', async () => {
-  // ① 能力探测（public，零会话）
+  // ① Capability probe (public, no session)
   const version = await transport.call<CastboardVersion>('version')
   assert.equal(version.ok, true)
   if (!version.ok) return
@@ -89,7 +89,7 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
     assert.equal(transport.supports(name), true, `${name} 未出现在 /version.endpoints[]`)
   }
 
-  // ② 注册（public；密码走 base64）→ 首个账号自动 administrator
+  // ② Register (public; password as base64) → the first account is automatically administrator
   const registered = await transport.call<CastboardAuthSession>('authRegister', {}, {
     body: { accountId: ACCOUNT, password: b64(PASSWORD), displayName: '联调账号' },
   })
@@ -108,12 +108,12 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
   })
   await auth.refresh()
 
-  // ③ /auth/token 换来的 headers 被真实 guard 验过
+  // ③ Headers obtained from /auth/token pass the real guard
   const me = await transport.call<{ account: CastboardAccount }>('authMe')
   assert.equal(me.ok, true, me.ok ? '' : `${me.code}: ${me.reason}`)
   if (me.ok) assert.equal(me.data.account.accountId, ACCOUNT)
 
-  // ④ 建项目（201 + ProjectDetailVo；owner = 创建人）
+  // ④ Create a project (201 + ProjectDetailVo; owner = creator)
   const project = await transport.call<CastboardProjectDetail>('teamworkProjectCreate', {}, {
     body: { name: '联调项目', visibility: 'private', description: 'live test' },
   })
@@ -137,7 +137,7 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
     assert.equal(paged.data.pageSize, 10)
   }
 
-  // ⑤ 建 issue（C1；整批原子）
+  // ⑤ Create an issue (C1; whole batch is atomic)
   const issueId = `live-${Date.now()}`
   const submitted = await transport.call<string[]>('issueSubmit', {}, {
     body: [
@@ -166,7 +166,7 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
   assert.equal(got.data.assigner, ACCOUNT, 'assigner 必须由 token 决定')
   assert.equal(got.data.urgency, 'urgent')
 
-  // ⑥ 认领仲裁：第一次抢到；第二次 status_conflict（真库条件更新）
+  // ⑥ Claim arbitration: the first wins; the second gets status_conflict (real conditional update)
   const claim = await transport.call<CastboardStatusBatchResult>('issueUpdateStatuses', {}, {
     body: [
       {
@@ -201,7 +201,7 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
     assert.ok(afterClaim.data.assignedAt !== null)
   }
 
-  // ⑦ 评论幂等：同 commentId 两次 → 同一条
+  // ⑦ Comment idempotency: same commentId twice → same record
   const commentId = `c-${Date.now()}`
   const firstComment = await transport.call<CastboardComment>('issueCommentAdd', { issueId }, {
     body: { content: '第一条评论', commentId, commentRole: 'assignee', commentAuthorType: 'agent' },
@@ -220,8 +220,8 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
   assert.equal(listed.ok, true)
   if (listed.ok) assert.equal(listed.data.length, 1)
 
-  // ⑧ 评论增量游标（全局）
-  // 注意：协议原样回 `{ maxId }`；折成 `number` 是组合层 `castboardCommentCursor()` 的事（M2）
+  // ⑧ Comment delta cursor (global)
+  // Note: the protocol returns `{ maxId }` as-is; folding it into a `number` is the composite layer's `castboardCommentCursor()` job (M2)
   const cursor = await transport.call<{ maxId: number }>('issueCommentCursor')
   assert.equal(cursor.ok, true)
   if (cursor.ok) assert.ok(cursor.data.maxId > 0)
@@ -238,7 +238,7 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
     assert.equal(typeof increment.data.hasMore, 'boolean')
   }
 
-  // ⑨ 文件：raw 上传 → 挂附件（output → 线上 assignee）→ 列表映射回来 → 下载字节一致
+  // ⑨ Files: raw upload → attach (output → wire assignee) → list maps back → downloaded bytes match
   const bytes = Buffer.from('hello castboard', 'utf8')
   const uploaded = await transport.callRaw('fileUpload', {}, {
     body: bytes,
@@ -253,7 +253,7 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
   assert.equal(file.size, bytes.length)
   assert.match(file.fileId, /^[0-9a-f-]{36}$/)
 
-  // 传输层看到的就是线上同名字段：targetType / targetId / role
+  // The transport layer sees the same wire field names: targetType / targetId / role
   const attached = await transport.call<{ count: number }>('issueAttachmentAdd', {}, {
     body: [{ targetType: 'issue', targetId: issueId, fileId: file.fileId, role: 'assignee', fileName: '联调 产物.txt' }],
   })
@@ -276,7 +276,7 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
     assert.deepEqual(buffer, bytes)
   }
 
-  // ⑩ 工作区两种粒度（index 形状强校验）
+  // ⑩ Two workspace granularities (strict shape validation for index)
   const indexRow = await transport.call<CastboardDeviceWorkspace>('workspaceUpsert', {}, {
     body: { instance: '10.1.2.3:3080', type: 'index', detail: '# 项目索引' },
   })
@@ -298,7 +298,7 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
   assert.equal(workspaces.ok, true)
   if (workspaces.ok) assert.ok(workspaces.data.some((w) => w.instance === '10.1.2.3:3080'))
 
-  // ⑪ 设备全量同步 + 在线列表
+  // ⑪ Full device sync + active list
   const synced = await transport.call<{ synced: number; deactivated: number }>('deviceSync', {}, {
     body: { devices: [{ host: '10.1.2.3', port: 3080, os: 'linux' }] },
   })
@@ -312,7 +312,7 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
     assert.ok(devices.data.every((d) => d.status === 'active'))
   }
 
-  // ⑫ 分页：page 与 pageNum 一致（issue 列表）
+  // ⑫ Pagination: page matches pageNum (issue list)
   const page = await transport.call<CastboardIssuePage>('issueList', {}, {
     query: { status: 'accepted', pageNum: 1, pageSize: 5 },
   })
@@ -323,7 +323,7 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
     assert.equal(page.data.pageSize, 5)
   }
 
-  // ⑬ 局部覆盖：只改 urgency，其它字段不许被清空
+  // ⑬ Partial overwrite: change only urgency; other fields must not be cleared
   const patched = await transport.call<CastboardIssue>('issueReplace', { issueId }, {
     body: { urgency: 'relaxed' },
   })
@@ -335,14 +335,14 @@ test('真机联调：一条完整链路（注册→项目→issue→认领→评
     assert.equal(patched.data.assigneeInstance, '10.1.2.3:3080')
   }
 
-  // ⑭ 管理面（administrator）：账号列表
+  // ⑭ Admin surface (administrator): account list
   const accounts = await transport.call<CastboardTeamworkPage<CastboardAccount>>('adminAccounts', {}, {
     query: { pageNum: 1, pageSize: 10 },
   })
   assert.equal(accounts.ok, true)
   if (accounts.ok) assert.ok(accounts.data.items.some((a) => a.accountId === ACCOUNT))
 
-  // ⑮ 健康检查（public）
+  // ⑮ Health check (public)
   const health = await transport.call<CastboardHealth>('health')
   assert.equal(health.ok, true)
   if (health.ok) {
@@ -368,7 +368,7 @@ test('真机联调：错误归一（404 / unknown_field / 401 → login_required
     assert.equal(unknownField.code, 'unknown_field')
   }
 
-  // 错的 accountToken → /auth/token 401 invalid_credentials → 传输层折成 login_required 并清 headers
+  // Wrong accountToken → /auth/token 401 invalid_credentials → transport folds it into login_required and clears headers
   let badTransport!: CastboardTransport
   const badAuth = new CastboardAuth({
     home: badAuthHome,
@@ -396,7 +396,7 @@ test('真机联调：错误归一（404 / unknown_field / 401 → login_required
     await badTransport.dispose()
   }
 
-  // 能力闸：服务端没声明的端点 → unsupported，零请求
+  // Capability gate: an endpoint the server did not declare → unsupported, zero requests
   const gated = new CastboardTransport({
     baseUrl: `http://127.0.0.1:${server.port}/dsh-teamwork/v1`,
     auth,

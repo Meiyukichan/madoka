@@ -1,6 +1,7 @@
 /**
- * 业务错误：`code` 是契约（SDK 按它分支），`message` 可改。
- * 码表与 `docs/design/api-design.zh.md` 各模块「错误码汇总」一一对应。
+ * Business errors: `code` is the contract (the SDK branches on it), `message` may change.
+ * The code table maps one-to-one to each module's "Error codes" section in
+ * `docs/design/api-design.zh.md`.
  */
 export class BusinessError extends Error {
   readonly status: number
@@ -17,7 +18,7 @@ export class BusinessError extends Error {
 }
 
 export const errors = {
-  // ── 通用 ────────────────────────────────────────────────
+  // ── General ─────────────────────────────────────────────
   invalidRequest: (message = '请求参数不合法', details?: unknown) => new BusinessError('invalid_request', 400, message, details),
   unknownField: (field: string) => new BusinessError('unknown_field', 400, `不支持的字段: ${field}`, { field }),
   unauthorized: (message = '未认证') => new BusinessError('unauthorized', 401, message),
@@ -29,7 +30,7 @@ export const errors = {
   notSupported: (message = '不支持该操作') => new BusinessError('not_supported', 400, message),
   internal: (message = '服务内部错误') => new BusinessError('internal_error', 500, message),
 
-  // ── 模块 A：账号 ─────────────────────────────────────────
+  // ── Module A: accounts ──────────────────────────────────
   invalidAccountId: (reason: string) => new BusinessError('invalid_account_id', 400, `账号不合法：${reason}`, { field: 'accountId', reason }),
   invalidPassword: (reason: string) => new BusinessError('invalid_password', 400, `密码不合法：${reason}`, { field: 'password', reason }),
   invalidPasswordEncoding: () => new BusinessError('invalid_password_encoding', 400, '密码字段必须是合法 base64', { field: 'password' }),
@@ -45,7 +46,7 @@ export const errors = {
   accountNotFound: (accountId: string) => new BusinessError('account_not_found', 404, '账号不存在', { accountId }),
   lastAdministrator: () => new BusinessError('last_administrator', 409, '不能降级最后一个 administrator'),
 
-  // ── 模块 B：项目 / 成员 / 设备 / 工作区 ─────────────────
+  // ── Module B: projects / members / devices / workspaces ─
   invalidProjectName: (reason: string) => new BusinessError('invalid_project_name', 400, `项目名不合法：${reason}`, { field: 'name' }),
   invalidDescription: (max: number) => new BusinessError('invalid_description', 400, `描述最多 ${max} 个字符`, { field: 'description' }),
   invalidVisibility: () => new BusinessError('invalid_visibility', 400, 'visibility 只能是 public / private', { field: 'visibility' }),
@@ -74,7 +75,7 @@ export const errors = {
     new BusinessError('invalid_workspace_shape', 400, `工作区形状不合法：${reason}`, { field: 'type' }),
   invalidType: (field = 'type') => new BusinessError('invalid_type', 400, `${field} 取值不合法`, { field }),
 
-  // ── 模块 C：Issue ───────────────────────────────────────
+  // ── Module C: issues ────────────────────────────────────
   invalidTitle: (reason: string) => new BusinessError('invalid_title', 400, `标题不合法：${reason}`, { field: 'title' }),
   invalidStatus: (field = 'status') => new BusinessError('invalid_status', 400, `${field} 取值不合法`, { field }),
   invalidUrgency: () => new BusinessError('invalid_urgency', 400, 'urgency 取值不合法', { field: 'urgency' }),
@@ -84,13 +85,13 @@ export const errors = {
   issueNotFound: (issueId: string) => new BusinessError('issue_not_found', 404, 'issue 不存在', { issueId }),
   notProjectMember: (projectId: number) => new BusinessError('not_project_member', 403, '不是该项目的成员', { projectId }),
 
-  // ── 模块 F：文件 ────────────────────────────────────────
+  // ── Module F: files ─────────────────────────────────────
   invalidFileId: () => new BusinessError('invalid_file_id', 400, 'fileId 必须是 UUID v4', { field: 'fileId' }),
   invalidFileName: (reason: string) => new BusinessError('invalid_file_name', 400, `文件名不合法：${reason}`, { field: 'fileName' }),
   sha256Mismatch: () => new BusinessError('sha256_mismatch', 400, '文件哈希与声明不符'),
   fileNotFoundByFileId: (fileId: string) => new BusinessError('file_not_found', 404, '文件不存在', { fileId }),
 
-  // ── 模块 M / 来源字典 ───────────────────────────────────
+  // ── Module M / source dictionary ────────────────────────
   sourceNotFound: (id: number) => new BusinessError('source_not_found', 404, '来源不存在', { id }),
   ownerOfPublicProjects: (projects: string[]) =>
     new BusinessError('owner_of_public_projects', 409, '该账号仍是 public 项目的 owner，不能降级', { projects }),

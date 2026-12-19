@@ -1,7 +1,8 @@
 /**
- * 构建产物形状测试：lib/ 只允许 index.js / client.js，且都符合 0.2 契约。
+ * Build artifact shape test: lib/ may only contain index.js / client.js, both conforming to
+ * the 0.2 contract.
  *
- * 跑法见 package.json 的 test 脚本（Node 24 原生 TS 剥离，无需构建器）。
+ * See the test script in package.json for how to run it (Node 24 native TS stripping, no bundler needed).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const LIB = join(ROOT, 'lib')
 
-/** 平台模块表：client bundle 里允许出现的裸 require。 */
+/** Platform module table: bare requires allowed in the client bundle. */
 const ALLOWED_REQUIRES = [
   'react',
   'react/jsx-runtime',
@@ -25,7 +26,7 @@ const ALLOWED_REQUIRES = [
   '@deepseek-ai/dsh-client-ui-dockkit',
 ]
 
-/** bundle 里出现的 require("...") 的 specifier 集合。 */
+/** Set of require("...") specifiers appearing in the bundle. */
 function requiresOf(source: string): (string | undefined)[] {
   return [...source.matchAll(/require\((["'])([^"']+)\1\)/g)].map(match => match[2])
 }

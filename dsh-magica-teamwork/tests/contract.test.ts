@@ -1,14 +1,14 @@
 /**
- * 契约测试：不看业务，只验证「47 个端点 × 鉴权级别 × 错误体形状」是否与文档一致。
+ * Contract tests: ignore business logic and check only whether "47 endpoints × auth level × error body shape" matches the documentation.
  *
- * 这是防"接口忘了挂鉴权"的机械护栏。
+ * This is the mechanical guard against "someone forgot to attach auth to an endpoint".
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bootHarness, PASSWORD } from './helpers.js'
 import { ENDPOINTS } from '../src/server/context.js'
 
-/** 文档声明的鉴权级别（api-design §0.2.1） */
+/** Auth levels declared by the documentation (api-design §0.2.1) */
 const PUBLIC = new Set(['POST /auth/token', 'POST /auth/register', 'POST /auth/login', 'GET /health', 'GET /version'])
 const ADMIN = new Set([
   'GET /auth/accounts',
@@ -60,7 +60,7 @@ test('公开端点：不带签名头也能访问', async (t) => {
   t.after(() => h.close())
   assert.equal((await fetch(`${h.base}/health`)).status, 200)
   assert.equal((await fetch(`${h.base}/version`)).status, 200)
-  // register / login 需要合法 body，只验证"不是 401"
+  // register / login need a valid body; only check that the response is "not 401"
   const reg = await fetch(`${h.base}/auth/register`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

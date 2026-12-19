@@ -1,8 +1,8 @@
 /**
- * 到达秩序：飞书长连接不保证时效与顺序，这里负责「认出来、说清楚、补回来」。
+ * Arrival order: Feishu long connections guarantee neither timeliness nor order; this handles "detect it, explain it, recover it".
  *
- * 实测场景：一条带 PDF 的消息比它后发的「收到了吗」晚了 5 分钟才到，
- * 期间 castboard 拿不到它，那一轮就没有评论可注入。
+ * Observed scenario: a message with a PDF arrived 5 minutes after the "got it?" sent after it,
+ * and castboard did not have it in the meantime, so that turn had no comment to inject.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -43,7 +43,7 @@ function historyClient(items: readonly Record<string, unknown>[]): LarkClient {
     request: async () => ({
       code: 0,
       data: {
-        // `chat_id` 必填：normalizeMessage 缺了它会直接返回 undefined。
+        // `chat_id` is required: without it normalizeMessage returns undefined directly.
         items: items.map(item => ({ chat_id: 'oc_1', chat_type: 'group', msg_type: 'text', ...item })),
         has_more: false,
       },
@@ -175,8 +175,8 @@ describe('listChatHistory newest-first limit', () => {
 
 describe('listChatHistory sender filter', () => {
   it('drops only its own bot messages, keeping other bots and users', async () => {
-    // 原来是「跳过所有 sender_type === 'app'」，把同群另一个助手的发言也一起吞了
-    // （两个助手互相看不见对方）。现在只按自己的应用 id 剔除。
+    // This used to "skip every sender_type === 'app'", swallowing the other assistant's messages in the same group too
+    // (the two assistants could not see each other). Now it filters only by our own app id.
     const client = historyClient([
       { message_id: 'om_self', sender: { id: 'cli_self', sender_type: 'app' }, create_time: '1000', body: { content: '{"text":"我的回复"}' } },
       { message_id: 'om_other_bot', sender: { id: 'cli_other', sender_type: 'app' }, create_time: '2000', body: { content: '{"text":"另一个助手"}' } },

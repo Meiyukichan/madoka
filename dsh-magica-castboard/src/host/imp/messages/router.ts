@@ -1,8 +1,9 @@
 /**
- * 入向 `send()` 与出向 `onResponse()`。
+ * Inbound `send()` and outbound `onResponse()`.
  *
- * 入向只做四件事：去重 → 保证主 issue → 写一条 `role:'assigner'` 的评论 → 记 `lastTurnAt`。
- * **绝不实现投递**：castboard 的 inbox 会轮询到这条评论并送进会话；自己调 followup 反而会被驱动丢弃。
+ * Inbound does only four things: dedup → ensure the main issue → write a `role:'assigner'` comment
+ * → record `lastTurnAt`. **Never implement delivery itself**: castboard's inbox polls that comment
+ * and feeds it into the session; calling followup yourself gets dropped by the driver.
  *
  * @module dsh-magica-castboard/host/imp/messages/router
  */
@@ -25,7 +26,7 @@ import type {
   SendResult,
 } from './types.ts'
 
-/** 单条评论的正文上限（共享库硬限制：1..10000 字符）。 */
+/** Per-comment body limit (shared-library hard limit: 1..10000 characters). */
 export const MAX_COMMENT_CHARS = 10_000
 
 export interface MessageRouterOptions {
@@ -57,7 +58,7 @@ export class MessageRouter {
   private labelOfResolver: ((appId: string) => string | undefined) | undefined
   private gateway: MessageGateway | undefined
   private commentAnnotator: ImpCommentAnnotator | undefined
-  /** 第 1 条，之后每 10 条用户消息提醒一次「子代理 / 子 issue / imp_response」；按频道分开计数。 */
+  /** Remind "subagent / child issue / imp_response" on the 1st user message and every 10 after; counted per channel. */
   private readonly reminders = new ReminderTally()
 
   constructor(options: MessageRouterOptions) {
@@ -73,14 +74,14 @@ export class MessageRouter {
   }
 
   /**
-   * 由宿主注入「给评论挂附注」的能力（castboard 的 `comments.annotate`）。
-   * 没注入时提醒跳过，不往评论正文里塞任何标记。
+   * Injected by the host: the ability to attach annotations to comments (castboard's `comments.annotate`).
+   * When not injected, reminders are skipped and no markers are stuffed into the comment body.
    */
   setCommentAnnotator(annotator: ImpCommentAnnotator | undefined): void {
     this.commentAnnotator = annotator
   }
 
-  /** 出向投递器：一个 label 一个；重复注册报错。 */
+  /** Outbound deliverer: one per label; duplicate registration errors. */
   onResponse(label: string, deliver: ImpDeliver): () => void {
     if (this.deliverers.has(label)) throw new Error(`deliverer already registered for label: ${label}`)
     this.deliverers.set(label, deliver)
@@ -89,7 +90,7 @@ export class MessageRouter {
     }
   }
 
-  /** 入向附件下载器：一个 label 一个；重复注册报错（与 `onResponse` 同粒度）。 */
+  /** Inbound attachment downloader: one per label; duplicate registration errors (same granularity as `onResponse`). */
   onDownload(label: string, download: ImpAttachmentDownloader): () => void {
     if (this.downloaders.has(label)) throw new Error(`downloader already registered for label: ${label}`)
     this.downloaders.set(label, download)
@@ -98,7 +99,7 @@ export class MessageRouter {
     }
   }
 
-  /** 平台能力探测（可选；没注册就当全部不支持）。 */
+  /** Platform capability probe (optional; unregistered means nothing is supported). */
   setCapabilities(label: string, capabilities: ImpPlatformCapabilities): () => void {
     this.capabilities.set(label, capabilities)
     return () => {
@@ -110,24 +111,24 @@ export class MessageRouter {
     return this.capabilities.get(label) ?? {}
   }
 
-  /** 装配后注入「会话 → 助手频道」解析（castboard 关系表）。 */
+  /** Injected after assembly: resolve "session → assistant channel" (castboard relation table). */
   setSessionResolver(resolve: (sessionId: string) => ImpRoute | undefined): void {
     this.resolver = resolve
   }
 
-  /** `sessionId → { label, appId, trackId }`；解析不到返回 undefined（§7.2）。 */
+  /** `sessionId → { label, appId, trackId }`; returns undefined when unresolvable (§7.2). */
   resolveSession(sessionId: string): ImpRoute | undefined {
     return this.resolver?.(sessionId)
   }
 
-  /** 按 label 投递；没有投递器时明确报错，不静默吞。 */
+  /** Deliver by label; errors explicitly when no deliverer exists, never swallowing silently. */
   async deliverTo(label: string, message: ImpOutboundMessage, route?: ImpRoute): Promise<ImpDeliveryResult> {
     if (message.silent === true) return { ok: true }
     const deliver = this.deliverers.get(label)
     if (deliver === undefined) return { ok: false, error: 'no-handler' }
     try {
       const result = await deliver(message, route)
-      // 投递器返回 undefined（例如插件发现没有对话可发就早退）不能当成成功，也不能让它冒泡成 TypeError。
+      // A deliverer returning undefined (e.g. a plugin bailing out when there is no conversation to send to) is not success, nor should it bubble up as a TypeError.
       if (result === undefined) {
         this.log('warn', 'response-undeliverable', `${label}: no-result`)
         return { ok: false, error: 'no-result' }
@@ -144,11 +145,11 @@ export class MessageRouter {
     }
   }
 
-  /** 入向：一条平台消息 → 一条 issue 评论。 */
+  /** Inbound: one platform message → one issue comment. */
   async send(input: ImpInboundMessage): Promise<SendResult> {
     if (!validText(input.appId) || !validText(input.trackId)) return { ok: false, error: 'message-invalid' }
-    // 接入插件的 `apply` 可能在本宿主读盘之后才写助手表 / 频道表：按 mtime 补读一次，
-    // 否则会一直 app-not-found / track-not-found（插件加载顺序不保证）。
+    // An integration plugin's `apply` may write the assistant/channel tables after this host reads them: re-read once by mtime,
+    // otherwise it stays app-not-found / track-not-found (plugin load order is not guaranteed).
     this.apps.refreshIfChanged?.()
     this.tracks.refreshIfChanged()
     const app = this.apps.get(input.appId)
@@ -156,7 +157,7 @@ export class MessageRouter {
     const track = this.tracks.getTrack(input.appId, input.trackId)
     if (track === undefined) return { ok: false, error: 'track-not-found' }
 
-    // 只判重、不记账：写评论成功后才 markSeen，失败的 ingest 才能被平台重投救回来。
+    // Dedup only, no recording: markSeen only after the comment write succeeds, so a failed ingest can be rescued by a platform redelivery.
     if (input.msgId !== undefined && this.tracks.hasSeen(input.appId, input.trackId, input.msgId, input.at)) {
       this.log('info', 'message-deduped', `${input.appId}/${input.trackId} ${input.msgId}`)
       return { ok: true, duplicate: true }
@@ -191,9 +192,10 @@ export class MessageRouter {
 
     const body = composeBody(input, this.now())
     const chunks = splitBody(body)
-    // 提醒不写进评论正文（共享库评论协议固定）：以附注挂在最后一段评论上，
-    // 由 castboard 注入时渲染成与 `<comment>` 同级的节点。周期与文案按频道取，
-    // 计数只覆盖用户消息——执行报告与 handler 写的评论不走这里。
+    // Reminders are not written into the comment body (the shared-library comment protocol is fixed):
+    // they are attached as annotations on the last comment segment and rendered as siblings of
+    // `<comment>` when castboard injects them. Cadence and text are per channel, and the count only
+    // covers user messages — execution reports and handler-written comments do not go through here.
     const setting = resolveReminder(this.tracks.reminderOf(input.appId, input.trackId))
     const channelKey = `${input.appId}/${input.trackId}`
     const reminderDue = this.reminders.due(channelKey, setting.every)
@@ -236,8 +238,8 @@ export class MessageRouter {
         }
       }
     }
-    // 附件先下载到本地：写评论时把它们一起传进去（gateway 会**先挂附件、再写评论**，
-    // 与 castboard 的评论工具同序；评论一旦可见，castboard 的 inbox 就能同步到附件）。
+    // Download attachments locally first and pass them together when writing the comment (the gateway **attaches files first, then writes the comment**,
+    // same order as castboard's comment tool; once the comment is visible, castboard's inbox can sync the attachments).
     const warnings: string[] = []
     const attachmentPaths: string[] = []
     for (const attachment of attachments) {
@@ -253,9 +255,9 @@ export class MessageRouter {
         body: chunk,
         role: 'assigner',
         authorType: 'agent',
-        // 预分配 id 只给最后一段：附注在评论发布前挂好，避免 inbox 先拉到没附注的评论。
+        // Preallocate the id only for the last segment: attach the annotations before publishing so the inbox does not pick up a comment without them.
         ...(last && annotationCommentId !== undefined ? { commentId: annotationCommentId } : {}),
-        // 附件挂在最后一段评论上：gateway 先挂附件、再写评论。
+        // Attachments go on the last comment segment: the gateway attaches files first, then writes the comment.
         ...(last && attachmentPaths.length > 0 ? { attachments: attachmentPaths } : {}),
       })
       if (!comment.ok) {
@@ -263,7 +265,7 @@ export class MessageRouter {
         this.log('warn', 'message-ingest-failed', `${input.appId}/${input.trackId} comment: ${comment.error}`)
         return { ok: false, error: 'comment-failed', detail: comment.error }
       }
-      // 极端情况下 gateway 没采用预分配 id：撤销旧附注，补挂到真实评论 id 上。
+      // In the rare case the gateway does not use the preallocated id: drop the old annotations and attach them to the real comment id.
       if (last && annotationCommentId !== undefined && comment.commentId !== annotationCommentId) {
         undoAllAnnotations()
         if (this.commentAnnotator !== undefined) {
@@ -271,7 +273,7 @@ export class MessageRouter {
             try {
               this.commentAnnotator(comment.commentId, annotation)
             } catch {
-              // 评论已经发出；附注失败只影响该附注，不影响评论。
+              // The comment has been sent; an annotation failure only affects that annotation, not the comment.
             }
           }
         }
@@ -296,7 +298,7 @@ export class MessageRouter {
     }
   }
 
-  /** 装配后注入「助手应用 → 模板 label」：回调按模板 label 注册，一个平台一份（§7.1）。 */
+  /** Injected after assembly: "assistant app → template label"; callbacks are registered by template label, one per platform (§7.1). */
   setLabelOf(labelOf: (appId: string) => string | undefined): void {
     this.labelOfResolver = labelOf
   }
@@ -305,7 +307,7 @@ export class MessageRouter {
     return this.labelOfResolver?.(appId) ?? fallback
   }
 
-  /** 附件没带本地路径时交给接入插件下载（§7.3 ④）。 */
+  /** When an attachment has no local path, hand it to the integration plugin to download (§7.3 ④). */
   private async download(
     label: string,
     attachment: ImpRemoteAttachment,
@@ -328,7 +330,7 @@ export class MessageRouter {
   }
 }
 
-/** 正文按 `MAX_COMMENT_CHARS` 切成多条评论（不丢内容，尽量在换行处切）。 */
+/** Split the body into multiple comments at `MAX_COMMENT_CHARS` (nothing dropped; split at newlines where possible). */
 export function splitBody(body: string, limit = MAX_COMMENT_CHARS): string[] {
   if (body === '') return []
   const chars = [...body]
@@ -370,7 +372,7 @@ export function composeBody(input: ImpInboundMessage, now: number): string {
 
   const attachments = input.attachments ?? []
   const files = attachments.filter(item => item.kind !== 'link')
-  // link 不进 issue 附件，只把 URL 留在正文里，并提示怎么用（§7.3 ④）。
+  // A link is not attached as an issue attachment; keep only the URL in the body and explain how to use it (§7.3 ④).
   const links = attachments.filter(item => item.kind === 'link' && item.url !== undefined && item.url !== '')
   const parts: string[] = []
   if (files.length > 0) parts.push(`发送了 ${String(files.length)} 个附件`)
@@ -378,7 +380,7 @@ export function composeBody(input: ImpInboundMessage, now: number): string {
   return `[${speaker} ${stamp}] ${parts.length === 0 ? '(无内容)' : parts.join('\n')}`
 }
 
-/** 本地时间的 HH:mm（评论里的时间戳；不做时区换算，就按本机）。 */
+/** Local-time HH:mm (comment timestamps; no timezone conversion, just this machine). */
 export function formatClock(ms: number): string {
   const date = new Date(ms)
   const hh = String(date.getHours()).padStart(2, '0')

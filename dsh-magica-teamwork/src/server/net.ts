@@ -1,17 +1,18 @@
 /**
- * 回环判定：本服务的安全模型是「只在本机跑」，所以绑定点必须限定回环。
+ * Loopback checks: this service's security model is "run locally only", so bind addresses
+ * must be loopback.
  *
- * 两个不同概念，别混用：
- *  - `isLoopbackHost(host)`：启动时校验 `--host`（可能是主机名或 IP 字面量）
- *  - `isLoopbackAddress(ip)`：请求方来源 IP 判定（可能带 `::ffff:` 前缀）
+ * Two distinct concepts; do not mix them:
+ *  - `isLoopbackHost(host)`: validates `--host` at startup (may be a hostname or an IP literal)
+ *  - `isLoopbackAddress(ip)`: checks the requester's source IP (may carry a `::ffff:` prefix)
  */
 
-/** `--host` 允许的取值：127.0.0.0/8、::1、localhost */
+/** `--host` allowed values: 127.0.0.0/8, ::1, localhost */
 export function isLoopbackHost(host: string): boolean {
   const h = host.trim().toLowerCase()
   if (h === '') return false
   if (h === 'localhost') return true
-  // IPv6 回环（允许带方括号）
+  // IPv6 loopback (brackets allowed)
   if (h === '::1' || h === '[::1]') return true
   // IPv4 127.0.0.0/8
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
@@ -21,11 +22,11 @@ export function isLoopbackHost(host: string): boolean {
   return octets[0] === 127
 }
 
-/** 请求来源 IP 是否回环 */
+/** Whether the request source IP is loopback */
 export function isLoopbackAddress(ip: string): boolean {
   const v = ip.trim().toLowerCase()
   if (v === '::1' || v === '127.0.0.1') return true
-  // 双栈下 IPv4 映射成 ::ffff:127.0.0.1
+  // In dual-stack mode IPv4 is mapped to ::ffff:127.0.0.1
   if (v.startsWith('::ffff:')) return isLoopbackAddress(v.slice('::ffff:'.length))
   return v.startsWith('127.')
 }

@@ -1,5 +1,5 @@
 /**
- * 面板使用的视图模型（DTO）。只放类型，不放请求。
+ * View models (DTOs) used by the panel. Types only; no requests.
  *
  * @module dsh-magica-castboard/client/data/dto
  */
@@ -12,7 +12,7 @@ import type {
   Urgency,
 } from '../../shared/wire.ts'
 
-/** 一次 `/state` 完整快照。 */
+/** A full `/state` snapshot. */
 /** One selectable executor, mirrored from /state.agents. */
 export interface AgentModelRow {
   id: string
@@ -52,7 +52,7 @@ export interface Snapshot {
   interactions?: InteractionView[]
 }
 
-/** 任务摘要（host 已在 `shared/wire.ts` 声明；这里只补客户端派生视角）。 */
+/** Task summary (declared by the host in `shared/wire.ts`; adds the client's derived view). */
 export type TaskSummaryView = import('../../shared/wire.ts').TaskSummary & {
   nextRunAt?: string
   checklistProgress?: { done: number; total: number }
@@ -65,7 +65,7 @@ export type TaskSummaryView = import('../../shared/wire.ts').TaskSummary & {
   trashed?: boolean
 }
 
-/** 一条待决交互（`/state` 搭车与 `/magica/interactions` 同形）。 */
+/** A pending interaction (the same shape in `/state` piggyback data and `/magica/interactions`). */
 export interface InteractionView {
   id: string
   kind: 'approval' | 'question'
@@ -81,7 +81,7 @@ export interface InteractionView {
   createdAt: number
 }
 
-/** 任务详情响应。 */
+/** Task detail response. */
 export interface TaskDetailResponse {
   task: TaskRecord & { nextRunAt?: string }
   comments: readonly ThreadComment[]
@@ -107,7 +107,7 @@ export interface TaskAttachmentsResponse {
   items: readonly TaskAttachmentView[]
 }
 
-/** 项目行（dsh `workspaces` 快照的投影）。 */
+/** Workspace row (projection of the dsh `workspaces` snapshot). */
 export interface WorkspaceRow {
   id: string
   path: string
@@ -115,7 +115,7 @@ export interface WorkspaceRow {
   sessionCount: number
 }
 
-/** 模板（host `TemplateStore` 的形状）。 */
+/** Template (the shape of the host `TemplateStore`). */
 export interface TemplateView {
   id: string
   name: { zh: string; en: string }
@@ -133,7 +133,7 @@ export interface TemplateView {
   builtin?: boolean
 }
 
-/** 分发目标（shared library 视角）。 */
+/** Dispatch targets (shared-library view). */
 export interface IssueTargets {
   online?: boolean
   onlineFlag?: boolean
@@ -146,7 +146,7 @@ export interface IssueTargets {
   reason?: string
 }
 
-/** 健康诊断。 */
+/** Health diagnostics. */
 export interface DiagnosticsView {
   revision?: number
   issueRevision?: number
@@ -158,7 +158,7 @@ export interface DiagnosticsView {
   sdkMissing?: readonly string[]
 }
 
-/** 自定义工作区条目。 */
+/** Custom workspace entry. */
 export interface WorkspaceNoteEntry {
   workspaceId: string
   name?: string
@@ -166,7 +166,7 @@ export interface WorkspaceNoteEntry {
   description?: string
 }
 
-/** 自定义 Router 策略条目。 */
+/** Custom Router strategy entry. */
 export interface RouterStrategyEntry {
   id?: string
   name: string
@@ -174,12 +174,12 @@ export interface RouterStrategyEntry {
   description?: string
 }
 
-/** 验收策略条目。 */
+/** Acceptance strategy entry. */
 export interface AcceptanceEntry {
   id: string
   type: 'issue' | 'close'
   title: string
-  /** 判断依据正文（宿主落盘字段叫 `description`）。 */
+  /** Acceptance criteria body (the host persists it as `description`). */
   description: string
 }
 

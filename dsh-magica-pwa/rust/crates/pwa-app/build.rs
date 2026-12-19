@@ -1,7 +1,9 @@
-// 把鲸鱼图标嵌进 exe 的资源段：任务栏、Alt+Tab、资源管理器里看到的 app 图标都来自这里。
+// Embed the whale icon in the exe resource section: the app icon shown in the taskbar,
+// Alt+Tab, and Explorer comes from here.
 //
-// 注意：本机 `rc.exe` 不在 PATH 里（在 Windows SDK 的 `bin\<ver>\x64` 下），
-// 所以这里先把它加进 PATH 再交给 winresource，否则构图标会静默失败。
+// Note: `rc.exe` is not on PATH on this machine (it lives under the Windows SDK's
+// `bin\<ver>\x64`), so add it to PATH before handing off to winresource; otherwise the
+// icon build fails silently.
 
 fn main() {
     println!("cargo:rerun-if-changed=../../icons/app.ico");
@@ -15,8 +17,9 @@ fn main() {
 
             let mut resource = winresource::WindowsResource::new();
             resource.set_icon("../../icons/app.ico");
-            // 版本信息：签名的证书主体会对照这些字段，缺 CompanyName / LegalCopyright
-            // 会让「数字签名」标签里显示为空白，正规分发前必须补齐。
+            // Version info: the signing certificate subject is checked against these
+            // fields; missing CompanyName / LegalCopyright leaves the Digital
+            // Signatures tab blank, so fill them in before a proper release.
             let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".into());
             resource.set("ProductName", "DeepSeek Harness Pwa");
             resource.set("FileDescription", "DeepSeek Harness Pwa");
@@ -26,14 +29,14 @@ fn main() {
             resource.set("FileVersion", &version);
             resource.set("ProductVersion", &version);
             if let Err(error) = resource.compile() {
-                // 图标只是外观：嵌不进去也要能构建出来。
+                // The icon is cosmetic: the build should still succeed if it cannot be embedded.
                 println!("cargo:warning=图标资源未嵌入：{error}");
             }
         }
     }
 }
 
-/// 把 Windows SDK 的 `rc.exe` 所在目录加到 PATH 前面。
+/// Add the directory containing the Windows SDK `rc.exe` to the front of PATH.
 #[cfg(windows)]
 fn add_resource_compiler_to_path() {
     let kits = std::path::Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
@@ -52,7 +55,7 @@ fn add_resource_compiler_to_path() {
     let mut paths = vec![dir];
     paths.extend(std::env::split_paths(&current));
     if let Ok(joined) = std::env::join_paths(paths) {
-        // `set_var` 在 build script 里是单线程的，安全。
+        // `set_var` is single-threaded in a build script, so it is safe.
         unsafe { std::env::set_var("PATH", joined) };
     }
 }

@@ -12,11 +12,11 @@
 
 ```ts
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-// 类型侧：拉 settings shell 的 SlotMap 合并（'settings.section'）与 ctx.locale
+// Type side: merge the settings shell SlotMap ('settings.section') and ctx.locale
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 
-/** Cordis 服务依赖（不是包名！） */
+/** Cordis service dependencies (not package names!) */
 export const inject = ['slots', 'locale', 'remote', 'remote.settings']
 
 export { apply } from './client/index.ts'
@@ -43,40 +43,40 @@ import { en, zh } from './locales.ts'
 const NS = 'settings.ability'
 
 export function apply(ctx: ClientContext): void {
-  // ① 字典 + 稳定 t（bind 结果每 namespace 稳定，可直接进闭包）
+  // ① dictionaries + stable t (bind result is stable per namespace, safe to capture in a closure)
   const t = ctx.locale.bind(NS)
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-magica-rune: dictionaries')
 
-  // ② 导航图标（0.2 仍无 icon 字段，见 §8）
+  // ② nav icon (0.2 still has no icon field, see §8)
   ctx.effect(() => setupNavIcon(() => t('nav')), 'dsh-magica-rune: nav icon')
 
-  // ③ 数据/写入 controller（async 副作用都在这里，不进 store.actions）
+  // ③ data/write controller (all async side effects live here, not in store.actions)
   const controller = new AbilityController(ctx)
 
-  // ④ 外部变更推送 + 重连刷新
+  // ④ external change push + reconnect refresh
   ctx.effect(() => {
     const disposers = [
       ctx.remote.$on('settings/document-updated', (ns, revision) => {
         if (ns !== ABILITY_NS) return
-        // 自己刚写完那次也会推回来；用 revision 去重，避免整页重载与 UI 抖动
+        // Our own write also comes back; dedupe with revision to avoid a full reload and UI flicker
         if (revision === controller.revision) return
-        void controller.load(true)                       // silent：不清搜索词 / 不闪 loading
+        void controller.load(true)                       // silent: keep search text / don't flash loading
       }),
       ctx.on('connection/reset', () => { void controller.load(true) }),
     ]
     return () => { for (const dispose of disposers) dispose() }
   }, 'dsh-magica-rune: settings invalidations')
 
-  // ⑤ 注册设置页
+  // ⑤ register the settings page
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'ability',
-    order: 17,                                    // 插件(15) 之后、Agent 预设(20) 之前 —— 0.2 仍精确
-    label: () => t('nav'),                        // SlotLabel = string | (() => string)，thunk 每次投影重读
-    locale: NS,                                   // 声明后 t 自动注入组件 props
-    store: createAbilityViewStore,                // 工厂形式：root scope 每 entry 一份实例
-    inject: (actions) => ({                       // 声明 store 后 inject 收到 baked actions
-      hooks: { ability: controller.store },       // → 组件 prop useAbility(sel)
+    order: 17,                                    // after Plugins (15), before Agent Presets (20) — still exact in 0.2
+    label: () => t('nav'),                        // SlotLabel = string | (() => string); the thunk is re-read on every projection
+    locale: NS,                                   // declared: t is injected into component props automatically
+    store: createAbilityViewStore,                // factory form: one instance per entry per root scope
+    inject: (actions) => ({                       // with store declared, inject receives baked actions
+      hooks: { ability: controller.store },       // → component prop useAbility(sel)
       load: (silent?: boolean) => controller.load(silent),
       toggle: (kind, name, scope) => controller.toggle(kind, name, scope),
       toggleBatch: (kind, names) => controller.toggleBatch(kind, names),
@@ -104,11 +104,11 @@ export type ScopeKind = 'global' | 'workspace'
 
 export interface AbilityViewState {
   tab: AbilityTab
-  globalOpen: boolean          // 全局 zone 默认展开
-  workspaceOpen: boolean       // 工作区 zone 默认折叠
+  globalOpen: boolean          // global zone expanded by default
+  workspaceOpen: boolean       // workspace zone collapsed by default
   search: Record<AbilityTab, string>
   selectedWorkspaceId: string | undefined
-  pending: { kind: AbilityTab; name: string } | null   // 非 null 时弹二次确认
+  pending: { kind: AbilityTab; name: string } | null   // when non-null, show a confirmation dialog
 }
 
 type AbilityViewActions = {
@@ -154,12 +154,12 @@ import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client
 export interface AbilityDataState {
   status: 'idle' | 'loading' | 'ready' | 'error'
   error: string | null
-  value: AbilitySettingsValue        // settings 里 ABILITY_NS 的当前值
+  value: AbilitySettingsValue        // current value of ABILITY_NS in settings
   revision: number
   tools: ToolRow[]
   skills: SkillRow[]
   workspaces: WorkspaceRow[]
-  /** 视图态里的选中工作区，跟随数据一起维护，方便 toggle 用 */
+  /** Selected workspace in view state; maintained with the data for toggle use */
   selectedWorkspaceId: string | undefined
 }
 
@@ -179,7 +179,7 @@ export class AbilityController {
   async load(silent = false): Promise<void> {
     if (!silent) this.store.update(d => { d.status = 'loading'; d.error = null })
     try {
-      // 目录 + 配置并行
+      // catalog + config in parallel
       const [catalog, descriptor] = await Promise.all([
         fetchCatalog(this.ctx),
         this.ctx.remote.settings.describe(),
@@ -196,7 +196,7 @@ export class AbilityController {
         if (d.selectedWorkspaceId === undefined) d.selectedWorkspaceId = catalog.workspaces[0]?.id
       })
     } catch (error) {
-      // silent 模式失败不把整页打成 error（保留旧数据），只记日志
+      // In silent mode a failure does not turn the whole page into error (keep old data); just log
       if (!silent) this.store.update(d => { d.status = 'error'; d.error = String(error) })
     }
   }
@@ -205,18 +205,18 @@ export class AbilityController {
     const state = this.store.getSnapshot()
     const next = structuredClone(state.value) as AbilitySettingsValue
     applyToggle(next[kind], scope, name, state.selectedWorkspaceId)
-    // 乐观更新：先刷 UI
+    // Optimistic update: repaint the UI first
     this.store.update(d => { d.value = next })
     try {
       const result = await this.ctx.remote.settings.replace(ABILITY_NS, next, state.revision)
       if (!result.ok) throw new Error(result.error.message)
       this.store.update(d => { d.revision = result.value.revision })
     } catch {
-      await this.load(true)     // 冲突/网络错 → 全量重读对账
+      await this.load(true)     // conflict/network error → full reload to reconcile
     }
   }
 
-  async toggleBatch(kind: AbilityTab, names: readonly string[]): Promise<void> { /* 同构，循环 applyToggle */ }
+  async toggleBatch(kind: AbilityTab, names: readonly string[]): Promise<void> { /* same shape, loop applyToggle */ }
 }
 ```
 
@@ -226,20 +226,20 @@ export class AbilityController {
 
 ```
 scope = global:
-  enabled  → 点击:  global.disabled.push(name)
-  disabled → 点击:  global.disabled.remove(name)
+  enabled  → click:  global.disabled.push(name)
+  disabled → click:  global.disabled.remove(name)
 
 scope = workspace:
-  enabled  → 点击:  ws.disabled.push(name); ws.enabled.remove(name)
-  disabled → 点击:  ws.disabled.remove(name)
-    若 global 也禁了 → ws.enabled.push(name)        # 工作区「捞回」全局禁用
-    否则             → ws.enabled.remove(name)        # 顺手清掉陈旧项
+  enabled  → click:  ws.disabled.push(name); ws.enabled.remove(name)
+  disabled → click:  ws.disabled.remove(name)
+    if global is also disabled → ws.enabled.push(name)   # workspace "wins back" a global disable
+    else                        → ws.enabled.remove(name) # also drops the stale entry
 ```
 
 `effectiveState(value, scope, name)`：
 
 ```
-builtin（命中 BUILTIN_DISABLED）            → 'builtin'   不可编辑，显示徽标 + 替代说明 tooltip
+builtin (matches BUILTIN_DISABLED)          → 'builtin'   not editable; shows badge + replacement tooltip
 global                                     → global.disabled.includes(name) ? 'disabled' : 'enabled'
 workspace                                  → ws.disabled.includes(name) ? 'disabled'
                                            : ws.enabled.includes(name)  ? 'enabled'
@@ -253,13 +253,13 @@ workspace                                  → ws.disabled.includes(name) ? 'dis
 ## 3. 组件结构（**逐层固定，不增不减**）
 
 ```
-AbilitySection                       ← 根：标题 + tabs + 当前 tab 内容
+AbilitySection                       ← root: title + tabs + current tab content
 ├─ header:  h2.section/.title / p.desc
-├─ tabs:    2 × button.tab（本地 data-active 属性，不是 class）
-└─ body（按 tab 分支）
+├─ tabs:    2 × button.tab (local data-active attribute, not a class)
+└─ body (branches by tab)
    ├─ ToolsTab    → 2 × zone → ToolList    → group × N → ToolToggle(+Modal)
    └─ SkillsTab   → 2 × zone → SkillList   → group × N → SkillToggle
-      每个 zone 的标题行右侧可挂 WorkspaceDropdown（仅「工作区」zone、且存在工作区时）
+      the right side of each zone's header row can mount WorkspaceDropdown (workspace zone only, when workspaces exist)
 ```
 
 > **只有 2 个 tab**（工具 / 技能）。`CommandsTab` / `AgentsTab` 不在范围内（`01` §4.5），既不存在、也不留灰掉的占位。
@@ -287,12 +287,12 @@ export type AbilitySectionProps =
   PropsRuntime<'settings.section'>                              // { close }
   & PropsLocale<'settings.ability'>                             // { t }
   & PropsStore<ReturnType<typeof createAbilityViewStore>>        // { useStore, actions }
-  & InjectFace<AbilityInjected>                                 // useAbility + 回调
+  & InjectFace<AbilityInjected>                                 // useAbility + callbacks
 
 export function AbilitySection({ t, useStore, actions, useAbility, load, toggle }: AbilitySectionProps) {
   const view = useStore(s => s)
   const data = useAbility(s => s)
-  // 首次加载：普通 effect，不订阅任何外部快照
+  // Initial load: a plain effect, no external snapshot subscription
   useEffect(() => { void load() }, [load])
   ...
 }
@@ -334,7 +334,7 @@ export function AbilitySection({ t, useStore, actions, useAbility, load, toggle 
       }}>{t('disable.confirm')}</Button>
     </>}
   >
-    {/* 正文留空：说明走 description，与 0.2 Modal 的版式一致 */}
+    {/* Body left empty: explanation goes through description, matching the 0.2 Modal layout */}
   </Modal>
 )}
 ```
@@ -362,7 +362,7 @@ import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 <Menu
   open={wsOpen}
   onClose={() => setWsOpen(false)}
-  portal                                   // 设置面板 .options 有 overflow-y:auto，必须 portal
+  portal                                   // the settings panel .options has overflow-y:auto, so portal is required
   getAnchorRect={() => triggerRef.current?.getBoundingClientRect() ?? null}
   selectedId={view.selectedWorkspaceId}
   items={scopes.map(s => ({ id: s.id, label: s.title }))}
@@ -434,14 +434,14 @@ import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 .tab:hover,
 .tab[data-active='true'] { color: var(--dsw-alias-label-primary); }
 
-/* 0.2 官方基线：激活态与键盘聚焦都画下划线 */
+/* 0.2 official baseline: both active state and keyboard focus draw the underline */
 .tab[data-active='true']::after,
 .tab:focus-visible::after {
   position: absolute; right: 0; bottom: -1px; left: 0; height: 2px;
   border-radius: 2px 2px 0 0; background: var(--dsw-alias-label-primary); content: '';
 }
 
-/* ⚠️ 唯一必须按 token 写的一处：focus 环用 --dsw-focus-ring-*，不硬编码 2px */
+/* ⚠️ The only place that must use tokens: the focus ring uses --dsw-focus-ring-*, never a hardcoded 2px */
 .tab:focus-visible {
   outline: var(--dsw-focus-ring-width)
            solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
@@ -494,13 +494,13 @@ import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 .group + .group { margin-top: 10px; }
 .groupTitle { display: flex; align-items: center; gap: 6px; margin: 0 0 6px;
               font-size: 11px; font-weight: 600; color: var(--dsw-alias-label-tertiary); }
-.catDot { width: 8px; height: 8px; border-radius: 50%; corner-shape: round; /* ⚠️ 0.2 必须补 */
-          flex: none; display: inline-block; }   /* 背景色由 JS 内联注入，见 §7 */
+.catDot { width: 8px; height: 8px; border-radius: 50%; corner-shape: round; /* ⚠️ required in 0.2 */
+          flex: none; display: inline-block; }   /* background is injected inline by JS, see §7 */
 .groupCount { margin-left: 4px; font-size: 11px; font-weight: 400; }
 .groupCount::before { content: '·'; margin-right: 4px; }
 .batchToggle { margin-left: auto; margin-right: 12px; display: inline-flex; align-items: center; cursor: pointer; }
 .batchToggle input { width: 14px; height: 14px; margin: 0; cursor: pointer;
-                     accent-color: var(--dsw-alias-brand-primary); }  /* ✅ 保持黑白，与官方 Checkbox 同款 */
+                     accent-color: var(--dsw-alias-brand-primary); }  /* ✅ stays black-and-white, same as the official Checkbox */
 ```
 
 语义：`<h4>`，依次 色点 → 分类名 → `·N/M` → 批量勾选框（右推）。部分选中用 ref 写 `el.indeterminate = true`。
@@ -517,17 +517,17 @@ import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
            transition: background .12s, border-color .12s, color .12s; }
 .toolBtn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 
-/* 启用态：淡灰底 + 分类色描边（描边由内联 style 覆盖为 catColor(category)） */
+/* Enabled state: light gray background + category-colored border (the border is overridden inline with catColor(category)) */
 .toolBtnEnabled { border-color: var(--dsw-alias-state-business-primary);
                   background: var(--dsw-alias-bg-module-platform);
                   color: var(--dsw-alias-label-primary); }
 .toolBtnEnabled:hover { background: var(--dsw-alias-interactive-bg-active); }
 
-/* 内置禁用态：半透明 + 虚线圈（dashed 保持 1px，见下） */
+/* Builtin-disabled state: translucent + dashed border (dashed stays 1px, see below) */
 .toolBtnBuiltin { opacity: .5; cursor: not-allowed; border-style: dashed; }
 .toolBtnBuiltin:hover { background: transparent; color: var(--dsw-alias-label-secondary); }
 
-.toolName { font-family: var(--ds-font-family-code); }   /* 真实 token 名是 --ds- 前缀 */
+.toolName { font-family: var(--ds-font-family-code); }   /* the real token name uses the --ds- prefix */
 .toolBadge { font-size: 10px; padding: 1px 6px; border-radius: var(--dsw-radius-xs);  /* 5px → 4px */
              background: var(--dsw-alias-state-warn-primary);
              color: var(--dsw-alias-label-primary-foreground); }
@@ -561,7 +561,7 @@ import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 .select:focus { outline: none; border-color: var(--dsw-alias-state-business-primary); }
 .chevron { position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
            color: var(--dsw-alias-label-tertiary); pointer-events: none; }
-/* 浮层只允许调宽度 */
+/* The popover may only adjust its width */
 .wsMenu { min-width: 160px; max-width: 280px; }
 ```
 
@@ -659,9 +659,9 @@ function categorize(name: string): string {
 
 ```
 FIXED_CATS = ['plugin-other','mcp','file','shell','image','agent','job','goal','ralph','cordis','misc','builtin']
-1. 按 category 聚合
-2. 动态分类（不在 FIXED_CATS 里）且该组 < 2 个 → 并入 'plugin-other'（≥2 才独立成组）
-3. 排序：动态分类在前（sortKey = -1，组间字母序）→ plugin-other → mcp → file → shell
+1. group by category
+2. dynamic categories (not in FIXED_CATS) with < 2 items → merge into 'plugin-other' (≥2 stay their own group)
+3. order: dynamic categories first (sortKey = -1, alphabetical between groups) → plugin-other → mcp → file → shell
         → image → agent → job → goal → ralph → cordis → misc → builtin
 ```
 
@@ -675,14 +675,14 @@ const CAT_PALETTE = [
   'var(--dsw-alias-state-warn-primary)',
   'var(--dsw-alias-state-success-primary)',
   'var(--dsw-alias-state-error-primary)',
-  'var(--dsw-alias-state-business-primary)',   // ← 原 brand-primary，按 §6.2 #1 替换
+  'var(--dsw-alias-state-business-primary)',   // ← was brand-primary, replaced per §6.2 #1
   'var(--dsw-alias-label-caption)',
 ]
 
 function catColor(cat: string): string {
-  if (DSH_BUILTIN_CATS.has(cat)) return 'var(--dsw-alias-state-warn-primary)'      // dsh 内置统一橙
-  if (cat === 'mcp') return 'var(--dsw-alias-state-business-primary)'               // MCP 蓝
-  if (cat === 'plugin-other') return 'var(--dsw-alias-label-tertiary)'              // 其它插件灰
+  if (DSH_BUILTIN_CATS.has(cat)) return 'var(--dsw-alias-state-warn-primary)'      // dsh built-ins are uniformly orange
+  if (cat === 'mcp') return 'var(--dsw-alias-state-business-primary)'               // MCP blue
+  if (cat === 'plugin-other') return 'var(--dsw-alias-label-tertiary)'              // other plugins gray
   let hash = 0
   for (const ch of cat) hash = (hash * 31 + ch.charCodeAt(0)) & 0xffff
   return CAT_PALETTE[hash % CAT_PALETTE.length]
@@ -735,7 +735,7 @@ function navIcon(id: string) {
 ### 8.3 全局样式表（文本常量 + `ctx.effect` 管生命周期）
 
 ```ts
-// src/client/nav-icon.ts —— 全局选择器，按 data-* 标记作用到设置导航项上
+// src/client/nav-icon.ts — global selectors, applied to settings nav items via data-* markers
 const MARKER = 'data-dsh-ability-nav'
 
 export const NAV_CSS = `

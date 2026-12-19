@@ -1,7 +1,9 @@
 /**
- * 执行引擎：一次 mutate 的启动闸门、并发名额、启动期取消、结算落态、会话池去留与启动对账。
+ * Execution engine: start gate for a mutate, concurrency slots, cancellation during startup,
+ * settlement state, session pool retention, and startup reconciliation.
  *
- * 会话门面全部用可控假句柄：turn 的结局由用例决定，这样状态机可以完整覆盖。
+ * All session facades use controllable fake handles: the test decides each turn's outcome,
+ * so the state machine can be covered fully.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -170,7 +172,8 @@ test('run：并发上限在闸门内生效，im 不占名额', async (t) => {
     },
     now: () => 1,
     hostInstanceId: 'host-1',
-    // 并发上限来自设置（`castboard.settings.yaml`），运行时装配成 live getter。
+    // The concurrency limit comes from settings (`castboard.settings.yaml`); at runtime it is
+    // wired as a live getter.
     maxConcurrent: () => 1,
   })
 

@@ -1,8 +1,9 @@
 /**
- * IM 接入方面板注册表（client 半侧）。
+ * IM integration panel registry (client side).
  *
- * 各 IM 插件在自己的 client bundle 里调用 `registerAssistantPanel()`（或全局
- * `__IMP_REGISTER_ASSISTANT__`），把「右侧面板组件」注册给 imp 的「我的助手」页。
+ * Each IM plugin calls `registerAssistantPanel()` in its own client bundle (or the global
+ * `__IMP_REGISTER_ASSISTANT__`) to register its "right-side panel component" with imp's
+ * "My Assistants" page.
  *
  * @module @meiyukichan/dsh-magica-imp/client/registry
  */
@@ -10,11 +11,11 @@
 import type * as React from 'react'
 
 export interface AssistantPanelMeta {
-  /** 左侧列表显示名（已本地化）。 */
+  /** Display name in the left list (localized). */
   readonly title: string
-  /** 可选说明。 */
+  /** Optional description. */
   readonly subtitle?: string
-  /** 头像字（缺省取 title 首字）。 */
+  /** Avatar letters (defaults to the first character of title). */
   readonly avatar?: string
 }
 
@@ -50,7 +51,7 @@ function state(): MutableRegistry {
   return value
 }
 
-/** 安装全局注册入口（幂等）；返回卸载函数。 */
+/** Install the global registration entry (idempotent); returns an uninstall function. */
 export function installAssistantRegistry(): () => void {
   const scope = globalThis as Record<string, unknown>
   const existing = scope[REGISTER]
@@ -59,7 +60,7 @@ export function installAssistantRegistry(): () => void {
   const register = (id: string, meta: AssistantPanelMeta, component: AssistantPanelComponent): (() => void) => {
     const registry = state()
     const entry: AssistantEntry = { id, meta, component }
-    // 同一 id 只保留一个（apply 可能因 HMR/重载执行多次）。
+    // Keep only one entry per id (apply may run multiple times due to HMR/reload).
     const existing = registry.entries.findIndex(item => item.id === id)
     if (existing >= 0) registry.entries.splice(existing, 1, entry)
     else registry.entries.push(entry)
@@ -71,7 +72,7 @@ export function installAssistantRegistry(): () => void {
     }
   }
   scope[REGISTER] = register
-  // 接入方的 client 可能先于 imp 加载：装载时把挂起队列补注册。
+  // An integrator's client may load before imp: flush the pending queue on install.
   const pending = scope['__IMP_ASSISTANT_PENDING__'] as Array<[string, AssistantPanelMeta, AssistantPanelComponent]> | undefined
   if (Array.isArray(pending)) {
     for (const [id, meta, component] of pending.splice(0)) register(id, meta, component)

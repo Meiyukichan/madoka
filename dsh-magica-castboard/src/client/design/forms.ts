@@ -1,6 +1,6 @@
-/** forms 区段的样式（由 design/index.ts 按顺序拼接）。 */
+/** Styles for the forms section (concatenated in order by design/index.ts). */
 export const FORMS_CSS = String.raw`
-/* ── 通用按钮 / 对话框 ────────────────────────────────────────────── */
+/* ── Shared buttons / dialogs ─────────────────────────────────────── */
 .lt-btn { height: auto; min-height: 32px; }
 .lt-btn-danger { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
 .lt-btn-danger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger); }
@@ -64,7 +64,7 @@ export const FORMS_CSS = String.raw`
 
 .lt-md { word-break: break-word; }
 
-/* ── 表单 ─────────────────────────────────────────────────────────── */
+/* ── Forms ────────────────────────────────────────────────────────── */
 .lt-composer-grid { max-height: min(72vh, calc(100vh - 240px)); overflow-y: auto; scrollbar-gutter: stable; display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 18px; }
 .lt-composer-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; height: 100%; }
 .lt-composer-left { padding-right: 0; align-self: stretch; }

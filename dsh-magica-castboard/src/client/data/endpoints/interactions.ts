@@ -1,5 +1,5 @@
 /**
- * 待决交互的应答面。
+ * Response surface for pending interactions.
  *
  * @module dsh-magica-castboard/client/data/endpoints/interactions
  */

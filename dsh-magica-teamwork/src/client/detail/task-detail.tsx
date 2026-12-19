@@ -1,7 +1,7 @@
 /**
- * 任务详情：**13 个分区**（顺序固定，空分区显示占位而不是消失，避免高度跳动）。
+ * Task detail: **13 sections** (fixed order; empty sections show a placeholder instead of disappearing to avoid layout jumps).
  *
- * 分区：概览 / 状态 / 紧急度 / 执行记录 / 验收 / 清单 / 依赖 / 关系 / 评论 / 产物 / 输入件 / 定时 / 操作
+ * Sections: Overview / Status / Urgency / Executions / Acceptance / Checklist / Dependencies / Links / Comments / Artifacts / Inputs / Schedule / Actions
  *
  * @module dsh-magica-teamwork/client/detail/task-detail
  */
@@ -12,7 +12,7 @@ import type { BoardCard } from '../model/columns.js'
 import { checklistDone } from '../model/columns.js'
 import { labelOf, type Lang } from '../model/labels.js'
 
-/** 详情数据（宿主注入）。 */
+/** Detail data (injected by the host). */
 export interface TaskDetailData {
   task: BoardCard & {
     detail?: string
@@ -38,7 +38,7 @@ export interface TaskDetailData {
   nextRunAt?: string
 }
 
-/** props。 */
+/** Props. */
 export interface TaskDetailProps {
   data: TaskDetailData
   lang?: Lang
@@ -50,7 +50,7 @@ export interface TaskDetailProps {
   canRun?: boolean
 }
 
-/** 一个分区。 */
+/** One section. */
 function Section(props: { title: string; children: ReactNode }): ReactNode {
   return (
     <section className="dsh-atw-detail-section">
@@ -60,7 +60,7 @@ function Section(props: { title: string; children: ReactNode }): ReactNode {
   )
 }
 
-/** 详情。 */
+/** Detail view. */
 export function TaskDetail(props: TaskDetailProps): ReactNode {
   const lang = props.lang ?? 'zh'
   const data = props.data
@@ -210,7 +210,7 @@ export function TaskDetail(props: TaskDetailProps): ReactNode {
   )
 }
 
-/** 头像（内部小工具，避免为它单独建文件）。 */
+/** Avatar (internal helper, kept here to avoid a separate file). */
 function Avatar(props: { name: string }): ReactNode {
   return <span className="dsh-atw-avatar">{props.name.slice(0, 1).toUpperCase()}</span>
 }

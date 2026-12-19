@@ -1,5 +1,5 @@
 /**
- * 构建：host 入口 → `lib/index.js`；client 半侧 → `lib/client.js`（loader 包装 CJS）。
+ * Build: host entry → `lib/index.js`; client half → `lib/client.js` (loader-wrapped CJS).
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -57,8 +57,8 @@ const body = readFileSync(bundle, 'utf8')
 rmSync(bundle, { force: true })
 writeFileSync(join(LIB, 'client.js'), `${banner}${body}${footer}`, 'utf8')
 
-// `lib/types/**`: `package.json` 的 `types` / `exports["."].types` 指向它。本包的 client 半侧
-// 不在 tsconfig 的检查范围（依赖 shell 注入的基线模块），所以只导出 host 入口的声明。
+// `lib/types/**`: referenced by `package.json` `types` / `exports["."].types`. This package's client half
+// is outside the tsconfig check (it depends on baseline modules injected by the shell), so only the host entry's declarations are emitted.
 run('declarations', [join(PKG_ROOT, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.dts.json'])
 if (!existsSync(join(LIB, 'types', 'index.d.ts'))) throw new Error('[build] 没生成 lib/types/index.d.ts')
 

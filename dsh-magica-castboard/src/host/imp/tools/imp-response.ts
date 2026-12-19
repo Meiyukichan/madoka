@@ -1,20 +1,22 @@
 /**
- * `imp_response` 的工具规格：**不依赖 `@deepseek-ai/dsh-tools` 的运行时**，
- * 这样单测不必把 10 个基线 peer 都装一遍；注册侧在 `imp-response-register.ts`。
+ * Tool spec for `imp_response`: **does not depend on the `@deepseek-ai/dsh-tools` runtime**,
+ * so unit tests need not install all 10 baseline peers; the registration side is in
+ * `imp-response-register.ts`.
  *
- * 描述里刻意带条件（"只有注入 imp persona 的会话才可用"），因为工具是全局可见的；
- * 绝对式的"工具外文本一定不送达"只写在 protocol 里（§6.6）。
+ * The description deliberately carries a condition ("only available in sessions injected with imp
+ * persona") because the tool is globally visible; the absolute "text outside the tool is never
+ * delivered" is written only in the protocol (§6.6).
  *
  * @module dsh-magica-castboard/host/imp/tools/imp-response
  */
 import type { ImpDeliveryResult, ImpOutboundMessage } from '../messages/types.ts'
 
 export interface ImpResponseToolDeps {
-  /** 由 sessionId 找到投递器并把消息送到平台。 */
+  /** Find the deliverer by sessionId and send the message to the platform. */
   respond(sessionId: string, message: ImpOutboundMessage): Promise<ImpDeliveryResult>
 }
 
-/** 工具规格：字段与 `defineTool` 的入参一一对应。 */
+/** Tool spec: fields correspond one-to-one with `defineTool` arguments. */
 export interface ImpResponseSpec {
   readonly name: string
   readonly description: string
@@ -30,7 +32,7 @@ export interface ImpResponseSpec {
   ): Promise<ImpDeliveryResult>
 }
 
-/** 从工具执行上下文里取 sessionId（与 castboard 同一个约定）。 */
+/** Extract sessionId from the tool execution context (same convention as castboard). */
 export function sessionIdOf(exec: unknown): string | undefined {
   const direct = (exec as { sessionId?: unknown } | undefined)?.sessionId
   if (typeof direct === 'string' && direct !== '') return direct

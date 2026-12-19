@@ -1,5 +1,5 @@
 /**
- * 采集：把两张内存待决表合并成一份可渲染、可传输的列表，并只保留台账里的会话。
+ * Collection: merge the two in-memory pending tables into one renderable, transferable list, keeping only sessions in the ledger.
  *
  * @module dsh-magica-agent-dsh/interactions/collect
  */
@@ -9,26 +9,26 @@ import { listPendingQuestions } from '../sessions/questions.ts'
 import { isMagicaSession, type InteractionHostFace } from './ownership.ts'
 import type { PendingInteractionRecord } from '../shared/interaction.ts'
 
-/** 采集选项。 */
+/** Collection options. */
 export interface CollectInteractionOptions {
-  /** 只看某个会话。 */
+  /** Only one session. */
   sessionId?: string
-  /** 台账目录覆盖（必须与门面一致）。 */
+  /** Ledger directory override (must match the facade). */
   storeDir?: string
-  /** 列表里 `args` 的最大字符数；不传 = 不截断。 */
+  /** Max characters for `args` in the list; omitted = no truncation. */
   maxArgsChars?: number
 }
 
-/** 截断工具入参（截断后**不再是合法 JSON**，卡片必须容错）。 */
+/** Truncate tool args (no longer **valid JSON** after truncation; the card must tolerate that). */
 export function clipArgs(args: string, max?: number): string {
   if (max === undefined || !(max > 0) || args.length <= max) return args
   return `${args.slice(0, max)}…`
 }
 
 /**
- * 合并两张待决表 → 过滤 → 排序。
- * @param host - 宿主面（归属判定用）。
- * @param options - 过滤与截断。
+ * Merge the two pending tables → filter → sort.
+ * @param host - Host face (for ownership checks).
+ * @param options - Filtering and truncation.
  */
 export function collectPendingInteractions(
   host: InteractionHostFace,
@@ -64,6 +64,6 @@ export function collectPendingInteractions(
     })
   }
 
-  // 两张表的 since 来自不同时钟序列，合并后必须重排
+  // The two tables' `since` values come from different clock sequences; they must be re-sorted after merging
   return out.sort((a, b) => (a.since === b.since ? a.id.localeCompare(b.id) : a.since - b.since))
 }

@@ -1,10 +1,10 @@
-/** 包入口（SDK）：纯库，无 apply/inject/dsh.bundle */
+/** Package entry (SDK): pure library, no apply/inject/dsh.bundle */
 export { CredentialStore, CredentialError, defaultHome } from './sdk/credentials.js'
 
-// ── 新 SDK（`dsh-teamwork/1` 协议面 + castboard 兼容面，24 组合方法 + E1）────
+// ── New SDK (`dsh-teamwork/1` protocol surface + castboard compatibility surface, 24 composite methods + E1) ──
 export * from './sdk/index.js'
 
-// ── 服务端（可编程启动；同时也是 bin 的入口）────────────────────
+// ── Server (programmatic startup; also the bin entry) ──
 export { startServer, main } from './server/main.js'
 export type { StartServerOptions } from './server/main.js'
 export { buildApp } from './server/app.js'

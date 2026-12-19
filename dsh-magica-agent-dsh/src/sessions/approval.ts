@@ -1,9 +1,10 @@
 /**
- * 审批接管：用 `{ prepend: true, global: true }` 的 waterfall 监听抢在 `api/remotes` 之前认领
- * `approval/request`，把 Promise 挂住，等看板通过 HTTP 结算。
+ * Approval takeover: use a `{ prepend: true, global: true }` waterfall listener to claim
+ * `approval/request` before `api/remotes`, hold the Promise, and wait for the board to settle over HTTP.
  *
- * 为什么必须抢：dsh web 的 remote 桥（`packages/api/remotes`）会把请求塞进缓冲等浏览器回答，
- * 而它在监听链里排在后面且没有 `prepend` —— 不抢就永远轮不到我们，看板永远看不到待决项。
+ * Why we must preempt: dsh web's remote bridge (`packages/api/remotes`) queues the request while
+ * waiting for a browser answer, and it sits later in the listener chain without `prepend`—without
+ * preempting, it is never our turn and the board never sees pending items.
  *
  * @module dsh-magica-agent-dsh/sessions/approval
  */
@@ -19,10 +20,11 @@ import type { ApprovalOutcome as DshApprovalOutcome, ApprovalRequestEvent } from
 import type { DshContextLike } from '../shared/dsh.ts'
 
 /**
- * 审批结果闭集 = dsh 的 `ApprovalOutcome`（`@deepseek-ai/dsh-user-approval`）。
+ * Approval outcome closed set = dsh's `ApprovalOutcome` (`@deepseek-ai/dsh-user-approval`).
  *
- * 为什么还要在运行时列一遍：`settle` 的分支与 HTTP 入参校验需要**值**。
- * 下面的编译期断言保证这个元组与 dsh 的联合始终一致（dsh 增删取值 → `tsc` 当场报错）。
+ * Why enumerate again at runtime: `settle` branches and HTTP input validation need **values**.
+ * The compile-time assertion below keeps this tuple always consistent with dsh's union
+ * (adding/removing values in dsh → `tsc` errors immediately).
  */
 export const APPROVAL_OUTCOMES = Object.freeze([
   'allowed-once',
@@ -35,33 +37,33 @@ type MissingOutcome = Exclude<DshApprovalOutcome, (typeof APPROVAL_OUTCOMES)[num
 const _assertAllOutcomes: MissingOutcome extends never ? true : never = true
 void _assertAllOutcomes
 
-/** 审批结果。 */
+/** Approval outcome. */
 export type ApprovalOutcome = DshApprovalOutcome
 
-/** 运行时类型守卫（HTTP 入参收窄用）。 */
+/** Runtime type guard (for narrowing HTTP input). */
 export function isApprovalOutcome(value: unknown): value is ApprovalOutcome {
   return typeof value === 'string' && (APPROVAL_OUTCOMES as readonly string[]).includes(value)
 }
 
-/** 待决审批。 */
+/** Pending approval. */
 export interface PendingApproval {
   id: string
   toolName: string
   callId?: string
   reason?: string
-  /** 原始工具入参 JSON（可能被截断，截断后不再是合法 JSON）。 */
+  /** Raw tool args JSON (may be truncated; no longer valid JSON after truncation). */
   args?: string
-  /** 0.2 新增：本地化展示用，不持久化（形状直接取 dsh 的 `ApprovalRequestEvent.displayReason`）。 */
+  /** New in 0.2: for localized display, not persisted (shape comes directly from dsh's `ApprovalRequestEvent.displayReason`). */
   displayReason?: ApprovalRequestEvent['displayReason']
   since: number
 }
 
-/** 应答结果。 */
+/** Answer result. */
 export type ApprovalAnswerResult = 'answered' | 'invalid-outcome' | 'not-found' | 'session-gone'
 
-/** 接管选项。 */
+/** Takeover options. */
 export interface ApprovalAnswererOptions {
-  /** 超时毫秒；不传 = 不超时（与 dsh 一致）。 */
+  /** Timeout in milliseconds; omitted = no timeout (consistent with dsh). */
   timeoutMs?: number
 }
 
@@ -92,11 +94,11 @@ function bridgeFor(sessionId: string): Bridge {
 }
 
 /**
- * 安装一个接管（同一 sessionId 重复安装会先把旧 bridge 的待决项全部结算为 `cancelled`）。
- * @param ctx - 宿主 context（只用 `on` / `effect`）。
- * @param sessionId - 要接管的会话。
- * @param options - 超时。
- * @param resolveArgs - 按 `callId` 反查工具入参（`tool/call` 时记下来的原始 JSON）。
+ * Install a takeover (reinstalling for the same sessionId first settles all pending items of the old bridge as `cancelled`).
+ * @param ctx - Host context (only uses `on` / `effect`).
+ * @param sessionId - Session to take over.
+ * @param options - Timeout.
+ * @param resolveArgs - Look up tool args by `callId` (raw JSON recorded at `tool/call`).
  */
 export function installApprovalAnswerer(
   ctx: unknown,
@@ -127,11 +129,11 @@ export function installApprovalAnswerer(
         const args = resolveArgs?.(callId)
         if (args !== undefined) entry.args = args
       } catch {
-        // 反查失败不影响审批本身
+        // Lookup failure does not affect the approval itself
       }
     }
 
-    // 已经 abort 的 AbortSignal 不会再触发 abort 事件，必须先查
+    // An already-aborted AbortSignal will not fire abort again; must check first
     if (signal?.aborted === true) return Promise.resolve<ApprovalOutcome>('cancelled')
 
     const record: PendingInteractionRecord = {
@@ -157,7 +159,7 @@ export function installApprovalAnswerer(
         try {
           signal?.removeEventListener('abort', onAbort)
         } catch {
-          // 已移除
+          // already removed
         }
         bridge.pending.delete(id)
         emitInteractionChanged(ctx, { action: 'removed', item: record, outcome })
@@ -168,8 +170,8 @@ export function installApprovalAnswerer(
         settle('cancelled')
       }
 
-      // `timeoutMs: 0` = **不超时**（diff C17 定口径；旧实现的 0 = 立即超时）。
-      // "0 秒就取消"太反直觉，想要立刻失败请传一个很小的正数。
+      // `timeoutMs: 0` = **no timeout** (C17 diff decision; the old implementation treated 0 as immediate timeout).
+      // "Cancel after 0 seconds" is too counterintuitive; pass a tiny positive number for immediate failure.
       if (options.timeoutMs !== undefined && options.timeoutMs > 0) {
         timer = setTimeout(() => settle('cancelled'), options.timeoutMs)
         timer.unref?.()
@@ -177,7 +179,7 @@ export function installApprovalAnswerer(
       try {
         signal?.addEventListener('abort', onAbort, { once: true })
       } catch {
-        // 无法监听：只能靠超时/注销
+        // Cannot listen: only timeout/uninstall remain
       }
       bridge.pending.set(id, { ...entry, settle })
       emitInteractionChanged(ctx, { action: 'added', item: record })
@@ -206,7 +208,7 @@ export function installApprovalAnswerer(
   )
 }
 
-/** fail-fast 接管：恒 `'unavailable'`（「这个会话不接受人工审批」，不是"自动批准"）。 */
+/** fail-fast takeover: always `'unavailable'` ("this session does not accept human approval", not "auto-approve"). */
 export function installFailFastAnswerer(ctx: unknown, sessionId: string): () => void {
   const key = String(sessionId)
   let uninstalled = false
@@ -230,7 +232,7 @@ export function installFailFastAnswerer(ctx: unknown, sessionId: string): () => 
   )
 }
 
-/** 结算一条审批（非法 outcome 明确拒绝且**不结算**）。 */
+/** Settle an approval (an invalid outcome is explicitly rejected and **not settled**). */
 export function answerApproval(sessionId: string, approvalId: string, outcome: string): ApprovalAnswerResult {
   if (!(APPROVAL_OUTCOMES as readonly string[]).includes(outcome)) return 'invalid-outcome'
   const bridge = bridges.get(String(sessionId))
@@ -241,7 +243,7 @@ export function answerApproval(sessionId: string, approvalId: string, outcome: s
   return 'answered'
 }
 
-/** 列出全部待决审批（按 `since` 升序）。 */
+/** List all pending approvals (ascending by `since`). */
 export function listPendingApprovals(sessionId?: string): Array<PendingApproval & { sessionId: string }> {
   const out: Array<PendingApproval & { sessionId: string }> = []
   for (const [key, bridge] of bridges) {
@@ -253,14 +255,14 @@ export function listPendingApprovals(sessionId?: string): Array<PendingApproval 
   return out.sort((a, b) => a.since - b.since)
 }
 
-/** 单个会话的待决审批快照（会话不在接管表里返回空数组）。 */
+/** Pending approval snapshot for a single session (empty array if the session is not in the takeover table). */
 export function snapshotPendingApprovals(sessionId: string): PendingApproval[] {
   const bridge = bridges.get(String(sessionId))
   if (bridge === undefined) return []
   return [...bridge.pending.values()].map(toPending).sort((a, b) => a.since - b.since)
 }
 
-/** 丢掉全部接管状态（测试 / 诊断用）。 */
+/** Drop all takeover state (for tests / diagnostics). */
 export function resetApprovals(): void {
   for (const bridge of bridges.values()) {
     for (const entry of [...bridge.pending.values()]) entry.settle('cancelled')

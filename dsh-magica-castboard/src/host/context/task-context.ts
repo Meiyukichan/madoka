@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Task references handed to one execution session.
  *
  * Every function here is pure: task data goes in, escaped XML/messages come out.
@@ -186,8 +186,9 @@ export function castboardTaskContext(
       // Dispatcher vs executor changes what the same sentence means; rows written
       // before this column existed simply omit the attribute.
       const roleAttr = comment.role === null ? '' : ` role="${comment.role}"`
-      // 发言人优先取正文前缀里的名字（`[id name HH:mm]`）；云端 `author` 只是登录账号，
-      // 共享库 API 也不接受自定义 author，所以名字只能从正文里解析。
+      // The speaker comes from the name in the body prefix (`[id name HH:mm]`) first; the
+      // cloud `author` is just the login account, and the shared-library API rejects a custom
+      // author, so the display name can only be parsed from the body.
       const speaker = authorOf(comment.body, comment.author)
       const authorAttr = speaker === undefined ? '' : ` author="${escapeXmlAttr(speaker)}"`
       const commentFiles: CommentAttachmentRef[] = attachments

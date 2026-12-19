@@ -1,12 +1,14 @@
 /**
- * DSH 原生提问来源：imp 自己当 answerer，不依赖 castboard / agent-dsh。
+ * DSH native question source: imp is the answerer itself, not relying on castboard / agent-dsh.
  *
- * 为什么不能读投影：`userQuestions` 投影只记录 **timed** 模式的提问
- * （投影里 `timed: false` 时 `active` 永远为空），助手用的是 blocking 模式，读不到。
+ * Why not read the projection: the `userQuestions` projection only records **timed** mode
+ * questions (`active` is always empty when `timed: false`), and assistants use blocking mode, so
+ * it cannot be read.
  *
- * 正确入口是 waterfall 事件 `user-questions/request`：返回答案即认领，调用 `next()` 就让给
- * 下一个 answerer。imp 只认领**助手（IM）会话**的请求，其余原样放行；已经有人接管时这条
- * 监听根本不会被调用，所以与 agent-dsh 天然不冲突。
+ * The correct entry point is the waterfall event `user-questions/request`: returning an answer
+ * claims it; calling `next()` yields to the next answerer. imp claims only **assistant (IM)
+ * sessions**, passing the rest through; when someone already took over, this listener is never
+ * called, so it naturally does not conflict with agent-dsh.
  *
  * @module dsh-magica-castboard/host/imp/interactions/native-source
  */
@@ -46,7 +48,7 @@ interface NativeAnswer {
   readonly answers: readonly { readonly id: string; readonly selected: string[]; readonly custom?: string }[]
 }
 
-/** `user-questions/request` 的 waterfall 监听签名。 */
+/** Waterfall listener signature for `user-questions/request`. */
 type QuestionListener = (request: NativeRequest, next: () => Promise<NativeAnswer>) => Promise<NativeAnswer>
 
 interface Pending {
@@ -59,7 +61,7 @@ interface Pending {
 }
 
 export interface NativeClientOptions {
-  /** 只接管这些会话（助手会话）；其它会话原样交给下一个 answerer。 */
+  /** Take over only these sessions (assistant sessions); other sessions pass through to the next answerer. */
   readonly sessionIds: () => readonly string[]
   readonly now?: () => number
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
@@ -74,32 +76,34 @@ function encodeId(sessionId: string, callId: string): string {
 export interface NativeQuestionSource {
   readonly client: InteractionClient
   /**
-   * 在某个会话的 **agent 作用域**上挂提问接管（主路径）。
+   * Mount question takeover on a session's **agent scope** (primary path).
    *
-   * 事件是 scope-filtered 的（`ctx.waterfall(scopeTarget(agent, agent), ...)`），作用域内的
-   * 监听者才稳定收得到——agent-dsh 也是挂在 agent 作用域上。会话一出现调一次即可，幂等。
+   * Events are scope-filtered (`ctx.waterfall(scopeTarget(agent, agent), ...)`), so only listeners
+   * within scope reliably receive them — agent-dsh also mounts on the agent scope. Call once when
+   * the session appears; idempotent.
    *
-   * @returns 这次是否新挂上。
+   * @returns Whether this call newly mounted it.
    */
   attach(sessionId: string, agentCtx: unknown): boolean
   /**
-   * 在**根作用域**上挂同一套接管（兜底）。
+   * Mount the same takeover on the **root scope** (fallback).
    *
-   * agent 作用域那份有时间缝隙：会话还没被 imp 看见就提问，那一刻还没挂上。根作用域是从
-   * 一开始就存在的，补住这个缝。waterfall 语义保证安全——前面的人返回答案后，后面的人
-   * 根本不会被调用，所以两份监听不会重复认领，也不会出现「谁都答两次」。
+   * The agent-scope copy has a timing gap: a question sent before imp sees the session arrives
+   * before it is mounted. The root scope exists from the start and plugs that gap. Waterfall
+   * semantics keep it safe — once the earlier listener returns an answer, the later one is never
+   * called, so two listeners never double-claim or both answer.
    *
-   * @returns 是否挂上（宿主 ctx 不支持 `on` 时 false）。
+   * @returns Whether it mounted (false when the host ctx does not support `on`).
    */
   attachGlobal(ctx: unknown): boolean
   dispose(): void
 }
 
 /**
- * 挂上提问接管，返回给交互桥用的来源。
+ * Mount question takeover and return the source used by the interaction bridge.
  *
- * @param options - 助手会话清单、日志、时钟。
- * @returns 交互来源（含 attach / dispose）。
+ * @param options - Assistant session list, log, clock.
+ * @returns Interaction source (with attach / dispose).
  */
 export function createNativeQuestionSource(options: NativeClientOptions): NativeQuestionSource {
   const now = options.now ?? (() => Date.now())
@@ -107,7 +111,7 @@ export function createNativeQuestionSource(options: NativeClientOptions): Native
   const pending = new Map<string, Pending>()
   const claimed = new Map<string, number>()
   const watched = new Map<string, () => void>()
-  /** 根作用域的兜底监听（只挂一份）。 */
+  /** Root-scope fallback listener (mounted once). */
   let globalOff: (() => void) | undefined
   let disposed = false
 
@@ -120,7 +124,7 @@ export function createNativeQuestionSource(options: NativeClientOptions): Native
     log,
     handle: async (request, _next, sessionId) => {
       const message = request as NativeRequest
-      // blocking 提问不带 callId：用「会话 + 序号」做稳定 id，同一批只登记一次。
+      // Blocking questions have no callId: use "session + sequence" as a stable id, registered once per batch.
       const seq = (claimed.get(sessionId) ?? 0) + 1
       claimed.set(sessionId, seq)
       const id = encodeId(sessionId, String(seq))
@@ -184,8 +188,9 @@ export function createNativeQuestionSource(options: NativeClientOptions): Native
     async answerQuestion(id, answer, selected) {
       const entry = pending.get(id)
       if (entry === undefined) throw new Error(`question ${id} is no longer pending`)
-      // 原生要求「每个问题恰好回答一次」：用户的选择落在第一个问题上（飞书卡片按单问题呈现），
-      // 其余问题给空选择，不替用户编答案。
+      // Native requires "each question answered exactly once": the user's choice goes on the first
+      // question (chat cards present one question), and the rest get an empty selection instead of
+      // fabricated answers.
       entry.settle({
         answers: entry.questions.map((item, index) => (index === 0
           ? {

@@ -1,6 +1,6 @@
-/** shell 区段的样式（由 design/index.ts 按顺序拼接）。 */
+/** Styles for the shell section (concatenated in order by design/index.ts). */
 export const SHELL_CSS = String.raw`
-/* ── 根变量：语义色映射 + 淡面 ─────────────────────────────────────── */
+/* ── Root variables: semantic color mapping + subtle surfaces ─────── */
 .lt-page, .lt-sheet, .lt-drawer, .lt-empty {
   --lt-accent-normal: var(--dsw-alias-label-secondary);
   --lt-accent-relaxed: var(--dsw-alias-state-success-primary);
@@ -13,7 +13,7 @@ export const SHELL_CSS = String.raw`
   --lt-line-strong: color-mix(in srgb, var(--dsw-alias-label-primary) 30%, transparent);
 }
 
-/* ── 页面骨架 ──────────────────────────────────────────────────────── */
+/* ── Page skeleton ────────────────────────────────────────────────── */
 .lt-page { display: flex; flex-direction: column; height: 100%; width: 100%; flex: 1; min-width: 0; min-height: 0; padding: 12px 16px; gap: 10px; box-sizing: border-box; color: var(--dsw-alias-label-primary); font-size: 14px; }
 .lt-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .lt-title-group { display: inline-flex; align-items: baseline; gap: 6px; flex: none; margin: 0 10px 0 0; }
@@ -33,7 +33,7 @@ export const SHELL_CSS = String.raw`
 .lt-empty { font-size: 12px; color: var(--dsw-alias-label-secondary); padding: 10px 4px; }
 .lt-empty-small { font-size: 12px; color: var(--dsw-alias-label-secondary); padding: 8px 0; }
 
-/* 工具条上的字段：与按钮同高（28px）、同字号 */
+/* Toolbar fields: same height (28px) and font size as buttons */
 .lt-bar .lt-input, .lt-bar .lt-select { height: 28px; box-sizing: border-box; border-radius: 8px; font-size: 12px; padding: 0 8px; }
 .lt-bar .lt-input input { height: 100%; font-size: 12px; }
 .lt-bar .lt-select { width: auto; min-width: 108px; max-width: 200px; padding-right: 24px; }
@@ -44,7 +44,7 @@ export const SHELL_CSS = String.raw`
 .lt-search { width: 130px; }
 .lt-page .lt-search { width: 200px; flex: none; }
 
-/* 紧急度筛选胶囊 */
+/* Urgency filter pills */
 .lt-filter { display: inline-flex; align-items: center; gap: 5px; font: inherit; border: 0.5px solid var(--dsw-alias-border-l2); background: transparent; color: var(--dsw-alias-label-secondary); border-radius: 999px; cursor: pointer; }
 .lt-filter[data-on="true"] { color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
 .lt-filter[data-urgency="urgent"][data-on="true"] { background: var(--dsw-alias-state-error-primary); }
@@ -57,7 +57,7 @@ export const SHELL_CSS = String.raw`
 .lt-dot[data-urgency="normal"] { background: var(--lt-accent-normal); }
 .lt-dot[data-urgency="relaxed"] { background: var(--dsw-alias-state-success-primary); }
 
-/* 分段按钮（新建任务 + 模板箭头） */
+/* Split button (new task + template arrow) */
 .lt-split-wrap { position: relative; display: inline-flex; }
 .lt-split { display: inline-flex; align-items: stretch; }
 .lt-split > .lt-btn { height: 32px; padding: 0 14px; font-size: 13px; border-radius: 0; }
@@ -65,7 +65,7 @@ export const SHELL_CSS = String.raw`
 .lt-split > .lt-btn:last-child { border-radius: 0 16px 16px 0; }
 .lt-split > .lt-btn + .lt-btn { padding: 0 7px; min-width: 28px; border-left: 0.5px solid color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 28%, transparent); }
 
-/* 动作菜单（模板 / 导出）：与选择器弹层同一套材料 */
+/* Action menu (templates / export): same material as the picker popover */
 .lt-menu-backdrop { position: fixed; inset: 0; z-index: 40; }
 .lt-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 41; min-width: max(100%, 200px); max-width: min(420px, calc(100vw - 24px)); box-sizing: border-box; display: flex; flex-direction: column; padding: 4px; max-height: 280px; overflow-y: auto; border-radius: 20px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); border: 0; --dsw-elevation-stroke-color: var(--dsw-alias-border-l1); box-shadow: var(--dsw-elevation-prominent); font-size: 14px; }
 .lt-menu-right { left: auto; right: 0; }

@@ -1,12 +1,12 @@
 /**
- * 清 castboard 的本地投影：把「数据库里已经不存在的 issue」对应的卡片 / 链接 / 评论文件删掉。
+ * Clean castboard's local projection: delete cards / links / comment files for issues "no longer present in the database".
  *
- * 用法：node tools/purge-local.mjs [--dry]
+ * Usage: node tools/purge-local.mjs [--dry]
  *
- * 判定来源是 teamwork 的 SQLite（`dsh_teamwork_issue`），所以先跑 `purge-db.mjs`
- * 再跑这个，顺序反了会把还活着的也删掉。
+ * The source of truth is teamwork's SQLite (`dsh_teamwork_issue`), so run `purge-db.mjs` first
+ * and then this; reversing the order would also delete issues that are still alive.
  *
- * 需要**先停 dsh web**：castboard 正在跑时，它内存里的旧状态会把文件写回去。
+ * **Stop dsh web first**: while castboard is running, its stale in-memory state writes the files back.
  */
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -35,7 +35,7 @@ const writeJson = (file, value) => {
   renameSync(tmp, file)
 }
 
-// 1) 任务卡：issueId 已不存在的整张删掉
+// 1) Task cards: drop whole cards whose issueId no longer exists
 const taskFile = join(root, 'castboard-task.json')
 const tasks = readJson(taskFile)
 if (tasks !== undefined) {
@@ -49,7 +49,7 @@ if (tasks !== undefined) {
   }
 }
 
-// 2) 链接表：键就是 issueId
+// 2) Link table: the key is the issueId
 const linkFile = join(root, 'castboard-link.json')
 const links = readJson(linkFile)
 if (links !== undefined) {
@@ -64,7 +64,7 @@ if (links !== undefined) {
   }
 }
 
-// 3) 评论文件：文件名是 anchorId（issueId）
+// 3) Comment files: the filename is the anchorId (issueId)
 const commentsDir = join(root, 'comments')
 if (existsSync(commentsDir)) {
   const files = readdirSync(commentsDir).filter(name => name.endsWith('.jsonl'))
@@ -73,7 +73,7 @@ if (existsSync(commentsDir)) {
   if (!dry) for (const name of doomed) rmSync(join(commentsDir, name), { force: true })
 }
 
-// 4) 游标：拉取游标保留（它是全局序号），发布游标里指向已删 issue 的行清掉
+// 4) Cursors: keep the fetch cursor (it is a global sequence number); clear rows in the publish cursor that point at deleted issues
 const publishFile = join(root, 'comment-publish-cursor.json')
 const publish = readJson(publishFile)
 if (publish !== undefined) {

@@ -1,5 +1,5 @@
 /**
- * 上下文消息的 V4 source 形状：form 正确、notice 带 summary、不再写 plugin 字段。
+ * V4 source shape of context messages: correct form, notice carries summary, no more plugin field.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

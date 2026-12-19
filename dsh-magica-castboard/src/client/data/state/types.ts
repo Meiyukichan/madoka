@@ -1,5 +1,5 @@
 /**
- * 面板视图状态与视图模型。
+ * Panel view state and view models.
  *
  * @module dsh-magica-castboard/client/data/state/types
  */
@@ -18,37 +18,37 @@ import type {
   WorkspaceRow,
 } from '../index.ts'
 
-/** 排序方式。 */
+/** Sort order. */
 export type SortBy = 'default' | 'updated' | 'urgency' | 'created' | 'title'
 
-/** 视图筛选。 */
+/** View filters. */
 export interface Filters {
   workspaceId?: string
   urgencies: string[]
 }
 
-/** 归档卡时「连同执行会话归档」的结果（逐会话）。 */
+/** Result of "archive execution sessions with the card" (per session). */
 export interface SessionArchiveResult {
   archived: readonly string[]
   failed: readonly { sessionId: string; error: string }[]
   unsupported: readonly string[]
 }
 
-/** 待确认的删除目标。 */
+/** Delete target awaiting confirmation. */
 export interface AbandonTarget {
   kind: 'task' | 'issue'
   id: string
   title: string
 }
 
-/** 表单状态。 */
+/** Composer state. */
 export interface ComposerState {
   open: boolean
   editingId?: string
   prefill?: TemplateView['spec']
 }
 
-/** 整个面板的渲染输入。 */
+/** Full panel rendering input. */
 export interface BoardState {
   status: 'loading' | 'ready' | 'offline'
   error?: string

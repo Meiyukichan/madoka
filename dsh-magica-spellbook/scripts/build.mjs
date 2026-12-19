@@ -1,13 +1,13 @@
 /**
- * 构建：两个入口 → `lib/index.js`（host ESM）+ `lib/client.js`（浏览器 ESM），都压缩。
+ * Build: two entry points → `lib/index.js` (host ESM) + `lib/client.js` (browser ESM), both minified.
  *
- * 契约（见 `docs/design/00-overview.zh.md` §3）：
- * - `lib/` 只有这两个 JS（压缩源码），外加 `lib/types/**` 声明；
- * - `undici` / `@primno/dpapi` 必须 external —— 惰性加载靠 `createRequire`，不能被打进产物；
- * - client 的裸 import 只允许平台模块表里的 specifier。
+ * Contract (see `docs/design/00-overview.zh.md` §3):
+ * - `lib/` has only these two JS files (minified source) plus `lib/types/**` declarations;
+ * - `undici` / `@primno/dpapi` must be external — lazy loading relies on `createRequire`, so they must not be bundled;
+ * - bare imports in the client are limited to specifiers on the platform module table.
  *
- * 实现说明：这里调 **esbuild CLI**（`spawnSync` + `stdio: 'inherit'`），
- * 不用它的 JS API —— 后者会起一个 pipe 通信的子进程，受限沙箱下会 EPERM。
+ * Implementation note: this invokes the **esbuild CLI** (`spawnSync` + `stdio: 'inherit'`) rather than its JS API —
+ * the latter starts a child process communicating over a pipe, which fails with EPERM in a restricted sandbox.
  *
  * @module dsh-magica-spellbook/scripts/build
  */
@@ -35,8 +35,8 @@ function run(args) {
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
 
-// 注意：这里**不做任何删除**。esbuild 直接覆盖 lib/index.js 与 lib/client.js，
-// tsc 覆盖 lib/types/**；改名源文件后可能残留旧声明，由人工处理（见 scripts/rm.mjs 的 dry-run 报告）。
+// Note: **no deletion here**. esbuild overwrites lib/index.js and lib/client.js directly, and tsc overwrites
+// lib/types/**; after renaming source files old declarations may linger, handled manually (see scripts/rm.mjs's dry-run report).
 
 run([
   'src/index.ts',

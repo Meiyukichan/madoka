@@ -1,5 +1,5 @@
 /**
- * 探测多选勾选组件（checker / checkbox）在卡片 2.0 里的正确写法。
+ * Probe the correct multi-select checker/checkbox syntax in card 2.0.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

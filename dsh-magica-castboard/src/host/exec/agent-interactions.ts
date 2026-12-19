@@ -129,8 +129,9 @@ export function createAgentInteractionFace(ctx: unknown): InteractionFace {
         throw new Error('提问已失效：找不到对应的问题 id')
       }
       const picked = new Set(input.selected ?? [])
-      // 多选提交只有选项、没有文本答案（`answer` 是 undefined）：这里必须兜住，
-      // 否则 `undefined.trim()` 直接抛，答复被上层当成 not-found（卡片显示已过期）。
+      // A multi-select submission has only options and no text answer (`answer` is undefined):
+      // must be handled here, otherwise `undefined.trim()` throws and the reply is treated as
+      // not-found upstream (the card shows expired).
       const text = (input.answer ?? '').trim()
       const answers: AgentQuestionAnswerItem[] = questions.map(question => {
         const selected = (question.options ?? [])

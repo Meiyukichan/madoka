@@ -1,13 +1,13 @@
 /**
- * 会话台账：`$DSH_HOME/storages/spellbook/sessions/<sessionId>.json`。
+ * Session ledger: `$DSH_HOME/storages/spellbook/sessions/<sessionId>.json`.
  *
- * 这是 AgentExecutor 的持久化原语，不依赖 DSH session 实现：
- * - agent-dsh 用它保存 DSH session id；
- * - Claude / Codex 可以用同一套记录保存各自的 ACP session id。
+ * This is the AgentExecutor persistence primitive and does not depend on a DSH session implementation:
+ * - agent-dsh uses it to store the DSH session id;
+ * - Claude / Codex can use the same record type to store their own ACP session ids.
  *
- * 两条铁律：
- * - `put`：先写盘（tmp + rename）成功，再更新内存缓存；
- * - `remove`：先删盘、成功后再删缓存（反过来会留下「内存没了、磁盘还在」→ 续跑变新建、丢上下文）。
+ * Two hard rules:
+ * - `put`: write to disk (tmp + rename) successfully, then update the in-memory cache;
+ * - `remove`: delete from disk first, then the cache (the reverse leaves "gone from memory but still on disk" → resume creates a new session and loses context).
  *
  * @module dsh-magica-spellbook/agent/store
  */
@@ -36,31 +36,31 @@ function serviceOf<T>(ctx: unknown, name: string): T | undefined {
 }
 
 /**
- * 台账版本（只拒 `>`）。
+ * Ledger version (only rejects `>`).
  *
- * - v1：没有 agent 字段（历史会话，按 dsh 解释）；
- * - v2：记录创建它的 agent（规范 id），以及发生回退时的原始别名。
+ * - v1: no agent field (legacy sessions, interpreted as dsh);
+ * - v2: records the agent that created it (canonical id) and the original alias when a fallback occurred.
  */
 export const STORE_VERSION = 2
 
-/** 台账子目录名。 */
+/** Ledger subdirectory name. */
 export const STORE_SUBDIR = 'sessions'
 
-/** 文件名允许的字符集（读 / 写 / 删都过它）。 */
+/** Allowed file-name charset (used for read / write / delete). */
 export const SAFE_ID = /^[A-Za-z0-9._-]{1,200}$/
 
-/** 会话种类（跨门面误用的判定依据）。 */
+/** Session kind (basis for detecting cross-facade misuse). */
 export type SessionKind = 'ephemeral' | 'workspace'
 
-/** 台账里的模型路由。 */
+/** Model route in the ledger. */
 export interface SessionRecordModel {
   provider: string
   model: string
-  /** 只有临时会话会写。 */
+  /** Only ephemeral sessions write this. */
   reasoningEffort?: string
 }
 
-/** 一条台账记录。 */
+/** One ledger record. */
 export interface SessionRecord {
   version: number
   sessionId: string
@@ -68,28 +68,28 @@ export interface SessionRecord {
   createdAt: number
   updatedAt: number
   model?: SessionRecordModel
-  /** 预设名 / 沙箱模式名（两者取值相同）。 */
+  /** Preset name / sandbox mode name (both use the same value). */
   permission?: string
-  /** 仅 ephemeral。 */
+  /** Ephemeral only. */
   cwd?: string
-  /** 仅 workspace。 */
+  /** Workspace only. */
   workspaceId?: string
-  /** 仅 workspace。 */
+  /** Workspace only. */
   workspacePath?: string
   agentPresetId?: string
-  /** 仅 workspace。 */
+  /** Workspace only. */
   title?: string
-  /** 创建时用过自定义 `setup`（续跑必须重传）。 */
+  /** A custom `setup` was used at creation (resume must pass it again). */
   customSetup?: boolean
-  /** 创建该会话的 agent（规范 id）。v1 记录没有这个字段，按 dsh 解释。 */
+  /** Agent that created the session (canonical id). v1 records lack this field and are interpreted as dsh. */
   agent?: string
-  /** 调用方原始指定的别名（发生 agent 回退时才有）。 */
+  /** Original alias specified by the caller (present only when an agent fallback happened). */
   requestedAgent?: string
-  /** `requestedAgent` 没装、实际回退到了 `agent`。 */
+  /** `requestedAgent` was not installed and it actually fell back to `agent`. */
   agentFallback?: boolean
 }
 
-/** 单文件损坏记录（诊断用）。 */
+/** Corrupt single-file record (for diagnostics). */
 export interface SessionRecordLoadError {
   path: string
   message: string
@@ -147,7 +147,7 @@ function asRecord(value: unknown): SessionRecord | null {
   return record
 }
 
-/** 解析 `$DSH_HOME`（缺省 `~/.dsh`）—— 只认 dsh 提供的函数，不自己实现那套优先级。 */
+/** Resolve `$DSH_HOME` (defaults to `~/.dsh`) — only uses the function dsh provides, never reimplements its precedence. */
 export function resolveStoreDir(ctx: unknown, override?: string): string {
   if (override !== undefined && override !== '') return override
   const home = serviceOf<DshHomePath>(ctx, 'dshHomePath')
@@ -165,7 +165,7 @@ export function resolveLegacyStoreDir(ctx: unknown): string | null {
   return join(home('storages', 'magica'), STORE_SUBDIR)
 }
 
-/** 会话 id → 文件名（字符集不合规直接抛）。 */
+/** Session id → file name (throws when the charset is invalid). */
 export function recordFileName(sessionId: string): string {
   if (!SAFE_ID.test(sessionId)) {
     throw new Error(
@@ -176,7 +176,7 @@ export function recordFileName(sessionId: string): string {
   return `${sessionId}.json`
 }
 
-/** 一个目录下的台账（进程内按目录单例）。 */
+/** The ledger for one directory (one singleton per directory per process). */
 export class SessionRecordStore {
   readonly sessionsDir: string
   private readonly legacyDirs: readonly string[]
@@ -191,7 +191,7 @@ export class SessionRecordStore {
     this.legacyDirs = legacyDirs.filter(candidate => candidate !== dir)
   }
 
-  /** 载入过程中遇到的损坏记录（诊断入口；会触发一次全量扫描）。 */
+  /** Corrupt records encountered during loading (diagnostic entry point; triggers a full scan). */
   get loadErrors(): readonly SessionRecordLoadError[] {
     this.ensureLoaded()
     return this.errors
@@ -248,7 +248,7 @@ export class SessionRecordStore {
         const record = this.parseOne(path, readFileSync(path, 'utf8'))
         if (record !== null) this.records.set(record.sessionId, record)
       } catch {
-        // 目录扫描期间文件可能被删：跳过
+        // A file may be deleted during the directory scan: skip it
       }
     }
     // Copy old `storages/magica` records forward on first use. The old directory
@@ -275,7 +275,7 @@ export class SessionRecordStore {
     }
   }
 
-  /** 单文件直读（不扫目录：这是续跑热路径）。 */
+  /** Direct single-file read (no directory scan: this is the resume hot path). */
   get(sessionId: string): SessionRecord | null {
     const cached = this.records.get(sessionId)
     if (cached !== undefined) return cached
@@ -308,7 +308,7 @@ export class SessionRecordStore {
         }
         return null
       }
-      // 只有 ENOENT 等价于「台账里没有」
+      // Only ENOENT means "not in the ledger"
       this.recordError(path, `read failed (${code ?? 'unknown'}): ${String(error)}`)
       return null
     }
@@ -317,18 +317,18 @@ export class SessionRecordStore {
     return record
   }
 
-  /** 全部记录（按 `createdAt` 降序）。 */
+  /** All records (descending by `createdAt`). */
   list(): SessionRecord[] {
     this.ensureLoaded()
     return [...this.records.values()].sort((a, b) => b.createdAt - a.createdAt)
   }
 
-  /** 原子写：先写 tmp、rename，再更新缓存。 */
+  /** Atomic write: write tmp, rename, then update the cache. */
   put(input: Omit<SessionRecord, 'version' | 'updatedAt'> & { updatedAt?: number }): SessionRecord {
     this.ensureDir()
     const stored: SessionRecord = {
-      // 白名单投影：台账是**契约文件**，不能让调用方顺手塞进来的字段落盘
-      // （历史 bug：`as never` 塞进来的未知字段会原样写进 JSON）
+      // Allowlist projection: the ledger is a **contract file**, so arbitrary fields the caller happens to pass
+      // must not hit disk (historical bug: unknown fields sneaked in via `as never` were written to JSON as-is)
       sessionId: input.sessionId,
       kind: input.kind,
       createdAt: input.createdAt,
@@ -354,7 +354,7 @@ export class SessionRecordStore {
     return stored
   }
 
-  /** 删除：先删盘、成功后再删缓存。 */
+  /** Delete: remove from disk first, then the cache. */
   remove(sessionId: string): boolean {
     let name: string
     try {
@@ -379,7 +379,7 @@ export class SessionRecordStore {
 
 const stores = new Map<string, SessionRecordStore>()
 
-/** 取目录对应的台账单例；目录解析不出来时返回 `null`（降级，不抛）。 */
+/** Get the ledger singleton for a directory; returns `null` when the directory cannot be resolved (degrades, never throws). */
 export function getSessionStore(ctx: unknown, override?: string): SessionRecordStore | null {
   let dir: string
   try {
@@ -396,7 +396,7 @@ export function getSessionStore(ctx: unknown, override?: string): SessionRecordS
   return store
 }
 
-/** 读一条台账记录（台账不可用时返回 `null`）。 */
+/** Read one ledger record (returns `null` when the ledger is unavailable). */
 export function getSessionRecord(
   ctx: unknown,
   sessionId: string,
@@ -405,12 +405,12 @@ export function getSessionRecord(
   return getSessionStore(ctx, override)?.get(sessionId) ?? null
 }
 
-/** 读全部台账记录（台账不可用时返回空数组）。 */
+/** Read all ledger records (returns an empty array when the ledger is unavailable). */
 export function listSessionRecords(ctx: unknown, override?: string): SessionRecord[] {
   return getSessionStore(ctx, override)?.list() ?? []
 }
 
-/** 删除一条台账记录（台账不可用时返回 `false`）。 */
+/** Delete one ledger record (returns `false` when the ledger is unavailable). */
 export function deleteSessionRecord(
   ctx: unknown,
   sessionId: string,
@@ -419,7 +419,7 @@ export function deleteSessionRecord(
   return getSessionStore(ctx, override)?.remove(sessionId) ?? false
 }
 
-/** 丢掉进程内单例（测试 / 外部改了文件时用）。 */
+/** Drop the in-process singletons (for tests / when files were changed externally). */
 export function resetSessionStores(): void {
   stores.clear()
 }

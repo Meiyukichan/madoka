@@ -20,7 +20,7 @@
 	html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 12.5px/1.4 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; overflow: hidden; }
 	body { display: flex; flex-direction: column; }
 
-	/* 唯一的标题栏：鲸鱼 / 标签 / 拖动区 / 菜单 / 窗口按钮，全在一行里。 */
+	/* The only title bar: whale / tabs / drag region / menu / window buttons, all in one row. */
 	#bar { display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 0 0 10px; background: var(--bar); border-bottom: 1px solid var(--bar-edge); flex: 0 0 auto; user-select: none; }
 
 	#logo { display: grid; place-items: center; width: 20px; height: 20px; flex: 0 0 auto; margin-right: 6px; opacity: .92; }
@@ -40,7 +40,7 @@
 	#plus:hover { background: var(--hover); color: var(--fg); }
 	#plus svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.5; fill: none; }
 
-	/* 拖动区：标题栏里除控件以外的地方都能拖窗口，双击最大化。 */
+	/* Drag region: everywhere in the title bar except controls can drag the window; double-click maximizes. */
 	#drag { flex: 1 1 auto; height: 100%; min-width: 12px; }
 
 	#menuButton { display: grid; place-items: center; width: 30px; height: 26px; border-radius: 6px; border: 0; background: transparent; color: var(--dim); cursor: default; flex: 0 0 auto; }
@@ -54,7 +54,7 @@
 	#menu .sep { height: 1px; margin: 4px 6px; background: #303439; }
 	#menu .hint { padding: 6px 9px 2px; font-size: 11px; color: var(--dim); }
 
-	/* 窗口按钮：Windows 那三个的尺寸与悬停反馈。 */
+	/* Window buttons: sizes and hover feedback for the three Windows buttons. */
 	#win { display: flex; align-items: stretch; height: 100%; flex: 0 0 auto; margin-left: 4px; }
 	#win button { display: grid; place-items: center; width: 46px; height: 100%; border: 0; background: transparent; color: var(--fg); cursor: default; }
 	#win button:hover { background: var(--hover); }
@@ -101,9 +101,9 @@
 	const buttons = new Map();
 	let active = TABS[0] && TABS[0].label;
 
-	/** 与 Rust 侧的约定：字符串命令，没有参数。 */
+	/** Contract with Rust: string commands, no arguments. */
 	function ipc(command) {
-		try { window.ipc.postMessage(command); } catch { /* 浏览器里预览时没有壳 */ }
+		try { window.ipc.postMessage(command); } catch { /* No shell when previewing in a browser */ }
 	}
 
 	function mount(tab) {
@@ -174,8 +174,9 @@
 		activate(label);
 	}
 
-	// ── 标题栏交互 ─────────────────────────────────────────────────────────
-	// 只在「不是控件」的地方响应拖动，否则点标签/按钮会被当成拖窗。
+	// ── Title bar interaction ──────────────────────────────────────────────
+	// Only respond to dragging on places that are "not controls", otherwise clicking
+	// tabs/buttons would be treated as dragging.
 	function onDragRegion(target) {
 		return target === dragEl || target === bar || target === tabsEl;
 	}

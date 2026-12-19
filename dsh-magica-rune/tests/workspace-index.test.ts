@@ -1,12 +1,14 @@
 /**
- * 工作区索引的语义测试。
+ * Semantic tests for the workspace index.
  *
- * 钉住「解析失败 ≠ 崩溃」：`cwd` 为空、目录不存在、路径不是已注册工作区根，
- * 都应安静退化成「无工作区」（此时门禁只看全局层），而不是抛错或留下脏映射。
+ * Locks in "resolution failure ≠ crash": an empty `cwd`, a missing directory, or a path that is
+ * not a registered workspace root should all quietly degrade to "no workspace" (the gate then
+ * looks only at the global layer), not throw or leave a dirty mapping.
  *
- * ⚠️ 这里**不**声称「解析失败会让工具重新出现」——全局层禁用时 deny 集仍非空，
- * mask 照样会挂上。工具重新出现的真实原因见 `restrict.ts` 的 `seedFromRegistry()`：
- * 插件晚于会话启用时，`agent/created` 没被我们观察到，那些 agent 从没进过索引。
+ * ⚠️ This does **not** claim "resolution failure makes tools reappear" — when the global layer
+ * disables them the deny set is still non-empty and the mask is still installed. The real reason
+ * tools reappear is `restrict.ts`'s `seedFromRegistry()`: when the plugin starts after the
+ * session, `agent/created` was never observed and those agents never entered the index.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -19,7 +21,7 @@ interface FakeCtx {
   handlers: Map<string, (payload?: unknown) => void>
 }
 
-/** 极简 ctx：只实现本模块用到的 effect / on / get / logger。 */
+/** Minimal ctx: implements only the effect / on / get / logger used by this module. */
 function makeCtx(registry: unknown): FakeCtx {
   const handlers = new Map<string, (payload?: unknown) => void>()
   const ctx = {
@@ -100,7 +102,7 @@ describe('installWorkspaceIndex', () => {
 describe('restrictWithFallback（不让一个坏名字毒死整批）', () => {
   const ownLayer = new Set(['subagent', 'subagent_fork'])
 
-  /** 模拟 DSH 的 restrict：整批里只要有一个不可 restrict 的名字就整体抛错。 */
+  /** Simulate DSH's restrict: throws for the whole batch if any name is not restrictable. */
   const makeRestrict = (applied: string[][]) => (names: string[]) => {
     const bad = names.filter(name => ownLayer.has(name))
     if (bad.length > 0) throw new Error(`tools.restrict() names unknown global tool "${bad[0]}"`)
@@ -151,9 +153,9 @@ describe('disabledToolsNotice（第三层文本兜底）', () => {
 })
 describe('knownDenied（用快照求交集，避免上一轮禁用「复活」）', () => {
   it('快照里包含上一轮已隐藏的工具 → 本轮仍然入选', () => {
-    // 场景：先禁 web_fetch（已隐藏），再禁 subagent_fork。
-    // 刷新瞬间旧 mask 还在生效，实时视图里只有 subagent_fork；
-    // 而快照（restrict-free）两个都在 → 两个都要进新 mask。
+    // Scenario: disable web_fetch first (now hidden), then subagent_fork.
+    // At refresh time the old mask is still in effect, so the live view has only subagent_fork;
+    // the snapshot (restrict-free) has both → both must enter the new mask.
     const snapshot = new Set(['web_fetch', 'web_search', 'subagent_fork', 'read'])
     const denied = ['web_fetch', 'web_search', 'subagent_fork']
     assert.deepEqual(knownDenied(denied, snapshot), ['web_fetch', 'web_search', 'subagent_fork'])

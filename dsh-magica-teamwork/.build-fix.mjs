@@ -1,16 +1,16 @@
-/** teamwork 打包修正：补 client 产物（组件库），让发布包的 `./client` 真的可用。 */
+/** Teamwork packaging fix: add the client artifact (component library) so the published package's `./client` really works. */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 
-// 1) 构建脚本加 client bundle（ESM + 只保留 react 外部依赖）
+// 1) Add the client bundle to the build script (ESM + only react as an external dependency)
 {
   const file = 'scripts/build.mjs'
   let text = readFileSync(file, 'utf8')
   if (!text.includes('async function bundleClient()')) {
     text = text.replace('function declarations() {', `/**
- * 组件库产物：\`lib/client.js\`（ESM）+ 声明。
+ * Component library artifact: \`lib/client.js\` (ESM) + declarations.
  *
- * 为什么必须单独产：\`exports["./client"]\` 指向它；只发 \`src/client\` 源码时，
- * 消费方的构建器不一定能编译 node_modules 里的 TSX（本仓就踩过）。
+ * Why it must be built separately: \`exports["./client"]\` points at it; shipping only \`src/client\` source
+ * may not compile TSX inside node_modules in every consumer's bundler (we've hit this in this repo).
  */
 async function bundleClient() {
   const result = await build({
@@ -24,7 +24,7 @@ async function bundleClient() {
     sourcemap: false,
     legalComments: 'none',
     jsx: 'automatic',
-    // react 由宿主提供（peerDependencies），不打进产物
+    // react is provided by the host (peerDependencies), so do not bundle it
     external: ['react', 'react/jsx-runtime', 'react-dom'],
     logLevel: 'info',
   })
@@ -34,7 +34,7 @@ async function bundleClient() {
 function declarations() {`)
     text = text.replace('await bundle()\ndeclarations()', 'await bundle()\nawait bundleClient()\nclientDeclarations()\ndeclarations()')
     text = text.replace("console.log('产物：lib/index.js（压缩） + lib/index.d.ts')", "console.log('产物：lib/index.js + lib/index.d.ts + lib/client.js + lib/client.d.ts')")
-    // client 声明：单独 tsc（复用 client 配置，只出声明）
+    // Client declarations: separate tsc run (reusing the client config, declarations only)
     if (!text.includes('function clientDeclarations()')) {
       text = text.replace('function declarations() {', `function clientDeclarations() {
   const out = join(ROOT, '.dts-client')
@@ -59,7 +59,7 @@ function declarations() {`)
   }
 }
 
-// 2) exports 指向产物
+// 2) Point exports at the built artifacts
 {
   const file = 'package.json'
   const pkg = JSON.parse(readFileSync(file, 'utf8'))

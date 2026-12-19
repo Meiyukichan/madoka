@@ -1,4 +1,4 @@
-/** A1–A7 账号路由 */
+/** A1–A7 account routes */
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { AppContext } from '../context.js'
 import { authHook, ipOf, userOf } from '../http/auth-hook.js'
@@ -16,7 +16,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     }
   }
 
-  /** A0 认证交换：账号 + 长期凭据 → 短期请求 headers（名字由服务端决定） */
+  /** A0 auth exchange: account + long-term credential → short-lived request headers (names are decided by the server) */
   app.post('/dsh-teamwork/v1/auth/token', async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>
     assertNoUnknownFields(body, ['accountId', 'accountToken', 'device'])
@@ -36,7 +36,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     return reply.header('cache-control', 'no-store').code(200).send(grant)
   })
 
-  /** A1 注册（公开 + 注册闸门） */
+  /** A1 register (public + registration gate) */
   app.post('/dsh-teamwork/v1/auth/register', async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>
     assertNoUnknownFields(body, ['accountId', 'password', 'displayName'])
@@ -45,7 +45,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     return reply.code(201).send(session)
   })
 
-  /** A2 登录 */
+  /** A2 login */
   app.post('/dsh-teamwork/v1/auth/login', async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>
     assertNoUnknownFields(body, ['accountId', 'password'])
@@ -54,10 +54,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     return reply.code(200).send(session)
   })
 
-  /** A3 当前账号 */
+  /** A3 current account */
   app.get('/dsh-teamwork/v1/auth/me', { preHandler: authHook(ctx, 'signed') }, async (req) => ctx.accounts.me(userOf(req)))
 
-  /** A4 登出（语义由 AuthProvider 决定；本地 provider 清鉴权缓存） */
+  /** A4 logout (semantics decided by AuthProvider; the local provider clears the auth cache) */
   app.post('/dsh-teamwork/v1/auth/logout', { preHandler: authHook(ctx, 'signed') }, async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>
     assertNoUnknownFields(body, ['allDevices'])
@@ -66,7 +66,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     return reply.code(204).send()
   })
 
-  /** A5 改密码（返回新密钥） */
+  /** A5 change password (returns the new secret) */
   app.put('/dsh-teamwork/v1/auth/password', { preHandler: authHook(ctx, 'signed') }, async (req) => {
     const body = (req.body ?? {}) as Record<string, unknown>
     assertNoUnknownFields(body, ['oldPassword', 'newPassword'])
@@ -74,7 +74,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     return ctx.accounts.changePassword(userOf(req), body)
   })
 
-  /** A6 查账号（administrator） */
+  /** A6 look up account (administrator) */
   app.get('/dsh-teamwork/v1/auth/accounts', { preHandler: authHook(ctx, 'administrator') }, async (req) => {
     const q = (req.query ?? {}) as Record<string, unknown>
     return ctx.accounts.lookup(q.accountId)

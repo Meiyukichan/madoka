@@ -1,5 +1,5 @@
 /**
- * scaffold 同步的单测：落盘一次、幂等、元数据不复制。
+ * scaffold sync unit tests: write to disk once, idempotent, metadata not copied.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -50,8 +50,9 @@ describe('syncScaffold', () => {
 
 describe('scaffold content', () => {
   it('ships the two identity files empty', () => {
-    // 这两个是最底层的助手设定：不许有任何注释、标题或示例文字。空着就空着——
-    // 模板里写指引，设置页会原样读出来，用户还得先删掉才能写自己的内容。
+    // These two are the lowest-level assistant settings: no comments, headings, or example text
+    // allowed. Empty stays empty — if guidance were written in the template, the settings page
+    // would read it verbatim and the user would have to delete it before writing their own content.
     for (const name of ['person.md', 'character.md']) {
       assert.equal(readFileSync(join(PKG_SCAFFOLD, 'persona', name), 'utf8'), '')
     }
@@ -83,8 +84,9 @@ describe('copyScaffoldContent', () => {
   })
 
   it('leaves the two identity files empty, without the template guidance', () => {
-    // `person.md` 与 `character.md` 属于这个助手自己；模板里的标题与示例注释是写作指引，
-    // 复制进去会被设置页原样读出来，用户得先删掉才能写自己的内容。
+    // `person.md` and `character.md` belong to this assistant itself; the headings and example
+    // comments in the templates are writing guidance, and if copied in they would be read verbatim
+    // by the settings page, so the user would have to delete them before writing their own content.
     const scaffold = join(root, 'scaffold')
     const app = join(root, 'app')
     ensureDir(scaffold)
@@ -94,7 +96,7 @@ describe('copyScaffoldContent', () => {
 
     assert.equal(readFileSync(join(app, 'persona', 'person.md'), 'utf8'), '')
     assert.equal(readFileSync(join(app, 'persona', 'character.md'), 'utf8'), '')
-    // 其余 persona 文件照常带模板内容。
+    // The remaining persona files carry the template content as usual.
     assert.ok(readFileSync(join(app, 'persona', 'discipline.md'), 'utf8').length > 0)
   })
 

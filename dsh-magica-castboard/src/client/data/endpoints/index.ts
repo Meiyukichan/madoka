@@ -1,5 +1,5 @@
 /**
- * 端点清单：按领域分组，这里只做汇总导出。
+ * Endpoint list: grouped by domain and re-exported here.
  *
  * @module dsh-magica-castboard/client/data/endpoints
  */

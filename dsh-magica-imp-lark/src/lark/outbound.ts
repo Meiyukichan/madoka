@@ -1,5 +1,5 @@
 /**
- * 出向：发文本/图片/文件、长文本切分、@ 提醒。
+ * Outbound: send text/images/files, split long text, @ mentions.
  *
  * @module dsh-magica-imp-lark/lark/outbound
  */
@@ -10,15 +10,15 @@ import type { LarkClient } from './client.ts'
 
 export interface SendTarget {
   readonly chatId: string
-  /** 回复到某条消息（可选）。 */
+  /** Reply to a specific message (optional). */
   readonly replyTo?: string
-  /** 需要 @ 的 open_id 列表（可选）。 */
+  /** open_id list to @ mention (optional). */
   readonly at?: readonly string[]
 }
 
 export const MAX_TEXT_CHARS = 4_000
 
-/** 按段落/换行切分超长文本，尽量不截断句子。 */
+/** Split overly long text at paragraphs/newlines, avoiding cutting sentences where possible. */
 export function splitText(text: string, maxChars = MAX_TEXT_CHARS): readonly string[] {
   if (text.length <= maxChars) return [text]
   const chunks: string[] = []
@@ -40,8 +40,8 @@ function atPrefix(at: readonly string[] | undefined): string {
 }
 
 /**
- * `imp_response` 的 `at` 参数只在**群聊**里转成真正的飞书 @ 前缀；私聊忽略。
- * 飞书文本消息用 `<at user_id="ou_xxx"></at>`（`all` 表示 @所有人）。
+ * The `at` parameter of `imp_response` only becomes a real Feishu @ prefix in **group chats**; it is ignored in direct chats.
+ * Feishu text messages use `<at user_id="ou_xxx"></at>` (`all` means @everyone).
  */
 export function targetForReply(input: {
   readonly chatId: string
@@ -68,7 +68,7 @@ export class LarkOutbound {
     const ids: string[] = []
     const prefix = atPrefix(target.at)
     for (const [index, chunk] of splitText(text).entries()) {
-      // @ 只放在第一片：长回复分成多条消息时，重复 @ 只会反复提醒/刷屏。
+      // @ only goes on the first chunk: when a long reply is split into several messages, repeating it only spams/notifies again.
       const content = JSON.stringify({ text: `${index === 0 ? prefix : ''}${chunk}` })
       const id = target.replyTo === undefined
         ? await this.create(target.chatId, 'text', content)
@@ -94,7 +94,7 @@ export class LarkOutbound {
       : await this.reply(target.replyTo, 'file', content)
   }
 
-  /** 发一张交互卡片（提问 / 审批）；结果由 card.action.trigger 回调送回。 */
+  /** Send an interactive card (question / approval); the result comes back via the card.action.trigger callback. */
   async sendCard(target: SendTarget, card: Record<string, unknown>): Promise<string> {
     const content = JSON.stringify(card)
     return target.replyTo === undefined

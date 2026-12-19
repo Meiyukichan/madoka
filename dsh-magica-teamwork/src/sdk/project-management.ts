@@ -1,8 +1,12 @@
 /**
- * 项目管理（共享库侧）的业务规则�? *
- * 位置约定（用户要求）�?*项目管理的代码放 `dsh-magica-teamwork/src/sdk`**�? * 这里只放**纯函�?*（角色判定、私人项目上限、visibility 权限、分页归一），
- * 类型全部复用 `./types.js` 的线格式类型，不另造一套�? *
- * 规则来源：raw `s/v/t` 三篇�?2 组件 / 13 端点 / 权限矩阵与两条产品规则）�? *
+ * Project management (shared-library side) business rules.
+ *
+ * Location convention (per user request): **project management code lives in `dsh-magica-teamwork/src/sdk`**.
+ * Only **pure functions** live here (role determination, private project limit, visibility permissions,
+ * pagination normalization); types all reuse the wire types from `./types.js`; do not build another set.
+ *
+ * Rule sources: the raw "s/v/t" three docs (2 components / 13 endpoints / permission matrix and two product rules).
+ *
  * @module dsh-teamwork/sdk/project-management
  */
 import type {
@@ -14,20 +18,20 @@ import type {
   CastboardTeamworkPage,
 } from './types.js'
 
-/** 全局角色（`unknown` = 查不到，**不等�?*普通用户）�?*/
+/** Global role (`unknown` = not found, **not the same as** a regular user). */
 export type RoleLookup = 'administrator' | 'leader' | 'user' | 'unknown'
 
-/** 界面视角的有效角色�?*/
+/** Effective role from the UI's perspective. */
 export type EffectiveRole = 'admin' | 'owner' | 'manager' | 'member' | 'none'
 
-/** 私人项目成员上限�?*含负责人**）�?*/
+/** Private project member limit (**including the owner**). */
 export const PRIVATE_PROJECT_MEMBER_LIMIT = 5
 
-/** 分页默认与上限（�?`dsh-teamwork/1` 协议一致）�?*/
+/** Pagination defaults and maximum (consistent with the `dsh-teamwork/1` protocol). */
 export const PAGE_SIZE_DEFAULT = 20
 export const PAGE_SIZE_MAX = 200
 
-/** 会话/身份面（替代 raw �?`GET /session`）�?*/
+/** Session/identity surface (replaces raw's `GET /session`). */
 export interface SessionInfo {
   userId: string
   baseUrl: string
@@ -36,14 +40,14 @@ export interface SessionInfo {
   canCreateProject: boolean
 }
 
-/** 人员目录行�?*/
+/** Directory person row. */
 export interface PersonRow {
   userId: string
   displayName?: string
   dept?: string
 }
 
-/** 人员目录查询结果（失败降级为空列�?+ `degraded`）�?*/
+/** Directory query result (degrades to an empty list + `degraded` on failure). */
 export interface PeopleResult {
   items: PersonRow[]
   degraded: boolean
@@ -51,8 +55,10 @@ export interface PeopleResult {
 }
 
 /**
- * 计算有效角色�? *
- * 优先级：全局 administrator > 项目 owner（`owner` �?`createdBy` 命中�? 成员表角�?> none�? */
+ * Compute the effective role.
+ *
+ * Priority: global administrator > project owner (`owner` or `createdBy` match) > member-table role > none.
+ */
 export function effectiveRoleOf(input: {
   globalRole: RoleLookup
   userId: string | null | undefined
@@ -69,33 +75,33 @@ export function effectiveRoleOf(input: {
   return 'none'
 }
 
-/** 能否新建项目（`roleKnown === false` **不拦**：查不到不等于没权限）�?*/
+/** Whether a project can be created (`roleKnown === false` **does not block**: not found is not the same as no permission). */
 export function canCreateProject(role: RoleLookup, roleKnown: boolean): boolean {
   if (!roleKnown) return true
   return role === 'administrator' || role === 'leader' || role === 'user'
 }
 
-/** 能否新建私人项目（不看角色；靠成员上限兜底）�?*/
+/** Whether a private project can be created (ignores role; the member limit is the backstop). */
 export function canCreatePrivateProject(userId: string | null | undefined): boolean {
   return typeof userId === 'string' && userId !== ''
 }
 
-/** 能否改项目基本信息（名称/描述/负责人）�?*/
+/** Whether basic project info (name/description/owner) can be edited. */
 export function canEditProject(role: EffectiveRole): boolean {
   return role === 'admin' || role === 'owner'
 }
 
-/** 能否删项目�?*/
+/** Whether the project can be deleted. */
 export function canDeleteProject(role: EffectiveRole): boolean {
   return role === 'admin' || role === 'owner'
 }
 
-/** 能否增删成员 / 改角色（manager 只能�?`member`）�?*/
+/** Whether members can be added/removed or roles changed (a manager can only assign `member`). */
 export function canManageMembers(role: EffectiveRole): boolean {
   return role === 'admin' || role === 'owner' || role === 'manager'
 }
 
-/** 能否授予这个角色（`owner` 不可直接授予）�?*/
+/** Whether this role can be granted (`owner` cannot be granted directly). */
 export function canAssignRole(actor: EffectiveRole, next: CastboardMemberRole): boolean {
   if (next === 'owner') return false
   if (actor === 'admin' || actor === 'owner') return true
@@ -103,14 +109,17 @@ export function canAssignRole(actor: EffectiveRole, next: CastboardMemberRole): 
   return false
 }
 
-/** 私人项目是否已到上限�?*含负责人**）�?*/
+/** Whether the private project is at its limit (**including the owner**). */
 export function privateMemberCapReached(memberCount: number, limit = PRIVATE_PROJECT_MEMBER_LIMIT): boolean {
   return memberCount >= limit
 }
 
 /**
- * 能否加成员�? *
- * private 到上限就拒（�?改角�?一起拒，否则绕过上限）�?*移除成员永远放行**（否则死锁）�? */
+ * Whether a member can be added.
+ *
+ * Reject when a private project is at its limit (role changes are rejected too, otherwise the limit can
+ * be bypassed). **Removing members is always allowed** (otherwise deadlock).
+ */
 export function canAddMember(input: {
   visibility: string
   memberCount: number
@@ -123,8 +132,9 @@ export function canAddMember(input: {
 }
 
 /**
- * 能否切换可见性：**只有全局 administrator**；只读窗口不行；
- * 切到 `private` 还要求成员数 �?上限�? */
+ * Whether visibility can be switched: **global administrator only**; read-only windows cannot;
+ * switching to `private` also requires the member count to be within the limit.
+ */
 export function canSwitchVisibility(input: {
   globalRole: RoleLookup
   readOnly?: boolean
@@ -138,7 +148,7 @@ export function canSwitchVisibility(input: {
   return !privateMemberCapReached(input.memberCount, input.limit)
 }
 
-/** 分页归一：页�?�?，页大小 1..200（默�?20）�?*/
+/** Pagination normalization: page ≥ 1, page size 1..200 (default 20). */
 export function normalizePageQuery(pageNum?: number, pageSize?: number): { pageNum: number; pageSize: number } {
   const page = Number.isInteger(pageNum) && (pageNum ?? 0) >= 1 ? (pageNum as number) : 1
   const size =
@@ -146,14 +156,14 @@ export function normalizePageQuery(pageNum?: number, pageSize?: number): { pageN
   return { pageNum: page, pageSize: size }
 }
 
-/** 在内存里切一页（服务端分页由协议负责；这里给测试与小数据用）�?*/
+/** Slice a page in memory (server-side pagination is the protocol's job; this is for tests and small data). */
 export function pageOf<T>(items: readonly T[], pageNum?: number, pageSize?: number): CastboardTeamworkPage<T> {
   const { pageNum: page, pageSize: size } = normalizePageQuery(pageNum, pageSize)
   const start = (page - 1) * size
   return { items: items.slice(start, start + size), pageNum: page, pageSize: size, total: items.length }
 }
 
-/** 会话信息 �?`canCreateProject`（`GET /session` 的等价物）�?*/
+/** Session info + `canCreateProject` (the equivalent of `GET /session`). */
 export function sessionOf(input: { userId: string; baseUrl: string; globalRole: RoleLookup }): SessionInfo {
   const roleKnown = input.globalRole !== 'unknown'
   return {
@@ -165,7 +175,7 @@ export function sessionOf(input: { userId: string; baseUrl: string; globalRole: 
   }
 }
 
-/** 项目管理页签的读模型（组件层直接吃）�?*/
+/** Read model for the project management tab (consumed directly by the component layer). */
 export interface ProjectManagementModel {
   session: SessionInfo
   role: EffectiveRole
@@ -174,7 +184,7 @@ export interface ProjectManagementModel {
   issues: CastboardTeamworkPage<CastboardIssue>
 }
 
-/** 项目详情页的判断集合（省得组件里散着算）�?*/
+/** Capability set for the project detail page (saves scattering calculations across components). */
 export function detailCapabilities(input: {
   session: SessionInfo
   detail: { owner: string | null; createdBy: string | null; visibility: string; memberCount: number }

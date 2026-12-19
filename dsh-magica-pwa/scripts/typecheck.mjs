@@ -1,5 +1,5 @@
 /**
- * 类型检查：`tsc --noEmit`。需要先 `pnpm install` 拿到真实 dsh 类型。
+ * Type check: `tsc --noEmit`. Requires `pnpm install` first to get the real dsh types.
  * @module dsh-magica-pwa/scripts/typecheck
  */
 import { spawnSync } from 'node:child_process'

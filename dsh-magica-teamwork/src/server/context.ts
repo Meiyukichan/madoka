@@ -1,4 +1,4 @@
-/** 应用上下文：一次启动里所有模块共享的东西 */
+/** Application context: everything shared by modules within one startup */
 import type { DatabaseSync } from 'node:sqlite'
 import type { Config } from './config.js'
 import { AuthCache } from './auth/cache.js'
@@ -14,7 +14,7 @@ import { FileService } from './modules/file/service.js'
 export const PROTOCOL = 'dsh-teamwork/1' as const
 export const SERVICE_VERSION = '0.2.0-alpha.8' as const
 
-/** 已实现的端点清单（`/version` 的能力探测，也是「50 个是否齐了」的自检） */
+/** List of implemented endpoints (used by `/version` capability probing and as a self-check that all 50 are present) */
 export const ENDPOINTS: readonly string[] = [
   'POST /auth/token', 'POST /auth/register', 'POST /auth/login', 'GET /auth/me', 'POST /auth/logout',
   'PUT /auth/password', 'GET /auth/accounts',
@@ -39,7 +39,7 @@ export interface AppContext {
   config: Config
   db: DatabaseSync
   authCache: AuthCache
-  /** 样例鉴权扩展点；企业服务只需要实现同一套 HTTP 协议。 */
+  /** Sample auth extension point; an organization service only needs to implement the same HTTP protocol. */
   auth: AuthProvider
   rateLimiter: RateLimiter
   accounts: AccountService
@@ -47,13 +47,13 @@ export interface AppContext {
   devices: DeviceService
   issues: IssueService
   files: FileService
-  /** 停机钩子：由 main.ts 注入 */
+  /** Shutdown hook: injected by main.ts */
   shutdown: (reason: string) => void
   startedAt: number
   shutdownToken: string | null
-  /** 当前是否正在停机（M1 返回 503） */
+  /** Whether shutdown is in progress (M1 returns 503) */
   stopping: boolean
-  /** 运维入口：按需补写 config.json / run/server.json（不轮询）。 */
+  /** Ops entry point: write config.json / run/server.json on demand (not polled). */
   ensureRuntimeFiles?: () => void
 }
 
@@ -62,9 +62,9 @@ export interface CreateContextArgs {
   db: DatabaseSync
   shutdown?: (reason: string) => void
   failureDelayMs?: number
-  /** false = 关闭限流（仅测试） */
+  /** false = disable rate limiting (tests only) */
   rateLimit?: boolean
-  /** 覆盖样例鉴权；企业可注入自己的 provider，或直接实现 HTTP 协议。 */
+  /** Override sample auth; organizations can inject their own provider or implement the HTTP protocol directly. */
   auth?: AuthProvider
 }
 

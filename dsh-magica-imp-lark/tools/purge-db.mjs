@@ -1,13 +1,13 @@
 /**
- * 直接清 teamwork 的 SQLite 库：删掉 `id > 阈值` 的 issue 及其评论 / 附件。
+ * Directly clean the teamwork SQLite database: delete issues with `id > threshold` and their comments / attachments.
  *
- * 用法：
+ * Usage:
  *   node tools/purge-db.mjs [--max-id 183] [--dry] [--file <path>]
  *
- * 注意：
- * - 先**停掉 dsh web**（teamwork 服务还开着的话，写入和 WAL 会互相干扰）；
- * - 脚本先备份一份 `.bak-<ts>` 再动手；
- * - 只删 issue 主子表，不动账号 / 项目 / 设备 / 来源字典。
+ * Notes:
+ * - **Stop dsh web first** (with the teamwork service still running, writes and WAL interfere with each other);
+ * - The script backs up to `.bak-<ts>` first;
+ * - Deletes only the issue main/sub tables, leaving accounts / projects / devices / source dictionaries untouched.
  */
 import { DatabaseSync } from 'node:sqlite'
 import { copyFileSync, existsSync } from 'node:fs'

@@ -1,20 +1,20 @@
 /**
- * 诊断日志接缝：**直接用发布包 `@meiyukichan/dsh-magica-spellbook` 的 `EventLogger`**，
- * 本 SDK 不自己造日志框架、也不写文件。
+ * Diagnostic logging seam: **directly use the published `@meiyukichan/dsh-magica-spellbook` `EventLogger`**;
+ * this SDK does not build its own logging framework and writes no files.
  *
- * 分工：
- *  - **谁创建**：宿主（dsh 插件 / CLI）用 spellbook 的 `createEventLogger(pluginName, rootDir)` 造一个，
- *    通过 `CastboardOptions.logger` 传进来；SDK 只调 `logEvent(level, event, detail)`。
- *  - **没传时**：`warn` / `error` 落到 `console`，`info` 静默（SDK 在库场景下不该刷屏）。
- *  - **级别语义**：spellbook 刻意只有 `info | warn | error`（没有 debug）。
+ * Division of labor:
+ *  - **Who creates it**: the host (dsh plugin / CLI) creates one with spellbook's `createEventLogger(pluginName, rootDir)`
+ *    and passes it via `CastboardOptions.logger`; the SDK only calls `logEvent(level, event, detail)`.
+ *  - **When not passed**: `warn` / `error` go to `console`, `info` is silent (a library SDK should not spam).
+ *  - **Level semantics**: spellbook intentionally has only `info | warn | error` (no debug).
  *
- * 为什么要这个接缝：SDK 是库，日志出口属于持有 `ctx` 的一方；抢出口会让 `name` / 级别失控。
- * 详情见设计文档 §11.6。
+ * Why this seam: the SDK is a library; the log sink belongs to whoever owns `ctx`; grabbing it would make `name` / level uncontrollable.
+ * See design doc §11.6.
  */
 
 import { createEventLogger } from '@meiyukichan/dsh-magica-spellbook'
 
-/** 与发布包保持结构兼容；本地声明避免 .d.ts 反向依赖 spellbook 的类型入口。 */
+/** Structurally compatible with the published package; declared locally to avoid a .d.ts reverse dependency on spellbook's type entry. */
 export type LogLevel = 'info' | 'warn' | 'error'
 
 export interface EventLogger {
@@ -25,31 +25,31 @@ export interface EventLogger {
   dispose(): void
 }
 
-/** 结构等价于发布包的 `EventLogger`（宿主传它自己的实例就行；便于测试传假对象） */
+/** Structurally equivalent to the published `EventLogger` (the host passes its own instance; makes passing a fake easy in tests) */
 export type CastboardEventLoggerLike = Pick<EventLogger, 'logEvent'>
 
-/** 当前生效的 logger（`null` = 用本 SDK 自己的 spellbook logger） */
+/** Currently active logger (`null` = use this SDK's own spellbook logger) */
 let current: CastboardEventLoggerLike | null = null
 
-/** 独立使用 SDK 时的默认出口：与其它插件同一套周轮转 NDJSON。 */
+/** Default sink when using the SDK standalone: the same weekly-rotated NDJSON as other plugins. */
 const fallback: EventLogger = createEventLogger('dsh-magica-teamwork')
 
-/** 注入 / 清除 logger（宿主在 `apply` 里调一次；`ctx.effect` 回收时传 `null`） */
+/** Inject / clear the logger (the host calls it once in `apply`; pass `null` on `ctx.effect` disposal) */
 export function setCastboardLogger(logger: CastboardEventLoggerLike | null): void {
   current = logger
 }
 
-/** 当前是否已注入 logger（测试 / 诊断用） */
+/** Whether a logger has been injected (tests / diagnostics) */
 export function hasCastboardLogger(): boolean {
   return current !== null
 }
 
 /**
- * 写一条事件。**永不抛**（日志失败不能影响业务）。
+ * Write one event. **Never throws** (a logging failure must not affect business logic).
  *
  * @param level - `info` / `warn` / `error`
- * @param event - 稳定的事件名（小写短横线，如 `depends-on` / `auth-expired`）
- * @param detail - 细节（**不要放凭据 / 密码 / accountToken**）
+ * @param event - stable event name (lowercase with hyphens, e.g. `depends-on` / `auth-expired`)
+ * @param detail - details (**never include credentials / passwords / accountToken**)
  */
 export function castboardLog(level: LogLevel, event: string, detail: string): void {
   try {
@@ -61,6 +61,6 @@ export function castboardLog(level: LogLevel, event: string, detail: string): vo
     if (process.env['DSH_TEAMWORK_NO_LOG'] === '1') return
     fallback.logEvent(level, event, detail)
   } catch {
-    /* 日志是诊断，不是业务：失败绝不外抛 */
+    /* Logging is diagnostics, not business: never rethrow failures */
   }
 }

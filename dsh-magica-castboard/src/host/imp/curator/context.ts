@@ -1,7 +1,8 @@
 /**
- * 馆长每轮的 `imp_curator_context`：标准字段由 imp 写，通道只补 `channel_guidance`。
+ * The curator's per-turn `imp_curator_context`: imp writes the standard fields and the
+ * channel only adds `channel_guidance`.
  *
- * 模板路径全部指向 `scaffold/`（不复制进助手目录）。
+ * Template paths all point into `scaffold/` (not copied into the assistant library).
  *
  * @module dsh-magica-castboard/host/imp/curator/context
  */
@@ -11,11 +12,11 @@ import { isScaffoldMeta, listChannelFiles } from '../scaffold.ts'
 import type { CuratorTarget } from './service.ts'
 
 export interface CuratorTemplatePaths {
-  /** scaffold 根的绝对路径。 */
+  /** Absolute path of the scaffold root. */
   readonly scaffoldDir: string
 }
 
-/** 每个通道要给的模板文件（相对 scaffold 根 → 元素名）。 */
+/** Template files each channel provides (path relative to the scaffold root → element name). */
 export function templatePathsOf(channel: string): Readonly<Record<string, string>> {
   switch (channel) {
     case 'memory':
@@ -40,18 +41,19 @@ export function templatePathsOf(channel: string): Readonly<Record<string, string
   }
 }
 
-/** 内置三通道：模板路径是固定的语义名，与历史上线时一字不变。 */
+/** The three built-in channels: template paths are fixed semantic names, unchanged since release. */
 const BUILTIN_CHANNELS = new Set(['memory', 'persona', 'skill'])
 
 /**
- * 模板文件 → `<templates>` 里的元素名，与内置通道同构：
+ * Template file → element name in `<templates>`, isomorphic to the built-in channels:
  *
  * - `index.md` → `index`
- * - `item/_template.md` → `new_item`（目录名单数化）
+ * - `item/_template.md` → `new_item` (directory name singularized)
  * - `character.md` → `character`
  *
- * 这套命名是**约定**：插件按它给文件起名，`<templates>` 就能和 `scaffold/memory/…` 长成同一个形状，
- * 模型不需要知道「内置通道」和「自定义通道」有什么区别。
+ * This naming is a **convention**: plugins name files accordingly and `<templates>` has the
+ * same shape as `scaffold/memory/…`, so the model does not need to know the difference between
+ * built-in and custom channels.
  */
 export function templateTagOf(relativePath: string): string {
   const parts = relativePath.split('/')
@@ -67,17 +69,17 @@ function singular(word: string): string {
   return word.endsWith('s') && word.length > 1 ? word.slice(0, -1) : word
 }
 
-/** `<templates>` 的内容。 */
+/** Content of `<templates>`. */
 function templateXmlOf(channel: string, scaffoldRoot: string): string {
   const entries = BUILTIN_CHANNELS.has(channel)
     ? Object.entries(templatePathsOf(channel))
     : listChannelFiles(scaffoldRoot, channel)
-      // 下划线开头的是模板或元数据：`_template.md` 要列（它就是 new_*），其余不列。
+      // Leading underscores mark templates or metadata: list `_template.md` (it is new_*), skip the rest.
       .filter(relative => {
         const base = relative.split('/').pop() ?? ''
         return base === '_template.md' || !isScaffoldMeta(base)
       })
-      // 清单是相对 `scaffold/<channelId>/` 的，拼回 scaffold 根时要补上通道这一层。
+      // The listing is relative to `scaffold/<channelId>/`; rejoin the scaffold root with the channel segment.
       .map(relative => [templateTagOf(relative), `${channel}/${relative}`] as const)
   return entries
     .map(([tag, relative]) => `<${tag}>${escapeXml(joinPath(scaffoldRoot, relative))}</${tag}>`)
@@ -107,7 +109,7 @@ export function buildCuratorContext(
   ].join('\n')
 }
 
-/** 每轮指令：一句话，只定顺序与停止点。 */
+/** Per-turn instruction: one sentence defining only the order and stopping point. */
 export function curatorInstruction(channel: string): string {
   switch (channel) {
     case 'memory':

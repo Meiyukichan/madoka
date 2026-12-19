@@ -70,7 +70,7 @@ Any plugin built for dsh must obey the rules and requirements below — they are
 
 2. **No uncaught exceptions or unhandled rejections**: an unhandled rejection faults the fiber and can take down the web process or fail profile startup (fail-loud). Every path that can throw needs `try/catch` or `.catch()`; HTTP handlers guard with `if (!res.headersSent)` before responding, and must never answer empty or let the exception escape.
 
-3. **Every side effect must be reversible**: services, event listeners, slots, timers, and `<style>` tags must return a disposer, all collected in one `ctx.effect(() => { ... return dispose }, 'label')` so stop, update, and unload clean up completely. **Exception**: `process.env.NODE_TLS_REJECT_UNAUTHORIZED='0'` for enterprise self-signed certificates (IDaaS, InferHub, ...) is not treated as P0, but prefer a scoped `https.Agent({ rejectUnauthorized: false })` (global env is acceptable, a local agent is better).
+3. **Every side effect must be reversible**: services, event listeners, slots, timers, and `<style>` tags must return a disposer, all collected in one `ctx.effect(() => { ... return dispose }, 'label')` so stop, update, and unload clean up completely. **Exception**: `process.env.NODE_TLS_REJECT_UNAUTHORIZED='0'` for private-network self-signed certificates (for example, SSO or an internal model gateway) is not treated as P0, but prefer a scoped `https.Agent({ rejectUnauthorized: false })` (global env is acceptable, a local agent is better).
 
 4. **Optional services are read with `ctx.get('xxx')` and checked for `undefined`; only hard dependencies go in `inject: ['xxx']`**. Never touch a service property that inject did not declare.
 

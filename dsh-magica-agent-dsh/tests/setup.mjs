@@ -1,14 +1,14 @@
 /**
- * 测试进程的全局隔离：**绝不写真实的 `~/.dsh`**。
+ * Global isolation for the test process: **never write to the real `~/.dsh`**.
  *
- * 为什么需要：spellbook 的诊断日志在拿不到 `dshHomePath` 时会按 `$DSH_HOME` 兜底、
- * 再兜底到 `~/.dsh`。单元测试直接 import 这些模块并触发 fail-fast 提问/审批时，
- * 就会往用户真实 home 里写 `logs/…`（真机事故：`~/.dsh/logs/dsh-magica-spellbook/questions/` 11.9 KB）。
+ * Why needed: when `dshHomePath` is unavailable, spellbook's diagnostic log falls back to `$DSH_HOME`,
+ * then to `~/.dsh`. Unit tests import these modules directly and trigger fail-fast questions/approvals,
+ * which would write `logs/…` into the user's real home (real incident: `~/.dsh/logs/dsh-magica-spellbook/questions/` 11.9 KB).
  *
- * 注意：**无条件覆盖**。这台机器上 `DSH_HOME` 本来就是全局设置的（指向真实 home），
- * 所以"仅在未设置时才改"的写法根本不起作用。
+ * Note: **unconditionally override**. On this machine `DSH_HOME` is already globally set (pointing to the real
+ * home), so "only change it if unset" would not work at all.
  *
- * 用法：`node --import ./tests/setup.mjs --test …`（见 package.json 的 `test` 脚本）。
+ * Usage: `node --import ./tests/setup.mjs --test …` (see the `test` script in package.json).
  *
  * @module dsh-magica-spellbook/tests/setup
  */

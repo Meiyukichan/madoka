@@ -1,8 +1,8 @@
 /**
- * Lark 服务：把飞书事件接到 imp 抽象上。
+ * Lark service: connects Feishu events to the imp abstraction.
  *
- * 一个飞书 bot = 一个 imp app；一个 chat_id = 一个 imp track。
- * issue / 评论 / 附件 / 交互全在 imp，lark 只做「平台收发 + 身份映射」。
+ * One Feishu bot = one imp app; one chat_id = one imp track.
+ * Issues / comments / attachments / interactions all live in imp; lark only does "platform I/O + identity mapping".
  *
  * @module dsh-magica-imp-lark/service
  */
@@ -24,10 +24,10 @@ function historyClock(at: number | undefined): string {
 }
 
 /**
- * imp 的能力面：**只从 SDK 取**，本包不再手抄一份。
+ * The imp capability surface: **taken only from the SDK**, never hand-copied in this package.
  *
- * 手抄的代价是签名漂移不会有任何编译错误，只能等运行时静默降级；改成 `import type`
- * 之后，imp 一改签名这里就编译不过。
+ * A hand-copied signature drifting causes no compile error and only surfaces as silent runtime degradation; with `import type`
+ * any imp signature change fails compilation here.
  */
 export type { ImpInteractionFace } from '@meiyukichan/dsh-magica-imp'
 export type ImpFace = ImpService
@@ -36,7 +36,7 @@ export interface LarkServiceOptions {
   readonly appId: string
   readonly botName: string
   readonly templateId: string
-  /** imp 的模板 label（出向按它投递）；缺省 lark。 */
+  /** imp template label (outbound delivery uses it); defaults to lark. */
   readonly label: string
   readonly imp: ImpFace
   readonly sessions: SessionStore
@@ -52,10 +52,10 @@ export interface LarkServiceOptions {
   /** Allowlist of identity keys (`union_id`); empty means no restriction. */
   readonly allowlist?: () => readonly string[]
   /**
-   * 用户是否已确认「空 allowlist = 任意飞书用户都能驱动本机 Agent」。
+   * Whether the user acknowledged that "an empty allowlist = any Feishu user can drive the local Agent".
    *
-   * 空名单且未确认时入站消息一律拒绝（`allowlist-unconfirmed`），避免刚装好的助手在用户
-   * 不知情时对全飞书开放；确认后回到「不限制」，群里所有人照常发言。
+   * With an empty list and no acknowledgment, inbound messages are all rejected (`allowlist-unconfirmed`), so a freshly installed assistant does not open to all of Feishu
+   * without the user knowing; after acknowledgment it returns to "unrestricted", and everyone in the group speaks as usual.
    */
   readonly allowlistAcknowledged?: () => boolean
   /** Group name (issue title only; best effort). */
@@ -70,16 +70,16 @@ export interface LarkServiceOptions {
   /** Chat member names keyed by `union_id` (needs only `im:chat.members:read`). */
   readonly chatMembers?: (chatId: string) => Promise<Map<string, string>>
   /**
-   * 这条频道的提醒设置（周期 / 文案）。建成 track 时写进去，之后按频道生效。
+   * Reminder settings for this channel (period / text), written when the track is created and applied per channel afterwards.
    *
-   * 单聊与群聊消息密度差一个量级，所以由调用方按 `chatType` 给不同的周期。
+   * Direct and group message density differs by an order of magnitude, so the caller supplies a different period per `chatType`.
    */
   readonly reminder?: (chatType: LarkChatType) => { readonly every?: number; readonly text?: string } | undefined
-  /** 首次为这个 chat 建 imp 助手时用的名字（飞书应用名）。 */
+  /** Name used when first creating the imp assistant for this chat (the Feishu app name). */
   readonly nameOf?: (appId: string) => string | undefined
-  /** 该飞书助手对应的 imp 应用 id（已创建过时）。 */
+  /** The imp app id corresponding to this Feishu assistant (when already created). */
   readonly impAppIdOf?: (appId: string) => string | undefined
-  /** 首次创建 imp 应用后持久化映射。 */
+  /** Persist the mapping after first creating the imp app. */
   readonly saveImpAppId?: (appId: string, impAppId: string) => void
 }
 
@@ -94,7 +94,7 @@ export interface IngestResult {
 export class LarkService {
   private readonly options: LarkServiceOptions
   private readonly sessions: SessionStore
-  /** 自己的 bot open_id（懒解析一次）；undefined = 还没拿到或拿不到。 */
+  /** Our own bot open_id (resolved lazily once); undefined = not yet obtained or unavailable. */
   private ownBotId: string | undefined
   private ownBotIdResolved = false
   /** Initial history fetched on bot-added; attached once to the first new group message. */
@@ -148,16 +148,16 @@ export class LarkService {
   async ingest(message: LarkInboundMessage): Promise<IngestResult> {
     try {
       await this.sessions.ready()
-      // 自己发的消息不再回灌：飞书 `group_msg.include_bot:read` 本就不推自己发的，
-      // 但历史回填与边界情况可能拿到，这条是双保险。其他机器人的消息照常处理——
-      // 同一个群里两个助手要靠它看见对方说了什么。
+      // Never feed our own messages back: Feishu `group_msg.include_bot:read` does not push our own messages anyway,
+      // but history backfill and edge cases may still surface them, so this is a second guard. Other bots' messages are processed as usual —
+      // two assistants in one group rely on this to see what the other said.
       if (await this.isOwnMessage(message)) {
         this.log('info', 'message-self-skipped', `${message.chatId} ${message.messageId}`)
         return { ok: true }
       }
       const allowlist = this.options.allowlist?.() ?? []
-      // 空名单不等于安全：它意味着「任意飞书用户都能驱动本机 Agent」。在用户明确确认之前
-      // 一律不放行，而不是静默开放；确认后回到「不限制」，群里所有人照常发言。
+      // An empty list is not safe: it means "any Feishu user can drive the local Agent". Until the user explicitly acknowledges it,
+      // nothing is allowed instead of silently opening up; after acknowledgment it returns to "unrestricted", and everyone in the group speaks as usual.
       if (allowlist.length === 0 && !(this.options.allowlistAcknowledged?.() ?? false)) {
         this.log('warn', 'allowlist-unconfirmed', `${message.chatId} sender=${message.senderId}: open mode not acknowledged`)
         return { ok: false, error: 'not-acknowledged' }
@@ -166,8 +166,8 @@ export class LarkService {
         this.log('info', 'message-blocked', `${message.chatId} sender=${message.senderId}`)
         return { ok: false, error: 'not-allowed' }
       }
-      // 群名可能在插件停着的时候被改过：本次加载后这个群的第一条消息再核对一次
-      // （加载那一刻接口未必已经返回新名字）。只对**已存在**的会话做——新建时本来就会查最新群名。
+      // The group name may have changed while the plugin was stopped: recheck on this group's first message after this load
+      // (the API may not have returned the new name at load time). Only for **existing** sessions — new ones already fetch the latest name.
       if (message.chatType === 'group' && !this.labelledChats.has(message.chatId)) {
         this.labelledChats.add(message.chatId)
         const known = this.sessions.get({ appId: this.options.appId, chatId: message.chatId })
@@ -181,17 +181,17 @@ export class LarkService {
 
       // The comment body carries "id name": the id is the identity key, the name is for humans.
       const senderName = message.senderName?.trim() ?? await this.userNameOf(message)
-      // 身份补齐要放在**每条消息**上：已绑定的老会话不会再走 ensureBinding 的建单分支，
-      // 只在建单时补的话，早期写下的共享库账号名（`yukino`）永远改不回来。
+      // Identity fill-in must run on **every message**: an already-bound session does not take ensureBinding's create branch again,
+      // so filling it only at creation would leave the shared-library account name written earlier (`shared-account`) uncorrectable forever.
       await this.bindIdentity(binding.appId, { ...message, senderName: senderName ?? message.senderName })
-      // imp 按 `kind` 区分图片与文件，这里必须带上；以前手写接口允许省略，等于把种类丢了。
+      // imp distinguishes images and files by `kind`, which must be passed here; the old hand-written interface allowed omitting it, losing the kind.
       const attachments: { kind: 'image' | 'file'; path: string; name?: string }[] = []
       if (message.attachments.length > 0) {
         this.log('info', 'attachments-received', `${message.chatId}: ${String(message.attachments.length)}`)
       }
       for (const attachment of message.attachments) {
         try {
-          // 开发注入的附件直接给本地路径（\key\` 就是路径）；真实消息才走飞书下载。
+          // Dev-injected attachments supply a local path directly (the `key` is the path); only real messages go through Feishu download.
           const localPath = (attachment as { path?: string }).path
           if (localPath !== undefined) {
             attachments.push({ kind: attachment.kind, path: localPath, ...(attachment.name === undefined ? {} : { name: attachment.name }) })
@@ -230,8 +230,8 @@ export class LarkService {
         })
 
       let result = await send(binding.trackId)
-      // imp 的注册表里没有这条频道（被清理过 / 换了宿主进程）：重建频道再投一次。
-      // 这样"删掉旧 issue、重新建一个"对 IM 侧是透明的。
+      // imp's registry does not have this channel (cleaned up / different host process): recreate the channel and send again.
+      // This makes "delete the old issue and create a new one" transparent to the IM side.
       if (!result.ok && result.error === 'track-not-found') {
         this.log('warn', 'track-missing-recreate', `${message.chatId} track=${binding.trackId}`)
         const recreated = await this.ensureBinding(message, { recreate: true })
@@ -264,7 +264,7 @@ export class LarkService {
     }
   }
 
-  /** 找到或创建 chat 的绑定：一个飞书助手 = 一个 imp 应用，一个 chat = 一个 track。 */
+  /** Find or create the chat binding: one Feishu assistant = one imp app, one chat = one track. */
   async ensureBinding(
     message: LarkInboundMessage,
     options: { readonly recreate?: boolean } = {},
@@ -276,11 +276,11 @@ export class LarkService {
 
     let impAppId = this.options.impAppIdOf?.(this.options.appId) ?? existing?.impAppId
     if (impAppId === undefined) {
-      // 设定（人格 / 技能）由 imp 持有；这里只给名字，缺省走模板人格。
+      // Settings (persona / skills) live in imp; only the name is given here, defaulting to the template persona.
       const created = await this.options.imp.apps.create({
         name: this.options.nameOf?.(this.options.appId) ?? this.options.botName,
         templateId: this.options.templateId,
-        // `<assistant bot="…">` 要能看出是哪个机器人：把飞书 appId 绑上。
+        // `<assistant bot="…">` must identify which bot it is: bind the Feishu appId.
         account: { bot: this.options.appId, owner: '' },
       })
       if (!created.ok) throw new Error(`imp app create failed: ${created.error}`)
@@ -288,11 +288,11 @@ export class LarkService {
       this.options.saveImpAppId?.(this.options.appId, impAppId)
     }
 
-    // 频道标签进 issue 标题（`助手名 - 频道标签`）：群用真群名，单聊用对方名字。
+    // The channel label goes into the issue title (`assistant name - channel label`): real group name for groups, peer name for direct chats.
     const label = await this.channelLabel(message)
     const track = this.options.imp.tracks.createTrack(impAppId, { label })
-    // 提醒周期按频道落地：单聊稀、群聊密，各配一档。方法本身是可选的（旧宿主没有），
-    // 用 `?.` 调用即可退回宿主默认值，不影响消息收发。
+    // Reminder periods are set per channel: sparse direct chats and dense groups each get their own tier. The method itself is optional (older hosts lack it),
+    // so calling it with `?.` falls back to the host default without affecting messaging.
     const reminder = this.options.reminder?.(message.chatType)
     if (reminder !== undefined) this.options.imp.tracks.setReminder?.(impAppId, track.trackId, reminder)
     this.sessions.upsert({
@@ -310,17 +310,16 @@ export class LarkService {
 
   dispose(): void {}
 
-  /** 频道标签：群 → 真群名；单聊 → 对方名字；都拿不到就退回 chatId 尾号（只影响标题）。 */
+  /** Channel label: group → real group name; direct → peer name; if neither is available, fall back to the chatId suffix (affects the title only). */
   private readonly nameCache = new Map<string, string | undefined>()
   private readonly memberCache = new Map<string, Map<string, string>>()
-  /** 本次加载后已经核对过群名的 chat：每个群只查一次，避免每条消息都打接口。 */
+  /** Chats whose group name has been checked since this load: each group is checked once, avoiding an API call per message. */
   private readonly labelledChats = new Set<string>()
 
-  /** 通讯录名字，按 open_id 缓存；失败也缓存，避免每条消息都打一次接口。 */
+  /** Directory names cached by open_id; failures are cached too, avoiding an API call per message. */
   /**
-   * 说话人名字：先试通讯录（可能需要额外权限），再退回**会话成员接口**——
-   * 后者只要 im:chat.members:read，实测单聊/群聊都能拿到 
-ame。
+   * Speaker name: try the directory first (may need extra permissions), then fall back to the **chat member API** —
+   * the latter needs only im:chat.members:read and works for both direct and group chats in practice.
    */
   /**
    * Speaker name, cached by identity key (`union_id`). Two sources, cheapest first:
@@ -360,25 +359,25 @@ ame。
       if (name !== undefined && name.trim() !== '') return name.trim()
       return `群 ${message.chatId.slice(-6)}`
     }
-    // 单聊标签固定「单聊」：会话标题是 `助手名 - 频道标签`，带 chat_id 尾号既难读也没意义。
+    // The direct-chat label is fixed to "单聊": the session title is `assistant name - channel label`, and a chat_id suffix is both hard to read and meaningless.
     return '单聊'
   }
 
   /**
-   * 补齐 `<assistant bot>` / `<assistant owner>`（设计文档 §6.3.1）。
+   * Fill in `<assistant bot>` / `<assistant owner>` (design doc §6.3.1).
    *
-   * - `bot` = 飞书 appId：早期创建的助手这一栏是空的，绑定时补上；
-   * - `owner` = 「飞书用户名 (open_id)」：共享库账号（`yukino`）不是主人，覆写成真人。
+   * - `bot` = Feishu appId: assistants created earlier have this empty; fill it in when binding;
+   * - `owner` = "Feishu username (open_id)": the shared-library account (`shared-account`) is not the owner, so overwrite it with the real person.
    *
-   * 只在有名字时写 owner，查不到就保持原值，不写半截身份。
+   * Only writes owner when a name is available; otherwise keep the original value rather than writing half an identity.
    */
   /**
-   * 加载时刷新频道标签（用户可能在飞书里改了群名）。
+   * Refresh channel labels on load (the user may have renamed a group in Feishu).
    *
-   * - 群聊：重新查群名，变了就 relabel + retitle，让 issue/会话标题跟着变；
-   * - 单聊：旧数据可能是「单聊 ab12cd」，统一收敛成「单聊」。
+   * - Group chats: fetch the group name again; if it changed, relabel + retitle so issue/session titles follow;
+   * - Direct chats: old data may be "单聊 ab12cd"; converge it to "单聊".
    *
-   * 只在标签真的变了时写盘，返回改动条数（调用方只记日志）。
+   * Writes to disk only when the label really changed; returns the number of changes (the caller only logs it).
    */
   async refreshChannelLabels(): Promise<number> {
     let changed = 0
@@ -389,16 +388,16 @@ ame。
   }
 
   /**
-   * 核对一个会话的频道标签，变了就同步三处：track（`imp-tracks.json`）、issue 标题、会话存储。
+   * Check one session's channel label; when it changed, sync three places: the track (`imp-tracks.json`), the issue title, and the session store.
    *
-   * 群名可能在插件停着的时候被改过：加载时刷一遍之外，**每个群在本次加载后收到第一条消息时**
-   * 再核对一次（见 `ingest`），这样"改了名但加载时接口还没返回新名字"也能纠正过来。
+   * The group name may have changed while the plugin was stopped: besides refreshing on load, **each group is checked again on its first message after this load**
+   * (see `ingest`), so "renamed but the API had not returned the new name at load" still gets corrected.
    *
-   * @returns 是否发生了改动。
+   * @returns Whether anything changed.
    */
   private async syncChatLabel(session: LarkSession): Promise<boolean> {
     const tracks = this.options.imp.tracks
-    // 单聊的名字可能没落盘（早期绑定或 dev 注入）：顺手补上，user= 才有 id name。
+    // The direct-chat peer name may not be persisted (early binding or dev injection): fill it in so user= has "id name".
     if (session.chatType === 'p2p' && (session.userName === undefined || session.userName.trim() === '')) {
       const peer = [...(await this.options.chatMembers?.(session.chatId) ?? new Map<string, string>()).entries()][0]
       if (peer !== undefined) {
@@ -420,8 +419,8 @@ ame。
       : '单聊'
     if (label === undefined || label === '') return false
     if (label === session.label) {
-      // 标签没变也要补一次标题：上一次 retitle 可能失败过（issue 还没建好、接口抖动），
-      // 只在「标签变了」时才调的话，标题就永远修不回来了。
+      // Retitle even when the label is unchanged: the previous retitle may have failed (issue not ready yet, API flapping),
+      // and calling it only when "the label changed" would leave the title unfixable forever.
       await this.retitleQuietly(session)
       return false
     }
@@ -442,12 +441,12 @@ ame。
   }
 
   /**
-   * 重写 issue / 会话标题，失败只记日志（不拦频道同步）。
+   * Rewrite the issue / session title; failures are only logged (they do not block channel sync).
    *
-   * 幂等：标签没变时也会调用，用来修「上一次没写成功」的标题。
+   * Idempotent: also called when the label is unchanged, to repair a title whose previous write failed.
    *
-   * @param session - 目标会话。
-   * @param label - 新标签（省略表示沿用已落盘的那份）。
+   * @param session - Target session.
+   * @param label - New label (omitted means reuse the persisted one).
    */
   private async retitleQuietly(session: LarkSession, label?: string): Promise<void> {
     const tracks = this.options.imp.tracks
@@ -461,11 +460,11 @@ ame。
   }
 
   /**
-   * 补齐 `<assistant bot>` / `<assistant owner>`（设计文档 §6.3.1）。
+   * Fill in `<assistant bot>` / `<assistant owner>` (design doc §6.3.1).
    *
-   * - `bot` = 飞书 appId；
-   * - `owner` = **稳定的**主人身份：单聊是对端本人，群聊是群主（不是"谁最后发言"）。
-   *   `overwrite` 用来纠正早期写下的共享库账号名（`yukino`）。
+   * - `bot` = Feishu appId;
+   * - `owner` = the **stable** owner identity: the peer in a direct chat, the group owner in a group (not "whoever spoke last").
+   *   `overwrite` corrects the shared-library account name written earlier (`shared-account`).
    */
   private async bindIdentity(impAppId: string, message: LarkInboundMessage): Promise<void> {
     const apps = this.options.imp.apps
@@ -490,11 +489,11 @@ ame。
   }
 
   /**
-   * 这条消息是不是自己发的。
+   * Whether this message was sent by us.
    *
-   * 认自己靠 `sender_type === 'bot'` 加上自己的 bot `open_id`；open_id 只在第一次用时
-   * 取一次（`/bot/v3/info`），拿不到就退化成「不过滤」——宁可多处理一条，也不要因为
-   * 接口抖动把用户的消息吞掉。
+   * Identify ourselves by `sender_type === 'bot'` plus our own bot `open_id`; open_id is fetched only once on first use
+   * (`/bot/v3/info`), and if unavailable it degrades to "no filtering" — better to process one extra message than to swallow a user message
+   * because the API flapped.
    */
   private async isOwnMessage(message: LarkInboundMessage): Promise<boolean> {
     if (message.senderType !== 'bot') return false
@@ -530,17 +529,17 @@ ame。
   }
 
   /**
-   * 卡片回调 → imp 的交互桥（§7.5）：lark 只翻译「卡片 → 答复」，不自己存状态。
-   * 返回一张结果卡，交给 WS 回调原地更新。
+   * Card callback → imp interaction bridge (§7.5): lark only translates "card → answer" and keeps no state itself.
+   * Returns a result card for the WS callback to update in place.
    */
   /**
-   * 卡片回调：返回 **{ toast, card: { type: 'raw', data } }**。
+   * Card callback: returns **{ toast, card: { type: 'raw', data } }**.
    *
-   * 飞书只认这个包装：直接把卡片当响应体会被忽略（卡片不变、按钮不消失），
-   * 这正是之前「点了没反应」的原因（见 docs/dm-assistant-report.md 踩坑 #4）。
+   * Feishu only accepts this wrapper: returning the card itself as the response body is ignored (card unchanged, buttons do not disappear),
+   * which was exactly why "click does nothing" happened before (see docs/dm-assistant-report.md pitfall #4).
    */
   async handleCardAction(raw: unknown): Promise<Record<string, unknown> | undefined> {
-    // 临时定位：把原始回调落一行，确认「提交」到底有没有回调、里面有什么。
+    // Temporary diagnostics: log the raw callback in one line to confirm whether "submit" fires and what it contains.
     try {
       this.log('info', 'card-raw', JSON.stringify(raw).slice(0, 1200))
     } catch {
@@ -557,14 +556,14 @@ ame。
     if (interactions === undefined) {
       return cardResponse('⚠️ 未接交互桥', ['imp 未提供 interactions，答复无法回传。'])
     }
-    // 2.0 的按钮/提交都把 interactionId 放在 `behaviors.value` 里，回调解码后一定有。
+    // 2.0 buttons/submits all put interactionId in `behaviors.value`, so it is always present after decoding the callback.
     const interactionId = parsed.interactionId
     if (interactionId === undefined) {
       return cardResponse('⚠️ 卡片过期', ['这张卡片没有关联的交互，可能已关闭。'])
     }
 
-    // 多选：客户端管勾选态，提交时一次性回传 `form_value`（`chk_<index>`），
-    // 这里把它翻译回选项文字再答复交互。
+    // Multi-select: the client manages checked state and sends `form_value` (`chk_<index>`) all at once on submit;
+    // translate it back to option labels here before answering the interaction.
     if (parsed.kind === 'pick' && parsed.submit === true) {
       const question = this.questions.get(interactionId)
       if (question === undefined) return cardResponse('⚠️ 卡片过期', ['这张卡片没有关联的交互，可能已关闭。'])
@@ -602,12 +601,12 @@ ame。
     return cardResponse('✅ 已收到', lines.length === 0 ? ['已收到。'] : lines)
   }
 
-  /** 记下刚发出去的提问卡：多选提交时要把 `chk_<index>` 翻回选项文字。 */
+  /** Remember the question card just sent: multi-select submit must map `chk_<index>` back to option labels. */
   rememberQuestion(input: QuestionCardInput): void {
     this.questions.set(input.interactionId, input)
   }
 
-  /** 已发出的提问卡（按 interactionId）；卡片回调里只带 chk 序号。 */
+  /** Sent question cards (by interactionId); card callbacks only carry chk indices. */
   private readonly questions = new Map<string, QuestionCardInput>()
 
   private log(level: 'info' | 'warn', event: string, detail: string): void {
@@ -616,8 +615,8 @@ ame。
 }
 
 /**
- * 卡片回调的响应信封：飞书要求 `{ toast, card: { type: 'raw', data } }`，
- * 只返回卡片本体不会更新（点了没反应、按钮不消失）。
+ * Response envelope for card callbacks: Feishu requires `{ toast, card: { type: 'raw', data } }`;
+ * returning only the card itself does not update (click does nothing, buttons do not disappear).
  */
 function cardResponse(title: string, lines: readonly string[]): Record<string, unknown> {
   const text = title.replace(/^[^\p{L}\p{N}]+/u, '').trim()
@@ -627,7 +626,7 @@ function cardResponse(title: string, lines: readonly string[]): Record<string, u
   }
 }
 
-/** 提问卡片的答复：选项标签给 `selected`，自由文本给 `answer`（DSH 映射到 custom）。 */
+/** Answer for a question card: option labels go in `selected`; free text goes in `answer` (DSH maps it to custom). */
 function answerOf(parsed: ReturnType<typeof parseCardAction>): { answer?: string; selected?: string[] } {
   const selected = [...parsed.choices]
   if (parsed.custom !== undefined) {

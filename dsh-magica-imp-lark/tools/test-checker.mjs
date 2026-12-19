@@ -1,5 +1,5 @@
 /**
- * 试探：checkbox/checker 组件是否可用（不行会返回错误码）。
+ * Probe whether the checkbox/checker component is usable (returns an error code if not).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -1,7 +1,7 @@
 /**
- * 版本同步：把仓库内所有 `dsh-magica-*` 子包的 version 对齐（仓库约定从 0.2.0-alpha.1 起）。
+ * Version sync: align the version of every `dsh-magica-*` subpackage in the repo (repo convention starts at 0.2.0-alpha.1).
  *
- * 用法：`pnpm version:set 0.2.0-alpha.2`（不传则读本包当前 version 并向下传播）。
+ * Usage: `pnpm version:set 0.2.0-alpha.2` (without an argument, reads this package's current version and propagates it).
  *
  * @module dsh-magica-spellbook/scripts/set-version
  */

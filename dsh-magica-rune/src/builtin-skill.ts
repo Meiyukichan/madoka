@@ -1,18 +1,23 @@
 /**
- * 内置 skill：把本包 `resources/<name>/SKILL.md` 注册成 **全局 skill**。
+ * Built-in skill: register this package's `resources/<name>/SKILL.md` as a **global skill**.
  *
- * 为什么走 `ctx.skills.registerProvider`（而不是 `ctx.skills.register`）：
- * - `register` 是把一条 skill 塞进某个 **layer 的 runtime 槽**，正文字符串要在注册时就成常量；
- * - `registerProvider` 是「来源」，`list()` 只给目录行、`get()` 才读盘 ⇒ 改 `SKILL.md`
- *   立刻生效（零缓存），也天然支持以后加第二个内置 skill（目录即 skill）；
- * - provider 注册在**插件根 ctx**（全局层），所以每个 agent 的 `snapshot({scope})` 都能看到，
- *   等价于「全局注册」——与 `dsh` 自带 bundled skill 同级（rank 600）。
+ * Why use `ctx.skills.registerProvider` (rather than `ctx.skills.register`):
+ * - `register` puts a skill into a **layer's runtime slot**, so the body string must be a
+ *   constant at registration time;
+ * - `registerProvider` is a "source": `list()` returns only catalog rows and `get()` reads from
+ *   disk ⇒ edits to `SKILL.md` take effect immediately (zero cache), and adding a second built-in
+ *   skill later comes naturally (a directory is a skill);
+ * - the provider registers on the **plugin root ctx** (global layer), so every agent's
+ *   `snapshot({scope})` sees it — equivalent to "global registration", the same level as dsh's
+ *   bundled skills (rank 600).
  *
- * 反例参照：本仓 `sandore/packages/workflow/skill-provider.ts` 用的是同一套模式，
- * 接口形状对齐 DSH `SkillRegistry.registerProvider`（`skill/src/index.ts:390-431`）。
+ * Counter-example reference: this repo's `sandore/packages/workflow/skill-provider.ts` uses the
+ * same pattern, with the interface shape aligned to DSH's `SkillRegistry.registerProvider`
+ * (`skill/src/index.ts:390-431`).
  *
- * **绝不抛**：`skills` 服务缺席、provider 重名、单份 SKILL.md 坏掉，都只 warn 并降级 ——
- * skill 注册失败不能把整个插件拖进 FAILED。
+ * **Never throws**: an absent `skills` service, a duplicate provider name, or one broken
+ * SKILL.md only warns and degrades — a failed skill registration must not drag the whole plugin
+ * into FAILED.
  * @module dsh-magica-rune/builtin-skill
  */
 
@@ -21,37 +26,40 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { DshContext, DshSkills } from './shared/dsh.ts'
 
-/** provider 名：`SkillCandidate.provider` 必须恒等于它（DSH 用它做重复计数与诊断）。 */
+/** Provider name: `SkillCandidate.provider` must always equal it (DSH uses it for dedup counting and diagnostics). */
 export const BUILTIN_SKILL_PROVIDER = 'dsh-magica-rune'
 
 /**
- * 目录 rank：600 = bundled 层（**与 DSH 导出的 `BUNDLED_SKILL_RANK` 同值**，
- * `packages/skill/skill/src/index.ts:28`；测试里会与真值对拍，防止漂移）。
+ * Catalog rank: 600 = the bundled layer (**same value as DSH's exported `BUNDLED_SKILL_RANK`**,
+ * `packages/skill/skill/src/index.ts:28`; a test compares it against the real value to prevent drift).
  *
- * 排名语义是「**小者胜**」：project-dsh/project-agents 100/200 < runtime 250 < bundled 600。
- * 所以随包分发的 skill 不会抢用户自己写进项目的同名 skill，也不会被普通 plugin 抢走。
+ * Rank semantics are "**smaller wins**": project-dsh/project-agents 100/200 < runtime 250 < bundled 600.
+ * So a skill shipped with the package does not take over a same-named skill the user wrote into
+ * their project, and cannot be taken over by an ordinary plugin.
  */
 export const BUILTIN_SKILL_RANK = 600
 
 /**
- * catalog 面 description 的自截断上限（480 < `tool-skill` 的 `catalogDescriptionMaxLength` 500）。
- * 目录是**每轮常驻**的 prompt 开销，自己截带省略号，好过被 DSH 二次截断（那里没有省略号）。
- * `get()` 返回的 description 不截。
+ * Self-truncation limit for the catalog-facing description (480 < `tool-skill`'s
+ * `catalogDescriptionMaxLength` 500).
+ * The catalog is a **per-round** prompt cost, so truncating here with an ellipsis is better than
+ * letting DSH truncate again (it adds no ellipsis). The description returned by `get()` is not
+ * truncated.
  */
 export const SKILL_CATALOG_DESCRIPTION_MAX_LENGTH = 480
 
-/** DSH 目录发现只认「根下 `<name>.md`」或「根下 `<dir>/SKILL.md`」。 */
+/** DSH catalog discovery only recognizes `<name>.md` at the root or `<dir>/SKILL.md` at the root. */
 const SKILL_FILE_NAME = 'SKILL.md'
 
 const FRONTMATTER_FENCE = '---'
 
-/** skill 名语法（与 DSH `skill/src/index.ts` 的 `SKILL_NAME` 同一条正则）。 */
+/** Skill name syntax (the same regex as `SKILL_NAME` in DSH's `skill/src/index.ts`). */
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
-/** `resources/` 下允许出现的 skill 目录（一个目录一个 skill）。 */
+/** Skill directories allowed under `resources/` (one directory per skill). */
 export const RESOURCES_DIR = 'resources'
 
-// ── 与 DSH skill 服务对齐的最小结构面 ────────────────────────────────
+// ── Minimal structural surface aligned with the DSH skill service ─────
 
 export interface SkillInvocationLike {
   readonly modelInvocable: boolean
@@ -98,7 +106,7 @@ export interface SkillProviderLike {
   ) => Promise<SkillDefinitionLike | undefined>
 }
 
-// ── frontmatter 解析（纯函数，可单测） ───────────────────────────────
+// ── Frontmatter parsing (pure functions, unit-testable) ───────────────
 
 export interface ParsedSkillSource {
   readonly name: string
@@ -106,25 +114,28 @@ export interface ParsedSkillSource {
   readonly whenToUse?: string
   readonly modelInvocable: boolean
   readonly userInvocable: boolean
-  /** 去掉 frontmatter 后的正文（未 trim）。 */
+  /** Body after removing frontmatter (not trimmed). */
   readonly body: string
 }
 
 /**
- * 解析一份 `SKILL.md`。
+ * Parse a `SKILL.md`.
  *
- * 契约（任一条不满足就**抛**，`list()` 会跳过该 skill）：
- * - 文件必须以 `---` 围栏开头，且有闭合围栏；
- * - `name` 必填、kebab-case、**必须等于所在目录名**（目录即身份，避免文件与目录说两套）；
- * - `description` 必填非空；
- * - `whenToUse?` 非空字符串才算；
- * - 调用控制：`modelInvocable = disable-model-invocation !== true`；
- *   `userInvocable` 优先 `disable-user-invocation`，其次 DSH 规范键 `user-invocable`（缺省 true）。
+ * Contract (any violation **throws**; `list()` skips that skill):
+ * - The file must start with a `---` fence and have a closing fence;
+ * - `name` is required, kebab-case, and **must equal the containing directory name** (the
+ *   directory is the identity, so file and directory cannot disagree);
+ * - `description` is required and non-empty;
+ * - `whenToUse?` counts only when it is a non-empty string;
+ * - Invocation control: `modelInvocable = disable-model-invocation !== true`;
+ *   `userInvocable` prefers `disable-user-invocation`, then the DSH canonical key
+ *   `user-invocable` (default true).
  *
- * 只认**单行标量**：本仓内置 skill 的 frontmatter 就三行，为此引一个 YAML 依赖不划算。
- * @param raw - 文件原文（容忍 UTF-8 BOM 与 CRLF）。
- * @param directoryName - 该文件所在目录名（= skill 目录名）。
- * @returns 解析结果。
+ * Only **single-line scalars** are recognized: this repo's built-in skill frontmatter is three
+ * lines, and pulling in a YAML dependency for that is not worth it.
+ * @param raw - Raw file text (tolerates UTF-8 BOM and CRLF).
+ * @param directoryName - Name of the directory containing the file (= skill directory name).
+ * @returns Parse result.
  */
 export function parseSkillSource(raw: string, directoryName: string): ParsedSkillSource {
   const { yamlText, body } = splitFrontmatter(raw)
@@ -156,7 +167,7 @@ export function parseSkillSource(raw: string, directoryName: string): ParsedSkil
   }
 }
 
-/** 拆 frontmatter 与正文；缺围栏即抛。 */
+/** Split frontmatter and body; throws when a fence is missing. */
 function splitFrontmatter(raw: string): { yamlText: string; body: string } {
   const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw
   const firstLineEnd = text.indexOf('\n')
@@ -179,7 +190,7 @@ function splitFrontmatter(raw: string): { yamlText: string; body: string } {
   throw new Error(`missing closing '${FRONTMATTER_FENCE}' fence for the YAML frontmatter`)
 }
 
-/** 取一个单行标量（去引号；空串当缺失）。 */
+/** Read a single-line scalar (unquoted; empty string counts as missing). */
 function readScalar(yamlText: string, key: string): string | undefined {
   const matched = new RegExp(`^${key}\\s*:\\s*(.+)$`, 'm').exec(yamlText)?.[1]
   if (matched === undefined) return undefined
@@ -187,7 +198,7 @@ function readScalar(yamlText: string, key: string): string | undefined {
   return value === '' ? undefined : value
 }
 
-/** 取一个布尔标量（`true`/`false`；其它值当缺失）。 */
+/** Read a boolean scalar (`true`/`false`; any other value counts as missing). */
 function readBoolean(yamlText: string, key: string): boolean | undefined {
   const value = readScalar(yamlText, key)?.toLowerCase()
   if (value === 'true') return true
@@ -195,19 +206,20 @@ function readBoolean(yamlText: string, key: string): boolean | undefined {
   return undefined
 }
 
-/** catalog 面 description 自截断。 */
+/** Self-truncate the catalog-facing description. */
 function catalogDescription(description: string): string {
   if (description.length <= SKILL_CATALOG_DESCRIPTION_MAX_LENGTH) return description
   return `${description.slice(0, SKILL_CATALOG_DESCRIPTION_MAX_LENGTH - 1)}…`
 }
 
-// ── 资源定位与 provider ─────────────────────────────────────────────
+// ── Resource location and provider ─────────────────────────────────────
 
 /**
- * `resources/` 的绝对路径（相对 **bundle 位置** `lib/index.js`，也兼容源码树 `src/`）。
+ * Absolute path of `resources/` (relative to the **bundle location** `lib/index.js`, also works
+ * from the source tree `src/`).
  *
- * 包内 link/发布两种形态都成立：`lib/index.js` 与 `resources/` 是同级目录。
- * 这也是 `package.json.files` 必须包含 `resources` 的原因。
+ * Both linked and published package layouts work: `lib/index.js` and `resources/` are siblings.
+ * This is also why `package.json.files` must include `resources`.
  */
 export function resourcesDirUrl(): URL {
   return new URL(`../${RESOURCES_DIR}/`, import.meta.url)
@@ -216,14 +228,15 @@ export function resourcesDirUrl(): URL {
 
 
 /**
- * 目录发现式 provider：`resources/` 下每个含 `SKILL.md` 的子目录都是一个 skill。
- * 单个目录坏掉只跳过它，不阻断同批其它 skill。
+ * Directory-discovery provider: every subdirectory of `resources/` containing a `SKILL.md` is a
+ * skill. One broken directory is skipped without blocking the rest of the batch.
  *
- * **目录行缓存**（SKILL §2.1：热路径 + 轻 I/O 首选缓存）：`list()` 会在每次 skill
- * snapshot 时被调用，`readdirSync` + `readFileSync` 逐次执行属于「热路径 + 轻 I/O」。
- * 这里只缓存**候选列表**（名字/描述），但**不缓存正文**——`get()` 仍然每次读盘，
- * 所以模型真正加载时拿到的一定是文件当前内容；目录结构变化由 `control.invalidate`
- * （或 provider 重注册）触发重扫。
+ * **Catalog row caching** (SKILL §2.1: hot path + light I/O prefers caching): `list()` is called
+ * on every skill snapshot, and running `readdirSync` + `readFileSync` each time is "hot path +
+ * light I/O". Only the **candidate list** (name/description) is cached; the **body is not
+ * cached** — `get()` still reads from disk every time, so what the model loads is always the
+ * current file content. Directory changes trigger a rescan via `control.invalidate` (or provider
+ * re-registration).
  */
 export function builtinSkillProvider(
   ctx: DshContext,
@@ -240,7 +253,7 @@ export function builtinSkillProvider(
     list: async () => {
       if (cached !== undefined) return cached
       if (!existsSync(root)) {
-        // 目录还没出现：不写缓存，下次调用再试
+        // Directory not present yet: don't cache, retry on the next call
         ctx.logger.warn(`[rune] bundled skill root missing: ${root}`)
         return []
       }
@@ -268,7 +281,7 @@ export function builtinSkillProvider(
             provider: BUILTIN_SKILL_PROVIDER,
             resourceBase: { kind: 'directory', path: dir },
             rank: BUILTIN_SKILL_RANK,
-            // locator = SKILL.md 的绝对路径（与 DSH 官方 bundled skill 的 shape 一致）。
+            // locator = absolute path of SKILL.md (same shape as DSH's official bundled skills).
             locator: skillFile,
             path: skillFile,
           })
@@ -279,7 +292,7 @@ export function builtinSkillProvider(
       cached = candidates
       return candidates
     },
-    /** 读正文：**每次读盘、零缓存**（`SKILL.md` 很小，「改了立刻生效」比省这一次读更值）。 */
+    /** Read body: **disk on every call, zero cache** (`SKILL.md` is small; "edits take effect immediately" is worth this read). */
     get: async (candidate: SkillCandidateLike) => {
       const skillFile = typeof candidate.locator === 'string' ? candidate.locator : undefined
       if (skillFile === undefined) {
@@ -290,7 +303,7 @@ export function builtinSkillProvider(
         const parsed = parseSkillSource(readFileSync(skillFile, 'utf8'), basename(dirname(skillFile)))
         return {
           ...candidate,
-          // 正文面用**未截断**的 description。
+          // The body-facing description is **untruncated**.
           description: parsed.description,
           content: parsed.body.trim(),
         }
@@ -304,12 +317,12 @@ export function builtinSkillProvider(
 }
 
 /**
- * 注册内置 skill（插件加载时调用一次）。
+ * Register the built-in skill (called once when the plugin loads).
  *
- * 注册在**插件根 ctx** → 全局层 → 所有 agent 可见。绝不抛。
- * @param ctx - 插件上下文。
- * @param options - 覆盖资源根（测试用）。
- * @returns 注销 provider 的 disposer（不可用时是 no-op）。
+ * Registered on the **plugin root ctx** → global layer → visible to all agents. Never throws.
+ * @param ctx - Plugin context.
+ * @param options - Override the resource root (for tests).
+ * @returns Disposer that unregisters the provider (no-op when unavailable).
  */
 export function registerBuiltinSkill(
   ctx: DshContext, options: { rootUrl?: URL } = {},

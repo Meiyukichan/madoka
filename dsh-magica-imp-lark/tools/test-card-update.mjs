@@ -1,5 +1,5 @@
 /**
- * 验证：带 config.update_multi 的卡片能否被 PATCH 更新。
+ * Verify whether a card with config.update_multi can be updated via PATCH.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

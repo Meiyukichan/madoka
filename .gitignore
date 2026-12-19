@@ -1,4 +1,4 @@
-# ── 依赖 ───────────────────────────────────────────────
+# ── Dependencies ───────────────────────────────────────
 node_modules/
 .pnpm-store/
 .pnpm-cache/
@@ -7,9 +7,9 @@ node_modules/
 .yarn/
 .corepack
 
-# ── 构建 / 缓存 ────────────────────────────────────────
-# 注意：AGENTS.md 约定构建产物统一放在 lib/。
-# 本仓只发布 dsh-magica-rune，它的 lib/ 由 `prepare` / `prepublishOnly` 现构建，不入库。
+# ── Build / cache ──────────────────────────────────────
+# Note: AGENTS.md requires build output under lib/.
+# This repo only publishes dsh-magica-rune; its lib/ is built by `prepare` / `prepublishOnly` and is not committed.
 dist/
 lib/
 lib-tests/
@@ -20,7 +20,7 @@ lib-tests/
 .cache/
 */docs/raw
 
-# ── 日志与调试 ────────────────────────────────────────
+# ── Logs / debugging ───────────────────────────────────
 *.log
 npm-debug.log*
 pnpm-debug.log*
@@ -30,7 +30,7 @@ coverage/
 /.e2e/
 */e2e/
 
-# ── 本地配置 / 密钥 ───────────────────────────────────
+# ── Local config / secrets ─────────────────────────────
 .env
 .env.*
 !.env.example
@@ -38,22 +38,22 @@ coverage/
 Thumbs.db
 Desktop.ini
 
-# ── 编辑器 ────────────────────────────────────────────
+# ── Editor ─────────────────────────────────────────────
 .vscode/*
 !.vscode/extensions.json
 .idea/
 *.swp
 *.swo
 
-# ── 本仓库只收录 dsh-magica-rune ──────────────────────
-# 下面这些目录仍保留在工作区里（本地开发 / 别的用途），但**不进入本仓库**。
+# ── This repo only publishes dsh-magica-rune ───────────
+# These directories remain in the workspace (local development / other uses) but are NOT part of this repo.
 /docs/
 /dsh-magica-im/
 /dsh-magica-index/
 .*/
 tools/*.ps1
 
-# .github/ 必须被跟踪（CI 工作流），上面 `.*/` 会把点目录整体忽略掉。
+# .github/ must stay tracked (CI workflows); the `.*/` rule above would otherwise ignore all dot-directories.
 !.github/
 !.github/workflows/
 !.github/workflows/**

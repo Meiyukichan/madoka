@@ -1,5 +1,5 @@
 /**
- * 入向附件落盘：`attachments/<chatId>/<fileKey>/<清洗后的文件名>`。
+ * Save inbound attachments: `attachments/<chatId>/<fileKey>/<sanitized filename>`.
  *
  * @module dsh-magica-imp-lark/store/attachments
  */
@@ -15,7 +15,7 @@ export interface SavedAttachment {
   readonly contentType: string
 }
 
-/** 清洗文件名：禁路径分隔符/控制字符，保留扩展名。 */
+/** Sanitize a filename: disallow path separators/control characters while keeping the extension. */
 export function safeFileName(name: string | undefined, fallback: string): string {
   const raw = name ?? fallback
   const cleaned = raw.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').trim()

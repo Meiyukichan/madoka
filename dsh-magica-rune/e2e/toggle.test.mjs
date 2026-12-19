@@ -1,10 +1,12 @@
 /**
- * 开关行为：二次确认、单击落盘、分组批量，以及**真的写进了 profile patch**。
+ * Toggle behavior: confirmation, click-to-persist, group batch, and **actually written into the profile patch**.
  *
- * 重要事实：当前 dev profile 的 26 个工具**全部属于 dsh 原生分类**，所以「点一下」
- * 必然先弹二次确认——这正是被测行为，不是障碍。禁用态点击不会弹窗（直接启用）。
+ * Important fact: all 26 tools in the current dev profile are **in dsh native categories**, so
+ * "one click" necessarily prompts for confirmation first — that is the behavior under test, not
+ * an obstacle. Clicking a disabled tool does not prompt (it enables directly).
  *
- * 断言都以「基线集合」为参照（不假设 dev profile 是空的），结束时 `after()` 原样写回。
+ * Assertions are relative to a "baseline set" (not assuming the dev profile is empty); `after()`
+ * writes it back as-is at the end.
  */
 
 import { after, before, describe, it } from 'node:test'
@@ -16,12 +18,12 @@ import {
 
 const TOOL = 'read_image'
 const BUILTIN_TOOL = 'pwsh'
-const GROUP = 'image' // 分类 id（与语言无关）
+const GROUP = 'image' // Category id (language-independent)
 
 let browser
 let page
 
-/** 等 patch 里的全局禁用集合满足期望。 */
+/** Wait until the global disabled set in the patch matches the expectation. */
 async function waitGlobalDisabled(predicate, label) {
   const deadline = Date.now() + 8_000
   let last = []
@@ -33,7 +35,7 @@ async function waitGlobalDisabled(predicate, label) {
   assert.fail(`${label}：patch 里是 ${JSON.stringify(last)}`)
 }
 
-/** 保证某个工具处于「启用」态（直接看 patch，比读 UI 稳）。 */
+/** Ensure a tool is "enabled" (read the patch directly; more reliable than the UI). */
 async function ensureEnabled(name) {
   if (!readGlobalDisabled().includes(name)) return
   await enableTool(page, name)
@@ -112,7 +114,7 @@ describe('分组批量', () => {
     assert.ok(names.length > 0, `${GROUP} 组应有成员`)
     for (const name of names) await ensureEnabled(name)
 
-    // 分组内含 DSH 内置分类的工具 → 批量**禁用**与单点一致，先弹二次确认
+    // The group contains tools in DSH built-in categories → batch **disable** matches a single click and prompts first
     await groupBatch(page, GROUP).click()
     const dialog = await waitForConfirm(page)
     assert.match(await dialog.innerText(), /内置工具/)
@@ -120,7 +122,7 @@ describe('分组批量', () => {
     await waitForConfirmGone(page)
     await waitGlobalDisabled(set => names.every(name => set.has(name)), `${GROUP} 整组禁用`)
 
-    // 启用方向不弹窗（不会破坏对话能力）
+    // The enable direction does not prompt (it cannot break conversation capability)
     await groupBatch(page, GROUP).click()
     await waitGlobalDisabled(set => names.every(name => !set.has(name)), `${GROUP} 整组启用`)
   })

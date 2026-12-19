@@ -1,7 +1,7 @@
 /**
- * trackId → sessionId 的解析：issue 从 imp 的 track 取，会话从 castboard 关系表取。
+ * trackId → sessionId resolution: the issue comes from the imp track, the session from the castboard relation table.
  *
- * 纯函数依赖注入，方便单测；宿主装配时传入 imp.tracks 与关系表读取器。
+ * Pure function with injected dependencies for easy unit testing; the host wires in imp.tracks and the relation-table reader.
  *
  * @module dsh-magica-imp-lark/imp/session-map
  */
@@ -15,9 +15,9 @@ export interface LinkTable {
 }
 
 export interface SessionResolverDeps {
-  /** imp track 的 issueId（没有则 undefined）。 */
+  /** The imp track's issueId (undefined if none). */
   readonly issueOfTrack: (trackId: string) => string | undefined
-  /** 读 castboard 关系表（同步或异步）。 */
+  /** Read the castboard relation table (sync or async). */
   readonly readLinks: () => LinkTable | undefined | Promise<LinkTable | undefined>
 }
 

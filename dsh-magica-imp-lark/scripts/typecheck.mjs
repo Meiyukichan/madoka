@@ -1,4 +1,4 @@
-/** 类型检查：源码 + 测试 + 脚本。 */
+/** Type-check: source + tests + scripts. */
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 

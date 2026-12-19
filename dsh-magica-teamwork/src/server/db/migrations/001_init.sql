@@ -1,9 +1,9 @@
 -- dsh-teamwork · 001_init.sql
--- 由 docs/design/db-design.zh.md §4 直接生成，勿手改（改文档后重新抽取）
--- 迁移器会在事务内执行本文件，成功后把 PRAGMA user_version 置为 1
--- 目标：SQLite >= 3.35（依赖 RETURNING 与部分唯一索引）
--- 约定：所有时间列为 TEXT，UTC ISO-8601 毫秒；所有索引显式命名
--- 执行：BEGIN IMMEDIATE; <本文件>; PRAGMA user_version = 1; COMMIT;
+-- Generated directly from docs/design/db-design.zh.md §4; do not edit by hand (re-extract after changing the doc)
+-- The migrator runs this file inside a transaction and sets PRAGMA user_version to 1 on success
+-- Target: SQLite >= 3.35 (relies on RETURNING and partial unique indexes)
+-- Convention: all time columns are TEXT, UTC ISO-8601 milliseconds; all indexes are explicitly named
+-- Execution: BEGIN IMMEDIATE; <this file>; PRAGMA user_version = 1; COMMIT;
 
 CREATE TABLE dsh_teamwork_account (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,7 +52,7 @@ CREATE TABLE dsh_teamwork_project_member (
   CONSTRAINT ck_tw_member_role CHECK (role IN ('owner','manager','member'))
 );
 CREATE UNIQUE INDEX uk_tw_member       ON dsh_teamwork_project_member(project_id, account_id);
--- 每个项目【恰好一个】owner（部分唯一索引，DB 强制）
+-- Each project has [exactly one] owner (partial unique index, enforced by the DB)
 CREATE UNIQUE INDEX uk_tw_member_owner ON dsh_teamwork_project_member(project_id) WHERE role = 'owner';
 CREATE INDEX        idx_tw_member_acct ON dsh_teamwork_project_member(account_id);
 CREATE INDEX        idx_tw_member_pid  ON dsh_teamwork_project_member(project_id);

@@ -8,7 +8,7 @@
  * <issue_comments count="N" issue_id="...">
  *   <reply role="assignee">...</reply>
  *   <comment role="..." by="..." at="..." author="...">body</comment>
- *   <!-- 插件注册的附注节点（例如 <reminder>），与 comment 同级 -->
+ *   <!-- Annotation nodes registered by plugins (e.g. <reminder>), siblings of comment -->
  * </issue_comments>
  * ```
  *
@@ -68,7 +68,7 @@ export function commentsXml(
       lines.push(...interaction)
       continue
     }
-    // 发言人优先取正文前缀里的名字（`[id name HH:mm]`）；云端 author 只是登录账号。
+    // The speaker comes from the name in the body prefix (`[id name HH:mm]`) first; the cloud author is just the login account.
     const speaker = authorOf(comment.body, comment.author)
     const attrs = [
       ...(comment.role === null ? [] : [`role="${comment.role}"`]),

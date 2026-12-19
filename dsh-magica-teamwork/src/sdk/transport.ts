@@ -1,16 +1,16 @@
 /**
- * 传输底座：**一条请求管线**（URL 拼装 / 现签 JWT / 能力闸 / 并发闸 / 超时 / 重试 / 错误归一）。
+ * Transport base: **one request pipeline** (URL assembly / on-the-fly JWT signing / capability gate / concurrency gate / timeout / retry / error normalization).
  *
- * 九个决策点（设计文档 §11）：
- *   ① 能力检查（`/version.endpoints[]` 里没有 → `unsupported`，零请求）
- *   ② `pathOf`：占位符替换 + `encodeURIComponent`，残留 `{` → `internal_error`
- *   ③ 鉴权级别：`public` / `signed` / `admin` / `local`
- *   ④ 请求体投影由调用方（分组方法）做，本层不猜
- *   ⑤ `buildUrl`：query 跳过 `undefined`/`null`/`''`
- *   ⑥ `auth.headers()`：现签 HS256（失败 → `login_required`，零请求）
- *   ⑦ fetch：`AbortSignal.timeout` 由出站句柄造（`timeoutMs` 不是标准 init 字段）
- *   ⑧ 非 2xx 归一：`code` / `status` / `reason` / `body`（截断 2KB）
- *   ⑨ 401 四分支：重签一次 / 修 skew 再试 / 代码 bug / `login_required`
+ * Nine decision points (design doc §11):
+ *   ① capability check (missing from `/version.endpoints[]` → `unsupported`, zero requests)
+ *   ② `pathOf`: substitute placeholders + `encodeURIComponent`; leftover `{` → `internal_error`
+ *   ③ auth level: `public` / `signed` / `admin` / `local`
+ *   ④ request body projection is done by the caller (group methods); this layer does not guess
+ *   ⑤ `buildUrl`: query skips `undefined`/`null`/`''`
+ *   ⑥ `auth.headers()`: sign HS256 on the fly (failure → `login_required`, zero requests)
+ *   ⑦ fetch: `AbortSignal.timeout` is created by the outbound handle (`timeoutMs` is not a standard init field)
+ *   ⑧ non-2xx normalization: `code` / `status` / `reason` / `body` (truncated to 2KB)
+ *   ⑨ 401 four branches: re-sign once / fix skew and retry / code bug / `login_required`
  */
 
 import {
@@ -33,28 +33,28 @@ import type { CastboardAuthLike } from './auth.js'
 import { CastboardAuthError } from './auth.js'
 import { CASTBOARD_BODY_LIMIT, describeHttpFailure, safeText, seg } from './wire.js'
 
-/** 默认超时（与 `CastboardOptions.timeoutMs` 一致） */
+/** Default timeout (consistent with `CastboardOptions.timeoutMs`) */
 export const CASTBOARD_DEFAULT_TIMEOUT_MS = 15_000
-/** 出站并发上限：单 Node 进程 libuv 只有 4 个线程池槽 */
+/** Outbound concurrency cap: a single Node process's libuv has only 4 thread-pool slots */
 export const CASTBOARD_DEFAULT_MAX_CONCURRENCY = 4
-/** 默认重试次数（仅幂等请求） */
+/** Default retry count (idempotent requests only) */
 export const CASTBOARD_DEFAULT_RETRIES = 2
-/** 文件端点最小超时（大文件上传/下载） */
+/** Minimum timeout for file endpoints (large uploads/downloads) */
 export const CASTBOARD_FILE_TIMEOUT_MS = 60_000
 
 export interface CastboardTransportOptions {
-  /** 已归一（含前缀）的 base URL */
+  /** Normalized (prefix included) base URL */
   baseUrl: string
   timeoutMs?: number
   maxConcurrency?: number
   retries?: number
-  /** 注入自定义 fetch（仍会套并发闸与超时） */
+  /** Inject a custom fetch (still wrapped with the concurrency gate and timeout) */
   fetchImpl?: CastboardFetch
-  /** 出站句柄选项（TLS / 代理）；`fetchImpl` 给了就忽略 */
+  /** Outbound handle options (TLS / proxy); ignored when `fetchImpl` is given */
   fetchOptions?: CastboardFetchOptions
   onRequest?: (info: { method: string; path: string; status: number; ms: number }) => void
   auth?: CastboardAuthLike
-  /** 已知能力清单（`/version.endpoints[]`）；`null` = 未探测 */
+  /** Known capability list (`/version.endpoints[]`); `null` = not probed */
   capabilities?: readonly string[] | null
 }
 
@@ -62,10 +62,10 @@ export interface CastboardRequestOptions {
   method?: CastboardHttpMethod
   body?: unknown
   query?: Record<string, string | number | boolean | null | undefined>
-  /** `request()` 用；默认 `signed` */
+  /** Used by `request()`; defaults to `signed` */
   auth?: CastboardAuthMode
   timeoutMs?: number
-  /** 调用方已知本次带业务幂等键 → 允许重试（D15） */
+  /** Caller knows this request carries a business idempotency key → retry allowed (D15) */
   idempotent?: boolean
   headers?: Record<string, string>
 }
@@ -78,11 +78,11 @@ export interface CastboardRawOptions {
   timeoutMs?: number
   idempotent?: boolean
   headers?: Record<string, string>
-  /** 不加默认超时（大文件 / 流式） */
+  /** No default timeout (large files / streaming) */
   noTimeout?: boolean
 }
 
-/** 失败的原始描述（尚未包成信封） */
+/** Raw failure description (not yet wrapped in an envelope) */
 interface AttemptFailure {
   status: number
   code: CastboardErrorCode
@@ -127,22 +127,22 @@ export class CastboardTransport {
       this.ownHandle = handle
       raw = (url, init) => handle.fetch(url, init)
     }
-    // 无论是否注入 fetch 都套闸（INV-4）
+    // Apply the gate whether or not fetch is injected (INV-4)
     this.fetchImpl = createLimitedFetch(raw, this.maxConcurrency)
   }
 
-  /** 更新能力清单（`ops.probe()` 的结果）；`null` = 关闭能力闸 */
+  /** Update the capability list (`ops.probe()` result); `null` = disable the capability gate */
   setCapabilities(endpoints: readonly string[] | null): void {
     this.capabilities = endpoints
   }
 
-  /** 探过能力后，某个端点是否被服务端声明 */
+  /** After probing, whether an endpoint is declared by the server */
   supports(name: CastboardEndpointName): boolean {
     if (this.capabilities === null) return true
     return this.capabilities.includes(endpointCapabilityKey(name))
   }
 
-  /** 按端点表发 JSON 请求 */
+  /** Send a JSON request via the endpoint table */
   async call<T>(
     name: CastboardEndpointName,
     params: Record<string, string | number> = {},
@@ -162,7 +162,7 @@ export class CastboardTransport {
     return this.parseJson<T>(raw.data, endpoint.method, path)
   }
 
-  /** 按端点表发原始请求（自己读 `Response`） */
+  /** Send a raw request via the endpoint table (caller reads `Response` itself) */
   async callRaw(
     name: CastboardEndpointName,
     params: Record<string, string | number> = {},
@@ -180,7 +180,7 @@ export class CastboardTransport {
     })
   }
 
-  /** 逃生口：按裸路径发 JSON（端点表之外，同 host） */
+  /** Escape hatch: send JSON to a bare path (outside the endpoint table, same host) */
   async request<T>(path: string, options: CastboardRequestOptions = {}): Promise<CastboardResult<T>> {
     const method = options.method ?? 'GET'
     const raw = await this.perform(path, {
@@ -193,7 +193,7 @@ export class CastboardTransport {
     return this.parseJson<T>(raw.data, method, path)
   }
 
-  /** 逃生口：按裸路径发原始请求 */
+  /** Escape hatch: send a raw request to a bare path */
   async raw(path: string, options: CastboardRawOptions = {}): Promise<CastboardResult<Response>> {
     const method = options.method ?? 'GET'
     return this.perform(path, {
@@ -204,7 +204,7 @@ export class CastboardTransport {
     })
   }
 
-  /** 回收出站句柄（幂等、不抛） */
+  /** Dispose the outbound handle (idempotent, never throws) */
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
@@ -217,7 +217,7 @@ export class CastboardTransport {
     }
   }
 
-  // ── 内部 ────────────────────────────────────────────────────────────────
+  // ── Internal ─────────────────────────────────────────────────────────────
 
   private unsupported(name: CastboardEndpointName): CastboardFail {
     castboardLog('warn', 'sdk-unsupported', name)
@@ -228,7 +228,7 @@ export class CastboardTransport {
     })
   }
 
-  /** 占位符替换 + 编码；残留 `{` → `internal_error`（不让字面量打到服务端） */
+  /** Substitute placeholders + encode; leftover `{` → `internal_error` (never let a literal reach the server) */
   private pathOf(path: string, params: Record<string, string | number>): string | CastboardFail {
     let out = path
     for (const [key, value] of Object.entries(params)) {
@@ -477,7 +477,7 @@ export class CastboardTransport {
     return { ok: false, failure }
   }
 
-  /** 401/403 分支：刷新 headers 后只重试一次。返回 `null` = 交给上层归一。 */
+  /** 401/403 branch: refresh headers and retry once. Returns `null` = let the upper layer normalize. */
   private async handleAuthFailure(
     failure: AttemptFailure,
     url: string,
@@ -540,7 +540,7 @@ export class CastboardTransport {
     }
   }
 
-  /** 直连 fetch（无默认超时；TLS/代理句柄下走 `fetchDirect`） */
+  /** Direct fetch (no default timeout; uses `fetchDirect` under the TLS/proxy handle) */
   private async fetchDirect(url: string, init: CastboardFetchInit): Promise<Response> {
     if (this.ownHandle !== null) return this.ownHandle.fetchDirect(url, init)
     return this.fetchImpl(url, init)
@@ -555,7 +555,7 @@ export class CastboardTransport {
     try {
       return castboardOk(response.status, JSON.parse(text) as T)
     } catch {
-      // 非 JSON 但 2xx：把文本原样给调用方（网关 HTML 之类）
+      // Non-JSON but 2xx: return the text to the caller as-is (gateway HTML etc.)
       return castboardOk(response.status, text as unknown as T)
     }
   }

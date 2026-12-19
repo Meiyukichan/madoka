@@ -1,11 +1,11 @@
 /**
- * 内网出站 fetch：scoped TLS + 代理感知 + 超时 + 并发限制。
+ * Private-network outbound fetch: scoped TLS + proxy awareness + timeouts + concurrency limits.
  *
- * 为什么不用 `ctx.web.fetch`：官方 provider 只放行**公网单播**地址（SSRF 防护），
- * 企业内网自签证书 / 内网域名 / 必须走代理的端点全部连不上。
+ * Why not `ctx.web.fetch`: the official provider only allows **public unicast** addresses (SSRF protection),
+ * so self-signed certificates, private domains, and endpoints that require a proxy all fail to connect.
  *
- * `undici` 必须**惰性**加载（三层：子路径解耦 -> 依赖声明 -> `createRequire` 推到调用期）。
- * 本包把 host 打成单文件 `lib/index.js`，所以第三层最关键：`undici` 在构建里必须是 external。
+ * `undici` must be loaded **lazily** (three layers: subpath decoupling -> dependency declaration -> `createRequire` deferred to call time).
+ * This package builds the host into a single `lib/index.js`, so the third layer matters most: `undici` must be external in the build.
  *
  * @module dsh-magica-spellbook/core/net
  */
@@ -16,7 +16,7 @@ import type { Agent } from 'undici'
 
 type UndiciModule = typeof import('undici')
 
-/** 请求选项（undici `fetch` 的子集；不给 redirect / dispatcher / duplex）。 */
+/** Request options (a subset of undici `fetch`; no redirect / dispatcher / duplex). */
 export interface ProxyFetchInit {
   method?: string
   headers?: Record<string, string>
@@ -25,12 +25,13 @@ export interface ProxyFetchInit {
   timeoutMs?: number
 }
 
-/** 构造选项。 */
+/** Construction options. */
 export interface ProxyFetchOptions {
-  /** 默认超时；缺省 30 000 ms。 */
+  /** Default timeout; 30 000 ms when omitted. */
   defaultTimeoutMs?: number
   /**
-   * 放宽 TLS 校验（企业内网自签）。缺省 `true`：内网开箱可用；要严格校验传 `false`。
+   * Relax TLS verification (for self-signed certificates on private networks). Defaults to `true` so private
+   * networks work out of the box; pass `false` for strict verification.
    *
    * The agent is scoped to this handle, so the relaxation never touches the process-wide
    * `NODE_TLS_REJECT_UNAUTHORIZED`.
@@ -38,7 +39,7 @@ export interface ProxyFetchOptions {
   insecure?: boolean
 }
 
-/** 出站句柄。 */
+/** Outbound handle. */
 export interface ProxyFetchHandle {
   fetch(url: string, init?: ProxyFetchInit): Promise<Response>
   configuredProxy(): string | null
@@ -80,14 +81,15 @@ function proxyFromEnv(): { http: string | null; https: string | null } {
 }
 
 /**
- * 造一个内网出站句柄（同步）。
- * @param options - 超时与 TLS 策略。
+ * Create a private-network outbound handle (synchronous).
+ * @param options - Timeout and TLS policy.
  */
 export function createProxyFetch(options: ProxyFetchOptions = {}): ProxyFetchHandle {
   const defaultTimeoutMs = options.defaultTimeoutMs ?? 30_000
-  // 内网优先可用：缺省放宽证书校验（企业内网自签 IDaaS / InferHub 是常态），
-  // 需要严格校验的调用方显式传 `insecure: false`。放宽只作用于本句柄自己的 Agent，
-  // 不改全局 `NODE_TLS_REJECT_UNAUTHORIZED`。
+  // Prioritize private-network usability: relax certificate verification by default (self-signed certificates
+  // on self-hosted SSO / internal model gateway endpoints are common); callers that need strict verification
+  // pass `insecure: false`. The relaxation only affects this handle's own Agent and never touches the global
+  // `NODE_TLS_REJECT_UNAUTHORIZED`.
   const rejectUnauthorized = !(options.insecure ?? true)
   const undiciModule = undici()
   const insecureAgent = new undiciModule.Agent({ connect: { rejectUnauthorized } })
@@ -97,14 +99,14 @@ export function createProxyFetch(options: ProxyFetchOptions = {}): ProxyFetchHan
   let disposed = false
 
   function currentProxy(): string | null {
-    // 对外暴露（诊断）仍报"有没有代理"；分档判断在 dispatcherFor 内部做
+    // Externally (for diagnostics) still report "is there a proxy"; per-protocol selection happens inside dispatcherFor
     const env = proxyFromEnv()
     return env.https ?? env.http
   }
 
   function dispatcherFor(): Agent {
-    // http 与 https 分档（c.md:497-499）：只设 http_proxy 时，http:// 出站要走它，
-    // https:// 走直连。早前两档都塞 `.https`，http_proxy 从未被消费。
+    // Handle http and https separately (c.md:497-499): if only http_proxy is set, http:// outbound requests use it
+    // and https:// connects directly. Previously both used `.https`, so http_proxy was never consumed.
     const env = proxyFromEnv()
     if (env.http === null && env.https === null) return insecureAgent
     proxyAgent ??= new undiciModule.EnvHttpProxyAgent({
@@ -121,8 +123,8 @@ export function createProxyFetch(options: ProxyFetchOptions = {}): ProxyFetchHan
     direct = false,
   ): Promise<Response> {
     if (disposed) throw new Error('proxy-fetch: handle already disposed')
-    // `insecureFetch` 的语义是"**始终直连**"（内网自签证书场景常伴随不可用代理）：
-    // 配了 https_proxy 也绝不能把它送进代理，否则语义丢失（C-198 回归）。
+    // `insecureFetch` means **always connect directly** (self-signed private-network setups often have an unusable proxy):
+    // even with https_proxy configured it must never go through the proxy, or the semantics break (C-198 regression).
     const dispatcher = direct ? insecureAgent : dispatcherFor()
     const signals: AbortSignal[] = []
     if (useTimeout) signals.push(AbortSignal.timeout(init?.timeoutMs ?? defaultTimeoutMs))
@@ -143,7 +145,7 @@ export function createProxyFetch(options: ProxyFetchOptions = {}): ProxyFetchHan
   return {
     fetch: (url, init) => fetchImpl(url, init, true),
     configuredProxy: currentProxy,
-    // 流式长响应不能被总超时掐断：该入口不加默认超时，且**始终直连**
+    // Long streaming responses must not be cut off by an overall timeout: this entry adds no default timeout and **always connects directly**
     insecureFetch: (url, init) => fetchImpl(url, init, false, true),
     insecureAgent,
     insecureHttpsAgent,
@@ -154,21 +156,21 @@ export function createProxyFetch(options: ProxyFetchOptions = {}): ProxyFetchHan
         await insecureAgent.close()
         if (proxyAgent !== undefined) await proxyAgent.close()
       } catch {
-        // 关闭失败不影响后续流程
+        // A failed close does not affect later cleanup
       }
       try {
         insecureHttpsAgent.destroy()
       } catch {
-        // 同上
+        // Same as above
       }
     },
   }
 }
 
 /**
- * 给任意 fetch 加并发上限（不要在单进程里无上限并发：libuv 只有 4 个线程池槽）。
- * @param fetcher - 原始 fetch。
- * @param concurrency - 并发数（向下取整、下限 1）。
+ * Cap concurrency for any fetch (do not run unbounded concurrency in one process: libuv has only 4 thread-pool slots).
+ * @param fetcher - Original fetch.
+ * @param concurrency - Concurrency limit (rounded down, minimum 1).
  */
 export function createLimitedFetch<T>(
   fetcher: (url: string, init?: T) => Promise<Response>,

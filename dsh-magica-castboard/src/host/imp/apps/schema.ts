@@ -1,16 +1,17 @@
 /**
- * 助手应用的字段约定与校验。
+ * Field conventions and validation for assistant apps.
  *
- * `appId` 是 UUID v4、创建时生成一次、永不变，且**参与路径**（库目录 = `partner/<appId>/`）。
+ * `appId` is a UUID v4, generated once at creation and never changed, and it **takes part in
+ * paths** (library dir = `partner/<appId>/`).
  *
  * @module dsh-magica-castboard/host/imp/apps/schema
  */
 export const APPS_VERSION = 1 as const
 
 export interface ImpAccount {
-  /** 平台侧机器人账号。 */
+  /** Platform-side bot account. */
   readonly bot: string
-  /** 主人账号：建 issue 时的 assignee / assigner。 */
+  /** Owner account: the assignee / assigner when creating issues. */
   readonly owner: string
 }
 
@@ -25,7 +26,7 @@ export interface ImpApp {
   readonly updatedAt: number
 }
 
-/** 对外视图：元数据 + 库根绝对路径。 */
+/** External view: metadata + absolute library root path. */
 export interface ImpAppView extends ImpApp {
   readonly libraryDir: string
 }
@@ -35,19 +36,20 @@ export interface CreateAppInput {
   readonly label?: string
   readonly templateId: string
   /**
-   * 主人账号。接入插件通常不知道共享库账号，可以省略：省略时留空，
-   * 建 issue 时用共享库自己的账号兜底（`IssueGateway.ownerAccount()`）。
+   * Owner account. Integration plugins usually do not know the shared-library account and may
+   * omit it: it is then left empty, and issue creation falls back to the shared library's own
+   * account (`IssueGateway.ownerAccount()`).
    */
   readonly account?: ImpAccount
   readonly persona?: string
-  /** 一般不用传：迁移旧数据时才显式指定 UUID。 */
+  /** Normally not needed: pass the UUID explicitly only when migrating old data. */
   readonly appId?: string
 }
 
 export interface InitReport {
-  /** 从 scaffold 复制了哪些相对路径。 */
+  /** Which relative paths were copied from the scaffold. */
   readonly copied: readonly string[]
-  /** 是否写入了 `persona/person.md`。 */
+  /** Whether `persona/person.md` was written. */
   readonly personaWritten: boolean
 }
 
@@ -73,7 +75,7 @@ const NAME_MAX = 40
 const LABEL_MAX = 40
 const FORBIDDEN_NAME = /[/\\:*?"<>|]/
 
-/** 名字：去空白后 1..40 字符，禁控制字符与路径分隔符。 */
+/** Name: trimmed 1..40 characters, no control characters or path separators. */
 export function validName(name: unknown): name is string {
   if (typeof name !== 'string') return false
   const text = name.trim()
@@ -82,7 +84,7 @@ export function validName(name: unknown): name is string {
   return !hasControlChars(text)
 }
 
-/** 标签：≤40 字符、单行（它进会话标题）。 */
+/** Tag: ≤40 characters, single line (it goes into the session title). */
 export function validLabel(label: unknown): label is string {
   if (typeof label !== 'string') return false
   const text = label.trim()
@@ -90,7 +92,7 @@ export function validLabel(label: unknown): label is string {
   return !/[\r\n]/.test(text) && !hasControlChars(text)
 }
 
-/** 名字唯一性不区分大小写（Windows 上 `LiHua` 与 `lihua` 看起来就是同一个）。 */
+/** Name uniqueness is case-insensitive (on Windows `LiHua` and `lihua` look identical). */
 export function nameKey(name: string): string {
   return name.trim().toLowerCase()
 }

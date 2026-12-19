@@ -43,7 +43,7 @@ export interface CastboardInteractionsFace {
 
 export interface CastboardService {
   readonly interactions: CastboardInteractionsFace
-  /** 插件给评论挂结构化附注的窄面；渲染时作为 `<comment>` 的同级节点。 */
+  /** Narrow face for plugins to attach structured annotations to comments; rendered as siblings of `<comment>`. */
   readonly comments?: CommentAnnotationsFace
 }
 

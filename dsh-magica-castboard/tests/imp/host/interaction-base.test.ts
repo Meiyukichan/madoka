@@ -1,5 +1,6 @@
 /**
- * 交互接口的默认 base URL：路径写死（castboard 挂载前缀），origin 取本机 web 服务。
+ * Default base URL for the interaction API: the path is fixed (castboard mount prefix),
+ * and the origin comes from the local web server.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'

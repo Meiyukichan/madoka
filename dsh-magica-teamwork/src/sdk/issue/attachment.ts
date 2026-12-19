@@ -1,8 +1,8 @@
 /**
- * issue.attachment（C11 / C12）：挂附件关系与查询。
+ * issue.attachment (C11 / C12): attachment relations and queries.
  *
- * 身份 = `targetType(issue|comment) + targetId + role(assigner|assignee)`；
- * **不做任何门面值翻译**（线上值就是对外值），输入/输出之类的语义由调用方自己解释。
+ * Identity = `targetType(issue|comment) + targetId + role(assigner|assignee)`;
+ * **no facade value translation** (online values are the external values); semantics like input/output are up to the caller.
  */
 
 import type { CastboardTransport } from '../transport.js'
@@ -19,7 +19,7 @@ import { checkIssueId, pick } from '../wire.js'
 
 const ATTACHMENT_KEYS = ['targetType', 'targetId', 'fileId', 'role', 'fileName', 'description'] as const
 
-/** 查附件入参：`role` 省略 = 两种角色都要 */
+/** Attachment query input: `role` omitted = both roles */
 export interface CastboardAttachmentListInput {
   targetType: CastboardAttachmentTargetType
   targetId: string
@@ -27,9 +27,9 @@ export interface CastboardAttachmentListInput {
 }
 
 /**
- * `targetId` 校验：
- *  - `issue` 复用 issueId 规则（1..100，不含控制字符，不允许首尾空白）；
- *  - `comment` 是评论幂等键，只要求非空且 ≤100（与 DB 无长度约束对齐）。
+ * `targetId` validation:
+ *  - `issue` reuses the issueId rule (1..100, no control characters, no leading/trailing whitespace);
+ *  - `comment` is the comment idempotency key, only required non-empty and ≤100 (aligned with the DB having no length constraint).
  */
 function checkTargetId(
   targetType: CastboardAttachmentTargetType,
@@ -52,7 +52,7 @@ function checkTargetId(
 export class CastboardAttachmentApi {
   constructor(private readonly transport: CastboardTransport) {}
 
-  /** C11 `POST /issues/attachments/batch`：批量挂附件（整批原子，按 `(targetType,targetId,fileId)` upsert） */
+  /** C11 `POST /issues/attachments/batch`: batch attach files (atomic per batch, upsert by `(targetType,targetId,fileId)`) */
   async add(batch: readonly CastboardAttachmentInput[]): Promise<CastboardResult<{ count: number }>> {
     if (batch.length === 0) return castboardOk(200, { count: 0 })
     const body: Record<string, unknown>[] = []
@@ -94,7 +94,7 @@ export class CastboardAttachmentApi {
     return castboardOk(result.status, { count: typeof result.data?.count === 'number' ? result.data.count : 0 })
   }
 
-  /** C12b `GET /attachments?targetType=&targetId=&role=`：按目标查附件（行原样返回） */
+  /** C12b `GET /attachments?targetType=&targetId=&role=`: query attachments by target (rows returned as-is) */
   async list(input: CastboardAttachmentListInput): Promise<CastboardResult<CastboardAttachment[]>> {
     if (!isCastboardAttachmentTargetType(input.targetType)) {
       return castboardFail({

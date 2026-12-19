@@ -1,7 +1,7 @@
 /**
- * 探针：给定飞书 open_id / chat_id，挨个试「能不能拿到用户名」，把**完整返回体**打出来。
+ * Probe: given a Feishu open_id / chat_id, try each "can we get the username" endpoint and print the **full response body**.
  *
- * 用法：node --experimental-strip-types tools/probe-names.mjs
+ * Usage: node --experimental-strip-types tools/probe-names.mjs
  */
 import { join } from 'node:path'
 import { homedir } from 'node:os'
@@ -10,10 +10,10 @@ const root = join(homedir(), '.dsh', 'storages', 'lark')
 const { LarkAppsStore } = await import('../src/store/apps.ts')
 const { LarkClient } = await import('../src/lark/client.ts')
 
-const appId = 'cli_ab9ba6dc223a1bf4'
-const openId = 'ou_6986872c5cd75fc5378254ce89c1dfdc'
-const dmChat = 'oc_1fef22db5c0023df6a512af3c436ae5b'
-const otherChat = 'oc_65a05319d963b2544f16361568463cba'
+const appId = process.env['LARK_APP_ID'] ?? 'cli_example'
+const openId = process.env['LARK_OPEN_ID'] ?? 'ou_example'
+const dmChat = process.env['LARK_CHAT_ID'] ?? 'oc_example'
+const otherChat = process.env['LARK_OTHER_CHAT_ID'] ?? 'oc_example_other'
 
 const secret = new LarkAppsStore(root).secretOf(appId)
 const client = new LarkClient({ baseUrl: 'https://open.feishu.cn', appId, appSecret: secret })

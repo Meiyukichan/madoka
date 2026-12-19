@@ -1,5 +1,5 @@
 /**
- * lark 应用运行时：每个应用一条长连接（多助手并存）。
+ * lark app runtime: one long connection per app (multiple assistants coexist).
  *
  * @module dsh-magica-imp-lark/runtime
  */

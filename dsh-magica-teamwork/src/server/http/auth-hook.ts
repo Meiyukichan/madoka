@@ -6,14 +6,14 @@ import type { AppContext } from '../context.js'
 declare module 'fastify' {
   interface FastifyRequest {
     user?: CurrentUser
-    /** F1 的原始字节流（application/octet-stream） */
+    /** F1 raw byte stream (application/octet-stream) */
     rawBody?: NodeJS.ReadableStream
   }
 }
 
 export type AuthLevel = 'public' | 'signed' | 'administrator'
 
-/** 生成 preHandler：`signed` 只要求登录，`administrator` 再判全局角色 */
+/** Build a preHandler: `signed` only requires login; `administrator` also checks the global role */
 export function authHook(ctx: AppContext, level: AuthLevel) {
   if (level === 'public') return undefined
   return async function preHandler(req: FastifyRequest, _reply: FastifyReply): Promise<void> {
@@ -24,13 +24,13 @@ export function authHook(ctx: AppContext, level: AuthLevel) {
   }
 }
 
-/** 路由里取当前用户（已由 preHandler 保证存在） */
+/** Get the current user in a route (guaranteed present by preHandler) */
 export function userOf(req: FastifyRequest): CurrentUser {
   if (!req.user) throw new Error('路由缺少鉴权 preHandler（这是代码 bug）')
   return req.user
 }
 
-/** 客户端 IP（只信任直连地址；本服务默认只绑回环） */
+/** Client IP (only trust the direct address; this service binds loopback by default) */
 export function ipOf(req: FastifyRequest): string {
   return req.ip ?? req.socket.remoteAddress ?? 'unknown'
 }

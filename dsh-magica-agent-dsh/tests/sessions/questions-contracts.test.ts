@@ -29,8 +29,8 @@ function hold(
 }
 
 /**
- * 不 await 的挂起提问：afterEach 的 resetQuestions（或注销接管）会以 ASK_ABORTED reject 它。
- * 这里挂一个 noop catch，避免它冒成 unhandledRejection 把整轮测试判失败。
+ * A held question that is not awaited: afterEach's resetQuestions (or uninstalling the takeover) rejects it with ASK_ABORTED.
+ * Attach a noop catch here so it does not surface as an unhandledRejection and fail the whole test run.
  */
 function abandon(held: Promise<unknown>): void {
   held.catch(() => {})

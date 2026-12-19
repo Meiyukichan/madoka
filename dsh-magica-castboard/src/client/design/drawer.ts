@@ -1,6 +1,6 @@
-/** drawer 区段的样式（由 design/index.ts 按顺序拼接）。 */
+/** Styles for the drawer section (concatenated in order by design/index.ts). */
 export const DRAWER_CSS = String.raw`
-/* ── 详情抽屉 ─────────────────────────────────────────────────────── */
+/* ── Detail drawer ───────────────────────────────────────────────── */
 .lt-drawer { position: absolute; top: 0; bottom: 0; right: 0; z-index: 4; display: flex; flex-direction: column; overflow: hidden; width: min(987px, 92%); min-width: 440px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 14px; background: var(--dsw-alias-bg-layer-1); padding: 0; box-shadow: var(--dsw-elevation-prominent); animation: lt-drawer-in .16s ease-out; }
 @keyframes lt-drawer-in { from { transform: translateX(14px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .lt-drawer { animation: none; } }

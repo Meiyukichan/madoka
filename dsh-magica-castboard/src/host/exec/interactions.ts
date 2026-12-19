@@ -15,16 +15,17 @@ import type { InteractionQuestionAnswerItem } from '../../shared/interaction-pro
 export type InteractionKind = 'approval' | 'question'
 
 /**
- * 外部来源（助手宿主）的 id 前缀。
+ * Id prefix for external sources (assistant host).
  *
- * 认领方生成 id 时就带上它；这里据此把答复路由回认领方，而不是交给 spellbook 的 face。
+ * The claimant includes it when minting the id; here it routes the answer back to the claimant
+ * instead of spellbook's face.
  */
 export const EXTERNAL_ID_PREFIX = 'native:'
 
-/** 关闭结果；`answered` 表示有人答过，具体是否 apply 仍以 source host 为准。 */
+/** Close result; `answered` means someone answered, but whether it is applied still depends on the source host. */
 export type InteractionOutcome = 'answered' | 'cancelled' | 'expired' | 'reporting_disabled' | 'unknown'
 
-/** `refresh` 的成败；`ok:false` 时调用方必须整拍跳过，不能把旧 cache 当“没有 pending”。 */
+/** Whether `refresh` succeeded; on `ok:false` the caller must skip the whole tick and must not treat the old cache as "no pending". */
 export interface InteractionRefresh {
   items: readonly PendingInteraction[]
   ok: boolean
@@ -69,33 +70,35 @@ export interface InteractionFace {
 }
 
 /**
- * 同包内其它子系统（助手宿主）认领的待决项。
+ * Pending items claimed by other subsystems in the same package (assistant host).
  *
- * 一份数据、多个入口：这些条目与 `face` 的条目合并进同一份 `cache`，于是会话内卡片、
- * 交互总览、侧栏徽标、飞书卡片看到的是同一批东西；应答也走同一组方法，谁先答谁生效
- * （`settle()` 把 cache 里那条删掉，另一边下一拍自然消失）。
+ * One dataset, multiple entry points: these entries merge with `face`'s into the same `cache`,
+ * so session cards, the interaction overview, the sidebar badge, and chat cards all see the
+ * same items; answers use the same methods and the first answer wins (`settle()` deletes the
+ * entry from the cache and the other side disappears on the next tick).
  */
 export interface ExternalInteractionSource {
-  /** 当前认领的待决项（提问）。 */
+  /** Currently claimed pending items (questions). */
   list(): Promise<readonly PendingInteraction[]>
-  /** 回答一条；`false` 表示已经不在待决表里（别处答掉了）。 */
+  /** Answer one; `false` means it is no longer pending (answered elsewhere). */
   answer(id: string, answer: string, selected?: readonly string[]): Promise<boolean>
   cancel(id: string): Promise<boolean>
 }
 
 export interface InteractionDeps {
   face?: InteractionFace
-  /** 助手宿主认领的待决项；与 `face` 并列，缺省表示没有。 */
+  /** Pending items claimed by the assistant host; parallel to `face`, absent means none. */
   external?: ExternalInteractionSource
   now: () => number
   /** Fallback used to attach interactions to cards when they carry no taskId. */
   taskIdOfSession?: (sessionId: string) => string | undefined
   /**
-   * 这条待决项是不是「我们自己的」：按 issue → link.assigneeSessionId → sessionId 比对，
-   * 与 reporter 的 `reportable()` 同一套规则。
+   * Whether this pending item is "ours": compared by issue → link.assigneeSessionId → sessionId,
+   * the same rules as the reporter's `reportable()`.
    *
-   * 没有它，imp 只能用自己的会话路由判断归属；审批常常先于会话登记到达，
-   * 会被误判成别人的、一直挂在面板上。缺省视为自己的（保留旧行为）。
+   * Without it imp can only use its own session routing to judge ownership; approvals often
+   * arrive before the session is registered and would be misjudged as someone else's, sticking
+   * on the panel. Defaults to ours (preserves old behavior).
    */
   ownsInteraction?: (item: { sessionId: string; taskId?: string }) => boolean
 }
@@ -103,7 +106,7 @@ export interface InteractionDeps {
 export class InteractionService {
   private readonly deps: InteractionDeps
   private cache: PendingInteraction[] = []
-  /** 本地已观察到的关闭结果；只写第一次，重启后丢失，由 projection 兜底。 */
+  /** Locally observed close result; written only the first time, lost on restart, with projection as fallback. */
   private readonly outcomes = new Map<string, InteractionOutcome>()
 
   constructor(deps: InteractionDeps) {
@@ -116,8 +119,8 @@ export class InteractionService {
   }
 
   /**
-   * 带成败的刷新：reporter/coordinator 只能在这返回 `ok:true` 时做 diff，
-   * 否则一次读失败会把全部 pending 误判成 completed。
+   * Refresh with success/failure: reporter/coordinator may diff only when this returns `ok:true`,
+   * otherwise one failed read would mark all pending as completed.
    */
   async refreshResult(): Promise<InteractionRefresh> {
     const face = this.deps.face
@@ -138,8 +141,8 @@ export class InteractionService {
           ...item,
           taskId: item.taskId ?? this.deps.taskIdOfSession?.(item.sessionId),
         }))
-        // 只保留「这条 issue 的执行会话就是它」的待决项：
-        // 归属判错会让别的会话的审批被当成我们的（面板常亮 / 被误拒）。
+        // Keep only pending items whose execution session for this issue is this one:
+        // a wrong ownership decision makes another session's approval look like ours (panel always lit / wrongly rejected).
         .filter(item => this.deps.ownsInteraction?.(item) ?? true)
       return { items: this.cache, ok: true }
     } catch (error) {
@@ -161,7 +164,7 @@ export class InteractionService {
     this.cache = this.cache.filter(item => item.id !== id)
   }
 
-  /** 记录一次关闭结果；先到先得，不覆盖 `answerRemote` 写入的 answered。 */
+  /** Record a close result; first come first served, never overwriting `answered` written by `answerRemote`. */
   noteOutcome(id: string, outcome: InteractionOutcome): void {
     if (id === '' || this.outcomes.has(id)) return
     this.outcomes.set(id, outcome)
@@ -171,7 +174,7 @@ export class InteractionService {
     return this.outcomes.get(id)
   }
 
-  /** 取走结果（Coordinator 发 completed 后调用）。 */
+  /** Take the result (called after the Coordinator sends completed). */
   takeOutcome(id: string): InteractionOutcome | undefined {
     const outcome = this.outcomes.get(id)
     this.outcomes.delete(id)
@@ -195,7 +198,7 @@ export class InteractionService {
   async answerQuestion(id: string, answer: string, selected?: readonly string[]): Promise<boolean> {
     const target = this.cache.find(item => item.id === id && item.kind === 'question')
     if (target === undefined) return false
-    // 助手宿主认领的提问：它自己握着答案通道，转给它结算。
+    // A question claimed by the assistant host: it holds the answer channel itself; hand it over to settle.
     const external = this.deps.external
     if (external !== undefined && this.isExternal(id)) {
       const accepted = await external.answer(id, answer ?? '', selected)
@@ -215,9 +218,10 @@ export class InteractionService {
   }
 
   /**
-   * 这条 id 是不是外部来源的。
+   * Whether this id comes from an external source.
    *
-   * 认领方已经写好了前缀（助手宿主用 `native:`），这里只比对；没有外部来源时恒为 false。
+   * The claimant already wrote the prefix (the assistant host uses `native:`); this only
+   * compares it; always false when there is no external source.
    */
   private isExternal(id: string): boolean {
     return this.deps.external !== undefined && id.startsWith(EXTERNAL_ID_PREFIX)

@@ -1,15 +1,15 @@
 /**
- * 用飞书官方 SDK 的扫码建应用流程（OAuth 2.0 Device Authorization Grant）创建一个机器人应用。
+ * Create a bot app using the official Feishu SDK's QR-scan app creation flow (OAuth 2.0 Device Authorization Grant).
  *
- * 流程（与 dsh-im 的 RegistrationManager 相同）：
+ * Flow (same as dsh-im's RegistrationManager):
  *   registerApp({ addons, appPreset, onQRCodeReady, onStatusChange })
- *   → 打印二维码/链接 → 用户用飞书扫码并确认 → 返回 client_id / client_secret
+ *   → print QR code/link → user scans and confirms in Feishu → returns client_id / client_secret
  *
- * 输出：
- *   docs/research/qr.png        二维码（可直接扫码）
- *   .lark-app.json              凭据（git 忽略；只含 appId/appSecret）
+ * Output:
+ *   docs/research/qr.png        QR code (scannable directly)
+ *   .lark-app.json              credentials (git-ignored; contains only appId/appSecret)
  *
- * 用法：node tools/create-lark-app.mjs
+ * Usage: node tools/create-lark-app.mjs
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -27,30 +27,30 @@ try {
   existing = undefined
 }
 
-// dsh-im 的 REQUIRED_TENANT_SCOPES（收消息必需项）：
-// 没有 p2p_msg / group_at_msg，平台不会推送单聊与群 @ 消息。
+// dsh-im's REQUIRED_TENANT_SCOPES (required for receiving messages):
+// without p2p_msg / group_at_msg, the platform does not push direct or group @ messages.
 const addons = {
-  // 只建最小底座（机器人能力），再增量加权限/事件/回调
+  // Build only the minimal base (bot capability), then add permissions/events/callbacks incrementally
   preset: false,
   scopes: {
     tenant: [
-      // 单聊
+      // Direct messages
       'im:message.p2p_msg:readonly',
-      // 群里 @ 机器人
+      // @ mentions of the bot in groups
       'im:message.group_at_msg:readonly',
-      // 其他机器人 @ 当前机器人
+      // Other bots @ mentioning the current bot
       'im:message.group_at_msg.include_bot:readonly',
-      // 群里所有消息（敏感权限，需管理员审批）
+      // All group messages (sensitive permission; needs admin approval)
       'im:message.group_msg',
-      // 读取用户消息里的图片/文件
+      // Read images/files in user messages
       'im:message:readonly',
-      // 以机器人身份发送
+      // Send as the bot
       'im:message:send_as_bot',
-      // 上传/下载资源
+      // Upload/download resources
       'im:resource',
-      // 读群信息
+      // Read group info
       'im:chat:readonly',
-      // 卡片实体（可选：卡片 id、流式/局部更新、cardkit）
+      // Card entities (optional: card id, streaming/partial update, cardkit)
       'cardkit:card:write',
     ],
   },
@@ -76,11 +76,11 @@ const result = await Lark.registerApp({
   onQRCodeReady: (info) => {
     console.log(`[qr_ready] url=${info.url}`)
     console.log(`[qr_ready] expireIn=${String(info.expireIn)}s`)
-    // 终端二维码（方便直接看日志）
+    // Terminal QR code (easy to read directly from logs)
     void QRCode.toString(info.url, { type: 'terminal', small: true })
       .then((ascii) => { console.log(ascii) })
       .catch(() => undefined)
-    // PNG 二维码（给用户扫码）
+    // PNG QR code (for the user to scan)
     void QRCode.toFile(pngPath, info.url, { width: 420, margin: 1 })
       .then(() => { console.log(`[qr_ready] png=${pngPath}`) })
       .catch((error) => { console.log(`[qr_ready] png failed: ${String(error)}`) })

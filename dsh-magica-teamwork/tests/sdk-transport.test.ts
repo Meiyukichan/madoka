@@ -1,8 +1,8 @@
 /**
- * 请求管线（传输层）：能力闸 / 鉴权级别 / 现签 / 401 四分支 / 重试 / 并发闸 / 归一。
+ * Request pipeline (transport layer): capability gate / auth level / on-the-spot signing / four 401 branches / retry / concurrency gate / normalization.
  *
- * 全部用注入的 mock fetch，不碰真服务。
- * 对应设计文档 §16.2。
+ * Everything uses an injected mock fetch and never touches a real service.
+ * Corresponds to design doc §16.2.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

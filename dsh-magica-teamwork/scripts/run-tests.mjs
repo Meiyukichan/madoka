@@ -1,10 +1,10 @@
 /**
- * 测试入口：用 node:test 的编程式 API 跑 `lib-tests/tests/*.test.js`。
+ * Test entry: run `lib-tests/tests/*.test.js` through node:test's programmatic API.
  *
- * 为什么不用 `node --test <glob>`：
- *  - Windows 的 cmd/无 glob 展开，`--test` 拿到字面量通配符会报错
- *  - `--test` 默认每个文件一个子进程，本机沙箱下 spawn 会 EPERM
- * 这里用 `isolation: 'none'` 在**同一进程**内跑完全部用例。
+ * Why not `node --test <glob>`:
+ *  - Windows cmd does not expand globs, so `--test` receives a literal wildcard and errors
+ *  - `--test` spawns one child process per file by default, and spawn hits EPERM under this machine's sandbox
+ * Here we use `isolation: 'none'` to run every case in the **same process**.
  */
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'

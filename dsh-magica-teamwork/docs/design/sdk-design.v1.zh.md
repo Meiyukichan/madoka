@@ -145,7 +145,7 @@ ChaCha20-Poly1305 同样可接受，选 AES-GCM 是因为 x86 有 AES-NI 硬件�
 
 ```ts
 import { TeamworkClient, CredentialStore, TeamworkError } from '@meiyukichan/dsh-teamwork'
-import { startServer } from '@meiyukichan/dsh-teamwork/server'   // 只有服务端要 import
+import { startServer } from '@meiyukichan/dsh-teamwork/server'   // only the server side needs this import
 ```
 
 `exports` 见服务端文档 §2.1；SDK 入口**不 import 任何 `node:http` / `node:sqlite`**（用 `import type` 隔离类型），
@@ -156,39 +156,39 @@ import { startServer } from '@meiyukichan/dsh-teamwork/server'   // 只有服务
 ```ts
 const tw = await TeamworkClient.create({
   baseUrl: 'http://127.0.0.1:3939/dsh-teamwork/v1',
-  // home 缺省 = $DSH_TEAMWORK_HOME ?? ~/.dsh/storages/teamwork
+  // home defaults to $DSH_TEAMWORK_HOME ?? ~/.dsh/storages/teamwork
 })
 
-// 首次：注册 / 登录（服务端回 accountToken → SDK 立刻签名 + 加密落盘 → 再返回）
+// first run: register / login (server returns accountToken → SDK signs immediately + encrypts to disk → returns)
 await tw.register({ accountId: 'meiyuki@team', password: '...', displayName: 'めゆき' })
 
-// 之后：create() 已自动从凭据文件恢复登录态，直接调用
+// afterwards: create() restores the session from the credential file automatically; call directly
 const issues = await tw.issues.list({ status: 'pending', pageSize: 50 })
 
-// 3 天后 exp 过期：SDK 下次请求自动用新 exp 现签（纯本地操作，调用方无感）
-// （只有在「改过密码 / 账号被禁用」时才需要重新输密码）
+// 3 days later exp expires: SDK re-signs with a fresh exp on the next request (local only, transparent to callers)
+// (only after a password change / account disable does the user need to re-enter the password)
 try {
   await tw.issues.list({ status: 'pending' })
 } catch (e) {
   if (e instanceof TeamworkError && e.code === 'login_required') {
-    // 账号信息还在（tw.auth.accountId），只需向用户要密码
+    // account info is still there (tw.auth.accountId); just ask the user for the password
     await tw.login({ accountId: tw.auth.accountId!, password: await promptPassword() })
-    // ↑ 内部已原子覆盖 .credentials.json，无需重建 client
+    // ↑ .credentials.json was already atomically overwritten internally; no need to rebuild the client
   }
 }
 
-// 派发一条工作
+// dispatch a piece of work
 await tw.issues.create({
-  issueId: `dsh:${hostname()}:${uuidv5(ns, taskId)}`,   // 幂等键，重试必须复用
+  issueId: `dsh:${hostname()}:${uuidv5(ns, taskId)}`,   // idempotency key; retries must reuse it
   assignee: 'peer@team',
   cwd: process.cwd(),
   urgency: 'urgent',
-  title: '修复登录超时',        // 必填 1..200
-  projectId: 7,                 // 可选：归属项目（null = 临时 issue）
-  detail: '## 现象\n...',       // 可选：正文本体
+  title: '修复登录超时',        // required, 1..200
+  projectId: 7,                 // optional: owning project (null = ad-hoc issue)
+  detail: '## 现象\n...',       // optional: main body
 })
 
-// 认领（DB 层条件更新仲裁，抢不到会给 status_conflict）
+// claim (arbitrated by a conditional DB update; returns status_conflict if it loses)
 const r = await tw.issues.updateStatus([
   { issueId, status: 'accepted', expectedStatus: 'pending', assigneeInstance: '10.1.2.3:3080' },
 ])
@@ -213,8 +213,8 @@ $DSH_TEAMWORK_HOME (默认 ~/.dsh/storages/teamwork)
 {
   "v": 1,
   "alg": "aes-256-gcm",
-  "kid": "a1b2c3d4",          // key 指纹前 8 位，便于换钥与排错
-  "iv": "base64url(12B)",      // 每次写入新随机 IV，绝不复用
+  "kid": "a1b2c3d4",          // first 8 chars of the key fingerprint, for key rotation and debugging
+  "iv": "base64url(12B)",      // fresh random IV on every write; never reuse
   "tag": "base64url(16B)",
   "ct": "base64url(ciphertext)"
 }
@@ -229,9 +229,9 @@ $DSH_TEAMWORK_HOME (默认 ~/.dsh/storages/teamwork)
   "accountId": "meiyuki@team",
   "displayName": "めゆき",
   "globalRole": "user",
-  "accountToken": "5e60415360c7fe33…（64 hex）",   // 密码等价物 + 签名密钥，按机密对待
+  "accountToken": "5e60415360c7fe33…（64 hex）",   // password equivalent + signing key; treat as a secret
 
-  "ttlSeconds": 259200,                            // 服务端下发的有效期（3 天）
+  "ttlSeconds": 259200,                            // TTL from the server (3 days)
   "savedAt": "2026-11-11T11:05:54.829Z"
 }
 ```
@@ -310,9 +310,9 @@ type AccountVo = {
 ### 4.1 每个请求现签 JWT（**不再有"刷新"概念**）
 
 ```ts
-// 每次发请求前（内存操作，微秒级）
+// before every request (in-memory, microsecond-level)
 const iat = Date.now()
-const exp = iat + Math.min(ttlSeconds * 1000, CAP)   // CAP = 3d + 60s，服务端会再校验
+const exp = iat + Math.min(ttlSeconds * 1000, CAP)   // CAP = 3d + 60s; the server re-checks
 const token = jwtSign({ a: accountId, iat, exp }, accountToken, 'HS256')
 headers['dsh-teamwork-token'] = token
 headers['dsh-teamwork-account'] = accountId
@@ -360,15 +360,15 @@ headers['dsh-teamwork-account'] = accountId
 
 ```ts
 TeamworkClient.create(options?: {
-  baseUrl?: string          // 默认 http://127.0.0.1:3939/dsh-teamwork/v1
-  home?: string             // 默认 $DSH_TEAMWORK_HOME ?? ~/.dsh/storages/teamwork
-  timeoutMs?: number        // 默认 15000
-  retries?: number          // 默认 2（仅幂等请求）
-  fetch?: typeof fetch      // 注入用（测试/自定义 agent）
-  accountToken?: string     // 【可选】直接注入 account_token：CI / 第三方服务端 / 无凭据文件的场景
-  persist?: boolean         // 默认 true；false = 纯内存，不写 .credentials.json
-  probe?: boolean           // 默认 true；启动时拉 GET /version 做能力探测（失败只警告）
-  strictProtocol?: boolean  // 默认 false；true 时 protocol 主版本不匹配直接抛 incompatible_server
+  baseUrl?: string          // default http://127.0.0.1:3939/dsh-teamwork/v1
+  home?: string             // default $DSH_TEAMWORK_HOME ?? ~/.dsh/storages/teamwork
+  timeoutMs?: number        // default 15000
+  retries?: number          // default 2 (idempotent requests only)
+  fetch?: typeof fetch      // injection point (tests / custom agent)
+  accountToken?: string     // [optional] inject account_token directly: CI / third-party servers / no credential file
+  persist?: boolean         // default true; false = in-memory only, don't write .credentials.json
+  probe?: boolean           // default true; probe GET /version at startup (failures only warn)
+  strictProtocol?: boolean  // default false; when true, protocol major mismatch throws incompatible_server
 }): Promise<TeamworkClient>
 ```
 
@@ -396,7 +396,7 @@ TeamworkClient.create(options?: {
 签名约定（全部 `Promise`，全部抛 `TeamworkError`）：
 
 ```ts
-create(item: IssueCreateInput): Promise<string[]>          // 返回 issueId 数组，顺序与入参一致
+create(item: IssueCreateInput): Promise<string[]>          // returns issueId array in input order
 updateStatus(items: IssueStatusUpdateItem[]): Promise<{ success: number; failed: { issueId: string; reason: string }[] }>
 list(query: IssueListQuery): Promise<Page<Issue>>          // Page = { total, pageNum, pageSize, items }
 ```
@@ -415,21 +415,21 @@ list(query: IssueListQuery): Promise<Page<Issue>>          // Page = { total, pa
 ```ts
 class TeamworkError extends Error {
   code: TeamworkErrorCode       // 'unauthorized' | 'forbidden' | 'not_found' | 'rate_limited' | ...
-  status?: number               // HTTP 状态码，网络错误时 undefined
-  details?: unknown             // 服务端 details
-  requestId?: string            // 服务端 requestId，报障时带上
+  status?: number               // HTTP status code; undefined on network errors
+  details?: unknown             // server details
+  requestId?: string            // server requestId; include it in bug reports
 }
 
-// 网络层（非 HTTP）
+// network layer (not HTTP)
 'network_error' | 'timeout' | 'bad_response'
-// 本地层
+// local layer
 'credential_missing' | 'credential_corrupt' | 'credential_busy' | 'not_authenticated'
-// 认证层：需要用户重新输密码（改过密码 / 账号被禁用 / 无 accountToken）
+// auth layer: user must re-enter the password (password changed / account disabled / missing accountToken)
 'login_required'
-// 服务端能力
-'unsupported'                    // 调了服务端 /version 未声明的端点
-'incompatible_server'            // /version 的 protocol 主版本不匹配（strictProtocol 时）
-// 服务端层：直接用服务端的 code（'invalid_request' / 'issue_not_found' / 'status_conflict' / 'expired' / 'exp_too_long' ...）
+// server capability
+'unsupported'                    // called an endpoint not declared by server /version
+'incompatible_server'            // protocol major version from /version doesn't match (with strictProtocol)
+// server layer: use the server's own code ('invalid_request' / 'issue_not_found' / 'status_conflict' / 'expired' / 'exp_too_long' ...)
 ```
 
 铁律：
@@ -456,16 +456,16 @@ class TeamworkError extends Error {
 ## 8. 上传与下载
 
 ```ts
-// 上传：raw body，不拼 multipart（服务端文档 §5.4 说明了原因）
+// upload: raw body, no multipart (server doc §5.4 explains why)
 const { fileId, sha256 } = await tw.files.upload(createReadStream(path), {
   fileName: 'report.pdf',
-  sha256: await sha256Of(path),      // 可选；服务端校验不一致 → 400
+  sha256: await sha256Of(path),      // optional; server returns 400 on mismatch
 })
 
-// 关联到 issue
+// link to issue
 await tw.attachments.add([{ issueId, fileId, type: 'assignee', fileName: 'report.pdf' }])
 
-// 下载：返回 ReadableStream，由调用方决定落盘还是直接读
+// download: returns a ReadableStream; caller decides whether to write to disk or read directly
 const stream = await tw.files.download(fileId)
 await pipeline(stream, createWriteStream(outPath))
 ```

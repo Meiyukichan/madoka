@@ -1,5 +1,5 @@
 /**
- * 工具链解析：优先本包 `node_modules`，其次兄弟包（workspace 未安装依赖时的兜底）。
+ * Toolchain resolution: prefer this package's `node_modules`, then sibling packages (fallback when workspace deps are not installed).
  * @module dsh-magica-pwa/scripts/deps
  */
 import { existsSync } from 'node:fs'
@@ -9,17 +9,17 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 export const PKG_ROOT = resolve(here, '..')
 
-/** 兄弟包（按优先级）。 */
+/** Sibling packages (in priority order). */
 const SIBLINGS = ['dsh-magica-spellbook', 'dsh-magica-rune', 'dsh-magica-castboard']
 
-/** 在本包与兄弟包中查找一个存在的相对路径。 */
+/** Find an existing relative path in this package or a sibling package. */
 export function findInPackages(relative) {
   const candidates = [join(PKG_ROOT, relative), ...SIBLINGS.map(name => join(PKG_ROOT, '..', name, relative))]
   for (const candidate of candidates) if (existsSync(candidate)) return candidate
   return undefined
 }
 
-/** 解析一个必需的可执行 JS 入口。 */
+/** Resolve a required executable JS entry point. */
 export function requireBin(relative, label) {
   const found = findInPackages(relative)
   if (found === undefined) {
@@ -30,12 +30,12 @@ export function requireBin(relative, label) {
   return found
 }
 
-/** esbuild 的 bin 入口。 */
+/** esbuild's bin entry. */
 export function esbuildBin() {
   return requireBin(join('node_modules', 'esbuild', 'bin', 'esbuild'), 'esbuild')
 }
 
-/** typescript 的 tsc 入口。 */
+/** typescript's tsc entry. */
 export function tscBin() {
   return requireBin(join('node_modules', 'typescript', 'bin', 'tsc'), 'typescript')
 }

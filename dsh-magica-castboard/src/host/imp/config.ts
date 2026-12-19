@@ -1,34 +1,34 @@
 /**
- * imp 的配置：全部有默认值，`root` 只认 `DSH_HOME`（测试可显式覆盖）。
+ * imp config: everything has a default; `root` honors only `DSH_HOME` (tests may override explicitly).
  *
- * 运行期设置落在 `<root>/imp.settings.json`（本版先只读，写入在 P1 接上）。
+ * Runtime settings live in `<root>/imp.settings.json` (read-only in this version; writes come in P1).
  *
  * @module dsh-magica-castboard/host/imp/config
  */
 import { impRoot } from './storage/paths.ts'
 
 export interface ImpConfig {
-  /** 覆盖存储根；缺省 `$DSH_HOME/storages/imp`。只给测试与迁移用。 */
+  /** Override the storage root; defaults to `$DSH_HOME/storages/imp`. For tests and migration only. */
   readonly root?: string
-  /** 蒸馏间隔（毫秒）；缺省 1h，下限 1min。 */
+  /** Distillation interval (ms); default 1h, minimum 1min. */
   readonly distillIntervalMs?: number
-  /** 首拍延迟（毫秒）；缺省 15s。 */
+  /** Initial tick delay (ms); default 15s. */
   readonly distillFirstDelayMs?: number
-  /** 馆长模型 `provider/model`；缺省走宿主默认模型。 */
+  /** Curator model `provider/model`; defaults to the host default model. */
   readonly curatorModel?: string
-  /** 交互轮询间隔（毫秒）；缺省 5s，下限 5s。 */
+  /** Interaction polling interval (ms); default 5s, minimum 5s. */
   readonly interactionPollMs?: number
-  /** 单条消息最多几个附件；缺省 10。 */
+  /** Maximum attachments per message; default 10. */
   readonly maxAttachments?: number
-  /** 单个附件大小上限（字节）；缺省 50MB。 */
+  /** Maximum size per attachment (bytes); default 50MB. */
   readonly maxAttachmentBytes?: number
-  /** 蒸馏单拍最多处理几条；缺省 200。 */
+  /** Maximum items processed per distillation tick; default 200. */
   readonly maxBatchEntries?: number
-  /** 本机设备标识（`ip:port`），作为 issue 的 `assigneeInstance`；缺省 `DSH_IMP_DEVICE` 或 `127.0.0.1:0`。 */
+  /** Local device identifier (`ip:port`), used as the issue's `assigneeInstance`; defaults to `DSH_IMP_DEVICE` or `127.0.0.1:0`. */
   readonly device?: string
-  /** castboard 交互端点的 base URL；缺省不轮询交互。 */
+  /** Base URL of the castboard interaction endpoint; no interaction polling by default. */
   readonly interactionBaseUrl?: string
-  /** `issues.json` 投影间隔；缺省 5s。 */
+  /** `issues.json` projection interval; default 5s. */
   readonly projectionIntervalMs?: number
 }
 
@@ -56,7 +56,7 @@ export const DEFAULT_MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 export const DEFAULT_MAX_BATCH_ENTRIES = 200
 export const DEFAULT_PROJECTION_INTERVAL_MS = 5_000
 
-/** 合并默认值；非法值回落到默认（记 warn 由调用方做）。 */
+/** Merge with defaults; invalid values fall back to the default (warnings are logged by the caller). */
 export function resolveConfig(
   config: ImpConfig = {},
   env: Record<string, string | undefined> = process.env,
@@ -81,7 +81,7 @@ export function resolveConfig(
   }
 }
 
-/** `30s` / `10m` / `2h` / `1500` → 毫秒；认不出返回 undefined。 */
+/** `30s` / `10m` / `2h` / `1500` → ms; returns undefined when unrecognized. */
 export function parseDurationMs(text: string | undefined): number | undefined {
   if (text === undefined) return undefined
   const value = text.trim().toLowerCase()

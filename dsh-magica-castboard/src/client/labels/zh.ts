@@ -1,11 +1,11 @@
 /**
- * 中文文案（键的唯一真相）。
+ * Chinese copy (the single source of truth for keys).
  *
  * @module dsh-magica-castboard/client/labels/zh
  */
 
 export const zh = {
-  // ── 通用 ────────────────────────────────────────────────────────────
+  // ── Common ────────────────────────────────────────────────────────────
   'common.close': '关闭',
   'common.cancel': '取消',
   'login.title': '登录 DSH Teamwork',
@@ -156,7 +156,7 @@ export const zh = {
   'entry.label': '任务面板',
   'entry.stats': '待规划 {issue} ｜ 待办 {todo} ｜ 进行中 {doing} ｜ 待验收 {review}',
 
-  // ── 枚举 ────────────────────────────────────────────────────────────
+  // ── Enums ────────────────────────────────────────────────────────────
   'status.column.todo': '待执行',
   'status.column.in_progress': '进行中',
   'status.column.in_review': '待验收',
@@ -193,7 +193,7 @@ export const zh = {
   'trigger.comment': '续聊',
   'trigger.acceptance': '验收',
 
-  // ── 顶部工具条 ──────────────────────────────────────────────────────
+  // ── Top toolbar ──────────────────────────────────────────────────────
   'board.title': '任务面板',
   'board.version': '插件版本',
   'board.new': '新建任务',
@@ -225,7 +225,7 @@ export const zh = {
   'board.secondaryEmpty': '无已取消 / 已归档 / 已删除任务',
   'board.trashed': '已删除',
 
-  // ── 待规划 ──────────────────────────────────────────────────────────
+  // ── Planning ──────────────────────────────────────────────────────────
   'issue.column': '待规划',
   'issue.add': '新增待规划',
   'issue.abandonTitle': '放弃这条待规划（记录保留，不再显示在面板上）',
@@ -258,13 +258,13 @@ export const zh = {
   'issue.dispatched': '我派出去的',
   'issue.dispatchedTitle': '我派出去、但本机没有卡片的 issue（点开看状态与对话）',
 
-  // ── 删除确认 ────────────────────────────────────────────────────────
+  // ── Delete confirmation ────────────────────────────────────────────────────────
   'delete.title': '确认删除？',
   'delete.task': '标题为「{title}」的任务会被标记为「遗弃」：记录保留在台账里，但不再出现在面板的任何一列。',
   'delete.issue': '标题为「{title}」的待规划会被标记为「放弃」：记录保留在台账里，但不再出现在待规划列。',
   'delete.action': '删除',
 
-  // ── 诊断 ────────────────────────────────────────────────────────────
+  // ── Diagnostics ────────────────────────────────────────────────────────────
   'diag.title': '健康诊断',
   'diag.subtitle': '台账基本项',
   'diag.revision': '台账修订号',
@@ -275,7 +275,7 @@ export const zh = {
   'diag.instance': '实例',
   'diag.sdkMissing': '共享库能力缺失',
 
-  // ── 卡片 ────────────────────────────────────────────────────────────
+  // ── Cards ────────────────────────────────────────────────────────────
   'card.runningDrag': '该任务正由会话执行中（{title}），不能拖动',
   'card.model': '固定模型: {model}',
   'card.checklistReview': '待验收：清单未全部勾选',
@@ -312,7 +312,7 @@ export const zh = {
   'card.interaction': '待交互',
   'card.interactionTitle': '这张卡有 {n} 个待处理的交互',
 
-  // ── 详情 ────────────────────────────────────────────────────────────
+  // ── Detail ────────────────────────────────────────────────────────────
   'detail.drawer': '任务详情',
   'detail.picker': '切换任务',
   'detail.jump': '跳转会话',
@@ -420,7 +420,7 @@ export const zh = {
   'detail.issueStateOpen': '点开看这条 issue 的当前状态',
   'detail.unsynced': '本地未同步',
 
-  // ── 清单 / 报告 ─────────────────────────────────────────────────────
+  // ── Checklist / report ─────────────────────────────────────────────────────
   'checklist.progress': '已完成 {done}/{total}',
   'checklist.unchecked': ' · {n} 项未完成',
   'checklist.allDone': ' · 全部完成',
@@ -434,7 +434,7 @@ export const zh = {
   'report.artifacts': '产物',
   'report.risk': '剩余风险',
 
-  // ── 建卡 / 改卡 ─────────────────────────────────────────────────────
+  // ── Create / edit card ─────────────────────────────────────────────────────
   'form.create': '新建任务',
   'form.edit': '编辑任务',
   'form.editSubtitle': '调整任务内容与执行配置',
@@ -512,7 +512,7 @@ export const zh = {
   'form.fieldCron': 'Cron 表达式',
   'form.fieldChecklist': '验收清单',
 
-  // ── 模板 ────────────────────────────────────────────────────────────
+  // ── Templates ────────────────────────────────────────────────────────────
   'tpl.title': '任务模板',
   'tpl.subtitle': '新建任务下拉的模板：改名 / 删除 / 直接使用；任务详情页「存为模板」可新增',
   'tpl.empty': '暂无模板 — 在任务详情页点「存为模板」把常用配置沉淀下来',
@@ -530,7 +530,7 @@ export const zh = {
   'tpl.save': '存为模板',
   'tpl.saved': '已存为模板',
 
-  // ── 导入 ────────────────────────────────────────────────────────────
+  // ── Import ────────────────────────────────────────────────────────────
   'import.title': '导入台账',
   'import.subtitle': '选择导出的 JSON 备份文件：先预览、再合并或整册替换',
   'import.parseError': '文件不是合法 JSON',
@@ -557,7 +557,7 @@ export const zh = {
   'import.choose': '选择 JSON 文件',
   'import.open': '导入',
 
-  // ── 设置 ────────────────────────────────────────────────────────────
+  // ── Settings ────────────────────────────────────────────────────────────
   'settings.title': '任务面板设置',
   'settings.dirty': '有未保存的修改',
   'settings.save': '保存设置',
@@ -626,7 +626,7 @@ export const zh = {
   'settings.acceptDesc': '判断依据：满足什么就按这个结局处理…',
   'settings.acceptDescAria': '验收策略内容',
 
-  // ── 分发 ────────────────────────────────────────────────────────────
+  // ── Dispatch ────────────────────────────────────────────────────────────
   'dispatch.title': '分发为 issue',
   'dispatch.subtitle': '「{title}」留在待验收，这一轮只拆 issue、不动状态',
   'dispatch.text': '分发说明（必填）',
@@ -660,7 +660,7 @@ export const zh = {
   'dispatched.openThread': '展开对话',
   'dispatched.closeThread': '收起对话',
 
-  // ── 交互 ────────────────────────────────────────────────────────────
+  // ── Interactions ────────────────────────────────────────────────────────────
   'interaction.modalTitle': '待处理交互',
   'interaction.modalSubtitle': 'agent 正卡在这里等你决定。',
   'interaction.modalSubtitleTask': '任务「{title}」的 agent 正等你决定。',
@@ -696,7 +696,7 @@ export const zh = {
   'time.minutes': '{n} 分钟',
   'time.hours': '{n} 小时',
 
-  // ── 杂项 ────────────────────────────────────────────────────────────
+  // ── Misc ────────────────────────────────────────────────────────────
   'state.loading': '连接中…',
   'state.ready': '已连接',
   'state.offline': '连接中断',

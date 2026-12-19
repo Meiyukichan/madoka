@@ -1,8 +1,9 @@
 /**
- * `issues.json`：宿主维护的 issue 投影（主 issue + 子 issue 状态）。
+ * `issues.json`: the issue projection maintained by the host (main issue + child issue status).
  *
- * **只投影、不路由**：消息发到哪由 `imp-tracks.json` 决定；这份文件删了也能重建。
- * 蒸馏会话的写域是整个 `partner/<appId>/`，所以指导里必须写"绝不修改 issues.json"。
+ * **Projection only, no routing**: where messages go is decided by `imp-tracks.json`; this file
+ * can be deleted and rebuilt. The distillation session's write scope is the whole
+ * `partner/<appId>/`, so guidance must say "never modify issues.json".
  *
  * @module dsh-magica-castboard/host/imp/issues/projection
  */
@@ -42,7 +43,7 @@ export interface IssueProjectionOptions {
   readonly gateway: ProjectionGateway
   readonly now?: () => number
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
-  /** 子 issue 最多留多少条（缺省 50）。 */
+  /** Maximum child issues kept (default 50). */
   readonly maxChildren?: number
 }
 
@@ -58,7 +59,7 @@ export class IssueProjection {
     this.now = options.now ?? (() => Date.now())
   }
 
-  /** 一拍：读全部主 issue 状态，写各自的 `issues.json`。返回写入的文件数。 */
+  /** One tick: read all main issue statuses and write each `issues.json`. Returns the number of files written. */
   async tick(): Promise<number> {
     let written = 0
     for (const app of this.options.apps.list()) {

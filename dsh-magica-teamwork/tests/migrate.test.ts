@@ -1,4 +1,4 @@
-/** 数据库迁移：自动建库 / 幂等 / 回滚 / 版本护栏 / 预置数据 */
+/** Database migrations: auto-create / idempotency / rollback / version guard / preset data */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, existsSync, rmSync } from 'node:fs'
@@ -114,7 +114,7 @@ test('迁移文件：命名规范与版本号连续', () => {
   for (const m of migrations) {
     assert.match(m.name, /^\d{3}_[a-z0-9_]+\.sql$/)
   }
-  // 版本号严格递增
+  // Versions strictly increase
   for (let i = 1; i < migrations.length; i++) {
     assert.ok(migrations[i]!.version > migrations[i - 1]!.version)
   }

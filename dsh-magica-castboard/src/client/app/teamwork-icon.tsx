@@ -1,5 +1,5 @@
 /**
- * 侧栏「项目管理」图标：文件夹 + 看板线，16px，currentColor。
+ * Sidebar "Teamwork" icon: a folder with board lines, 16px, currentColor.
  *
  * @module dsh-magica-castboard/client/app/teamwork-icon
  */

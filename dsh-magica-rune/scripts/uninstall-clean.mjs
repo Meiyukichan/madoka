@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 /**
- * 卸载本插件后收尾：把 `dsh-magica-rune` 写进 profile 的 6 条开关行删掉，
- * 让 `ui-plugin-manager / entry-customization / ui-schedule / ui-settings-account /
- * account-controller / deepseek-account` 回到官方默认。
+ * Post-uninstall cleanup: remove the 6 switch rows `dsh-magica-rune` wrote into the profile so
+ * `ui-plugin-manager / entry-customization / ui-schedule / ui-settings-account /
+ * account-controller / deepseek-account` return to official defaults.
  *
- * 为什么需要：那些行是 **设置页点开关时写进 profile 的**（`- id: X` + `disabled: true`），
- * 它们不随包卸载消失。新版写入逻辑已经做到「与默认相同就不写」，但老版本留下的行还要清。
+ * Why needed: those rows are **written to the profile when the settings page toggles a switch**
+ * (`- id: X` + `disabled: true`), and they do not disappear when the package is uninstalled. The
+ * new write logic already avoids writing when equal to the default, but rows left by older
+ * versions still need cleanup.
  *
- * 用法：
- *   node scripts/uninstall-clean.mjs                 # 默认清 web profile
+ * Usage:
+ *   node scripts/uninstall-clean.mjs                 # clean the web profile by default
  *   node scripts/uninstall-clean.mjs --profile dev
- *   node scripts/uninstall-clean.mjs --dry-run       # 只列出会删什么
+ *   node scripts/uninstall-clean.mjs --dry-run       # only list what would be deleted
  */
 import { existsSync, readFileSync, renameSync, writeFileSync, copyFileSync } from 'node:fs'
 import { homedir } from 'node:os'

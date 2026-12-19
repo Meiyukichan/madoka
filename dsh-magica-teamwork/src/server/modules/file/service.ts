@@ -1,10 +1,10 @@
-﻿/**
- * 文件（F1–F3）：本体在 `dataDir/files/<fileId>`，**不建元数据表**。
+/**
+ * Files (F1–F3): the content lives at `dataDir/files/<fileId>`, **no metadata table**.
  *
- * 因此：
- *  - 无法判断"谁上传的" → F3 只允许 administrator
- *  - 无法还原原文件名 → 下载时 `Content-Disposition` 给 `fileId`
- *  - 不校验 fileId 是否存在（只校验 UUID v4 格式）
+ * Therefore:
+ *  - Cannot tell "who uploaded it" → F3 is administrator-only
+ *  - Cannot restore the original filename → download sets `Content-Disposition` to `fileId`
+ *  - Does not check whether fileId exists (only validates the UUID v4 format)
  */
 import type { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
@@ -40,7 +40,7 @@ export class FileService {
     mkdirSync(this.filesDir, { recursive: true })
   }
 
-  /** 只做格式校验，不碰磁盘（防路径穿越） */
+  /** Format validation only; never touches disk (prevents path traversal) */
   static isFileId(value: string): boolean {
     return UUID_V4_RE.test(value)
   }
@@ -51,8 +51,8 @@ export class FileService {
   }
 
   /**
-   * F1 上传：流式落盘 + 边写边算 sha256。
-   * 顺序：写 `.tmp` → 校验哈希 → rename 成正式名；任何失败都清掉半成品。
+   * F1 upload: stream to disk while computing sha256.
+   * Order: write `.tmp` → verify hash → rename to the final name; clean up partial files on any failure.
    */
   async upload(stream: Readable, headers: { fileName?: string; sha256?: string }): Promise<FileVo> {
     const fileName = decodeFileName(headers.fileName)
@@ -66,7 +66,7 @@ export class FileService {
     let size = 0
 
     try {
-      // 手动泵，既算哈希又能在超限时立刻中断（不把整个 body 读进内存）
+      // Manual pump: computes the hash and can abort immediately on overflow (without reading the whole body into memory)
       const maxBytes = this.deps.maxUploadBytes
       await pipeline(
         stream,
@@ -93,13 +93,13 @@ export class FileService {
       try {
         if (existsSync(tmp)) unlinkSync(tmp)
       } catch {
-        /* 清理失败不掩盖原始错误 */
+        /* Cleanup failure must not mask the original error */
       }
       throw err
     }
   }
 
-  /** F2 下载：只要登录即可（不做资源级鉴权） */
+  /** F2 download: login only (no resource-level authorization) */
   openDownload(fileId: string): { stream: ReturnType<typeof createReadStream>; size: number } {
     const path = this.pathOf(fileId)
     if (!existsSync(path)) throw errors.fileNotFoundByFileId(fileId)
@@ -107,7 +107,7 @@ export class FileService {
     return { stream: createReadStream(path), size: st.size }
   }
 
-  /** F3 删除（仅 administrator）：先清附件引用，再删文件 */
+  /** F3 delete (administrator only): clear attachment references first, then remove the file */
   remove(user: CurrentUser, fileId: string): void {
     if (user.globalRole !== 'administrator') throw errors.forbidden('删除文件需要 administrator')
     if (!FileService.isFileId(fileId)) throw errors.invalidFileId()
@@ -123,17 +123,17 @@ export class FileService {
     try {
       if (existsSync(path)) unlinkSync(path)
     } catch {
-      /* 幂等：文件不在也算成功 */
+      /* Idempotent: a missing file still counts as success */
     }
   }
 
-  /** 附件查询共用：判断某 fileId 是否挂在某个 issue 上（当前 F2 不需要，保留给将来收紧权限） */
+  /** Shared attachment check: whether a fileId is attached to an issue (not needed by F2 today; kept for future tightening) */
   isAttached(fileId: string): boolean {
     return row<{ ok: number }>(this.deps.db.prepare('SELECT 1 AS ok FROM dsh_teamwork_issue_attachment WHERE file_id = ? LIMIT 1').get(fileId)) !== undefined
   }
 }
 
-/** `X-File-Name` 是 percent-encoded UTF-8；去掉路径分隔符，长度 ≤255 */
+/** `X-File-Name` is percent-encoded UTF-8; strip path separators, length ≤255 */
 function decodeFileName(raw: string | undefined): string {
   if (!raw) throw errors.invalidFileName('缺少 X-File-Name')
   let decoded: string

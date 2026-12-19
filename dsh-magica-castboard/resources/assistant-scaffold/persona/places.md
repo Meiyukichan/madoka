@@ -9,7 +9,7 @@
 ## Workspaces
 
 <!-- Name | Absolute path | What it is | Notes. Example:
-     | furina | D:\project-code\llm\madoka\dsh-magica-castboard | The board plugin | pnpm workspace | -->
+     | furina | D:\workspace\dsh-magica-castboard | The board plugin | pnpm workspace | -->
 
 | Name | Absolute path | What it is | Notes |
 |---|---|---|---|

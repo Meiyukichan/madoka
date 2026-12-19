@@ -1,9 +1,10 @@
 /**
- * 交互总览的全局浮层。
+ * Global overlay for the interaction inbox.
  *
- * `shell.overlay` 是 root scope 的常驻槽位：侧栏入口（`sidebar.panellist`）在
- * 任何页面都能点到，弹窗不能只在看板面板页里渲染，否则点侧栏「待交互」只会
- * 改 state、界面毫无反应，必须切回看板才突然弹出来。
+ * `shell.overlay` is a root-scope always-mounted slot: the sidebar entry
+ * (`sidebar.panellist`) is clickable on any page, so the dialog cannot render only on the
+ * board page. Otherwise clicking "Pending interactions" in the sidebar would only change
+ * state with no visible response until switching back to the board.
  *
  * @module dsh-magica-castboard/client/features/interactions/overlay
  */
@@ -13,7 +14,7 @@ import { InteractionInbox } from './dialogs.tsx'
 import type { BoardStore } from '../../data/state/index.ts'
 import type { Translate } from '../../labels/index.ts'
 
-/** 全局交互总览：`interactionInboxOpen` 一开就出现，与当前主页面无关。 */
+/** Global interaction inbox: appears as soon as `interactionInboxOpen` is true, regardless of the current page. */
 export function InteractionOverlay({ store, t }: { store: BoardStore; t: Translate }) {
   const state = useSyncExternalStore(listener => store.subscribe(listener), () => store.getSnapshot())
   if (!state.interactionInboxOpen) return null

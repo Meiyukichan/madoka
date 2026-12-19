@@ -1,8 +1,10 @@
 /**
- * 选项归一：宿主给纯 label 数组，接入方要 `{ label, description? }`。
+ * Option normalization: the host gives a bare label array, and the adapter wants
+ * `{ label, description? }`.
  *
- * 这条曾经真出过问题：按对象透传字符串数组 → 卡片选项渲染成空白框，用户点了提交不出
- * 有效答案（服务端按「答案为空」拒绝，卡片提示已过期）。
+ * This actually caused a real problem: passing the string array through as objects → options
+ * rendered as blank boxes and clicking submitted no valid answer (the server rejected it as
+ * "empty answer", and the card said expired).
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'

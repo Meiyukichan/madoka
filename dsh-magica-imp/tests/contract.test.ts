@@ -1,15 +1,15 @@
 /**
- * 纯类型包的契约测试：这段代码只要求**编译不过就是错**。
+ * Contract test for a pure-type package: this code only requires that **failing to compile is a failure**.
  *
- * 类型包没有运行时行为可测，所以测的是「契约是否表达完整」：
- * 一个最小的假实现必须能通过 `ImpService` 的赋值检查——它就是接入插件眼里的 imp。
+ * The type package has no runtime behavior to test, so it tests whether "the contract is expressed completely":
+ * a minimal fake implementation must pass the `ImpService` assignment check — that is the imp an access plugin sees.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { IMP_SDK_VERSION, type ImpService, type ImpInteractionEvent } from '../src/index.ts'
 
-/** 一个最小但**完整**的 imp 假实现：少一个方法这里就编译不过。 */
+/** A minimal but **complete** fake imp implementation: missing one method fails compilation here. */
 const fakeImp: ImpService = {
   apps: {
     async create() {
@@ -67,7 +67,7 @@ const fakeImp: ImpService = {
 
 test('ImpService 的最小实现可用，握手版本是正整数', () => {
   assert.equal(fakeImp.tracks.createTrack('app-1', { label: '单聊' }).trackId, 'track-1')
-  // 2：tracks 面新增了按频道配置提醒的可选方法（setReminder / reminderOf）。
+  // 2: the tracks surface added optional per-channel reminder methods (setReminder / reminderOf).
   assert.equal(IMP_SDK_VERSION, 2)
 })
 

@@ -1,7 +1,8 @@
 /**
- * 提示词/上下文常量的逐字比对。
+ * Verbatim comparison of prompt/context constants.
  *
- * 只做两种归一化：CRLF → LF、源码模板里的转义反引号还原。任何措辞差异都应让测试红。
+ * Only two normalizations: CRLF → LF, and restoring escaped backticks from source templates.
+ * Any wording difference should make the test fail.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

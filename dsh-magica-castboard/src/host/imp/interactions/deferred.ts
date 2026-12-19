@@ -1,21 +1,23 @@
 /**
- * 延迟解析的交互来源：装配时不知道它是否存在，调用时才看。
+ * Lazily resolved interaction source: unknown at assembly time, checked at call time.
  *
- * 为什么需要它：助手宿主的装配发生在 castboard 的 `apply` 开头，而它的 `InteractionService`
- * 要等 runtime 建好（`ready()`）才有。构造期就判断「来源不存在」会把整条路砍掉——之后
- * 不管 runtime 建没建好，都永远读不到东西（实测表现：DSH 侧有卡片、飞书一条也推不出去）。
+ * Why needed: the assistant host assembles at the start of castboard's `apply`, while its
+ * `InteractionService` only exists once runtime is built (`ready()`). Deciding "source absent" at
+ * construction would cut the whole path — regardless of whether runtime gets built later, nothing
+ * could ever be read (observed: the DSH side has cards while the chat platform pushes none).
  *
- * 未就绪时 `ready()` 返回 false，组合器据此**跳过**它（而不是当成空表）。
+ * While not ready, `ready()` returns false and the combiner **skips** it (rather than treating it
+ * as an empty table).
  *
  * @module dsh-magica-castboard/host/imp/interactions/deferred
  */
 import type { InteractionClient } from './bridge.ts'
 
 /**
- * 包一层延迟解析。
+ * Wrap lazy resolution.
  *
- * @param source - 取当前来源；未就绪返回 undefined。
- * @returns 调用时才解析的交互客户端。
+ * @param source - Get the current source; returns undefined when not ready.
+ * @returns An interaction client resolved at call time.
  */
 export function deferredInteractionClient(source: () => InteractionClient | undefined): InteractionClient {
   const require = (): InteractionClient => {

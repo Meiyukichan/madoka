@@ -1,8 +1,9 @@
 /**
- * `imp_<label>_persona`：身份 + 人设 + 三库索引 + 扩展区。
+ * `imp_<label>_persona`: identity + persona + three-library index + extension area.
  *
- * 每个子 XML 一个函数；父函数只做固定顺序拼接（`\n` 连接、不产生空行）。
- * 所有文本经 `xml.ts` 转义，超预算从后往前截并标 `truncated="true"`。
+ * One function per child XML; the parent only joins them in a fixed order (`\n` separated
+ * without blank lines). All text goes through `xml.ts` escaping; over-budget content is
+ * truncated from the end and marked `truncated="true"`.
  *
  * @module dsh-magica-castboard/host/imp/context/persona-context
  */
@@ -19,8 +20,9 @@ import {
 export const PERSONA_MAX = 700
 export const CHARACTER_MAX = 350
 export const LIBRARIES_MAX = 260
-// 文档 §6.3.1 写 memory 块 ≤120 字，但它自己给的示例（5 条文档）已超过 120：
-// 按设计意图（六类文档都要列全）放宽到 1200；超了仍按原规则截断并标 truncated。
+// Doc §6.3.1 caps the memory block at 120 characters, but its own example (5 docs) already
+// exceeds 120: relaxed to 1200 to match the design intent (list all six doc types); over
+// budget still truncates by the original rule and marks truncated.
 export const MEMORY_MAX = 1200
 export const SKILLS_MAX = 450
 export const SKILLS_MAX_ITEMS = 15
@@ -51,15 +53,15 @@ export interface PersonaBlockView {
 }
 
 export interface PersonaContextInput {
-  /** 模板 label（小写标识），决定根元素名 `imp_<label>_persona`（§6.3）。 */
+  /** Template label (lowercase identifier), which determines the root element name `imp_<label>_persona` (§6.3). */
   readonly label: string
   readonly appName: string
   readonly templateName: string
-  /** 模板 id（source= 用；lark 模板形如 lark-assistant）。 */
+  /** Template id (used for `source=`; the lark template looks like lark-assistant). */
   readonly templateId?: string
   readonly bot: string
   readonly owner: string
-  /** 助手库根的绝对路径（唯一绝对路径，其余都相对它）。 */
+  /** Absolute path of the assistant library root (the only absolute path; everything else is relative to it). */
   readonly cwd: string
   readonly personaText?: string
   readonly characterText?: string
@@ -72,7 +74,7 @@ export interface PersonaContextInput {
   readonly skills: readonly PersonaSkillRef[]
   readonly channels: readonly PersonaChannelView[]
   readonly blocks: readonly PersonaBlockView[]
-  /** 当前 track 的 remember 库相对路径（`remember/<trackId>/`）；缺省不渲染该库。 */
+  /** Relative path of the current track's remember library (`remember/<trackId>/`); omitted from rendering when absent. */
   readonly rememberPath?: string
 }
 
@@ -84,7 +86,7 @@ export interface PersonaContextInput {
  * every bot and chat type, and identical in the owner attribute, in every message
  * prefix, and in the member list.
  *
- * @param owner - The owner attribute as stored, e.g. `Yuki (on_abc123)`.
+ * @param owner - The owner attribute as stored, e.g. `Alice (on_example)`.
  * @returns The `<owner-rule>` element, or undefined when no owner is bound yet.
  */
 export function ownerRuleXml(owner: string): string | undefined {
@@ -123,13 +125,13 @@ export function personaTextXml(input: PersonaContextInput): string | undefined {
 export function characterXml(input: PersonaContextInput): string | undefined {
   const text = input.characterText?.trim()
   if (text === undefined || text === '') return undefined
-  // 只有分节标题和示例注释（`<!-- -->`）等于还没写性格：整段省略，别让它占预算。
+  // Only section headings and example comments (`<!-- -->`) means no character written yet: omit the whole block so it does not eat budget.
   if (!hasCharacterBody(text)) return undefined
   const { text: body, truncated } = truncateText(text, CHARACTER_MAX)
   return `<character${truncated ? ' truncated="true"' : ''}>\n${escapeXml(body)}\n</character>`
 }
 
-/** 去掉 HTML 注释与空行后，是否还剩正文（分节标题 `#` 不算）。 */
+/** Whether body text remains after removing HTML comments and blank lines (section headings `#` do not count). */
 function hasCharacterBody(text: string): boolean {
   const withoutComments = text.replace(/<!--[\s\S]*?-->/g, '')
   return withoutComments
@@ -166,7 +168,7 @@ export function librariesXml(input: PersonaContextInput): string | undefined {
   return `<libraries>\n${parts.join('\n')}\n</libraries>`
 }
 
-/** 重要回复库：只给路径与用途，按需搜索，不主动通读。 */
+/** Remembered-replies library: only path and purpose; search on demand, do not read through proactively. */
 function rememberLibraryXml(path: string): string {
   return [
     `<library name="remember" path="${escapeXmlAttr(path)}" hint="Your own important replies (remember:true); search here only when you need to recall what you told the user.">`,
@@ -239,21 +241,22 @@ function renderUnit(unit: ExtensionUnit, lines: readonly string[], truncated: bo
   return `${open}\n${lines.join('\n')}\n</${unit.tag}>`
 }
 
-/** 通道摘要块（由自定义通道的 summary 生成）。 */
+/** Channel summary block (generated from a custom channel's summary). */
 export function channelXml(channel: PersonaChannelView): string {
   const unit = channelUnit(channel)
   return renderUnit(unit, unit.lines, false)
 }
 
-/** 插件注册的扩展块：数据 → 节点 → XML。 */
+/** Extension block registered by a plugin: data → node → XML. */
 export function blockXml(block: PersonaBlockView): string {
   const unit = blockUnit(block)
   return renderUnit(unit, unit.lines, false)
 }
 
 /**
- * 汇总：固定顺序拼接；扩展区（通道摘要 + 插件块）合计 ≤200 字。
- * 超预算时**从后往前**截：先丢整块，最后一块丢到行。
+ * Assemble: fixed-order concatenation; the extension area (channel summaries + plugin blocks)
+ * totals ≤200 characters. Over budget truncates **from the end**: drop whole blocks first,
+ * then trim the last block line by line.
  */
 export function buildPersonaXml(input: PersonaContextInput): string {
   const extension = buildExtension(input)
@@ -268,7 +271,7 @@ export function buildPersonaXml(input: PersonaContextInput): string {
   ]
   const tag = `imp_${input.label}_persona`
   if (!TAG_PATTERN.test(tag)) throw new Error(`invalid persona label: ${input.label}`)
-  // 根元素带来源（§6.3.1：`source="template:<模板 id>"`），便于模型知道这份人格是哪套模板渲染的。
+  // The root element carries the source (§6.3.1: `source="template:<template id>"`) so the model knows which template rendered this persona.
   const source = ` source="${escapeXmlAttr(`template:${input.templateId ?? input.templateName}`)}"`
   return [`<${tag}${source}>`, ...parts.filter((part): part is string => part !== undefined && part !== ''), `</${tag}>`].join('\n')
 }
@@ -299,7 +302,7 @@ function buildExtension(input: PersonaContextInput): string[] {
   return kept
 }
 
-/** 给调用方的失败兜底：单个节点非法时不要拖垮整段 persona。 */
+/** Failure fallback for callers: an invalid single node must not break the whole persona. */
 export function safeRender(fn: () => string): string | undefined {
   try {
     return fn()

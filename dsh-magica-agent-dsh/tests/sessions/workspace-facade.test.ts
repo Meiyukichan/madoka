@@ -76,7 +76,7 @@ describe('runWorkspaceSession（G-1：正式门面必须有测试）', () => {
     assert.deepEqual(settlement.texts, ['done'])
 
     assert.equal(h.bundle.created.length, 1)
-    // cwd 走 normalizeProjectPath（Windows 上是反斜杠）
+    // cwd goes through normalizeProjectPath (backslashes on Windows)
     assert.equal(h.bundle.created[0]?.meta?.cwd, normalizeProjectPath('D:/proj'))
     assert.deepEqual(h.registry.attached, [handle.id])
 
@@ -231,7 +231,7 @@ describe('getState 与 attach 的如实上报（Round 11 遗漏修复）', () =>
     await handle.firstTurn
     const state = handle.getState()
     assert.ok(Array.isArray(state.approvals), 'approvals 必须是数组（不再被过滤掉）')
-    // 模式字段由会话事件驱动（core.ts:517-527）；没有事件时**不出现**而不是 null
+    // Mode fields are driven by session events (core.ts:517-527); without events they **do not appear** rather than being null
     assert.equal('sandboxMode' in state, false)
     await handle.dispose()
   })

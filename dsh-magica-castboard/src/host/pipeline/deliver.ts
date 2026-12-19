@@ -260,12 +260,15 @@ export class CommentDeliverer {
         if (since === undefined) continue
         const sessionId = side === 'assigner' ? link.assignerSessionId : link.assigneeSessionId
         if (sessionId === undefined) continue
-        // 这里以前只看「会话在不在内存」，于是有一条必然会踩的漏：新助手的首条消息撞上
-        // 「会话已启动、关系表还没写回 sessionId」的窗口时记成债务；等 sessionId 写回来，
-        // 那一轮**已经跑完退出**，liveOf 永远 undefined，债务再也发不出去。
+        // This used to check only whether the session was in memory, which inevitably hit a gap:
+        // when a new assistant's first message landed in the window where "the session has started
+        // but the relation table has not written sessionId back", it was recorded as debt; once
+        // sessionId was written back, that turn had **already finished and exited**, liveOf stayed
+        // undefined forever, and the debt could never be delivered.
         //
-        // `route()` 本来就处理「不在内存但可唤醒」的执行会话（resume + 注入上下文），
-        // 所以这里只挡真的唤不回来的会话（用户自己的会话），其余交给 route 去续跑。
+        // `route()` already handles execution sessions that are "not in memory but wakeable"
+        // (resume + context injection), so only sessions that truly cannot be woken (the user's own
+        // sessions) are blocked here; the rest are left to route to resume.
         if (this.liveOf(sessionId) === undefined && !this.resumable(sessionId)) continue
         if (this.cooling(anchorId, side)) continue
 
@@ -515,7 +518,7 @@ export class CommentDeliverer {
     }
   }
 
-  /** 评论已经送进会话，附注使命完成；失败/待重投的批次不清理，重试时还能带上。 */
+  /** The comment has been delivered to the session and the annotation has done its job; failed/pending batches are not cleaned so a retry can still carry it. */
   private clearAnnotationsOf(comments: readonly ThreadComment[]): void {
     try {
       this.deps.clearAnnotations?.(comments.map(comment => comment.id))

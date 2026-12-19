@@ -1,10 +1,12 @@
 /**
- * 馆长：按时把队列条目蒸馏进三库。
+ * Curator: distills queue entries into the three libraries on schedule.
  *
- * 一拍内逐 `(app, channel)` 处理，**一轮只处理一个通道**；成功判定看文件而不是自报
- * （该通道目标有 mtime/size 变化）。失败不回滚游标；同一批连续失败到上限就停车。
+ * Each tick walks `(app, channel)` pairs, **one channel per turn**; success is judged by the
+ * files, not by self-report (a target of that channel changed mtime/size). A failure does not
+ * roll back the cursor; a batch that keeps failing up to the limit is parked.
  *
- * 会话本身由注入的 `runner` 负责（真实实现走 spellbook agent 契约，测试用假 runner）。
+ * The session itself belongs to the injected `runner` (the real implementation uses the
+ * spellbook agent contract; tests use a fake runner).
  *
  * @module dsh-magica-castboard/host/imp/curator/service
  */
@@ -39,30 +41,32 @@ export interface CuratorTarget {
   readonly writes: readonly string[]
   readonly pending: number
   readonly guidance: string
-  /** 该通道的每轮上下文扩展节点（只有自定义通道会提供）。 */
+  /** Per-turn context extension nodes for this channel (only custom channels provide them). */
   readonly extraBlocks?: readonly ImpXmlNode[]
 }
 
 export interface CuratorRunner {
   /**
-   * 跑一轮。`resumeSessionId` 是台账里上次的会话：续得上就复用，续不上就新建。
+   * Run one turn. `resumeSessionId` is the last session in the ledger: reuse it when resumable,
+   * create a new one otherwise.
    *
-   * `onSession` 在会话**打开成功的那一刻**被调用，早于简报是否成功。台账必须在这时
-   * 就记下会话 id：等到本轮成功再记的话，一轮失败就会让下一拍因「没有可续的会话」
-   * 再新建一条，失败几次就堆出几条「我的助手馆长」。
+   * `onSession` is called **the moment the session opens successfully**, before whether the
+   * briefing succeeded. The ledger must record the session id then; waiting for the turn to
+   * succeed would leave no id on failure, and the next tick would create another session for
+   * lack of a resumable one, piling up "my assistant curator" sessions with every failure.
    */
   run(
     target: CuratorTarget,
     resumeSessionId: string | undefined,
     onSession: (sessionId: string, resumed: boolean) => void,
   ): Promise<CuratorRunResult>
-  /** 丢弃当前会话：本轮失败后调用，坏会话不会留到下一拍。 */
+  /** Drop the current session after a failed turn so the bad session does not survive to the next tick. */
   drop(): Promise<void>
 }
 
 export interface CuratorRunResult {
   readonly completed: boolean
-  /** 会话还活在别的进程里（续跑时才会出现）：调用方据此清掉台账里的会话 id。 */
+  /** The session is still live in another process (only on resume); the caller clears the ledger's session id. */
   readonly code?: 'SESSION_LIVE'
   readonly error?: string
 }
@@ -72,16 +76,17 @@ export interface CuratorOptions {
   readonly apps: Pick<AppRegistry, 'list'>
   readonly templates: Pick<TemplateRegistry, 'get'>
   /**
-   * 通道列表，**每次读**。
+   * Channel list, **read every time**.
    *
-   * 接入插件在 apply 阶段才注册自定义通道，而馆长在装配时就构造好了；传快照会让后注册的通道
-   * 永远不参与蒸馏（工具建好了、库也落了盘，却没人处理它的队列）。
+   * Integration plugins register custom channels during apply, while the curator is built at
+   * assembly time; passing a snapshot would leave later-registered channels out of distillation
+   * forever (the tool exists and the library is on disk, but nobody processes its queue).
    */
   readonly channels: () => readonly CuratorChannel[]
   readonly runner: CuratorRunner
   readonly now?: () => number
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
-  /** 一拍最多跑几轮，防止异常时打爆（缺省 20）。 */
+  /** Maximum turns per tick to avoid overload on anomalies (default 20). */
   readonly maxTurnsPerTick?: number
 }
 
@@ -122,7 +127,7 @@ export class Curator {
     return this.ledger
   }
 
-  /** 一拍：扫描全部 (app, channel)，顺序处理有待处理的项。 */
+  /** One tick: scan all (app, channel) pairs and process pending items in order. */
   async tick(): Promise<TickSummary> {
     if (this.inFlight) {
       this.log('info', 'curator-skip', '上一拍还没结束')
@@ -185,7 +190,7 @@ export class Curator {
     const consumed = this.consumedOf(appId, channel.id)
 
     if (total < consumed) {
-      // 队列被清空过：夹到实际行数
+      // The queue was cleared: clamp to the actual line count
       this.setConsumed(appId, channel.id, total)
       return { turn: false, ok: false, parked: false, compacted: false }
     }
@@ -193,8 +198,9 @@ export class Curator {
       const compacted = this.maybeCompact(file, appId, channel.id, total)
       return { turn: false, ok: false, parked: false, compacted }
     }
-    // 上一轮失败后的退避期内不开会话：失败多半出在会话本身，立刻重试只会再失败一次。
-    // 积压留在队列里，退避结束后的下一拍照常处理，不会丢。
+    // No session during the backoff after a failed turn: the failure is usually the session
+    // itself, and retrying immediately would just fail again. The backlog stays in the queue and
+    // is processed normally on the first tick after the backoff ends; nothing is lost.
     const retryAt = this.ledger.retryNotBefore
     if (retryAt !== undefined && retryAt > this.now()) {
       this.log('info', 'curator-backoff', `${appId}/${channel.id} 距上次失败不足 ${String(FAILED_OPEN_BACKOFF_MS / 1000)} 秒，稍后再试`)
@@ -208,7 +214,7 @@ export class Curator {
     const targets = channel.writes.map(item => join(appDir(this.root, appId), ...item.split('/')))
     const before = snapshot(targets)
 
-    // 自定义通道的每轮扩展：抛错只跳过这一块，不拖垮整轮蒸馏。
+    // Per-turn extension of a custom channel: an error skips only this block, not the whole distillation.
     const cwd = appDir(this.root, appId)
     let extraBlocks: readonly ImpXmlNode[] = []
     if (channel.renderContext !== undefined) {
@@ -232,7 +238,7 @@ export class Curator {
         guidance: channel.guidance,
         ...(extraBlocks.length === 0 ? {} : { extraBlocks }),
       }, this.ledger.sessionId === '' ? undefined : this.ledger.sessionId, sessionId => {
-        // 记在打开成功的那一刻，而不是本轮成功之后：见 `CuratorRunner.run` 的说明。
+        // Recorded when the session opens, not after the turn succeeds: see the note on `CuratorRunner.run`.
         if (sessionId === this.ledger.sessionId) return
         this.ledger = { ...this.ledger, sessionId }
         this.save()
@@ -240,18 +246,20 @@ export class Curator {
     } catch (error) {
       result = { completed: false, error: errorText(error) }
     }
-    // 续跑的会话还活在别的进程里（SESSION_LIVE）：本进程接管不了，清掉台账里的 id，
-    // 下一拍新建一条（与 castboard 肖像会话一致）。不清的话每一拍都会撞在同一个会话上。
+    // The resumed session is still live in another process (SESSION_LIVE): this process cannot
+    // take it over, so clear the ledger id and create a new one on the next tick (same as
+    // castboard portrait sessions). Otherwise every tick would hit the same session.
     if (result.code === 'SESSION_LIVE') {
       this.ledger = { ...this.ledger, sessionId: '' }
       this.save()
       this.log('warn', 'curator-session-live', `${result.error}；已清空台账会话，下一拍新建`)
     } else if (!result.completed) {
-      // 本轮失败：丢弃会话，与 router 的 `discardSession` 一致。失败多半出在会话本身
-      // （预热没起来、句柄已过期），留着它下一拍还会失败。台账里的 id 保留：续得上就续，
-      // 续不上才新建——这样连续失败不会每一拍都堆出一条新会话。
+      // This turn failed: drop the session, consistent with the router's `discardSession`. The
+      // failure is usually the session itself (warmup did not start, handle expired), and
+      // keeping it would fail again next tick. The ledger id stays: resume when possible,
+      // create only when not — so consecutive failures do not pile up a new session each tick.
       await this.runner.drop().catch(() => undefined)
-      // 退避，与 router 的 `OPEN_RETRY_MS` 一致：失败后不要下一拍立刻重试。
+      // Back off, consistent with the router's `OPEN_RETRY_MS`: do not retry on the very next tick after a failure.
       this.ledger = { ...this.ledger, retryNotBefore: this.now() + FAILED_OPEN_BACKOFF_MS }
       this.save()
     }
@@ -262,7 +270,7 @@ export class Curator {
     if (result.completed && changed) {
       this.setAttempts(appId, channel.id, 0)
       this.setConsumed(appId, channel.id, total)
-      // 成功即走出退避：会话已被证明可用，下一拍不必再等。
+      // Success ends the backoff: the session has proven usable, so the next tick need not wait.
       if (this.ledger.retryNotBefore !== undefined) {
         const { retryNotBefore: _expired, ...rest } = this.ledger
         void _expired
@@ -321,7 +329,7 @@ export class Curator {
     this.writeCursor(appId, channel, { consumed })
   }
 
-  /** 当前这批的连续失败次数；记在台账里，重启后保留。 */
+  /** Consecutive failures for the current batch; stored in the ledger so it survives restarts. */
   private attemptsOf(appId: string, channel: string): number {
     return this.ledger.queues[appId]?.[channel]?.attempts ?? 0
   }
@@ -330,12 +338,12 @@ export class Curator {
     this.writeCursor(appId, channel, { attempts })
   }
 
-  /** 改写一个通道的游标记录（已消费行数 + 失败次数），其余字段保持不变。 */
+  /** Rewrite a channel's cursor (consumed lines + failure count), leaving other fields untouched. */
   private writeCursor(appId: string, channel: string, patch: { consumed?: number; attempts?: number }): void {
     const byApp: Record<string, QueueCursor> = { ...(this.ledger.queues[appId] ?? {}) }
     const current = byApp[channel] ?? { consumed: 0 }
     const next = { ...current, ...patch }
-    // 成功或停车后计数归零：不写 `attempts`，台账里就不留这个字段。
+    // Zero the count after success or parking: do not write `attempts`, so the field is absent from the ledger.
     if (next.attempts === 0) delete next.attempts
     byApp[channel] = next
     this.ledger = { ...this.ledger, queues: { ...this.ledger.queues, [appId]: byApp } }

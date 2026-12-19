@@ -1,7 +1,7 @@
 /**
- * 端点表契约：**表是唯一真源**，与分组映射互为护栏。
+ * Endpoint table contract: **the table is the single source of truth**, and the group mapping guards it.
  *
- * 对应设计文档 §16.1 的断言集。
+ * Corresponds to the assertion set in design doc §16.1.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -31,7 +31,7 @@ test('端点表恰好 51 条表项 / 50 个协议端点（projectList 与 teamwo
 test('每条表项的形状合法：method / auth / retry / path', () => {
   const methods = new Set(['GET', 'POST', 'PUT', 'DELETE'])
   const auths = new Set(['public', 'signed', 'admin', 'local'])
-  // 唯一一个非幂等的 PUT：改密码带旧密码，重放会失败（所以显式 retry:false）
+  // The only non-idempotent PUT: password change carries the old password, so replaying it fails (hence explicit retry:false)
   const nonIdempotentWrites = new Set(['authPassword'])
   for (const [name, endpoint] of Object.entries(CASTBOARD_ENDPOINTS)) {
     assert.ok(methods.has(endpoint.method), `${name} 的 method 非法：${endpoint.method}`)
@@ -39,7 +39,7 @@ test('每条表项的形状合法：method / auth / retry / path', () => {
     assert.equal(typeof endpoint.retry, 'boolean', `${name} 的 retry 必须是布尔`)
     assert.ok(endpoint.path.startsWith('/'), `${name} 的 path 必须以 / 开头`)
     assert.ok(!endpoint.path.startsWith(CASTBOARD_DEFAULT_PREFIX), `${name} 的 path 不该带前缀`)
-    // 除显式列出的以外，GET/PUT/DELETE 都天然幂等；POST 只有声明过的才重试
+    // Except for the explicitly listed cases, GET/PUT/DELETE are naturally idempotent; POST retries only when declared
     if (endpoint.method !== 'POST' && !nonIdempotentWrites.has(name)) {
       assert.equal(endpoint.retry, true, `${name}（${endpoint.method}）应可重试`)
     }

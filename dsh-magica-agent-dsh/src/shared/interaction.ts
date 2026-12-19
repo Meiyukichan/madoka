@@ -1,13 +1,13 @@
 /**
- * spellbook **自己的**待决交互 HTTP / 载体契约。
+ * Spellbook's **own** pending-interaction HTTP / transport contract.
  *
- * 这个文件里**没有** dsh 类型镜像：
- * - dsh 已有的形状一律从真实包转出（`AskUserQuestion*` / `ApprovalRequestEvent` / `ApprovalOutcome`）；
- * - 剩下的是我们**线上契约**（路径、载体标记、信封、请求体），它们不是 dsh 的概念，
- *   所以只能由我们自己定义——但每个字段的类型仍然指向 dsh 的真实类型，不重写一遍。
+ * This file has **no** dsh type mirrors:
+ * - shapes that already exist in dsh are re-exported from the real packages (`AskUserQuestion*` / `ApprovalRequestEvent` / `ApprovalOutcome`);
+ * - the rest is our **wire contract** (paths, transport tag, envelope, request bodies); these are not dsh
+ *   concepts, so we must define them—but every field type still points at dsh's real type instead of being rewritten.
  *
- * 为什么路径常量和类型要放一处：host 路由（`interactions/route.ts`）与浏览器传输
- * （`client/panel/transport.ts`）共用同一份，永不打两边各写一份而漂移。
+ * Why put path constants and types together: host routes (`interactions/route.ts`) and the browser
+ * transport (`client/panel/transport.ts`) share one copy and never drift by being written twice.
  *
  * @module dsh-magica-agent-dsh/shared/interaction
  */
@@ -15,7 +15,7 @@
 import type { ApprovalOutcome, ApprovalRequestEvent } from '@deepseek-ai/dsh-user-approval/types'
 import type { AskUserQuestionAnswerItem, AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions/types'
 
-// ── dsh 真实类型的纯转出（不重写字段）─────────────────────────────
+// ── Pure re-exports of dsh's real types (no rewritten fields) ─────
 
 export type {
   AskUserQuestionAnswer as InteractionAnswer,
@@ -25,25 +25,25 @@ export type {
 } from '@deepseek-ai/dsh-user-questions/types'
 
 /**
- * 一条待决提问：dsh 的 `AskUserQuestionItem` + 我们下发的两个派生字段。
+ * One pending question: dsh's `AskUserQuestionItem` + the two derived fields we send down.
  *
- * `wait` 在 dsh 的请求上是**整个请求**的（`AskUserQuestionRequestEvent.wait`），
- * 而我们的列表按问题下发，所以把它摊到每个问题上（`&` 明确表达派生，不重抄 dsh 的字段）。
+ * `wait` is per **whole request** in dsh (`AskUserQuestionRequestEvent.wait`), while our list is sent
+ * per question, so it is flattened onto each question (`&` expresses derivation clearly without recopying dsh's fields).
  */
 export type InteractionQuestion = AskUserQuestionItem & {
-  /** 限时提问的 tool call id（来自 `request.wait.callId`）。 */
+  /** Tool call id of a timed question (from `request.wait.callId`). */
   waitCallId?: string
-  /** 是否是前台限时等待（来自 `request.wait.timed`）。 */
+  /** Whether it is a foreground timed wait (from `request.wait.timed`). */
   waitTimed?: boolean
 }
 
 /**
- * 列表下发的一条待决项。
+ * One pending item sent down in the list.
  *
- * - `kind` / `id` / `since` / `sessionId` 是**我们的**线上判别与派生字段（JSON 里没有 brand，
- *   所以 `sessionId` 是 `string`；进入浏览器侧载体时才认作 `SessionId`）；
- * - 审批的业务字段从 dsh 的 `ApprovalRequestEvent` `Pick` 出来；
- * - `callId` 在线上是字符串（dsh 的 `ToolCallId` brand 不过 JSON）。
+ * - `kind` / `id` / `since` / `sessionId` are **our** wire discriminator and derived fields (JSON has no brand,
+ *   so `sessionId` is a `string`; it is only treated as `SessionId` when entering the browser-side transport);
+ * - approval business fields are `Pick`ed from dsh's `ApprovalRequestEvent`;
+ * - `callId` is a string on the wire (dsh's `ToolCallId` brand does not survive JSON).
  */
 export type PendingInteractionRecord =
   | {
@@ -58,55 +58,55 @@ export type PendingInteractionRecord =
       id: string
       sessionId: string
       since: number
-      /** 原始工具入参 JSON（可能被截断，截断后不再是合法 JSON）。 */
+      /** Raw tool args JSON (may be truncated; no longer valid JSON after truncation). */
       args?: string
-      /** dsh 的 `ToolCallId`，线上摊平成字符串。 */
+      /** dsh's `ToolCallId`, flattened to a string on the wire. */
       callId?: string
     } & Pick<ApprovalRequestEvent, 'toolName' | 'reason' | 'displayReason'>)
 
-// ── 我们自己的 HTTP 请求体 ────────────────────────────────────────
+// ── Our own HTTP request bodies ───────────────────────────────────
 
-/** `POST /interactions/question/answer` 请求体。 */
+/** `POST /interactions/question/answer` request body. */
 export interface AnswerQuestionBody {
   sessionId: string
   questionId: string
   answers: AskUserQuestionAnswerItem[]
 }
 
-/** `POST /interactions/question/cancel` 请求体。 */
+/** `POST /interactions/question/cancel` request body. */
 export interface CancelQuestionBody {
   sessionId: string
   questionId: string
 }
 
-/** `POST /interactions/approval/answer` 请求体（用户只能选这两个值）。 */
+/** `POST /interactions/approval/answer` request body (the user can only pick these two values). */
 export interface AnswerApprovalBody {
   sessionId: string
   approvalId: string
   decision: Extract<ApprovalOutcome, 'allowed-once' | 'rejected'>
 }
 
-/** 列表成功值。 */
+/** List success value. */
 export interface InteractionListValue {
   items: PendingInteractionRecord[]
 }
 
-/** 三个应答端点的成功值（这是我们的 HTTP 返回，不是 dsh 的 `AskUserQuestionAnswer`）。 */
+/** Success value for the three answer endpoints (our HTTP response, not dsh's `AskUserQuestionAnswer`). */
 export interface InteractionAnswerValue {
   result: string
 }
 
-/** 统一响应信封：浏览器侧一个解包函数通吃。 */
+/** Unified response envelope: one unwrapping function on the browser side handles all. */
 export type InteractionEnvelope<T> =
   | { ok: true; value: T }
   | { ok: false; error: { code: string; message: string } }
 
-// ── 路径 / 载体常量 ────────────────────────────────────────────
+// ── Path / transport constants ────────────────────────────────────
 
-/** 挂载前缀，必须与 `webServer.register` 的 `path` 逐字一致。 */
+/** Mount prefix; must exactly match the `path` passed to `webServer.register`. */
 export const INTERACTION_PREFIX = '/magica'
 
-/** 四个端点在前缀之后的路径（host 路由表与浏览器传输共用）。 */
+/** Paths of the four endpoints after the prefix (shared by the host route table and browser transport). */
 export const INTERACTION_PATHS = {
   list: '/interactions',
   answerQuestion: '/interactions/question/answer',
@@ -114,28 +114,28 @@ export const INTERACTION_PATHS = {
   answerApproval: '/interactions/approval/answer',
 } as const
 
-/** 浏览器侧载体认领用的标记值（不用 `instanceof`：热重载后类身份会失效）。 */
+/** Tag value for browser-side transport ownership (no `instanceof`: class identity is lost after hot reload). */
 export const INTERACTION_TAG = 'dsh-magica-spellbook/interaction'
 
-/** 排他式瀑布监听选项 —— 抢在 `api/remotes` 转发器之前的唯一办法。 */
+/** Exclusive waterfall listener options—the only way to preempt the `api/remotes` forwarder. */
 export const WATERFALL_TAKEOVER = { prepend: true, global: true } as const
 
-// ── 待决交互变更事件（跨插件观察）────────────────────────────────
+// ── Pending-interaction change events (cross-plugin observation) ──
 
-/** `magica/interaction-changed` 的事件名；两端共用同一份契约。 */
+/** Event name `magica/interaction-changed`; both sides share one contract. */
 export const INTERACTION_CHANGED_EVENT = 'magica/interaction-changed' as const
 
 /**
- * 待决交互的 added / removed 通知。
+ * Notification of pending-interaction added / removed.
  *
- * 事件只做**观察**：listener 抛错不能影响审批/提问本身；真正的结算仍走
- * `answerApproval` / `answerQuestion` / `cancelQuestion`。
+ * The event is **observation only**: a listener throwing must not affect approval/question handling;
+ * actual settling still goes through `answerApproval` / `answerQuestion` / `cancelQuestion`.
  */
 export interface InteractionChangedEvent {
   action: 'added' | 'removed'
   item: PendingInteractionRecord
   /**
-   * removed 时的原始原因：
+   * Original reason when removed:
    * - approval：`allowed-once` / `rejected` / `cancelled` / `unavailable`
    * - question：`answered` / `cancelled` / `aborted`
    */
@@ -143,24 +143,24 @@ export interface InteractionChangedEvent {
 }
 
 /**
- * 发一条变更事件。ctx 可能是测试 mock / 非 cordis 环境，所以用鸭子类型 + try/catch。
- * @param ctx - 宿主 context（只需要 `emit`）。
- * @param change - 变更内容。
+ * Emit a change event. ctx may be a test mock / non-cordis environment, so use duck typing + try/catch.
+ * @param ctx - Host context (only needs `emit`).
+ * @param change - Change payload.
  */
 export function emitInteractionChanged(ctx: unknown, change: InteractionChangedEvent): void {
   try {
     const scope = ctx as { emit?: (name: string, payload: InteractionChangedEvent) => void }
     scope.emit?.(INTERACTION_CHANGED_EVENT, change)
   } catch {
-    // 观察者失败不能影响审批/提问本身
+    // Observer failure must not affect approval/question handling itself
   }
 }
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
-     * 待决交互出现/消失的通知。
-     * @param change - added/removed 与待决项快照。
+     * Notification that a pending interaction appeared/disappeared.
+     * @param change - added/removed and the pending item snapshot.
      */
     'magica/interaction-changed'(change: InteractionChangedEvent): void
   }

@@ -15,7 +15,7 @@ afterEach(() => {
   resetApprovals()
 })
 
-/** 逼出一个被挂住的提问（返回 settle 后的 promise，便于断言）。 */
+/** Force a held question (returns the promise that settles, for assertions). */
 function holdQuestion(ctx: ReturnType<typeof fakeCtx>, sessionId: string) {
   installQuestionAnswerer(ctx, sessionId)
   return ctx.invoke(
@@ -66,7 +66,7 @@ describe('提问的 cancel 语义', () => {
     assert.notEqual(result, 'not_found')
     const outcome = await settled
     assert.equal(outcome.ok, true)
-    // 结算后待决表清空
+    // After settling, the pending table is empty
     assert.deepEqual(snapshotPendingQuestions('s-cancel'), [])
     resetQuestions()
   })

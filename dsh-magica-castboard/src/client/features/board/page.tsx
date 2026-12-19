@@ -1,5 +1,5 @@
 /**
- * 看板主视图：工具条、五列车道、次页签与详情抽屉挂载点。
+ * Main board view: toolbar, five lanes, secondary tabs, and the detail drawer mount.
  *
  * @module dsh-magica-castboard/client/features/board/page
  */
@@ -46,7 +46,7 @@ import { DispatchedSheet } from '../issue/dispatched.tsx'
 import { DispatchSheet } from '../dispatch/dialog.tsx'
 import { TemplateSheet } from '../templates/dialog.tsx'
 
-/** 面板 props。 */
+/** Panel props. */
 export interface LanesProps {
   store: BoardStore
   t: Translate
@@ -60,7 +60,7 @@ function useBoard(store: BoardStore): BoardState {
   )
 }
 
-/** 主视图。 */
+/** Main view. */
 export function Lanes({ store, t, lang }: LanesProps) {
   const state = useBoard(store)
   const [newMenu, setNewMenu] = useState(false)

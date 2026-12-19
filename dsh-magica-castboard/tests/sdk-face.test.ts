@@ -1,5 +1,5 @@
 /**
- * SDK 面适配器单测：缺包降级 / 缺方法记录 / 信封拆包。
+ * SDK face adapter unit tests: missing-package fallback / missing-method recording / envelope unwrapping.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -7,34 +7,35 @@ import assert from 'node:assert/strict'
 import { createSdkFaces, resolveSelfDevice, type CastboardClientLike } from '../src/host/pipeline/sdk-face.ts'
 
 test('resolveSelfDevice：身份文件优先于网卡地址', () => {
-  // 远端实例的身份文件由 Windows 侧经 SSH 注入 `{远端 IP, SSH 端口}`；
-  // 实例自己的网卡 IP + 3080 在外部不可达，所以文件优先。
+  // The remote instance's identity file is injected from the Windows side over SSH as
+  // `{remote IP, SSH port}`; the instance's own NIC IP + 3080 is unreachable externally,
+  // so the file wins.
   assert.equal(
-    resolveSelfDevice({ teamworkDefaultDevice: () => ({ host: '7.237.89.211', port: 32512 }), mineInstance: () => '10.0.0.5:3080' }),
-    '7.237.89.211:32512',
+    resolveSelfDevice({ teamworkDefaultDevice: () => ({ host: '203.0.113.211', port: 32512 }), mineInstance: () => '10.0.0.5:3080' }),
+    '203.0.113.211:32512',
   )
-  // 文件里没有端口：补 3080。
+  // No port in the file: fill in 3080.
   assert.equal(
-    resolveSelfDevice({ teamworkDefaultDevice: () => ({ host: '192.168.3.7' }), mineInstance: () => '10.0.0.5:3080' }),
-    '192.168.3.7:3080',
+    resolveSelfDevice({ teamworkDefaultDevice: () => ({ host: '192.0.2.7' }), mineInstance: () => '10.0.0.5:3080' }),
+    '192.0.2.7:3080',
   )
 })
 
 test('resolveSelfDevice：文件缺失/坏掉时退回网卡地址', () => {
   assert.equal(
-    resolveSelfDevice({ teamworkDefaultDevice: () => undefined, mineInstance: () => '192.168.3.7:3080' }),
-    '192.168.3.7:3080',
+    resolveSelfDevice({ teamworkDefaultDevice: () => undefined, mineInstance: () => '192.0.2.7:3080' }),
+    '192.0.2.7:3080',
   )
   assert.equal(
     resolveSelfDevice({
       teamworkDefaultDevice: () => { throw new Error('bad json') },
-      mineInstance: () => '192.168.3.7:3080',
+      mineInstance: () => '192.0.2.7:3080',
     }),
-    '192.168.3.7:3080',
+    '192.0.2.7:3080',
     '读文件抛错不能中断解析',
   )
-  // 端口是 0（占位值）：补 3080。
-  assert.equal(resolveSelfDevice({ mineInstance: () => '192.168.3.7:0' }), '192.168.3.7:3080')
+  // Port is 0 (placeholder): fill in 3080.
+  assert.equal(resolveSelfDevice({ mineInstance: () => '192.0.2.7:0' }), '192.0.2.7:3080')
 })
 
 test('resolveSelfDevice：两条来源都没有时返回 undefined（交给调用方的配置值）', () => {
@@ -365,8 +366,8 @@ test('comments.publish：带 commentAt / 作者类型，role 为空时不写列�
   assert.equal(first.commentId, 'c-1')
   assert.equal(first.commentRole, 'assignee')
   assert.equal(first.commentAuthorType, 'system')
-  // 带时区的 UTC：服务端只认 `Z` 或 `+08:00`，无时区串会被判 invalid_request，
-  // 于是每条评论都发不进共享库（详见 isoUtc 的注释）。
+  // UTC with a timezone: the server only accepts `Z` or `+08:00`, and a timezone-less string is
+  // rejected as invalid_request, so no comment would reach the shared library (see the isoUtc comment).
   assert.match(String(first.commentAt), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
   const second = (sent[1] as { comments: Record<string, unknown>[] }).comments[0]!
   // NULL direction must stay unset in the cloud (not rewritten to `assigner`).
@@ -497,7 +498,7 @@ test('未登录共享库 → auth 面仍保留，登录弹窗可恢复', async (
 })
 
 test('类方法绑定：SDK 是 class 实例方法（用 this.transport），必须 bind 后再用', async () => {
-  /** 模拟真实 SDK：API 对象自带 transport，方法内部用 this.transport。 */
+  /** Mimic the real SDK: the API object carries its own transport and methods use this.transport internally. */
   interface TransportLike { call: () => Promise<{ ok: true; data: { items: unknown[]; nextSinceId?: string } }> }
   const makeCommentApi = (transport: TransportLike) => ({
     transport,

@@ -1,8 +1,8 @@
-﻿/**
- * Dev 巡检：用 Playwright 打开 dev GUI，点进「测1」的助手频道会话，截图首轮轨迹。
+/**
+ * Dev check: open the dev GUI with Playwright, click into the assistant channel session for the test assistant, and screenshot the first turn.
  *
- * 用法: node tools/shoot.mjs <baseUrlWithToken> [outDir]
- * 需要全局 playwright（本机已装）。
+ * Usage: node tools/shoot.mjs <baseUrlWithToken> [outDir]
+ * Requires global playwright (installed on this machine).
  */
 import { createRequire } from 'node:module'
 const require = createRequire('D:/project-tools/nodejs/node24/node_global/node_modules/')
@@ -22,18 +22,18 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 1400 } })
 await page.goto(base, { waitUntil: 'networkidle' })
 await page.screenshot({ path: `${outDir}/01-home.png` })
 
-// 左侧工作区里的助手名（测1 / DSH 助手），点开会话列表
+// Assistant name in the left workspace; click to open the session list
 const assistant = page.getByRole('button', { name: /测1/ }).first()
 if (await assistant.count()) {
   await assistant.click()
   await page.waitForTimeout(800)
-  // 再点一次展开（列表是折叠的）
+  // Click again to expand (the list is collapsed)
   await assistant.click().catch(() => {})
   await page.waitForTimeout(1200)
   await page.screenshot({ path: `${outDir}/02-workspace.png` })
 }
 
-// 会话项（`测1 - xxx`）
+// Session item for the test assistant
 const session = page.locator('text=/测1\\s*-/').first()
 if (await session.count()) {
   await session.click()

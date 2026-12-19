@@ -1,5 +1,6 @@
 /**
- * 装配层的单测：服务/工具注册、会话上下文构建、馆长可关、dispose 收口。
+ * Assembly-layer unit tests: service/tool registration, session context building, curator can
+ * be disabled, and dispose cleanup.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -73,7 +74,7 @@ describe('assemble', () => {
     const { ctx, handlers } = fakeCtx()
     const handle = assemble({ ctx, config: resolveConfig({ root }), log, curator: false })
 
-    // 造一个助手 + 频道 + issue
+    // Create an assistant + channel + issue
     await handle.service.templates.publish({
       templateId: 'qq-butler',
       label: 'qq',
@@ -91,20 +92,20 @@ describe('assemble', () => {
     writeFileSync(join(created.app.libraryDir, 'persona', 'discipline.md'), '# Discipline\n\n## Built-in\n- Never delete user files.\n', 'utf8')
 
     const trackId = handle.service.tracks.createTrack(created.app.appId, { label: '测试群' }).trackId
-    // 直接给账本写 issueId（跳过 gateway）
+    // Write issueId straight into the ledger (skipping the gateway)
     const track = handle.service.tracks.getTrack(created.app.appId, trackId)
     assert.ok(track)
 
-    // 用假关系表 + 直接重建注册表
+    // Use a fake relation table + rebuild the registry directly
     handle.sessions.rebuild({ revision: 1, links: { 'issue-1': { assigneeSessionId: 's1' } } })
-    // 归属 = 「我们的 issueId」（imp-tracks）×「link 的 assigneeSessionId」：
-    // tracks 里还没有这条 issue，此时不算我们的。
+    // Ownership = "our issueId" (imp-tracks) × "the link's assigneeSessionId": tracks does not
+    // have this issue yet, so at this point it is not ours.
     assert.equal(handle.sessions.isOurs('s1'), false)
 
-    // 把 issueId 写进 tracks：通过 ensureIssue + 假 gateway
+    // Write issueId into tracks: via ensureIssue + a fake gateway
     handle.service.useGateway({
-      // 建单的 assignee 只认共享库登录账号（本机 owner）。
-      ownerAccount: () => 'yukino',
+      // The assignee for issue creation only accepts the shared library login account (this machine's owner).
+      ownerAccount: () => 'demo-account',
       async submit() {
         return { ok: true, issueId: 'issue-1' }
       },
@@ -122,7 +123,8 @@ describe('assemble', () => {
     handle.sessions.rebuild({ revision: 1, links: { 'issue-1': { assigneeSessionId: 's1' } } })
     assert.equal(handle.sessions.isOurs('s1'), true)
 
-    // 注入通道收敛成 `taskContextsOf(issueId)`：castboard 建会话时把它们当具名上下文带进去。
+    // Injection channels converge into `taskContextsOf(issueId)`: when castboard creates a session,
+    // it carries them in as named context.
     const sections = handle.taskContextsOf('issue-1')
     assert.equal(sections.length, 2)
     assert.equal(sections[0]?.name, 'imp-qq-persona')
@@ -155,7 +157,7 @@ describe('assemble', () => {
       const trackId = handle.service.tracks.createTrack(created.app.appId, { label: '测试群' }).trackId
       handle.sessions.rebuild({ revision: 1, links: { 'issue-1': { assigneeSessionId: 's1' } } })
       handle.service.useGateway({
-        ownerAccount: () => 'yukino',
+        ownerAccount: () => 'demo-account',
         async submit() {
           return { ok: true, issueId: 'issue-1' }
         },
@@ -181,7 +183,7 @@ describe('assemble', () => {
       const store = new RememberedStore()
       store.remember(created.app.libraryDir, trackId, 'first <remembered> & more', 1_700_000_000_000)
 
-      // 正常注入：persona 里列出 remember 库，但没有 remember 上下文。
+      // Normal injection: persona lists the remember library, but there is no remember context.
       const initial = handle.contextsOfSession('s1')
       assert.deepEqual(initial.map(entry => entry.name), [
         'imp-qq-persona',
@@ -190,8 +192,8 @@ describe('assemble', () => {
       ])
       assert.ok(initial[0]?.text.includes(`<library name="remember" path="remember/${trackId}/"`))
 
-      // 压缩后：persona / protocol / 自定义上下文 / remember 全部重投，
-      // remember 紧跟 protocol、位于 after 自定义上下文之前。
+      // After compaction: persona / protocol / custom context / remember are all reinjected;
+      // remember follows protocol and comes before the after custom context.
       const compacted = handle.contextsOfSession('s1', { afterCompaction: true })
       assert.deepEqual(compacted.map(entry => entry.name), [
         'imp-qq-persona',
@@ -206,7 +208,7 @@ describe('assemble', () => {
       assert.equal(existsSync(join(created.app.libraryDir, 'remember', trackId, 'now.json')), false)
       assert.equal(existsSync(join(created.app.libraryDir, 'remember', trackId, 'archive')), true)
 
-      // 下一次压缩没有新 remember：旧区间不会被重复携带。
+      // The next compaction has no new remember: the old range is not carried again.
       const next = handle.contextsOfSession('s1', { afterCompaction: true })
       assert.deepEqual(next.map(entry => entry.name), [
         'imp-qq-persona',
@@ -235,7 +237,8 @@ describe('assemble', () => {
       clearTimer: () => { cleared += 1 },
     })
     handle.start()
-    // 馆长首拍用「启动延迟」，不是整点间隔：启动后很快就蒸馏一次，之后才按间隔重复。
+    // The curator's first tick uses the "startup delay", not the on-the-hour interval: it distills
+    // soon after startup and only then repeats at the interval.
     assert.ok(timers.some(item => item.ms === config.distillFirstDelayMs), 'first curator tick uses the startup delay')
     assert.equal(timers.some(item => item.ms === config.distillIntervalMs), false, 'the interval is not the first delay')
     handle.dispose()

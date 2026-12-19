@@ -1,5 +1,5 @@
 /**
- * 目录锁的单测：互斥、陈旧接管、超时、启动清理。
+ * Directory lock unit tests: mutual exclusion, stale takeover, timeout, and startup cleanup.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -63,7 +63,7 @@ describe('withDirLock', () => {
     await assert.rejects(() => withDirLock(lock, () => {
       throw new Error('boom')
     }))
-    // 释放后还能再抢
+    // Can acquire again after release
     assert.equal(await withDirLock(lock, () => 'again'), 'again')
   })
 })

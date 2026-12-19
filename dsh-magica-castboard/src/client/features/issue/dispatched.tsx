@@ -1,13 +1,14 @@
 /**
- * 我派出去的。
+ * Dispatched by me.
  *
  * @module dsh-magica-castboard/client/features/issue/dispatched
  */
 /**
- * 五个独立弹窗：健康诊断、面板设置、我派出去的、分发、导入、模板库。
+ * Standalone dialogs: health diagnostics, panel settings, dispatched by me, dispatch,
+ * import, and the template library.
  *
- * 每个弹窗只读 store 快照、只调 store 的方法；打开时才拉它需要的那份数据，
- * 关掉即丢草稿（脏数据不跨会话延续）。
+ * Each dialog only reads store snapshots and calls store methods; it fetches the data it
+ * needs on open and discards drafts on close (dirty data does not carry across sessions).
  *
  * @module dsh-magica-castboard/client/overlays
  */
@@ -22,14 +23,14 @@ import type { Translate } from '../../labels/index.ts'
 import { stampTime, templateName } from '../../data/derive/index.ts'
 import { controlCommentText } from '../interactions/control-comment.ts'
 
-// ─── 我派出去的 ──────────────────────────────────────────────────────
+// ─── Dispatched by me ───────────────────────────────────────────────
 
 type DiscussionComment = Pick<ThreadComment, 'id' | 'body' | 'createdAt' | 'role'> & {
   /** Local optimistic rows use `user`; server rows use `human`/`agent`/`system`. */
   authorType?: string
 }
 
-/** 已派发（本机有卡的 issue 关联任务）。 */
+/** Dispatched (tasks associated with issues that have local cards). */
 export function DispatchedSheet({ store, t }: { store: BoardStore; t: Translate }) {
   const [rows, setRows] = useState<readonly DispatchedRow[] | undefined>(undefined)
   const [truncated, setTruncated] = useState(false)

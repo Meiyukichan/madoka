@@ -1,8 +1,9 @@
 /**
- * 自定义蒸馏通道与 persona 扩展块的注册表。
+ * Registry for custom distillation channels and persona extension blocks.
  *
- * 插件只给**数据**：通道的描述、目标路径、文档模板、以及两个渲染回调
- * （`renderProtocol` / `renderContext` 返回 `ImpXmlNode[]`，由 imp 统一转义）。
+ * Plugins only supply **data**: channel description, target paths, document templates, and two
+ * render callbacks (`renderProtocol` / `renderContext` return `ImpXmlNode[]`; imp escapes
+ * uniformly).
  *
  * @module dsh-magica-castboard/host/imp/channels/registry
  */
@@ -34,7 +35,7 @@ export interface ImpPersonaBlock {
   readonly render: (ctx: ImpPersonaBlockContext) => ImpPersonaBlockContent | undefined
 }
 
-/** 通道类型来自契约包：插件注册的与本包注册的必须是同一套形状。 */
+/** Channel types come from the contract package: plugin-registered and package-registered channels must share one shape. */
 export type { ImpChannelSummary, ImpDistillChannel }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/
@@ -57,7 +58,7 @@ export class ChannelRegistry {
     this.log = log
   }
 
-  /** 通道/扩展块变化时通知（装配层据此重建 `imp_note` 描述）。 */
+  /** Notifies on channel/extension-block changes (the assembly layer rebuilds the `imp_note` description). */
   onChange(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => {
@@ -70,7 +71,7 @@ export class ChannelRegistry {
       try {
         listener()
       } catch {
-        // 监听器失败不影响注册
+        // A failing listener does not affect registration
       }
     }
   }
@@ -108,7 +109,7 @@ export class ChannelRegistry {
     }
   }
 
-  /** 该 label 可用的**自定义**通道（按 id 排序）；内置三通道由 `curatorChannels` 单独拼。 */
+  /** **Custom** channels available for this label (sorted by id); the three built-in channels are assembled separately by `curatorChannels`. */
   channelsFor(label: string): readonly ImpDistillChannel[] {
     const custom = [...this.channels.values()]
       .filter(channel => channel.labels.includes(label))
@@ -116,14 +117,14 @@ export class ChannelRegistry {
     return custom
   }
 
-  /** 馆长要处理的通道：默认三通道 + 全部已注册的自定义通道（由 labels 过滤）。 */
+  /** Channels the curator handles: the three defaults + all registered custom channels (filtered by labels). */
   curatorChannels(): readonly CuratorChannel[] {
     const custom = [...this.channels.values()].map(channel => ({
       id: channel.id,
       writes: channel.targets,
       guidance: channel.guidance,
       labels: channel.labels,
-      // 透传每轮上下文扩展；输入换算成蒸馏侧认得的形状（app 三要素）。
+      // Pass through the per-turn context extension; convert input to the shape the distillation side knows (app's three fields).
       ...(channel.renderContext === undefined ? {} : {
         renderContext: (input: { appId: string; appName: string; cwd: string }) =>
           channel.renderContext?.({ app: { appId: input.appId, name: input.appName, libraryDir: input.cwd } }),
@@ -132,7 +133,7 @@ export class ChannelRegistry {
     return [...defaultCuratorChannels(), ...custom]
   }
 
-  /** persona 扩展区里的通道摘要。 */
+  /** Channel summaries in the persona extension area. */
   summariesFor(ctx: ImpPersonaBlockContext): readonly PersonaChannelView[] {
     return this.channelsFor(ctx.label)
       .filter(channel => channel.summary !== undefined)
@@ -144,7 +145,7 @@ export class ChannelRegistry {
       }))
   }
 
-  /** persona 扩展区里的插件块（按 order，同 order 按 id）。 */
+  /** Plugin blocks in the persona extension area (by order, then id). */
   blocksFor(ctx: ImpPersonaBlockContext): readonly PersonaBlockView[] {
     return [...this.blocks.values()]
       .filter(block => block.labels.includes(ctx.label))
@@ -163,10 +164,10 @@ export class ChannelRegistry {
   }
 
   /**
-   * protocol 的扩展节点（插在 `</relay>` 之后）。
+   * Extension nodes for protocol (inserted after `</relay>`).
    *
-   * `label` 只用来挑出适用于该模板的通道；传给插件的 `ctx` 是契约里的 `ImpChannelContext`
-   * （`{ app }`），插件不需要知道 label。
+   * `label` only selects channels applicable to that template; the `ctx` passed to plugins is
+   * the contract's `ImpChannelContext` (`{ app }`), so plugins do not need to know the label.
    */
   protocolExtras(label: string, ctx: ImpChannelContext): readonly ImpXmlNode[] {
     return this.channelsFor(label).flatMap(channel => {
@@ -180,10 +181,11 @@ export class ChannelRegistry {
   }
 
   /**
-   * 该通道的一轮上下文扩展节点。
+   * Per-turn context extension nodes for the channel.
    *
-   * 馆长走 `curatorChannels()` 直接透传 `renderContext`（它需要 `writes` / `guidance` 一起），
-   * 所以这里没有生产调用方——保留是为了让 registry 能独立回答「某通道的扩展节点是什么」。
+   * The curator passes `renderContext` through directly via `curatorChannels()` (it needs
+   * `writes` / `guidance` too), so there is no production caller here — it is kept so the
+   * registry can answer "what are this channel's extension nodes" on its own.
    */
   contextExtras(channelId: string, ctx: ImpChannelContext): readonly ImpXmlNode[] {
     const channel = this.channels.get(channelId)
@@ -196,14 +198,14 @@ export class ChannelRegistry {
     }
   }
 
-  /** `imp_note` 描述里的通道行。 */
+  /** Channel lines in the `imp_note` description. */
   toolLines(): readonly string[] {
     return [...this.channels.values()]
       .sort((a, b) => a.id.localeCompare(b.id))
       .map(channel => `- ${channel.id} (${channel.label.zh}): ${channel.toolHint ?? channel.guidance.slice(0, 80)}`)
   }
 
-  /** 通道是否存在且适用于这个 label。 */
+  /** Whether the channel exists and applies to this label. */
   allows(channel: string, label: string): boolean {
     if ((DEFAULT_CHANNELS as readonly string[]).includes(channel)) return true
     return this.channels.get(channel)?.labels.includes(label) ?? false
@@ -213,7 +215,7 @@ export class ChannelRegistry {
     return this.channels.size
   }
 
-  /** 全部已注册通道（注册表导出/诊断用）。 */
+  /** All registered channels (for registry export/diagnostics). */
   all(): readonly ImpDistillChannel[] {
     return [...this.channels.values()].sort((a, b) => a.id.localeCompare(b.id))
   }
@@ -237,7 +239,7 @@ function validateChannel(
   const templates = channel.templates ?? {}
   const entries = Object.entries(templates)
   if (entries.length > MAX_TEMPLATE_FILES) return { ok: false, error: 'invalid-channel-templates', detail: 'too many files' }
-  // `<templates>` 的元素名由文件名推导（与内置通道同构）；推导撞名会让两个文件抢同一个标签。
+  // `<templates>` element names are derived from filenames (isomorphic to built-in channels); a derived-name collision lets two files claim the same tag.
   const tags = new Set<string>()
   for (const [path, content] of entries) {
     if (!safePath(path)) return { ok: false, error: 'invalid-channel-templates', detail: path }

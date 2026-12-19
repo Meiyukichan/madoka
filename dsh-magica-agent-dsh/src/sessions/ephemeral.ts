@@ -1,8 +1,9 @@
 /**
- * 临时会话门面：跑一个一次性、未分组、跑完就丢的会话。
+ * Ephemeral session facade: run a one-shot, ungrouped session that is discarded when done.
  *
- * 与正式会话的三处刻意差异：不 attach workspace；`cwd` 由调用方随便给；
- * 沙箱缺省**固定** `workspace-write`（不跟随 GUI 全局默认，才可预期）。
+ * Three deliberate differences from a workspace session: no workspace attach; `cwd` is provided
+ * by the caller; the sandbox default is **fixed** to `workspace-write` (does not follow the GUI
+ * global default, for predictability).
  *
  * @module dsh-magica-agent-dsh/sessions/ephemeral
  */
@@ -59,38 +60,38 @@ import type {
   DshUserMessageLike,
 } from '../shared/dsh.ts'
 
-/** 临时会话的模型路由（支持 `reasoningEffort`，正式会话刻意不支持）。 */
+/** Model route for ephemeral sessions (supports `reasoningEffort`; workspace sessions deliberately do not). */
 export interface EphemeralModel {
   provider: string
   model: string
   reasoningEffort?: string
 }
 
-/** 权限名（= dsh 的 `SandboxMode`，从 `PresetSpec` 转出，不另抄一份联合）。 */
+/** Permission name (= dsh's `SandboxMode`, re-exported from `PresetSpec`, not a copied union). */
 export type SessionPermission = DshSandboxMode
 
-/** 默认沙箱。 */
+/** Default sandbox. */
 export const DEFAULT_SANDBOX: SessionPermission = 'workspace-write'
 
-/** 默认 TTL：30 分钟。 */
+/** Default TTL: 30 minutes. */
 export const DEFAULT_TTL_MS = 30 * 60_000
 
-/** `noInteraction` 默认注入的插件规则。 */
+/** Plugin rule injected when `noInteraction` is on by default. */
 export const NO_INTERACTION_PREFIX = 'Do not ask the user questions; complete or answer directly.'
 
-/** 默认生产者名：只用于诊断/报错，V4 source 不再写 `plugin` 字段。 */
+/** Default producer name: only for diagnostics/errors; V4 sources no longer write a `plugin` field. */
 const DEFAULT_CONTEXT_PLUGIN = 'dsh-magica-spellbook'
 
-/** 构造选项。 */
+/** Construction options. */
 export interface RunEphemeralSessionOptions {
   sessionId?: string
   newSessionId?: () => string
-  /** 生产者名：只用于诊断/报错，不写入消息 source。 */
+  /** Producer name: only for diagnostics/errors; not written into message sources. */
   contextPlugin?: string
   cwd: string
-  /** 首轮 user 文本；省略时用 `context` 的第一条具名上下文直接唤醒（不产生 user bubble）。 */
+  /** First-turn user text; omitted = wake directly with the first named context from `context` (no user bubble). */
   prompt?: string | string[]
-  /** 会话标题；在会话创建后、首轮开始前钉住。 */
+  /** Session title; pinned after session creation and before the first turn starts. */
   title?: string
   context?: PluginContextEntry | readonly PluginContextEntry[]
   agentPresetId?: string | false
@@ -100,19 +101,19 @@ export interface RunEphemeralSessionOptions {
   onText?: (text: string) => void
   onTurnEnd?: (reason: DshTurnEndReason, turn: number) => void
   ttlMs?: number
-  /** 创建者身份（规范 id）；写入台账，续跑时校验。 */
+  /** Creator identity (canonical id); written to the ledger and checked on resume. */
   agentId?: string
-  /** 调用方原始别名；发生回退时与 agentId 不同。 */
+  /** Original caller alias; differs from agentId when a fallback occurs. */
   requestedAgent?: string
-  /** `requestedAgent` 未安装、实际回退到 `agentId`。 */
+  /** `requestedAgent` is not installed; actually fell back to `agentId`. */
   agentFallback?: boolean
-  /** ★ 看门狗：`whenIdle()` 不收敛时的兜底（0.1.6 有能力但门面没传）。 */
+  /** ★ Watchdog: fallback when `whenIdle()` does not converge (0.1.6 had the capability but the facade did not pass it). */
   idleTimeoutMs?: number
   noInteraction?: boolean
   storeDir?: string
 }
 
-/** 对外状态。 */
+/** Public state. */
 export interface EphemeralSessionState {
   running: boolean
   messages: string[]
@@ -125,17 +126,17 @@ export interface EphemeralSessionState {
   disposed: boolean
   resumed: boolean
   ledgerWriteFailed?: boolean
-  /** 临时会话永远装 fail-fast，所以恒为空数组。 */
+  /** Ephemeral sessions always install fail-fast, so this is always an empty array. */
   pendingApprovals: readonly never[]
   pendingQuestions: readonly never[]
-  /** 审批历史（与正式门面同形：看板两处读法一致）。 */
+  /** Approval history (same shape as the workspace facade: the board reads both the same way). */
   approvals: ApprovalRecord[]
   approvalPolicy?: string
   sandboxMode?: string
   planMode?: boolean
 }
 
-/** 对外句柄。 */
+/** Public handle. */
 export type PushMode = 'followup' | 'steer' | 'inject' | 'skipped'
 
 export interface SessionQuiescenceOptions {
@@ -153,12 +154,12 @@ export interface EphemeralSessionHandle {
   firstTurn: Promise<TurnSettlement>
   getState(): EphemeralSessionState
   followup(message: string | string[]): Promise<TurnSettlement>
-  /** 直接用具名上下文唤醒一轮（不产生 user followup 文本）。 */
+  /** Wake one turn with named contexts only (no user followup text). */
   followupNamedContext(entries: PluginContextEntry | readonly PluginContextEntry[]): Promise<TurnSettlement>
   injectContext(entries: PluginContextEntry | readonly PluginContextEntry[]): boolean
-  /** 三档投递：idle→followup / running→steer / 其余 inject（S2）。 */
+  /** Three delivery modes: idle→followup / running→steer / otherwise inject (S2). */
   pushNamedContext(entries: PluginContextEntry | readonly PluginContextEntry[], options?: { wake?: 'idle' | 'always' }): PushMode
-  /** 直接插话（不等下一轮，S1）。 */
+  /** Interject directly (does not wait for the next turn, S1). */
   steer(message: string | string[]): boolean
   /**
    * Wait until the parent agent and every live descendant are idle for a short quiet
@@ -193,12 +194,12 @@ function lastSettlement(state: SessionRunState): TurnSettlement {
 }
 
 /**
- * 跑一个临时会话。
- * @param ctx - 宿主 context（库不 inject，全部走 `ctx.get`）。
- * @param options - 见类型。
+ * Run an ephemeral session.
+ * @param ctx - Host context (the library does not inject; everything goes through `ctx.get`).
+ * @param options - See the type.
  */
-/** 时长文案（定义在 core，两个门面共用）。 */
-/** 时长文案：小于 1 分钟说毫秒/秒，避免 `Math.round(120/60000)=0` 写成「0 分钟」。 */
+/** Duration text (defined in core, shared by both facades). */
+/** Duration text: under 1 minute say ms/seconds, avoiding `Math.round(120/60000)=0` becoming "0 minutes". */
 
 
 
@@ -223,7 +224,7 @@ export function runEphemeralSession(ctx: unknown, options: RunEphemeralSessionOp
   const contextPlugin = options.contextPlugin ?? DEFAULT_CONTEXT_PLUGIN
   const sandbox = options.sandbox ?? (record?.permission as SessionPermission | undefined) ?? DEFAULT_SANDBOX
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS
-  // 模型：调用方显式 → 台账 → dsh 的 agentDefaultModel；都没有就同步抛（不要建出一个没模型的 agent）
+  // Model: explicit caller value → ledger → dsh's agentDefaultModel; throw synchronously if none (do not create an agent without a model)
   const model = pickModel(ctx, options.model, record)
 
   const state = emptyRunState()
@@ -234,14 +235,14 @@ export function runEphemeralSession(ctx: unknown, options: RunEphemeralSessionOp
 
   let handle: DshAgentHandleLike | null = null
 
-/** 一条具名上下文 → 投递档位。 */
+/** One named context → delivery mode. */
 
 /**
- * 三档投递（把复核报告 §7-S2 收敛进 SDK）。
+ * Three delivery modes (folding review report §7-S2 into the SDK).
  *
- * - 会话空闲 → `followup`（起一轮）；
- * - 正在跑 → `steer`（插进最近的 step，不排队等下一轮）；
- * - 状态取不到/已结束 → `inject`（挂进收件箱，等下一次唤醒）。
+ * - Session idle → `followup` (start a turn);
+ * - Running → `steer` (insert into the nearest step, without queueing for the next turn);
+ * - Status unavailable/ended → `inject` (hang in the inbox and wait for the next wake).
  */
 function pushNamedContextImpl(
   entries: PluginContextEntry | readonly PluginContextEntry[],
@@ -263,7 +264,7 @@ function pushNamedContextImpl(
   return 'inject'
 }
 
-/** 直接插话（不排队）。 */
+/** Interject directly (no queueing). */
 function steerImpl(message: string | string[]): boolean {
   if (disposed || handle === null) return false
   const blocks = Array.isArray(message) ? message : [message]
@@ -300,9 +301,9 @@ function steerImpl(message: string | string[]): boolean {
       })
       unsubscribe = composition.unsubscribe
       if (composition.presetId !== undefined) mountedPresetId = composition.presetId
-      // 投递器必须**常驻安装**（D11-2 / 旧实现 `ephemeral.ts:461`）：wake 之后
-      // `injectContext` 还要能用。早前用 `if (!reattached)` 跳过安装，结果 wake 过的
-      // 临时会话 injectContext 恒 false。续跑/wake 时初始队列传空（context 已消费过）。
+      // The delivery handle must be **permanently installed** (D11-2 / old implementation `ephemeral.ts:461`):
+      // `injectContext` must still work after wake. Earlier, `if (!reattached)` skipped installation, so
+      // woken ephemeral sessions always had injectContext false. Pass an empty initial queue on resume/wake (context was already consumed).
       if (delivery === null) {
         // No `prompt` means the initial named contexts are the first-turn messages;
         // delivering them through the pre-step queue as well would duplicate them.
@@ -342,7 +343,7 @@ function steerImpl(message: string | string[]): boolean {
           + '(closures cannot be stored in the ledger)',
       )
     }
-    // 早期预检（C22）：会话还活着就直接给 `SESSION_LIVE`，别等 dsh 抛出再归一
+    // Early check (C22): if the session is still live, return `SESSION_LIVE` directly instead of waiting for dsh to throw and normalizing
     assertSessionNotLive(agents, sessionId)
     try {
       return await agents.resume({
@@ -357,8 +358,8 @@ function steerImpl(message: string | string[]): boolean {
         setup: makeSetup(),
       })
     } catch (error) {
-      // 归一化：dsh 抛的 "already owned by an active write handle" 之类要带上结构化 code，
-      // 否则调用方只能读字符串（真机回归：曾经 errorCode 恒为 undefined）
+      // Normalize: errors like dsh's "already owned by an active write handle" must carry a structured code,
+      // otherwise callers can only read the string (real-world regression: errorCode was always undefined)
       throw toResumeError(error, sessionId)
     }
   }
@@ -371,8 +372,8 @@ function steerImpl(message: string | string[]): boolean {
         kind: 'ephemeral',
         createdAt: record?.createdAt ?? Date.now(),
         model,
-        // 调用方显式传的优先（l.md:488-489「options 优先」）；没传才沿用台账原值。
-        // 早前是台账优先：续跑传了 sandbox 会真应用到会话，但台账写旧值 → 长期漂移。
+        // Explicit caller value wins (l.md:488-489 "options take precedence"); otherwise reuse the ledger value.
+        // Earlier the ledger won: a sandbox passed on resume applied to the session, but the ledger kept the old value → long-term drift.
         permission: sandbox ?? (resumed ? record?.permission : undefined),
         cwd: options.cwd ?? (resumed ? record?.cwd : undefined),
         ...(mountedPresetId !== undefined
@@ -426,11 +427,12 @@ function steerImpl(message: string | string[]): boolean {
   }
 
   /**
-   * 装 fail-fast 应答器。
+   * Install fail-fast answerers.
    *
-   * ⚠️ 只有 `noInteraction !== false` 时才装：调用方显式要「人类在环」（`noInteraction: false`）
-   * 时自动答否会**吞掉**本该交给上层（GUI / 插件自己的 HTTP 面）的提问与审批——
-   * 真机表现为 `question.fail-fast` 抢答，接管端永远等不到待决项。
+   * ⚠️ Only install when `noInteraction !== false`: when the caller explicitly wants "human in the loop"
+   * (`noInteraction: false`), auto-declining would **swallow** questions and approvals meant for the
+   * upper layer (GUI / the plugin's own HTTP surface)—in production this shows up as `question.fail-fast`
+   * answering first, and the takeover side never sees pending items.
    */
   function installInteractionHandlers(): void {
     if (options.noInteraction === false) return
@@ -444,7 +446,7 @@ function steerImpl(message: string | string[]): boolean {
     try {
       titles?.rename?.(handle.agent.session, options.title)
     } catch {
-      // cosmetic：标题钉不住不影响任务
+      // cosmetic: failing to pin the title does not affect the task
     }
   }
 
@@ -455,7 +457,7 @@ function steerImpl(message: string | string[]): boolean {
       try {
         await handle.dispose()
       } catch {
-        // 已释放
+        // already released
       }
       return emptySettlement()
     }
@@ -499,18 +501,18 @@ function steerImpl(message: string | string[]): boolean {
   async function runDispose(): Promise<void> {
     disposed = true
     stopTimer()
-    // 先拆交互接管：它会把挂着的审批/提问全部结算，否则 turn 永远卡着
+    // Remove interaction takeovers first: they settle all held approvals/questions, otherwise the turn hangs forever
     for (const off of uninstall.splice(0, uninstall.length)) {
       try {
         off()
       } catch {
-        // 已注销
+        // already unregistered
       }
     }
     try {
       unsubscribe?.()
     } catch {
-      // 已注销
+      // already unregistered
     }
     delivery?.dispose()
     delivery = null
@@ -605,7 +607,7 @@ function steerImpl(message: string | string[]): boolean {
       try {
         await revived.dispose()
       } catch {
-        // 已释放
+        // already released
       }
       return
     }
@@ -694,7 +696,7 @@ function steerImpl(message: string | string[]): boolean {
 
   const firstTurn = ensureFirstTurn()
 
-  // 插件卸载（fiber inactive）时自动 dispose：否则 agent handle / observers / 上下文投递器会泄漏。
+  // Auto-dispose when the plugin unloads (fiber inactive): otherwise the agent handle / observers / context delivery leak.
   effectOf(ctx, () => () => {
     void dispose()
   }, 'magica:ephemeral:dispose')
@@ -719,7 +721,7 @@ function steerImpl(message: string | string[]): boolean {
         ...(snapshot.ledgerWriteFailed !== undefined ? { ledgerWriteFailed: snapshot.ledgerWriteFailed } : {}),
         pendingApprovals: [],
         pendingQuestions: [],
-        // 字段必须存在：看板对两种门面的读法要一致（临时会话恒为 fail-fast，数组通常为空）
+        // The field must exist: the board reads both facades the same way (ephemeral sessions are always fail-fast, so the array is usually empty)
         approvals: snapshot.approvals,
         ...(snapshot.approvalPolicy !== undefined ? { approvalPolicy: snapshot.approvalPolicy } : {}),
         ...(snapshot.sandboxMode !== undefined ? { sandboxMode: snapshot.sandboxMode } : {}),
@@ -746,7 +748,7 @@ function steerImpl(message: string | string[]): boolean {
       try {
         handle.agent.cancel(cause, { keepInbox: true })
       } catch {
-        // 已结束
+        // already ended
       }
     },
     dispose,
@@ -754,7 +756,7 @@ function steerImpl(message: string | string[]): boolean {
   }
 }
 
-/** 供门面外部读取待决项的只读入口（临时会话恒为空，但保留给统一形状）。 */
+/** Read-only entry for reading pending items from outside the facade (always empty for ephemeral sessions, kept for a uniform shape). */
 export function ephemeralPending(sessionId: string): {
   approvals: ReturnType<typeof snapshotPendingApprovals>
   questions: ReturnType<typeof snapshotPendingQuestions>

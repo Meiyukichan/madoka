@@ -1,9 +1,9 @@
 import type { ChangeEvent } from 'react'
 /**
- * 页面原子件：折叠 zone、搜索行、分组头、药丸按钮、工作区下拉。
+ * Page primitives: collapse zones, search row, group header, pill button, workspace dropdown.
  *
- * 样式与几何全部来自 `styles.ts`（数值照抄 raw/a.md §5）。
- * 组件只接 props，永远不接触 ctx。
+ * All styling and geometry come from `styles.ts` (values copied from raw/a.md §5).
+ * Components take props only and never touch ctx.
  * @module dsh-magica-rune/client/parts
  */
 
@@ -14,10 +14,10 @@ import { CaretIcon, ChevronIcon } from './icons.tsx'
 import { catColor, groupCount } from './categorize.ts'
 import type { WorkspaceRow } from './controller.ts'
 
-/** 一行能力的生效态。 */
+/** Effective state of one ability row. */
 export type RowState = 'enabled' | 'disabled' | 'builtin'
 
-/** 折叠 zone：全局 / 工作区。 */
+/** Collapsible zone: global / workspace. */
 export function Zone(props: {
   title: string
   count: string
@@ -47,11 +47,12 @@ export function Zone(props: {
 }
 
 /**
- * 搜索行。
+ * Search row.
  *
- * 用 `ui-primitives` 的 `Input`（SKILL §3.2/§3.3：优先复用原语）。注意它的 `className`
- * 落在**外层 wrapper** 上、内层 `<input>` 自带 `.input` 类，所以尺寸要分两处覆盖：
- * wrapper 管高度/内距/圆角，内层用 `.rune-search > input`（(0,1,1) 胜过 primitive 的 (0,1,0)）管字号。
+ * Uses `ui-primitives`' `Input` (SKILL §3.2/§3.3: prefer reusing primitives). Note its
+ * `className` lands on the **outer wrapper** while the inner `<input>` carries the `.input` class,
+ * so sizing must be overridden in two places: the wrapper handles height/padding/radius, and the
+ * inner one uses `.rune-search > input` ((0,1,1) beats the primitive's (0,1,0)) for font size.
  */
 export function SearchRow(props: {
   placeholder: string
@@ -72,7 +73,7 @@ export function SearchRow(props: {
   )
 }
 
-/** 分组头：色点 → 分类名 → `·N/M` → 批量勾选（右推）。 */
+/** Group header: color dot → category name → `·N/M` → batch checkbox (pushed right). */
 export function GroupHead(props: {
   category: string
   label: string
@@ -103,10 +104,11 @@ export function GroupHead(props: {
 }
 
 /**
- * 药丸按钮。
+ * Pill button.
  *
- * `builtin` 态刻意**不用 `disabled` 属性**（会吞掉 hover/focus，tooltip 就出不来），
- * 而是 `aria-disabled + tabIndex=-1 + 不接 onClick`。
+ * The `builtin` state deliberately **does not use the `disabled` attribute** (it swallows
+ * hover/focus, so the tooltip would not appear); instead it uses
+ * `aria-disabled + tabIndex=-1 + no onClick`.
  */
 export function Pill(props: {
   name: string
@@ -129,11 +131,11 @@ export function Pill(props: {
     <Button
       type="button"
       variant="ghost"
-      // 尺寸交给原语：`sm` 正好是 H28（与 raw 一致），我们再覆盖 padding/字号/圆角/描边。
+      // Sizing comes from the primitive: `sm` is exactly H28 (same as raw); we then override padding/font/radius/border.
       size="sm"
       className={className}
       style={style as never}
-      // 稳定的测试/调试钩子：E2E 用 data-name 定位，避免依赖文本匹配（多语言下尤其脆）。
+      // Stable test/debug hook: E2E locates by data-name to avoid text matching (fragile across languages).
       data-name={props.name}
       data-state={props.state}
       aria-disabled={builtin ? true : undefined}
@@ -157,11 +159,11 @@ export function Pill(props: {
   )
 }
 
-/** 工作区下拉：触发器自绘 chevron，浮层交给 0.2 的 `Menu`（材质只能由它提供）。 */
+/** Workspace dropdown: custom trigger chevron, overlay delegated to 0.2's `Menu` (only it supplies the material). */
 export function WorkspaceDropdown(props: {
   scopes: readonly WorkspaceRow[]
   selectedId: string | undefined
-  /** 未选中时的占位文案（raw 没有定义这个 key，由调用方传入 `t('scope.placeholder')`）。 */
+  /** Placeholder when nothing is selected (raw defines no key for this; the caller passes `t('scope.placeholder')`). */
   placeholder: string
   onSelect: (id: string) => void
 }) {
@@ -196,7 +198,7 @@ export function WorkspaceDropdown(props: {
   )
 }
 
-/** 禁用内置分类工具前的二次确认。 */
+/** Confirmation before disabling a built-in category tool. */
 export function ConfirmDisable(props: {
   title: string
   description: string

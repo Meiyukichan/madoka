@@ -1,8 +1,10 @@
 /**
- * 延迟解析来源的边界：装配时来源还不存在，也不能因此把整条路砍掉。
+ * Boundaries of a deferred-resolution source: the source does not exist at assembly time, and
+ * that must not cut off the whole path.
  *
- * 这条曾经真出过问题：构造期判断「来源不存在」→ 该来源从组合器里消失 →
- * DSH 侧能看到卡片、飞书一条也推不出去（imp 的 poll 永远是空表）。
+ * This actually caused a real problem: a construction-time check of "source missing" → the
+ * source vanished from the composer → cards visible on the DSH side, but nothing pushed to
+ * Feishu (imp's poll was always an empty table).
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -33,11 +35,11 @@ test('装配时来源为空，之后出现也能读到（不是永久砍掉）',
   const deferred = deferredInteractionClient(() => source)
   const composed = composeInteractionClients([client([]), deferred])
 
-  // 还没就绪：组合器跳过它，但不能因此报错。
+  // Not ready yet: the composer skips it, but must not error because of that.
   assert.equal(deferred.ready?.(), false)
   assert.deepEqual(await composed.list(), [])
 
-  // 出现之后立刻能读到——这是曾经缺失的行为。
+  // Readable as soon as it appears — this is the behavior that used to be missing.
   source = client([question('cb-1')])
   assert.equal(deferred.ready?.(), true)
   assert.deepEqual((await composed.list()).map(item => item.id), ['cb-1'])

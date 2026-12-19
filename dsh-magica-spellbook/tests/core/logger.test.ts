@@ -73,7 +73,7 @@ describe('createEventLogger', () => {
     logger.logEvent('info', 'before', 'x')
     await logger.flush()
     logger.dispose()
-    // dispose 后继续写事件：既不该进内存缓冲，也不该落盘
+    // Fresh events written after dispose: they should neither enter the memory buffer nor hit disk
     for (let i = 0; i < 60; i += 1) logger.logEvent('info', 'after', String(i))
     await new Promise((resolve) => setTimeout(resolve, 30))
     const files = readdirSync(dir).filter((name) => name.startsWith('log-'))

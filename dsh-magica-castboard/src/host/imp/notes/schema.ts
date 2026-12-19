@@ -1,7 +1,7 @@
 /**
- * 蒸馏队列的条目约定。
+ * Conventions for distillation queue entries.
  *
- * 一行一个 JSON，只追加、不改写；行数就是游标单位。
+ * One JSON per line, append-only, never rewritten; line count is the cursor unit.
  *
  * @module dsh-magica-castboard/host/imp/notes/schema
  */
@@ -19,7 +19,7 @@ export interface ImpSkillNote {
 }
 
 export interface ImpNoteEntry {
-  /** ISO 8601，带时区；馆长按它分日期。 */
+  /** ISO 8601 with timezone; the curator groups by it for dates. */
   readonly at: string
   readonly channel: string
   readonly kind: 'task' | 'reflection' | 'person' | 'trait' | 'skill'
@@ -37,7 +37,7 @@ export interface ImpNoteEntry {
   readonly skill?: ImpSkillNote
 }
 
-/** 空字段不写、不写 null：条目要短，馆长读起来才不累。 */
+/** Do not write empty fields or null: entries should stay short so the curator has less to read. */
 export function compactEntry(entry: ImpNoteEntry): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(entry)) {

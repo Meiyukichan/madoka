@@ -1,5 +1,5 @@
 /**
- * 详情里的内容块：报告、清单、已分发 issue、评论气泡、执行行。
+ * Content blocks in the detail view: report, checklist, dispatched issues, comment bubbles, and execution rows.
  *
  * @module dsh-magica-castboard/client/features/task/panels
  */
@@ -19,12 +19,12 @@ import type { Translate } from '../../labels/index.ts'
 import { OUTCOME_LABEL, TRIGGER_LABEL, durationText, shortSession, stampTime } from '../../data/derive/index.ts'
 import { controlCommentText } from '../interactions/control-comment.ts'
 
-/** 一个带图标的小信息块。 */
+/** A small info chip with an icon. */
 export function Chip({ icon, children, tone, title }: { icon?: ReactNode; children: ReactNode; tone?: string; title?: string }) {
   return <span className="lt-chip" data-tone={tone} title={title}>{icon !== undefined && <span className="lt-chip-icon">{icon}</span>}{children}</span>
 }
 
-/** 执行报告块。 */
+/** Execution report block. */
 export function ReportBlock({ task, t }: { task: TaskRecord; t: Translate }) {
   const execution = [...task.executions].reverse().find(item => item.report !== undefined)
   const report = execution?.report
@@ -57,7 +57,7 @@ export function ReportBlock({ task, t }: { task: TaskRecord; t: Translate }) {
   )
 }
 
-/** 清单块。 */
+/** Checklist block. */
 export function ChecklistBlock({ task, store, t }: { task: TaskRecord; store: BoardStore; t: Translate }) {
   const items = task.checklist ?? []
   if (items.length === 0) return null
@@ -86,7 +86,7 @@ export function ChecklistBlock({ task, store, t }: { task: TaskRecord; store: Bo
   )
 }
 
-/** 验收策略块：这张卡进待验收后，自动验收轮按哪些标准收。 */
+/** Acceptance strategy block: the criteria the auto-acceptance round uses once this card enters review. */
 export function AcceptanceBlock({ strategies, t }: { strategies: readonly { id: string; title: string; type: 'issue' | 'close'; description: string }[]; t: Translate }) {
   if (strategies.length === 0) return null
   return (
@@ -107,7 +107,7 @@ export function AcceptanceBlock({ strategies, t }: { strategies: readonly { id: 
   )
 }
 
-/** 已分发的 issue（按 derivedIssues 拉状态）。 */export function DispatchedBlock({ ids, store, t }: { ids: readonly string[]; store: BoardStore; t: Translate }) {
+/** Dispatched issues (status is fetched via derivedIssues). */export function DispatchedBlock({ ids, store, t }: { ids: readonly string[]; store: BoardStore; t: Translate }) {
   const [openId, setOpenId] = useState<string | undefined>(undefined)
   if (ids.length === 0) return null
   return (
@@ -125,7 +125,7 @@ export function AcceptanceBlock({ strategies, t }: { strategies: readonly { id: 
   )
 }
 
-/** 子 issue 状态弹窗。 */
+/** Child issue status dialog. */
 function IssueStateSheet({ id, store, t, onClose }: { id: string; store: BoardStore; t: Translate; onClose: () => void }) {
   const [state, setState] = useState<{ loading: boolean; error?: string; value?: { title?: string; status?: string; urgency?: string; detail?: string; comments?: readonly ThreadComment[] } }>({ loading: true })
   useEffect(() => {

@@ -48,9 +48,9 @@ export type SessionPermission = 'read-only' | 'workspace-write' | 'danger-full-a
 export interface WorkContext {
   readonly name: string
   readonly text: string
-  /** 内容形态；缺省 snapshot。 */
+  /** Content form; defaults to snapshot. */
   readonly form?: 'snapshot' | 'instructions' | 'notice'
-  /** `notice` 必填：折叠行的一行说明。 */
+  /** Required for `notice`: a one-line description for the collapsed row. */
   readonly summary?: string
 }
 
@@ -335,7 +335,7 @@ export async function openWorkSession(ctx: unknown, options: WorkSessionOptions)
         ...(contexts ?? []).map(entry => ({ name: entry.name, text: entry.text })),
       ]
       // One named-context message, not one per section: the GUI shows a single
-      // "收到执行请求" event and the model still receives instruction + references.
+      // "received execution request" event and the model still receives instruction + references.
       const combined = {
         name: options.turnSection,
         text: entries.map(entry => entry.text).join('\n\n'),

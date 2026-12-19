@@ -1,8 +1,8 @@
 /**
- * host 半侧入口：桌面 exe 自愈复制 + 设置 HTTP 路由。
+ * Host-side entry: self-healing desktop exe copy + settings HTTP route.
  *
- * 插件名与 package.json 的 `name` 一致（loader 据此定位包）。
- * 路由注册失败只记日志，不抛死宿主；客户端用同源 fetch 访问 `/pwa-desktop/settings`。
+ * The plugin name matches `name` in package.json (the loader uses it to locate the package).
+ * Route registration failures are only logged and never kill the host; the client accesses `/pwa-desktop/settings` via same-origin fetch.
  * @module dsh-magica-pwa
  */
 import { fileURLToPath } from 'node:url'
@@ -16,17 +16,17 @@ import { createPwaSettingsHandler } from './route.ts'
 import { pwaSettingsPath, userHomePath } from './settings.ts'
 import { PWA_ROUTE } from './shared.ts'
 
-/** 插件名（与 package.json 的 name 一致）。 */
+/** Plugin name (matches package.json's name). */
 export const name = '@meiyukichan/dsh-magica-pwa'
 
-/** 路由需要 webServer 服务。 */
+/** The route requires the webServer service. */
 export const inject = ['webServer'] as const
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** 加载时补齐桌面 exe（同步冷路径 I/O；所有失败只记录，不抛）。 */
+/** Ensure the desktop exe on load (synchronous cold-path I/O; all failures are logged, never thrown). */
 function installDesktopExe(): void {
   try {
     const packageRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -40,7 +40,7 @@ function installDesktopExe(): void {
   }
 }
 
-/** 插件入口（本包没有宿主配置项；保留第二个参数以匹配 Cordis 插件签名）。 */
+/** Plugin entry (this package has no host config; the second parameter is kept to match the Cordis plugin signature). */
 export function apply(ctx: Context, _config: unknown = undefined): void {
   installDesktopExe()
 

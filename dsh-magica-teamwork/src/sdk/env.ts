@@ -1,16 +1,16 @@
 /**
- * 环境与实例发现：**取值链统一为「显式参数 > 环境变量 > config.json > 默认值」**。
+ * Environment and instance discovery: **the lookup chain is uniformly "explicit argument > environment variable > config.json > default"**.
  *
- * 两个文件契约（都不是本包写的，是本包"读别人的"）：
+ * Two file contracts (neither is written by this package; this package "reads someone else's"):
  *  - `$DSH_TEAMWORK_DATA ?? ($DSH_TEAMWORK_HOME ?? ~/.dsh/storages/teamwork)/server/config.json`
- *    —— 与 `src/server/config.ts` 同源；服务端改端口后，本机 SDK 自动跟着连。
+ *    — same source as `src/server/config.ts`; after the server changes ports, the local SDK follows automatically.
  *  - `~/.dsh/storages/webide/.local.device.json` + `{ host, port }`
- *    —— 由 dsh-webide 写；**只认 `os.homedir()`**（它不读 `DSH_HOME`，这边认了反而找不到）。
+ *    — written by dsh-webide; **uses only `os.homedir()`** (it does not read `DSH_HOME`; honoring it here would actually fail to find the file).
  *
- * 缓存策略：身份文件用 `path + mtimeMs` 双键失效；同一份坏文件只 parse 一次
- * （这是热路径上的 🟡 情形，正确处置是缓存而不是机械改 async）。
+ * Cache strategy: identity files use `path + mtimeMs` two-key invalidation; a bad file is parsed only once
+ * (this is the 🟡 hot-path case; the right treatment is caching, not mechanically going async).
  *
- * 文档：`docs/design/castboard-sdk-design.zh.md` §4 / §12
+ * Docs: `docs/design/castboard-sdk-design.zh.md` §4 / §12
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -18,11 +18,11 @@ import { homedir, networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseDomain } from '../shared/domain.js'
 
-/** 协议前缀（服务端写死；可由构造参数覆盖） */
+/** Protocol prefix (hardcoded on the server; overridable via constructor argument) */
 export const DEFAULT_PREFIX = '/dsh-teamwork/v1'
-/** 服务端默认端口（`src/server/config.ts` 的 DEFAULTS.port） */
+/** Server default port (`src/server/config.ts` DEFAULTS.port) */
 export const DEFAULT_SERVER_PORT = 3939
-/** 服务端默认 host */
+/** Server default host */
 export const DEFAULT_SERVER_HOST = '127.0.0.1'
 
 export interface CastboardDeviceIdentity {
@@ -38,20 +38,20 @@ interface DeviceIdentityFile {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 目录与配置
+// Directory and config
 // ────────────────────────────────────────────────────────────────────────────
 
-/** `$DSH_TEAMWORK_HOME`（凭据目录；默认 `~/.dsh/storages/teamwork`） */
+/** `$DSH_TEAMWORK_HOME` (credential directory; default `~/.dsh/storages/teamwork`) */
 export function teamworkHome(): string {
   return process.env['DSH_TEAMWORK_HOME'] ?? join(homedir(), '.dsh', 'storages', 'teamwork')
 }
 
-/** 服务端数据目录（`DSH_TEAMWORK_DATA` 优先，与 `src/server/config.ts` 一致） */
+/** Server data directory (`DSH_TEAMWORK_DATA` takes precedence; consistent with `src/server/config.ts`) */
 export function teamworkDataDir(): string {
   return process.env['DSH_TEAMWORK_DATA'] ?? teamworkHome()
 }
 
-/** 剥掉 `//` 与 `/* *\/` 注释再 JSON.parse（配置文件允许注释；与服务端同算法） */
+/** Strip `//` and `/* *\/` comments before JSON.parse (config files allow comments; same algorithm as the server) */
 function parseJsonc(text: string): unknown {
   const noBlock = text.replace(/\/\*[\s\S]*?\*\//g, '')
   const noLine = noBlock
@@ -82,7 +82,7 @@ interface ConfigCacheEntry {
 
 let configCache: ConfigCacheEntry | null = null
 
-/** 读 `<dataDir>/config.json` 的 `domain`（兼容旧 `host`/`port`；失败一律当"没有"，不抛） */
+/** Read `domain` from `<dataDir>/config.json` (compatible with legacy `host`/`port`; any failure is treated as "absent", never throws) */
 export function readServerConfig(): { domain: string | null; host: string | null; port: number | null; localServiceRestart: boolean } {
   const path = resolve(join(teamworkDataDir(), 'config.json'))
   let mtimeMs: number
@@ -118,13 +118,13 @@ export function readServerConfig(): { domain: string | null; host: string | null
       }
     }
   } catch {
-    /* 坏文件当"没有"；同一份坏文件由 mtime 缓存兜住，不会反复 parse */
+    /* Bad file treated as "absent"; the same bad file is covered by the mtime cache, so it is not parsed repeatedly */
   }
   configCache = { path, mtimeMs, value }
   return value
 }
 
-/** 配置里有没有人显式设过 host / port（决定要不要沿用默认端口） */
+/** Whether config explicitly set host / port (determines whether to keep the default port) */
 function portFromConfig(): number | null {
   return readServerConfig().port
 }
@@ -160,14 +160,14 @@ function withProtocol(raw: string): string {
   return /^https?:\/\//i.test(raw) ? raw : `http://${raw}`
 }
 
-/** `domain` 不带 scheme 时：本机走 http，线上走 https（线上不展示端口）。 */
+/** When `domain` has no scheme: http locally, https in production (production does not include a port). */
 function withDomainProtocol(raw: string): string {
   if (/^https?:\/\//i.test(raw)) return raw
   const parts = parseDomain(raw)
   return parts === null ? raw : `${parts.scheme}://${raw}`
 }
 
-/** 补齐前缀与默认端口，并校验前缀（前缀是契约的一部分，不猜） */
+/** Fill in the prefix and default port, and validate the prefix (the prefix is part of the contract; do not guess) */
 export function normalizeBaseUrl(raw: string, prefix: string = DEFAULT_PREFIX): BaseUrlResolution {
   const trimmed = raw.trim().replace(/\/+$/, '')
   let url: URL
@@ -198,9 +198,9 @@ export function normalizeBaseUrl(raw: string, prefix: string = DEFAULT_PREFIX): 
 }
 
 /**
- * 解析 baseUrl（含 `/dsh-teamwork/v1` 前缀）。
+ * Resolve baseUrl (including the `/dsh-teamwork/v1` prefix).
  *
- * 优先级：`baseUrl` > `host`+`port` > `DSH_TEAMWORK_URL` > `DSH_TEAMWORK_HOST`/`_PORT` >
+ * Priority: `baseUrl` > `host`+`port` > `DSH_TEAMWORK_URL` > `DSH_TEAMWORK_HOST`/`_PORT` >
  *         `<dataDir>/config.json` > `127.0.0.1:3939`
  */
 export function teamworkBaseUrl(options: BaseUrlOptions = {}): BaseUrlResolution {
@@ -235,10 +235,10 @@ export function teamworkBaseUrl(options: BaseUrlOptions = {}): BaseUrlResolution
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 本机身份 / 实例
+// Local identity / instance
 // ────────────────────────────────────────────────────────────────────────────
 
-/** 身份文件路径（`DSH_TEAMWORK_DEVICE_FILE` > `~/.dsh/storages/webide/.local.device.json`） */
+/** Identity file path (`DSH_TEAMWORK_DEVICE_FILE` > `~/.dsh/storages/webide/.local.device.json`) */
 export function teamworkDeviceFile(): string {
   const override = process.env['DSH_TEAMWORK_DEVICE_FILE']
   if (override !== undefined && override.trim() !== '') return resolve(override.trim())
@@ -285,7 +285,7 @@ function readDeviceIdentityFile(): DeviceIdentityFile | null {
       identity = { ip: host, source: 'identity-file', ...(port === undefined ? {} : { port }) }
     }
   } catch {
-    /* 坏 JSON / 形状不合规 → 记住 null，同一份坏文件不重复 parse */
+    /* Bad JSON / non-conforming shape → remember null; the same bad file is not parsed again */
     identity = null
   }
   identityCache = { path, mtimeMs, value: identity }
@@ -296,24 +296,25 @@ function readDeviceIdentityFile(): DeviceIdentityFile | null {
 let localIpCache: string | null = null
 
 /**
- * 代理 TUN 网卡的「假 IP」网段：`198.18.0.0/15`。
+ * Proxy TUN adapter "fake IP" range: `198.18.0.0/15`.
  *
- * Clash / Surge / sing-box 之类在 TUN 模式下把域名解析成这个段里的地址（RFC 2544
- * 基准测试段），本机就会出现一块 `198.18.0.1` 的网卡。它不是可被其他机器访问的本机地址，
- * 拿它当设备标识会让别的实例找不到我们，也会让本机的 issue 永远认领不上。
+ * Clash / Surge / sing-box and the like resolve domains into this range in TUN mode (the RFC 2544
+ * benchmark range), so a `198.18.0.1` adapter appears locally. It is not a local address reachable
+ * by other machines; using it as the device identity makes other instances unable to find us and
+ * makes local issues permanently unclaimable.
  */
 function isProxyFakeRange(address: string): boolean {
   const [a, b] = splitIpv4(address)
   return a === 198 && (b === 18 || b === 19)
 }
 
-/** CGNAT 段 `100.64.0.0/10`：部分 TUN / 容器网关也用它，同样不是局域网地址。 */
+/** CGNAT range `100.64.0.0/10`: some TUN / container gateways also use it; it is likewise not a LAN address. */
 function isCarrierGradeNat(address: string): boolean {
   const [a, b] = splitIpv4(address)
   return a === 100 && b >= 64 && b <= 127
 }
 
-/** 私网段（RFC 1918）：这才是其他机器能连到的本机地址。 */
+/** Private ranges (RFC 1918): these are the local addresses other machines can reach. */
 function privateLanRank(address: string): number {
   const [a, b] = splitIpv4(address)
   if (a === 192 && b === 168) return 3
@@ -323,12 +324,13 @@ function privateLanRank(address: string): number {
 }
 
 /**
- * 虚拟网卡的名字特征，Windows / Linux / macOS 都要覆盖。IP 段先筛掉大部分情况，名字只在
- * 同分段之间做优先级区分（代理的 TUN 网卡名字千奇百怪，不能只靠它）。
+ * Virtual adapter name patterns; must cover Windows / Linux / macOS. IP ranges filter out most
+ * cases first; names only break ties within the same range (proxy TUN adapter names are wildly
+ * varied; do not rely on the name alone).
  *
- * - Windows：`CordC`（代理 TUN，靠 IP 段识别）、`vEthernet (WSL)`、`VMware Network Adapter`
- * - Linux：`tun0` / `tap0` / `wg0` / `docker0` / `br-xxxx` / `vethxxx` / `virbr0` / `tailscale0` / `ztxxxx`
- * - macOS：`utunN`
+ * - Windows: `CordC` (proxy TUN, identified by IP range), `vEthernet (WSL)`, `VMware Network Adapter`
+ * - Linux: `tun0` / `tap0` / `wg0` / `docker0` / `br-xxxx` / `vethxxx` / `virbr0` / `tailscale0` / `ztxxxx`
+ * - macOS: `utunN`
  */
 const VIRTUAL_NAME = /(^|[\s(])(tun|tap|wg|utun|docker|br-|veth|virbr|zt|tailscale|clash|surge|singbox|sing-box|wintun|vpn|proxy|zerotier|vmnet|vethernet|hyper-v)/i
 
@@ -337,7 +339,7 @@ function splitIpv4(address: string): [number, number] {
   return [Number.isFinite(a) ? a : 0, Number.isFinite(b) ? b : 0]
 }
 
-/** 这个 IPv4 能不能当本机对外身份（排除内部、链路本地、代理假 IP、CGNAT）。 */
+/** Whether this IPv4 can be the local external identity (excludes internal, link-local, proxy fake IP, CGNAT). */
 function usableLocalIpv4(address: string): boolean {
   if (address === '' || address === '0.0.0.0' || address === '255.255.255.255') return false
   if (address.startsWith('169.254.')) return false
@@ -347,22 +349,24 @@ function usableLocalIpv4(address: string): boolean {
   return true
 }
 
-/** IPv4 判定：Node 18.4 之前 `family` 是数字 `4`，之后是 `'IPv4'`，两种都认。 */
+/** IPv4 check: before Node 18.4 `family` is the number `4`, after it is `'IPv4'`; accept both. */
 function isIpv4(addr: NetworkInterfaceInfo): boolean {
   const family = addr.family as unknown
   return family === 'IPv4' || family === 4
 }
 
 /**
- * 从一张网卡表里挑出最像「本机局域网地址」的那个。
+ * Pick the one that looks most like the "local LAN address" from an interface table.
  *
- * 做成纯函数是为了能测：代理开着的时候网卡表里会多出 `198.18.0.1`，而 `os.networkInterfaces()`
- * 的枚举顺序不保证，之前「取第一个」的实现因此会把设备身份写成代理假 IP。
+ * Kept as a pure function so it can be tested: when a proxy is on, an extra `198.18.0.1` appears
+ * in the table, and `os.networkInterfaces()` enumeration order is not guaranteed, so the previous
+ * "take the first" implementation ended up writing the proxy's fake IP as the device identity.
  *
- * 排序依据：私网段优先（192.168 > 10 > 172.16/12），同分段里物理网卡优先于虚拟网卡。
+ * Ranking: private ranges first (192.168 > 10 > 172.16/12); within the same range, physical
+ * adapters outrank virtual ones.
  *
- * @param interfaces - `os.networkInterfaces()` 的返回值（可注入，便于测试）。
- * @returns 选中的 IPv4；一个可用的都没有时回落 `127.0.0.1`。
+ * @param interfaces - `os.networkInterfaces()` return value (injectable for testing).
+ * @returns the chosen IPv4; falls back to `127.0.0.1` when none is usable.
  */
 export function pickLocalIp(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): string {
   let best: { address: string; score: number } | undefined
@@ -380,9 +384,9 @@ export function pickLocalIp(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): st
 }
 
 /**
- * 本机对外 IPv4：局域网私网地址优先，代理的假 IP 段不计入；拿不到回落 `127.0.0.1`。
+ * Local external IPv4: private LAN addresses first; proxy fake IP ranges excluded; falls back to `127.0.0.1` if none.
  *
- * 进程内缓存：网卡变化（连上 Wi-Fi、开关代理）需要重启进程才能反映，这与原来的行为一致。
+ * In-process cache: adapter changes (joining Wi-Fi, toggling proxy) require a process restart to be reflected, consistent with the previous behavior.
  */
 export function getLocalIp(): string {
   if (localIpCache !== null) return localIpCache
@@ -390,12 +394,12 @@ export function getLocalIp(): string {
   return localIpCache
 }
 
-/** 清掉缓存（测试用；生产路径不调用）。 */
+/** Clear the cache (for tests; not called on production paths). */
 export function resetLocalIpCache(): void {
   localIpCache = null
 }
 
-/** 端口回退链：`DSH_TEAMWORK_PORT` > `DSH_PORT` > `PORT` > 身份文件 */
+/** Port fallback chain: `DSH_TEAMWORK_PORT` > `DSH_PORT` > `PORT` > identity file */
 export function teamworkPort(): number | undefined {
   for (const key of ['DSH_TEAMWORK_PORT', 'DSH_PORT', 'PORT']) {
     const value = process.env[key]
@@ -406,7 +410,7 @@ export function teamworkPort(): number | undefined {
   return readDeviceIdentityFile()?.port
 }
 
-/** 本机对外身份：`CASTBOARD_*`-style 环境变量 > 身份文件 > 本机网卡 */
+/** Local external identity: `CASTBOARD_*`-style environment variables > identity file > local adapters */
 export function teamworkDeviceIdentity(): CastboardDeviceIdentity {
   const overrides = (): CastboardDeviceIdentity | null => {
     const ip = envFirst(['DSH_TEAMWORK_IP', 'CASTBOARD_IP'])
@@ -435,12 +439,12 @@ export function teamworkIp(): string {
   return teamworkDeviceIdentity().ip
 }
 
-/** 当前设备实例：`getLocalIp():3080`（本机 IPv4 + 固定端口）。 */
+/** Current device instance: `getLocalIp():3080` (local IPv4 + fixed port). */
 export function mineInstance(): string {
   return `${getLocalIp()}:3080`
 }
 
-/** 实例标识：`DSH_TEAMWORK_INSTANCE` > `ip:port` > `ip` */
+/** Instance identifier: `DSH_TEAMWORK_INSTANCE` > `ip:port` > `ip` */
 export function teamworkInstanceName(): string {
   const explicit = envFirst(['DSH_TEAMWORK_INSTANCE', 'CASTBOARD_INSTANCE'])
   if (explicit !== null) return explicit
@@ -448,19 +452,19 @@ export function teamworkInstanceName(): string {
   return port === undefined ? ip : `${ip}:${port}`
 }
 
-/** `device.sync()` 的默认上报值 */
+/** Default reported value for `device.sync()` */
 export function teamworkDefaultDevice(): { host: string; os: string; port?: number } {
   const { ip, port } = teamworkDeviceIdentity()
   return { host: ip, os: process.platform, ...(port === undefined ? {} : { port }) }
 }
 
-/** 本机账号兜底（正常情况下身份来自会话，这里只给组合层用） */
+/** Local account fallback (normally identity comes from the session; this is only for the composite layer) */
 export function teamworkUserId(): string | undefined {
   const explicit = envFirst(['DSH_TEAMWORK_USER_ID'])
   return explicit ?? undefined
 }
 
-/** 重置进程内缓存（测试用） */
+/** Reset in-process caches (for tests) */
 export function resetEnvCache(): void {
   configCache = null
   identityCache = null
@@ -468,29 +472,29 @@ export function resetEnvCache(): void {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 旧 castboard 名字的别名（保证 raw 文档里的调用能编译；新代码用 teamwork*）
+// Aliases of legacy castboard names (so calls in the raw docs still compile; new code uses teamwork*)
 // ────────────────────────────────────────────────────────────────────────────
 
-/** @deprecated 用 `teamworkBaseUrl()` */
+/** @deprecated use `teamworkBaseUrl()` */
 export function castboardBaseUrl(): string {
   const resolved = teamworkBaseUrl()
   return resolved.ok ? resolved.value : ''
 }
 
-/** @deprecated 用 `teamworkDeviceFile()` */
+/** @deprecated use `teamworkDeviceFile()` */
 export const castboardDeviceFile = teamworkDeviceFile
-/** @deprecated 用 `teamworkDeviceIdentity()` */
+/** @deprecated use `teamworkDeviceIdentity()` */
 export const castboardDeviceIdentity = teamworkDeviceIdentity
-/** @deprecated 用 `teamworkIp()` */
+/** @deprecated use `teamworkIp()` */
 export const castboardIp = teamworkIp
-/** @deprecated 用 `teamworkInstanceName()` */
+/** @deprecated use `teamworkInstanceName()` */
 export const castboardInstanceName = teamworkInstanceName
-/** @deprecated 用 `teamworkUserId()` */
+/** @deprecated use `teamworkUserId()` */
 export const castboardUserId = teamworkUserId
-/** @deprecated 用 `teamworkDefaultDevice()` */
+/** @deprecated use `teamworkDefaultDevice()` */
 export const castboardDefaultDevice = teamworkDefaultDevice
 
-/** 判断某个路径是否存在（`resolve` 过的绝对路径；测试与诊断用） */
+/** Check whether a path exists (an absolute path after `resolve`; for tests and diagnostics) */
 export function existsResolved(path: string): boolean {
   return existsSync(resolve(path))
 }

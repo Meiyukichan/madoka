@@ -1,4 +1,4 @@
-/** node:sqlite 返回 `Record<string, SQLOutputValue>`，这里统一做一次显式转换 */
+/** node:sqlite returns `Record<string, SQLOutputValue>`; normalize with one explicit cast here */
 export function rows<T>(value: unknown): T[] {
   return value as unknown as T[]
 }

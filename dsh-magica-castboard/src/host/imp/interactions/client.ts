@@ -1,17 +1,17 @@
 /**
- * castboard 交互端点的 HTTP 客户端。
+ * HTTP client for the castboard interaction endpoint.
  *
- * 只读 HTTP：不 import magica 实现（模块级 bridges 在多副本下读不到）。
- * base URL 由调用方给（`interactionBaseUrl`）；拿不到就不轮询，显式 warn。
+ * Read-only HTTP: does not import magica implementations (module-level bridges are unreadable across replicas).
+ * base URL comes from the caller (`interactionBaseUrl`); when unavailable, no polling and an explicit warn.
  *
  * @module dsh-magica-castboard/host/imp/interactions/client
  */
 import type { InteractionClient, InteractionRecord } from './bridge.ts'
 
 export interface InteractionClientOptions {
-  /** 例如 `http://127.0.0.1:3080`。 */
+  /** e.g. `http://127.0.0.1:3080`. */
   readonly baseUrl: string
-  /** 单次请求超时；缺省 4s。 */
+  /** Per-request timeout; default 4s. */
   readonly timeoutMs?: number
   readonly fetchImpl?: typeof fetch
 }

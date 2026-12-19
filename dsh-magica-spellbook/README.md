@@ -3,7 +3,7 @@
 面向 **DSH 0.2.1-rc.5** 的插件 SDK。它提供三样东西：
 
 - **AgentExecutor 契约 + 进程级注册表**：各 agent 插件（`dsh-magica-agent-dsh`、`-claude`、`-codex`）自己实现并注册，消费方按 id 或别名取；
-- **核心工具层**：诊断日志、进站 HTTP 路由、内网出站 fetch、工作区查找；
+- **核心工具层**：诊断日志、进站 HTTP 路由、private-network outbound fetch、工作区查找；
 - **浏览器面板**：待决交互卡片 + 目录选择器，供插件在自己的 client 半里装配。
 
 它**不是插件**：没有 `apply(ctx)`、没有 `dsh.bundle`、没有 `cordis.patch.yml`。
@@ -32,9 +32,9 @@ src/
 
 ```bash
 pnpm typecheck   # tsc --noEmit
-pnpm test        # node --test（116 例）
-pnpm build       # lib/index.js + lib/agent.js + lib/client.js（压缩）+ lib/types/**
-pnpm verify      # 产物契约：三个压缩 JS / 零 dsh 运行时导入 / client 裸 import 白名单
+pnpm test        # node --test (116 tests)
+pnpm build       # lib/index.js + lib/agent.js + lib/client.js (minified) + lib/types/**
+pnpm verify      # output contract: three minified JS files / zero dsh runtime imports / client bare-import allowlist
 ```
 
 `test` 固定带 `--test-isolation=none`：默认隔离模式会给每个测试文件起子进程并接管管道，在受限沙箱下会 `EPERM`。构建脚本同理——它调 **esbuild CLI** 而不是 JS API。
@@ -44,18 +44,18 @@ pnpm verify      # 产物契约：三个压缩 JS / 零 dsh 运行时导入 / cl
 ```ts
 import { getAgentExecutor, ensureAgentExecutor } from '@meiyukichan/dsh-magica-spellbook/agent'
 
-// 按别名（由 agent 包自己声明）或完整包名都行
+// Aliases (declared by the agent package itself) or the full package name both work
 const executor = getAgentExecutor(ctx, 'dsh')
 
-// 指定了一个没装的 agent → 回退到 dsh，并如实报告（actual 是规范 id）
+// An uninstalled agent was requested → fall back to dsh and report honestly (actual is the canonical id)
 const { executor, actual, fellBack } = ensureAgentExecutor(ctx, task.agent, 'dsh')
 
 const session = await actual.start({
   prompt: '把这个 issue 处理掉',
   workspace: { id, path },
   agentOptions: { permission: 'workspace-write' },
-  humanInteraction: true,          // 由本方回答审批/提问时才打开
-  setup: agentCtx => { /* 挂系统提示段、装 session/event 监听 */ },
+  humanInteraction: true,          // Turn on only when this side answers approvals/questions
+  setup: agentCtx => { /* Attach system-prompt sections, install session/event listeners */ },
 })
 await session.firstTurn
 ```

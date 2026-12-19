@@ -1,6 +1,6 @@
-/** tiles 区段的样式（由 design/index.ts 按顺序拼接）。 */
+/** Styles for the tiles section (concatenated in order by design/index.ts). */
 export const TILES_CSS = String.raw`
-/* ── 车列与卡片 ───────────────────────────────────────────────────── */
+/* ── Lanes and cards ──────────────────────────────────────────────── */
 .lt-stage { position: relative; flex: 1; min-height: 0; display: flex; }
 .lt-lanes { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; flex: 1; min-height: 0; overflow-x: auto; }
 .lt-secondary { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
@@ -64,7 +64,7 @@ export const TILES_CSS = String.raw`
 @keyframes lt-breathe { 0%,100% { opacity: 1; } 50% { opacity: .7; } }
 @media (prefers-reduced-motion: reduce) { .lt-card-pending-label { animation: none; background: none; color: inherit; -webkit-text-fill-color: currentColor; } .lt-card-planning { animation: none; } }
 
-/* 待验收卡的快捷操作 */
+/* Quick actions on review cards */
 .lt-quick { display: flex; gap: 6px; margin-top: 7px; }
 .lt-quickpill { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 3px 10px; border: 0; border-radius: 999px; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; line-height: 16px; color: var(--dsw-alias-label-primary-foreground); }
 .lt-quickpill:hover { filter: brightness(1.06); }
@@ -75,7 +75,7 @@ export const TILES_CSS = String.raw`
 .lt-quick-reject .lt-input { flex: 1; width: auto; min-width: 0; }
 .lt-quickbtn { flex: none; font-size: 12px; padding: 3px 8px; border-radius: 6px; cursor: pointer; border: 1px solid var(--lt-line); background: var(--lt-surface-2); color: inherit; }
 
-/* 列头的交互总入口 */
+/* Lane-header shortcut to all interactions */
 .lt-inbox-entry { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; border: 0; border-radius: 999px; cursor: pointer; padding: 1px 7px; font-size: 11px; font-weight: 600; line-height: 16px; background: var(--lt-surface-3); color: var(--dsw-alias-label-tertiary); }
 .lt-inbox-entry[data-on] { background: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-label-primary-foreground); }
 .lt-inbox-count { display: inline-flex; align-items: center; justify-content: center; min-width: 13px; height: 13px; padding: 0 3px; border-radius: 7px; background: color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 26%, transparent); font-size: 10px; font-weight: 700; }

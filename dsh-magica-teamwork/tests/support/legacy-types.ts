@@ -1,9 +1,9 @@
 /**
- * 旧 SDK（`TeamworkClient`）的公开类型：与服务端契约一一对应，但不依赖服务端实现。
+ * Public types of the legacy SDK (`TeamworkClient`): a one-to-one match with the server contract, without depending on the server implementation.
  *
- * ⚠️ **历史层**：新 SDK（`dsh-teamwork/1` 协议面 + castboard 兼容面）在 `src/sdk/castboard/**`，
- * 类型见 `src/sdk/castboard/types.ts`。本文件只服务旧 `TeamworkClient`，按迁移计划（设计文档 §15）
- * 在 P2 阶段改为薄适配、P3 阶段删除。**新代码不要 import 这里的类型。**
+ * ⚠️ **Legacy layer**: the new SDK (`dsh-teamwork/1` protocol surface + castboard compatibility surface) lives in `src/sdk/castboard/**`,
+ * with types in `src/sdk/castboard/types.ts`. This file serves only the legacy `TeamworkClient`; per the migration plan (design doc §15)
+ * it becomes a thin adapter in P2 and is deleted in P3. **New code must not import these types.**
  */
 
 export type GlobalRole = 'administrator' | 'leader' | 'user'

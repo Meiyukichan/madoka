@@ -1,24 +1,24 @@
 /**
- * 审批文案的本地化选择（纯 TS，可单测）。
+ * Localized selection of approval text (pure TS, unit-testable).
  *
- * 0.2 的 `ApprovalRequestEvent.displayReason` 是 `{ en: string; [locale]: string }`
- * —— 宿主同时发多语言。0.1.6 的实现写死 `displayReason['zh']`，在英文界面上会把
- * 中文标题显示出来（a.md:788 的语义是"按当前语言取，取不到再退回"）。
+ * In 0.2, `ApprovalRequestEvent.displayReason` is `{ en: string; [locale]: string }` — the host sends multiple
+ * languages at once. The 0.1.6 implementation hard-coded `displayReason['zh']`, so the English UI showed a Chinese
+ * title (a.md:788's semantics are "pick by current language, fall back if missing").
  *
  * @module dsh-magica-spellbook/client/panel/display-text
  */
 
-/** 宿主送来的多语言文案。 */
+/** Multi-language text sent by the host. */
 export type LocalizedReason = Readonly<Record<string, string>>
 
 /**
- * 按当前界面语言挑文案。
+ * Pick text by the current UI language.
  *
- * 顺序：`lang` → `lang` 的主语言（`en-US` → `en`）→ `en` → `zh` → 第一个非空值 → `fallback`。
+ * Order: `lang` → primary language of `lang` (`en-US` → `en`) → `en` → `zh` → first non-empty value → `fallback`.
  *
- * @param displayReason - 宿主的多语言文案（可能为 undefined）。
- * @param lang - 当前界面语言（如 `'zh-CN'`、`'en'`）；缺省按 `en` 处理。
- * @param fallback - 全都没有时的兜底（通常是 `reason` 或工具名）。
+ * @param displayReason - Host's multi-language text (may be undefined).
+ * @param lang - Current UI language (e.g. `'zh-CN'`, `'en'`); treated as `en` when omitted.
+ * @param fallback - Fallback when none is present (usually `reason` or the tool name).
  */
 export function pickDisplayText(
   displayReason: LocalizedReason | undefined,
@@ -39,7 +39,7 @@ export function pickDisplayText(
   return fallback
 }
 
-/** 读当前文档语言（SSR / 无 document 时返回 `undefined`）。 */
+/** Read the current document language (returns `undefined` in SSR / when document is unavailable). */
 export function currentLang(): string | undefined {
   if (typeof document === 'undefined') return undefined
   const lang = document.documentElement?.lang

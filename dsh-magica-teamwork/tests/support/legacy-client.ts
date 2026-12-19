@@ -1,9 +1,9 @@
 /**
- * TeamworkClient：宿主/脚本用的客户端。
+ * TeamworkClient: the client used by hosts/scripts.
  *
- * - `host` 默认 `http://127.0.0.1:3939`，可改任意域名（服务端可替换，只要遵守契约）
- * - 凭据只存 `accountToken`；`authToken` 每个请求现签（HS256，payload `{a,iat,exp}`）
- * - 401 自动处理：`token_expired` 重签重试一次；`unauthorized` → 需要重新登录
+ * - `host` defaults to `http://127.0.0.1:3939` and can be any host (the server can be replaced as long as it honors the contract)
+ * - Credentials store only `accountToken`; `authToken` is signed per request (HS256, payload `{a,iat,exp}`)
+ * - Automatic 401 handling: `token_expired` re-signs and retries once; `unauthorized` → must sign in again
  */
 import { createHmac } from 'node:crypto'
 import { CredentialStore, CredentialError, defaultHome, type StoredCredential } from '../../src/sdk/credentials.js'
@@ -13,7 +13,7 @@ import type {
   StatusUpdateResult, VersionInfo, Workspace,
 } from './legacy-types.js'
 
-/** fetch 的请求体：不引 lib.dom，统一走宽松类型 */
+/** fetch request body: no lib.dom imports, use a loose type throughout */
 type RequestPayload = unknown
 
 export const PROTOCOL = 'dsh-teamwork/1'
@@ -40,15 +40,15 @@ export class TeamworkError extends Error {
 export type AuthState = 'authenticated' | 'login_required' | 'anonymous'
 
 export interface ClientOptions {
-  /** 服务端根地址，默认 `http://127.0.0.1:3939` */
+  /** Server root URL; defaults to `http://127.0.0.1:3939` */
   host?: string
-  /** 凭据目录，默认 `~/.dsh/storages/teamwork` */
+  /** Credential directory; defaults to `~/.dsh/storages/teamwork` */
   home?: string
-  /** `false` = 纯内存（不写盘，测试用） */
+  /** `false` = in-memory only (no disk writes; for tests) */
   persist?: boolean
-  /** 注入 fetch（默认全局 fetch） */
+  /** Inject fetch (defaults to global fetch) */
   fetch?: typeof fetch
-  /** 供 doctor/日志使用的网络耗时（毫秒） */
+  /** Network timing for doctor/logging (milliseconds) */
   onRequest?: (info: { method: string; path: string; status: number; ms: number }) => void
 }
 
@@ -92,7 +92,7 @@ export class TeamworkClient {
     }
   }
 
-  // ── 状态 ──────────────────────────────────────────────────
+  // ── State ─────────────────────────────────────────────────
   get authState(): AuthState {
     if (this.session) return 'authenticated'
     return this.accountId ? 'login_required' : 'anonymous'
@@ -106,18 +106,18 @@ export class TeamworkClient {
     return this.session?.account ?? null
   }
 
-  /** JWT 签名密钥（= SHA256(账号:密码)）。按密码级机密对待，不要写日志。 */
+  /** JWT signing key (= SHA256(account:password)). Treat as a password-level secret; never log it. */
   get accountToken(): string | null {
     return this.session?.accountToken ?? null
   }
 
-  /** 重置本地凭据（`alsoKey` 连密钥一起删） */
+  /** Reset local credentials (`alsoKey` also deletes the key) */
   resetCredentials(alsoKey = false): void {
     this.store?.clear(alsoKey)
     this.session = null
   }
 
-  // ── 认证 ──────────────────────────────────────────────────
+  // ── Auth ──────────────────────────────────────────────────
   async register(input: { accountId: string; password: string; displayName?: string }): Promise<AuthSession> {
     const session = await this.request<AuthSession>('POST', '/auth/register', {
       body: { accountId: input.accountId, password: encodeBase64(input.password), displayName: input.displayName },
@@ -145,7 +145,7 @@ export class TeamworkClient {
       try {
         await this.request<void>('POST', '/auth/logout', { body: {} })
       } catch {
-        /* 服务端无会话，失败也照样清本地 */
+        /* The server keeps no session; clear local state even on failure */
       }
     }
     this.store?.clear(false)
@@ -163,12 +163,12 @@ export class TeamworkClient {
     return result
   }
 
-  /** A6 查账号是否存在（administrator） */
+  /** A6 look up whether an account exists (administrator) */
   async lookupAccount(accountId: string): Promise<{ exists: boolean; account: Account | null }> {
     return this.request('GET', '/auth/accounts', { query: { accountId } })
   }
 
-  // ── 项目 ──────────────────────────────────────────────────
+  // ── Projects ──────────────────────────────────────────────
   readonly projects = {
     list: (query: { pageNum?: number; pageSize?: number; keyword?: string; includeArchived?: boolean } = {}) =>
       this.request<{ total: number; pageNum: number; pageSize: number; items: Project[] }>('GET', '/projects', { query }),
@@ -186,7 +186,7 @@ export class TeamworkClient {
     transferOwner: (id: number, accountId: string) => this.request<ProjectDetail>('PUT', `/projects/${id}/owner`, { body: { accountId } }),
   }
 
-  // ── 设备与工作区 ──────────────────────────────────────────
+  // ── Devices and workspaces ────────────────────────────────
   readonly devices = {
     sync: (devices: Array<{ host: string; port?: number; os?: string }>) =>
       this.request<{ synced: number; deactivated: number }>('POST', '/devices/batch', { body: { devices } }),
@@ -239,7 +239,7 @@ export class TeamworkClient {
     remove: (id: number) => this.request<void>('DELETE', `/issue-sources/${id}`),
   }
 
-  // ── 文件 ──────────────────────────────────────────────────
+  // ── Files ─────────────────────────────────────────────────
   readonly files = {
     upload: async (
       body: AsyncIterable<Uint8Array> | Uint8Array | Buffer,
@@ -270,7 +270,7 @@ export class TeamworkClient {
       }),
   }
 
-  // ── 运维 ──────────────────────────────────────────────────
+  // ── Operations ────────────────────────────────────────────
   async health(): Promise<Record<string, unknown>> {
     return this.request('GET', '/health', { anonymous: true })
   }
@@ -283,7 +283,7 @@ export class TeamworkClient {
     return info
   }
 
-  // ── 内部：HTTP ────────────────────────────────────────────
+  // ── Internals: HTTP ───────────────────────────────────────
   private acceptSession(session: AuthSession): void {
     this.session = { account: session.account, accountToken: session.accountToken, ttlSeconds: session.ttlSeconds }
     this.persist()
@@ -375,17 +375,17 @@ export class TeamworkClient {
     try {
       payload = (await res.json()) as typeof payload
     } catch {
-      /* 非 JSON 错误体 */
+      /* Non-JSON error body */
     }
     const code = payload.code ?? `http_${res.status}`
 
-    // 自动重签一次：本地时钟偏差 / token 过期
+    // Re-sign once automatically: local clock skew / expired token
     if (!options.retried && (code === 'token_expired' || code === 'token_exp_too_long') && this.session) {
       if (code === 'token_exp_too_long') this.skewMs -= 60_000
       return this.requestRaw(method, path, { ...options, retried: true })
     }
     if (code === 'unauthorized' || code === 'token_account_mismatch') {
-      // 密钥已失效：必须重新登录
+      // Key is no longer valid: the user must sign in again
       this.store?.clear(false)
       this.session = null
     }
@@ -393,13 +393,13 @@ export class TeamworkClient {
   }
 }
 
-// ── 工具 ────────────────────────────────────────────────────
+// ── Utilities ───────────────────────────────────────────────
 /**
- * 规整 host：
+ * Normalize host:
  *  - `127.0.0.1`            → `http://127.0.0.1:3939/dsh-teamwork/v1`
  *  - `https://team.example` → `https://team.example/dsh-teamwork/v1`
- *  - 已经带 `/dsh-teamwork/v1` 的原样保留
- * 其它业务路径直接报错（前缀是契约的一部分）。
+ *  - A host already carrying `/dsh-teamwork/v1` is kept as-is
+ * Any other business path errors immediately (the prefix is part of the contract).
  */
 export function normalizeHost(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '')
@@ -418,7 +418,7 @@ export function normalizeHost(raw: string): string {
   return `${url.origin}${url.pathname}`
 }
 
-/** 密码字段一律 base64(UTF-8) 传输 */
+/** Password fields are always transmitted as base64(UTF-8) */
 export function encodeBase64(plain: string): string {
   return Buffer.from(plain, 'utf8').toString('base64')
 }

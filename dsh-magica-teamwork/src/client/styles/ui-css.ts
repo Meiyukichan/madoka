@@ -1,15 +1,15 @@
 /**
- * 组件库样式：**一个 CSS 字符串**（不是 CSS Modules），由宿主插件在 `apply` 里注入。
+ * Component library styles: **a single CSS string** (not CSS Modules), injected by the host plugin in `apply`.
  *
- * 为什么是字符串：
- * - teamwork 是非插件包，不假设宿主的打包器支持 `?inline` / CSS Modules；
- * - 宿主（castboard）把 `UI_CSS` 塞进自己的 `<style data-plugin>`，卸载即回收；
- * - 类名统一 `dsh-atw-*`，颜色只用 `--dsw-alias-*` 等白名单 token（`scripts/lint-tokens.mjs` 校验）。
+ * Why a string:
+ * - teamwork is not a plugin package, so it cannot assume the host bundler supports `?inline` / CSS Modules;
+ * - the host (castboard) puts `UI_CSS` into its own `<style data-plugin>`, which is reclaimed on unmount;
+ * - class names are all `dsh-atw-*`, and colors use only whitelisted tokens such as `--dsw-alias-*` (checked by `scripts/lint-tokens.mjs`).
  *
  * @module dsh-magica-teamwork/client/styles
  */
 
-/** token 白名单（只允许这些前缀，其余一律视为硬编码风险）。 */
+/** Token whitelist (only these prefixes are allowed; anything else counts as a hardcoding risk). */
 export const TOKEN_WHITELIST = [
   '--dsw-alias-',
   '--dsw-elevation-',
@@ -19,7 +19,7 @@ export const TOKEN_WHITELIST = [
   '--dsw-focus-',
 ] as const
 
-/** 组件库样式。 */
+/** Component library styles. */
 export const UI_CSS = `
 .dsh-atw-root {
   width: 100%;
@@ -861,7 +861,7 @@ export const UI_CSS = `
 .dsh-atw-toast[data-level='warn'] { border-color: var(--dsw-alias-state-warn-primary); }
 `.trim()
 
-/** 从 CSS 文本里收集用到的自定义属性名（lint 用）。 */
+/** Collect the custom property names used in a CSS string (for linting). */
 export function collectTokens(css: string): readonly string[] {
   const found = new Set<string>()
   const pattern = /var\((--[a-z0-9-]+)/gi

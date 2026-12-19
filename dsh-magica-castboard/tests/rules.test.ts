@@ -1,7 +1,8 @@
 /**
- * 规则层：状态机、字段归一化、cron 可调度性、导入校验。
+ * Rule layer: state machine, field normalization, cron schedulability, import validation.
  *
- * 这些是纯函数，覆盖的是「什么能落库、什么迁移合法」这套边界。
+ * These are pure functions covering the boundaries of what may be persisted and which
+ * migrations are legal.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

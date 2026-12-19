@@ -1,36 +1,36 @@
 /**
- * 视图 store（纯同步状态：当前 tab、搜索词、折叠态、选中工作区、待确认项）。
+ * View store (pure synchronous state: current tab, search text, collapsed state, selected workspace, pending confirmation).
  *
- * 用 0.2 的 `defineStore`（`@deepseek-ai/dsh-client-store`）：
- * `actions` 是**纯 draft 变更，不能 async** —— 网络/写回都在 controller 里。
- * 组件通过 `props.useStore(selector)` 读、`props.actions.xxx()` 写，
- * 业务组件里不应出现 `useSyncExternalStore`。
+ * Uses 0.2's `defineStore` (`@deepseek-ai/dsh-client-store`):
+ * `actions` are **pure draft mutations and cannot be async** — network/write-back lives in the controller.
+ * Components read via `props.useStore(selector)` and write via `props.actions.xxx()`;
+ * business components should not use `useSyncExternalStore`.
  * @module dsh-magica-rune/client/store
  */
 
 import { defineStore } from '@deepseek-ai/dsh-client-store'
 import type { AbilityKind, ScopeKind } from '../shared/ability.ts'
 
-/** 只有两个 tab。 */
-/** tab 键：两种能力 + 一个设置视图。 */
+/** Only two tabs. */
+/** Tab keys: two ability kinds + one settings view. */
 export type AbilityTab = AbilityKind | 'settings'
 
 export const TABS: readonly AbilityTab[] = ['tools', 'skills', 'settings']
 
 export interface AbilityViewState {
   tab: AbilityTab
-  /** 全局 zone 默认展开。 */
+  /** Global zone is expanded by default. */
   globalOpen: boolean
-  /** 工作区 zone 默认折叠。 */
+  /** Workspace zone is collapsed by default. */
   workspaceOpen: boolean
   search: Record<AbilityKind, string>
   selectedWorkspaceId: string | undefined
   /**
-   * 非 null 时渲染二次确认弹窗。
+   * Renders the confirmation dialog when not null.
    * - 
-ame：单个药丸（DSH 内置工具，点一下就要确认）
+ame: a single pill (a DSH built-in tool; clicking asks for confirmation)
    * - 
-ames：分组批量（整组里含 DSH 内置工具时，同样先确认）
+ames: group batch (confirms first as well when the group contains DSH built-in tools)
    */
   pending:
     | { kind: AbilityKind; name: string }
@@ -46,7 +46,7 @@ type AbilityViewActions = {
   setPending(d: AbilityViewState, pending: AbilityViewState['pending']): void
 }
 
-/** 工厂形式传给 slot 的 `store:`（root scope 每个 entry 一份实例）。 */
+/** Factory form passed to the slot's `store:` (one instance per entry in root scope). */
 export function createAbilityViewStore() {
   return defineStore<AbilityViewState, AbilityViewActions>({
     init: (): AbilityViewState => ({

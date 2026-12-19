@@ -1,16 +1,16 @@
 packages:
   - '.'
 
-# 单包工程：'.' 必须在列表里，否则 pnpm 不认为它是 workspace 成员。
+# Single-package workspace: '.' must be listed, otherwise pnpm does not treat it as a workspace member.
 #
-# autoInstallPeers: false —— 本包的 @deepseek-ai/* 是 **peerDependencies**，
-# 由宿主运行时提供（profile 的 peer 拦截层解析到安装树的那一份）。
-# 若让 pnpm 自动装 peer，会去 registry 拉，而 registry 上这些名字的最新版是
-# 0.0.1-rc.1（与 0.2.0-rc.2 不兼容），会污染 node_modules 甚至安装失败。
+# autoInstallPeers: false — this package's @deepseek-ai/* are peerDependencies,
+# provided by the host runtime (the profile's peer interception resolves to the installed tree).
+# If pnpm auto-installs peers, it will fetch them from the registry; the latest versions there are
+# 0.0.1-rc.1 (incompatible with 0.2.0-rc.2), polluting node_modules and possibly failing installation.
 autoInstallPeers: false
 
-# pnpm 11+ 的构建脚本白名单（写在 workspace 根才生效）。
-# 两者都设 false：本机沙箱禁止 pnpm 用管道 spawn 子进程；
-# esbuild 的平台二进制来自 @esbuild/win32-x64 可选依赖（不跑 postinstall 也能用）。
+# pnpm 11+ build-script allowlist (only effective at the workspace root).
+# Both false: the local sandbox forbids pnpm from spawning child processes through pipes;
+# esbuild's platform binary comes from @esbuild/win32-x64 as an optional dependency (usable without postinstall).
 allowBuilds:
   esbuild: false

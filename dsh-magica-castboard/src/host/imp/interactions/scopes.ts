@@ -1,51 +1,54 @@
 /**
- * 在**根作用域**与**会话的 agent 作用域**上认领某一个 waterfall 请求。
+ * Claim one waterfall request on the **root scope** and the **session's agent scope**.
  *
- * 提问和审批都是 `ctx.waterfall(...)` + scope 过滤：只有作用域内的监听才收得到请求，
- * 而返回值就是「认领」。两层同时挂的理由不同——
- * - agent 作用域（主）：会话一出现就挂，与 agent-dsh 的做法一致；
- * - 根作用域（兜底）：会话还没被看见就发请求时，上面那份还没挂上。
+ * Questions and approvals are both `ctx.waterfall(...)` + scope filtering: only listeners within
+ * scope receive the request, and the return value is the claim. The two layers are mounted for
+ * different reasons —
+ * - Agent scope (primary): mounted as soon as the session appears, consistent with agent-dsh;
+ * - Root scope (fallback): when a request is sent before the session is seen, the agent-scope
+ *   listener is not mounted yet.
  *
- * waterfall 语义保证两层不打架：前一份返回答案后，后一份根本不会被调用，所以不会重复认领。
- * 只对**助手（IM）会话**生效，其它会话一律 `next()` 放行，绝不干扰普通任务会话。
+ * Waterfall semantics keep the layers from conflicting: once the first returns an answer, the
+ * second is never called, so there is no double claim. Applies only to **assistant (IM) sessions**;
+ * all other sessions pass through with `next()` and ordinary task sessions are never disturbed.
  *
  * @module dsh-magica-castboard/host/imp/interactions/scopes
  */
 import type { ClaimHandler, CordisScopeLike } from './scope-types.ts'
 
 export interface ScopeClaimsOptions {
-  /** 事件名，例如 `user-questions/request`。 */
+  /** Event name, e.g. `user-questions/request`. */
   readonly event: string
-  /** 助手会话清单（实时读取）。 */
+  /** Assistant session list (read live). */
   readonly sessionIds: () => readonly string[]
-  /** 从请求里取会话 id；取不到就当作别人的请求放行。 */
+  /** Extract the session id from the request; if absent, treat it as someone else's request and pass it through. */
   readonly sessionOf: (request: unknown) => string | undefined
-  /** 认领后的处理：只处理助手会话，取答案/做决定都在这儿。 */
+  /** Handling after claiming: only assistant sessions are handled; answers/decisions happen here. */
   readonly handle: ClaimHandler
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
 }
 
 export interface ScopeClaims {
   /**
-   * 在某个会话的 agent 作用域上挂认领（主路径）。
+   * Mount the claim on a session's agent scope (primary path).
    *
-   * @returns 这次是否新挂上（已挂、非助手会话、作用域不支持 `on` 时 false）。
+   * @returns Whether this call newly mounted it (false when already mounted, not an assistant session, or scope does not support `on`).
    */
   attach(sessionId: string, agentCtx: unknown): boolean
   /**
-   * 在根作用域上挂同一套认领（兜底）。
+   * Mount the same claim on the root scope (fallback).
    *
-   * @returns 是否挂上（已挂或作用域不支持 `on` 时 false）。
+   * @returns Whether it mounted (false when already mounted or scope does not support `on`).
    */
   attachGlobal(ctx: unknown): boolean
   dispose(): void
 }
 
 /**
- * 建一套两层认领。
+ * Build a two-layer claim set.
  *
- * @param options - 事件名、助手会话清单、会话提取与处理函数。
- * @returns 认领句柄（attach / attachGlobal / dispose）。
+ * @param options - Event name, assistant session list, session extraction and handler.
+ * @returns Claim handle (attach / attachGlobal / dispose).
  */
 export function claimWaterfallOnScopes(options: ScopeClaimsOptions): ScopeClaims {
   const watched = new Map<string, () => void>()
@@ -56,7 +59,7 @@ export function claimWaterfallOnScopes(options: ScopeClaimsOptions): ScopeClaims
 
   const guard = async (request: unknown, next: () => Promise<unknown>): Promise<unknown> => {
     const sessionId = options.sessionOf(request)
-    // 非助手会话（普通任务卡片、开发会话）：不认领，原样交给下一个 answerer。
+    // Non-assistant sessions (ordinary task cards, development sessions): do not claim; pass through to the next answerer.
     if (disposed || sessionId === undefined || !isAssistant(sessionId)) return await next()
     return await options.handle(request, next, sessionId)
   }
@@ -74,7 +77,7 @@ export function claimWaterfallOnScopes(options: ScopeClaimsOptions): ScopeClaims
 
     attachGlobal(ctx) {
       if (disposed || globalOff !== undefined) return false
-      // `global` 无视上下文过滤：根作用域本来就在所有 agent 作用域之上，再加一条兜住过滤差异。
+      // `global` ignores context filtering: the root scope already sits above all agent scopes; one more covers filtering differences.
       const off = (ctx as CordisScopeLike | undefined)?.on?.(options.event, guard, { global: true })
       if (off === undefined) return false
       globalOff = off
@@ -87,14 +90,14 @@ export function claimWaterfallOnScopes(options: ScopeClaimsOptions): ScopeClaims
       try {
         globalOff?.()
       } catch {
-        // 已随作用域回收
+        // Already disposed with the scope
       }
       globalOff = undefined
       for (const off of watched.values()) {
         try {
           off()
         } catch {
-          // 已随作用域回收
+          // Already disposed with the scope
         }
       }
       watched.clear()

@@ -1,15 +1,15 @@
 /**
- * 把一个助手恢复到「刚创建」的干净状态（保留它的 appId / 飞书应用映射）。
+ * Reset an assistant to a "just created" clean state (keeping its appId / Feishu app mapping).
  *
- * 用法：node tools/reset-assistant.mjs <impAppId> [--dry]
+ * Usage: node tools/reset-assistant.mjs <impAppId> [--dry]
  *
- * 做这些事：
- * 1. 清空助手库目录，再用 scaffold 重新铺一遍（人格 / 技能 / 记忆 回到初始态）；
- * 2. 删掉它的全部频道（tracks）；
- * 3. 删掉 lark 侧 chat → track 映射（下次消息重新绑定）；
- * 4. 删掉它工作区下的 DSH 会话目录（`~/.dsh/sessions/--…imp-partner-<appId>--/`）。
+ * It does the following:
+ * 1. Clear the assistant library directory and re-scaffold it (persona / skills / memory back to initial state);
+ * 2. Delete all of its channels (tracks);
+ * 3. Delete the lark-side chat → track mapping (rebound on the next message);
+ * 4. Delete its workspace DSH session directories (`~/.dsh/sessions/--…imp-partner-<appId>--/`).
  *
- * 不动飞书侧任何配置（appId / secret / 机器人身份都保留）。
+ * Touches no Feishu-side configuration (appId / secret / bot identity are all kept).
  */
 import {
   existsSync,
@@ -44,7 +44,7 @@ const dir = app.libraryDir
 console.log(`app=${appId} name=${app.name} dry=${dry}`)
 console.log(`library=${dir}`)
 
-// 1) 频道
+// 1) Channels
 const trackFile = join(root, 'imp-tracks.json')
 if (existsSync(trackFile)) {
   const parsed = JSON.parse(readFileSync(trackFile, 'utf8'))
@@ -57,7 +57,7 @@ if (existsSync(trackFile)) {
   }
 }
 
-// 2) 库目录
+// 2) Library directory
 if (existsSync(dir)) {
   const entries = readdirSync(dir)
   console.log(`library entries to wipe: ${entries.length}`)
@@ -68,14 +68,14 @@ if (existsSync(dir)) {
   }
 }
 
-// 3) lark 侧 chat → track 映射
+// 3) lark-side chat → track mapping
 const larkSessions = join(homedir(), '.dsh', 'storages', 'lark', 'lark-sessions.json')
 if (existsSync(larkSessions)) {
   const parsed = JSON.parse(readFileSync(larkSessions, 'utf8'))
   const rows = parsed.chats ?? parsed.sessions ?? parsed
   const keys = Object.keys(rows).filter(key => {
     const row = rows[key]
-    // 本助手的绑定，和早期测试用的假会话（`oc_devtest_*`，飞书里根本不存在）。
+    // Bindings of this assistant, plus fake chat sessions from earlier tests (`oc_devtest_*`, which do not exist in Feishu at all).
     return row?.impAppId === appId || String(row?.chatId ?? '').startsWith('oc_devtest_')
   })
   console.log(`lark sessions to drop: ${keys.length}`)
@@ -88,7 +88,7 @@ if (existsSync(larkSessions)) {
   }
 }
 
-// 4) DSH 会话目录
+// 4) DSH session directories
 const sessionsRoot = join(homedir(), '.dsh', 'sessions')
 const candidates = existsSync(sessionsRoot)
   ? readdirSync(sessionsRoot).filter(name => name.toLowerCase().includes(`imp-partner-${appId.toLowerCase()}`))

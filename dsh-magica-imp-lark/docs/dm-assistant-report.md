@@ -16,7 +16,7 @@ import * as Lark from '@larksuiteoapi/node-sdk'
 await Lark.registerApp({
   addons: { preset: false, scopes: { tenant: [...] }, events: { items: { tenant: [...] } }, callbacks: { items: ['card.action.trigger'] } },
   appPreset: { name: 'DSH 助手', desc: '…' },
-  onQRCodeReady: info => { /* 二维码：info.url, info.expireIn */ },
+  onQRCodeReady: info => { /* QR code: info.url, info.expireIn */ },
   onStatusChange: info => { /* polling / slow_down / … */ },
 })
 ```
@@ -99,10 +99,10 @@ await Lark.registerApp({
 '': async (data) => {
   const sender = data.sender.sender_id.open_id
   const msg = data.message
-  // 1) 校验发送者（只认 owner / 白名单）
-  // 2) 按 message_id 去重（事件会重推，event_id 会变）
-  // 3) 解析 content：text / image / file / post
-  // 4) 3 秒内返回；耗时任务（下载、库写入）放后台
+  // 1) verify sender (owner / allowlist only)
+  // 2) dedupe by message_id (events are redelivered; event_id changes)
+  // 3) parse content: text / image / file / post
+  // 4) return within 3s; run slow work (downloads, library writes) in the background
 }
 ```
 

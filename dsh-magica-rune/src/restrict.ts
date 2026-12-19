@@ -1,17 +1,18 @@
 /**
- * 辅通道：per-agent `tools.restrict` + `system-prompt/assemble` 过滤（省 token）。
+ * Secondary channel: per-agent `tools.restrict` + `system-prompt/assemble` filtering (saves tokens).
  *
- * 为什么挂在 `createScope(ctx, agent)` 上而不是直接 `agent.ctx`：
- * 0.2 的官方范式（`packages/experimental/browser-use-runtime/src/mcp.ts:108-118`）——
- * 同一 scope key 落**同一层**，但有**独立 dispose 边界**，刷新时只撤这个 scope，
- * 不碰 agent 自身注册、也不会累加 restriction。
+ * Why it hangs off `createScope(ctx, agent)` instead of `agent.ctx` directly:
+ * the 0.2 official pattern (`packages/experimental/browser-use-runtime/src/mcp.ts:108-118`) —
+ * the same scope key lands in **the same layer** but has an **independent dispose boundary**, so a
+ * refresh only revokes this scope without touching the agent's own registrations or accumulating
+ * restrictions.
  *
- * 三条硬约束（都在源码里）：
- * - `tools.restrict` 必须 scoped，unscoped 直接抛（`packages/core/tools/src/index.ts:1098-1101`）。
- * - 未知名**抛错**（`:1114-1118`），0.2 没有公开的 `restrictableNames` → 只能先用
- *   `tools.schemas(agent)` 的可见名预过滤。
- * - `system-prompt/assemble` 的第三参才是 `next`，且 `next()` **不接参数**
- *   （`packages/core/system-prompt/src/index.ts:19-31`）。
+ * Three hard constraints (all in the source):
+ * - `tools.restrict` must be scoped; unscoped throws (`packages/core/tools/src/index.ts:1098-1101`).
+ * - Unknown names **throw** (`:1114-1118`); 0.2 exposes no public `restrictableNames` → we can only
+ *   pre-filter using the visible names from `tools.schemas(agent)`.
+ * - The third argument of `system-prompt/assemble` is `next`, and `next()` **takes no arguments**
+ *   (`packages/core/system-prompt/src/index.ts:19-31`).
  * @module dsh-magica-rune/restrict
  */
 
@@ -24,14 +25,15 @@ import { disabledToolsNotice, knownDenied, restrictWithFallback } from './policy
 import type { GuardState } from './state.ts'
 
 /**
- * `@deepseek-ai/dsh-scope` 的 `createScope` 声明的是**真 Cordis `Context`**，
- * 而本包不依赖 `@deepseek-ai/cordis`（不装、也不 import 它的运行时），
- * 用的是 `shared/dsh.ts` 里的结构性 `DshContext`。这里做一次收窄转换，
- * 而不是到处 `as`：签名说清楚「入参是结构兼容的 ctx、返回本包的 DshScope」。
+ * `@deepseek-ai/dsh-scope`'s `createScope` declares a **real Cordis `Context`**, while this
+ * package does not depend on `@deepseek-ai/cordis` (not installed, and we don't import its
+ * runtime) and uses the structural `DshContext` from `shared/dsh.ts`. This is a single narrowing
+ * cast instead of scattering `as` everywhere: the signature makes it clear that "the input is a
+ * structurally compatible ctx and the output is this package's DshScope".
  */
 const createScope = createScopeTyped as unknown as (ctx: DshContext, key: object) => DshScope
 
-/** 对外句柄：配置变更时 `refresh()`，卸载时 `dispose()`。 */
+/** Public handle: `refresh()` on config change, `dispose()` on unload. */
 export interface RestrictHandle {
   refresh(): void
   dispose(): void
@@ -40,28 +42,29 @@ export interface RestrictHandle {
 export function installRestrict(ctx: DshContext, state: GuardState): RestrictHandle {
   const masks = new Map<string, DshScope>()
   const liveAgents = new Map<string, DshAgent>()
-  /** 每个 agent 当前**已生效**的 deny 指纹，用来跳过无变化的重复重挂。 */
+  /** Each agent's currently **applied** deny fingerprint, used to skip redundant remounts. */
   const applied = new Map<string, string>()
-  /** 每个 agent 上「策略禁用、但 restrict 摘不掉」的工具名（走提示词兜底）。 */
+  /** Per-agent tool names that are policy-disabled but cannot be removed by restrict (covered by a prompt notice). */
   const blocked = new Map<string, string[]>()
 
-  /** 把某个 agent 的禁用集落到 schema 视图与提示词段。 */
+  /** Apply an agent's disabled set to the schema view and prompt sections. */
   const applyTo = (agent: DshAgent): void => {
     const agentId = String(agent.id)
     const tools = ctx.get<DshTools>('tools')
     if (tools === undefined) return
 
-    // ① 先快照（restrict 之前的可见集才是 restrict-free 全量，用于目录 UI）
+    // ① Snapshot first (the visible set before restrict is the full restrict-free set, used by the catalog UI)
     try {
       state.updateInternalTools(tools.schemas(agent))
     } catch (error) {
       ctx.logger.warn(`[rune] tool snapshot failed for ${agentId}: ${String(error)}`)
     }
 
-    // ② 先算目标集，再决定要不要动旧 mask。
-    //    顺序很关键：以前是「先 dispose 再看目标集为空就 return」，于是只要目标集
-    //    因为工作区映射瞬时缺失而算成空，旧 mask 就被撤掉且不再补回——表现就是
-    //    「禁用后工具先消失、随后又回到模型工具表里，但调用仍被 guard 拒绝」。
+    // ② Compute the target set first, then decide whether to touch the old mask.
+    //    Order matters: previously it was "dispose first, then return if the target set is empty",
+    //    so if the target set was empty due to a transient missing workspace mapping, the old mask
+    //    was removed and never restored — the symptom was "a disabled tool disappears, then comes
+    //    back into the model's tool list, while calls are still rejected by guard".
     const denied = state.restrictableNamesFor(agentId)
     const fingerprint = [...denied].sort().join('\u0000')
     const previous = masks.get(agentId)
@@ -69,7 +72,7 @@ export function installRestrict(ctx: DshContext, state: GuardState): RestrictHan
 
 
 
-    // ③ 撤销旧 mask（独立 scope，不动 agent 自己的注册）
+    // ③ Revoke the old mask (independent scope; leaves the agent's own registrations alone)
     if (previous !== undefined) {
       masks.delete(agentId)
       applied.delete(agentId)
@@ -79,26 +82,28 @@ export function installRestrict(ctx: DshContext, state: GuardState): RestrictHan
 
     const scope = createScope(ctx, agent)
 
-    // ④ 求「可命名」的安全集合。
+    // ④ Compute the "nameable" safe set.
     //
-    // ⚠️ 这里**必须**用 `state.internalTools`（restrict 之前的全量快照，只增不减），
-    // 不能用实时的 `tools.schemas(agent)`：旧 mask 的 `dispose()` 是异步的，此刻它
-    // 往往还生效，实时视图里**上一轮已被隐藏的工具看不到**，于是 `denied ∩ visible`
-    // 会把它们漏掉 → 新 mask 不含它们 → 它们重新出现在模型工具表里。
-    // 症状：先禁用 A 类、再禁用 B 类，A 类会「复活」（实测踩过）。
+    // ⚠️ This **must** use `state.internalTools` (the full snapshot before restrict, grow-only),
+    // not live `tools.schemas(agent)`: the old mask's `dispose()` is asynchronous and is often
+    // still in effect here, so tools hidden in the previous round are invisible in the live view.
+    // `denied ∩ visible` would then miss them → the new mask lacks them → they reappear in the
+    // model's tool list. Symptom: disable category A, then category B, and A "comes back"
+    // (observed in practice).
     const universe = state.internalTools.size > 0
       ? new Set(state.internalTools.keys())
       : new Set(tools.schemas(agent).map(schema => schema.name))
     const known = knownDenied(denied, universe)
     if (known.length > 0) {
-      // 整批失败就逐名降级：一个不可 restrict 的名字不该拖累其余能藏的
+      // If the batch fails, degrade to per-name: one non-restrictable name must not block the others
       const skipped = restrictWithFallback(
         names => { scope.ctx.tools.restrict({ deny: names }) },
         known,
       )
       if (skipped.length > 0) {
-        // 这些多半是 agent 自有层注册的（按 agent 注册的工具），restrict 摘不掉，
-        // 但 guard 仍在执行期拒绝——记录一次，便于对照「能藏」与「只能拒」的差别。
+        // These are mostly registered in the agent's own layer (per-agent tools), so restrict
+        // cannot remove them; guard still rejects them at execution time. Record once so we can
+        // distinguish "hidden" from "only rejected".
         blocked.set(agentId, skipped)
         ctx.logger.info(`[rune] ${skipped.length} tool(s) stay visible but are guard-blocked: ${skipped.join(', ')}`)
       } else {
@@ -109,23 +114,23 @@ export function installRestrict(ctx: DshContext, state: GuardState): RestrictHan
       blocked.delete(agentId)
     }
 
-    // ④ assemble 过滤（省 token）：动态读 state，配置变更无需重挂中间件
+    // ④ Assemble filtering (saves tokens): reads state dynamically, so config changes need no middleware remount
     scope.ctx.on('system-prompt/assemble', async (...args: unknown[]) => {
       const next = args[2] as () => Promise<PromptAssembly>
       const result = await next()
-      // 上游（next）自己的失败让它继续冒泡——那是 assemble 链的事；
-      // 但**我们这段过滤**必须自己兜住（SKILL §2.2：不能有未捕获异常）。
+      // Let failures from upstream (next) bubble up — that is the assemble chain's business;
+      // but **our filter** must contain its own errors (SKILL §2.2: no uncaught exceptions).
       try {
         const now = state.effectiveNamesFor(agentId)
         if (!Array.isArray(result?.sections)) return result
-        // 能藏的先藏：把 tool:<name> 段摘掉
+        // Hide what we can: remove the tool:<name> section
         if (now.size > 0) {
           result.sections = result.sections.filter((section: AssembledSection) => {
             if (!section.name.startsWith('tool:')) return true
             return !now.has(section.name.slice('tool:'.length))
           })
         }
-        // 藏不掉的第三层兜底：明确写进提示词，避免模型白调一轮
+        // Third fallback for tools that cannot be hidden: state them in the prompt so the model does not waste a call
         const notice = disabledToolsNotice(blocked.get(agentId) ?? [])
         if (notice !== '') {
           result.sections = [
@@ -143,12 +148,13 @@ export function installRestrict(ctx: DshContext, state: GuardState): RestrictHan
   }
 
   /**
-   * 把**已存在**的 live agent 补齐进索引并重挂 mask。
+   * Backfill **already existing** live agents into the index and remount their masks.
    *
-   * `agent/created` 只会通知「我们已在监听时」创建的 agent。插件晚于会话启用
-   * （loader 热重载、plugin add 之后继续旧会话）时，那些 agent 永远不会进
-   * `liveAgents`，`refresh()` 也就永远刷不到它们 —— 表现就是「设置里禁用了、
-   * guard 也拒绝调用，但模型工具表里仍然有」。这里用 `agents.list()` 补一次。
+   * `agent/created` only notifies about agents created while we are listening. When the plugin
+   * starts after the session (loader hot reload, continuing an old session after plugin add),
+   * those agents never enter `liveAgents`, so `refresh()` never reaches them — the symptom is
+   * "disabled in settings and guard rejects calls, but the model's tool list still shows it".
+   * Use `agents.list()` here to backfill once.
    */
   const seedFromRegistry = (): void => {
     const registry = ctx.get<{ list(): DshAgent[] }>('agents')
@@ -171,7 +177,7 @@ export function installRestrict(ctx: DshContext, state: GuardState): RestrictHan
   }
 
   const disposeListeners = ctx.effect(() => {
-    // 先补齐 apply 之前就已存在的 agent，再挂监听接住后续创建的
+    // First backfill agents that existed before apply, then attach listeners for new ones
     seedFromRegistry()
     const offCreated = ctx.on('agent/created', (...args: unknown[]) => {
       const payload = args[0] as AgentCreatedPayload
@@ -202,7 +208,7 @@ export function installRestrict(ctx: DshContext, state: GuardState): RestrictHan
 
   return {
     refresh(): void {
-      // 每次配置变更都重新对齐一次：既刷新已知 agent，也把「监听期间新出现/漏掉」的补进来
+      // Realign on every config change: refresh known agents and backfill any that appeared or were missed
       seedFromRegistry()
       for (const agent of liveAgents.values()) {
         try {

@@ -1,4 +1,4 @@
-/** 测试公共设施：起服务、造客户端、直连 HTTP（绕过 SDK 验证服务端契约） */
+/** Shared test fixtures: start the server, build clients, and call HTTP directly (bypassing the SDK to verify server contracts) */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +9,7 @@ import { TeamworkClient } from './support/legacy-client.js'
 export const PASSWORD = 'correct horse battery'
 export const PASSWORD2 = 'another good passphrase'
 
-/** 已登录的客户端：accountToken 一定存在，省掉测试里的非空断言 */
+/** Signed-in client: accountToken is guaranteed to exist, so tests can skip non-null assertions */
 export type AuthedClient = TeamworkClient & { readonly accountToken: string; readonly accountId: string }
 
 export interface Harness {
@@ -17,11 +17,11 @@ export interface Harness {
   base: string
   dir: string
   root: TeamworkClient
-  /** 造一个全新客户端（独立凭据，persist:false） */
+  /** Build a brand-new client (separate credentials, persist:false) */
   client: () => TeamworkClient
-  /** 注册一个新账号并返回客户端 */
+  /** Register a new account and return the client */
   register: (accountId: string, password?: string) => Promise<AuthedClient>
-  /** 裸 HTTP：返回 { status, body, headers } */
+  /** Raw HTTP: returns { status, body, headers } */
   raw: (
     method: string,
     path: string,
@@ -78,8 +78,8 @@ export async function bootHarness(): Promise<Harness> {
 }
 
 /**
- * 断言业务错误码。
- * 命中返回 true（给 `assert.rejects` 用）；不命中时抛错并带上**实际码**，方便定位。
+ * Assert a business error code.
+ * Returns true on a match (for `assert.rejects`); otherwise throws with the **actual code** for easy diagnosis.
  */
 export function isCode(code: string) {
   return (err: unknown): boolean => {
@@ -91,7 +91,7 @@ export function isCode(code: string) {
   }
 }
 
-/** 用 accountToken 现场签一个 JWT（用于直连 HTTP 测试） */
+/** Sign a JWT on the spot with accountToken (for direct HTTP tests) */
 export function signToken(accountToken: string, accountId: string, overrides: { exp?: number; iat?: number } = {}): string {
   const now = Date.now()
   const head = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')

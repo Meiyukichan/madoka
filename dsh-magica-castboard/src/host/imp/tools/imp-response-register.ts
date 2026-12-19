@@ -1,5 +1,5 @@
 /**
- * 把纯规格包成 DSH 工具定义：只有这一层 import `@deepseek-ai/dsh-tools`。
+ * Wrap a pure spec into a DSH tool definition: only this layer imports `@deepseek-ai/dsh-tools`.
  *
  * @module dsh-magica-castboard/host/imp/tools/imp-response-register
  */

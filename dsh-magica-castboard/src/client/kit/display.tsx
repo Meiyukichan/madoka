@@ -1,5 +1,5 @@
 /**
- * 展示件：状态圆环与 Markdown 容器。
+ * Display pieces: status ring and Markdown container.
  *
  * @module dsh-magica-castboard/client/kit/display
  */
@@ -8,7 +8,7 @@ import { useMemo, type ReactNode } from 'react'
 
 import type { Translate } from '../labels/index.ts'
 
-/** 圆环几何（viewBox 14×14）。 */
+/** Ring geometry (viewBox 14×14). */
 const CENTER = 7
 const OUTER = 6
 const INNER = 3.5
@@ -32,7 +32,7 @@ function Ring({ ratio, children }: { ratio: number; children?: ReactNode }) {
   )
 }
 
-/** 状态圆环：待规划是点圈，待办空环，进行中半饼，待验收 3/4，完成实心勾。 */
+/** Status ring: planning is a dotted circle, todo an empty ring, in-progress a half pie, review 3/4, done a solid check. */
 export function StatusOrb({ status, size = 14 }: { status: string; size?: number }) {
   const body = status === 'issue'
     ? (
@@ -72,7 +72,7 @@ export function StatusOrb({ status, size = 14 }: { status: string; size?: number
   )
 }
 
-/** 官方 Markdown 渲染（表格 / 代码复制 / 脚注都由它提供）。 */
+/** Official Markdown rendering (tables / code copy / footnotes are all provided by it). */
 export function MarkdownBody({ text, t }: { text: string; t: Translate }) {
   const labels = useMemo<MarkdownLabels>(() => ({
     code: { copyLabel: t('common.copy'), copiedLabel: t('common.copied') },

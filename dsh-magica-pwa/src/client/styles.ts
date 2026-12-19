@@ -1,10 +1,10 @@
 /**
- * 设置页样式（全局注入方案，与 rune/castboard 一致）。
+ * Settings page styles (global injection approach, matching rune/castboard).
  *
- * esbuild CLI 不做 CSS Modules；按仓库插件惯例在模块执行期注入带 `data-plugin` 的
- * `<style>`，卸载 / HMR 时由模块系统按 `data-plugin` 回收。行样式逐值照抄官方
- * `packages/client/locale/src/client/LanguageRow.module.css` 与
- * `packages/client/ui-theme/src/client/FontSizeRow.module.css`；颜色只用 `--dsw-alias-*` token。
+ * The esbuild CLI does not do CSS Modules; following repo plugin convention, inject a `<style>`
+ * with `data-plugin` at module execution time, and the module system reclaims it by `data-plugin` on unload / HMR. Row styles copy official
+ * `packages/client/locale/src/client/LanguageRow.module.css` and
+ * `packages/client/ui-theme/src/client/FontSizeRow.module.css` value for value; colors use only `--dsw-alias-*` tokens.
  * @module dsh-magica-pwa/client/styles
  */
 export const PLUGIN_ID = '@meiyukichan/dsh-magica-pwa'
@@ -223,7 +223,7 @@ const CSS = `
   }
 `
 
-/** 注入一次样式表（幂等；返回卸载 disposer）。 */
+/** Inject the stylesheet once (idempotent; returns an unload disposer). */
 export function installStyles(): () => void {
   if (typeof document === 'undefined') return () => undefined
   const existing = document.getElementById(STYLE_ID)

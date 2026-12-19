@@ -1,9 +1,9 @@
 /**
- * 门禁状态：guard / restrict / skill 遮蔽三个热路径共用的唯一数据源。
+ * Gate state: the single data source shared by the guard / restrict / skill-shadowing hot paths.
  *
- * 约束：
- * - **零 I/O**、O(1)、永不 throw（guard 体内纪律）。
- * - `sync()` 只替换字段，**不替换实例**，所以 guard 闭包不需要重挂。
+ * Constraints:
+ * - **Zero I/O**, O(1), never throws (guard body discipline).
+ * - `sync()` only replaces fields, **not the instance**, so guard closures never need remounting.
  * @module dsh-magica-rune/state
  */
 
@@ -11,20 +11,20 @@ import type { ReadonlyAbilityKindSettings } from './shared/ability.ts'
 import type { SkillSummary } from './shared/dsh.ts'
 import { Policy, buildEffective, emptyGate, type EffectiveGate } from './policy.ts'
 
-/** 目录里的一行工具。 */
+/** One tool row in the catalog. */
 export interface ToolCatalogEntry {
   name: string
   description: string
 }
 
-/** 目录里的一行技能。 */
+/** One skill row in the catalog. */
 export interface SkillCatalogEntry {
   name: string
   description: string
   source?: string
 }
 
-/** `sync()` 的输入：配置快照。 */
+/** Input to `sync()`: the config snapshot. */
 export interface StateInput {
   tools: ReadonlyAbilityKindSettings
   skills: ReadonlyAbilityKindSettings
@@ -34,27 +34,27 @@ export interface StateInput {
 }
 
 export class GuardState {
-  /** 名单匹配器（`run_code` 的硬保护在 Policy 内部，与配置无关）。 */
+  /** List matcher (`run_code`'s hard protection lives inside Policy, independent of config). */
   policy: Policy = new Policy({
     toolBuiltin: [], toolNonDisableable: [], skillNonDisableable: [],
   })
 
-  /** 工具门禁（只反映配置，保护名单在查询期剔除）。 */
+  /** Tool gate (reflects config only; protection lists are filtered at query time). */
   gate: EffectiveGate = emptyGate()
-  /** 技能门禁（无内置禁用）。 */
+  /** Skill gate (no built-in disabled items). */
   skillGate: EffectiveGate = emptyGate()
 
-  /** agentId(string) → workspaceId。只由 workspace.ts 在 agent/created 写入。 */
-  /** 提醒阈值（内存态）：设置页点一下立刻生效，落盘异步做。 */
+  /** agentId(string) → workspaceId. Written only by workspace.ts on agent/created. */
+  /** Nudge threshold (in memory): a click on the settings page takes effect immediately; persistence is asynchronous. */
   nudgeEvery = 15
 
   readonly agentWorkspace = new Map<string, string>()
-  /** restrict 之前的全量工具快照；**只增不减**，这样被禁工具在 UI 仍可见。 */
+  /** Full tool snapshot before restrict; **grow-only**, so disabled tools stay visible in the UI. */
   readonly internalTools = new Map<string, ToolCatalogEntry>()
-  /** 遮蔽之前的 skill 原始 description 缓存；同样只增不减。 */
+  /** Cache of original skill descriptions before shadowing; also grow-only. */
   readonly skillDescCache = new Map<string, SkillCatalogEntry>()
 
-  /** 配置变更时整体重建名单与两份 gate。 */
+  /** Rebuild the lists and both gates on config change. */
   sync(input: StateInput): void {
     this.policy = new Policy({
       toolBuiltin: input.builtinDisabled,
@@ -65,7 +65,7 @@ export class GuardState {
     this.skillGate = buildEffective(input.skills, new Set<string>())
   }
 
-  /** 工具目录（只增不减 + 描述变化时更新）。 */
+  /** Tool catalog (grow-only, updating descriptions when they change). */
   updateInternalTools(entries: readonly { name: string; description?: string }[]): void {
     for (const entry of entries) {
       const description = entry.description ?? ''
@@ -76,7 +76,7 @@ export class GuardState {
     }
   }
 
-  /** 缓存 skill 原始描述（只增不减）。 */
+  /** Cache original skill descriptions (grow-only). */
   updateSkillDesc(entries: readonly SkillSummary[]): void {
     for (const entry of entries) {
       if (this.skillDescCache.has(entry.name)) continue
@@ -88,19 +88,19 @@ export class GuardState {
     }
   }
 
-  /** guard 热路径：该 agent 是否禁用该**工具名**。受保护的名字恒 false。 */
+  /** Guard hot path: whether this agent disables this **tool name**. Protected names are always false. */
   denied(agentId: string | undefined, name: string): boolean {
     if (this.policy.toolProtected(name)) return false
     return resolve(this.gate, this.workspaceOf(agentId)).has(name)
   }
 
-  /** guard 热路径：该 agent 是否禁用该 **skill 名**。受保护恒 false。 */
+  /** Guard hot path: whether this agent disables this **skill name**. Protected names are always false. */
   isSkillDenied(agentId: string | undefined, name: string): boolean {
     if (this.policy.skillProtected(name)) return false
     return resolve(this.skillGate, this.workspaceOf(agentId)).has(name)
   }
 
-  /** restrict 用：该 agent 当前生效、**且允许 restrict** 的工具禁用集。 */
+  /** For restrict: this agent's currently effective tool deny set that is **allowed to be restricted**. */
   restrictableNamesFor(agentId: string | undefined): string[] {
     const names: string[] = []
     for (const name of resolve(this.gate, this.workspaceOf(agentId))) {
@@ -110,12 +110,12 @@ export class GuardState {
     return names
   }
 
-  /** assemble 过滤用：该 agent 当前生效的工具禁用集（与 restrict 同源）。 */
+  /** For assemble filtering: this agent's currently effective tool deny set (same source as restrict). */
   effectiveNamesFor(agentId: string | undefined): ReadonlySet<string> {
     return new Set(this.restrictableNamesFor(agentId))
   }
 
-  /** skill 遮蔽用：该 agent 当前生效的技能禁用集。 */
+  /** For skill shadowing: this agent's currently effective skill deny set. */
   effectiveSkillNames(agentId: string | undefined): string[] {
     const names: string[] = []
     for (const name of resolve(this.skillGate, this.workspaceOf(agentId))) {
@@ -126,11 +126,12 @@ export class GuardState {
   }
 
   /**
-   * 配置里**被禁用**的全部工具名（全局 ∪ 每个工作区）。
+   * All tool names **disabled** in config (global ∪ every workspace).
    *
-   * 用途：目录接口的兜底。插件在 0.2.1 上会因配置写入而重挂，重挂后 `internalTools`
-   * 快照是空的，而 `tools.schemas()` 此时已经是**受限视图**——被禁用的名字看不到。
-   * 少了这层兜底，用户在 UI 上禁用某工具后它就**从列表里消失**，再也点不回来。
+   * Purpose: a fallback for the catalog API. On 0.2.1 the plugin remounts when config is written;
+   * after a remount the `internalTools` snapshot is empty and `tools.schemas()` is already a
+   * **restricted view** — disabled names cannot be seen. Without this fallback, after the user
+   * disables a tool in the UI it **disappears from the list** and can never be clicked back.
    */
   allDeniedNames(): string[] {
     const names = new Set<string>(resolve(this.gate, undefined))

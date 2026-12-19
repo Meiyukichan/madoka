@@ -1,5 +1,5 @@
 /**
- * issues.json 投影 + 交互 HTTP 客户端的单测。
+ * Unit tests for the issues.json projection + the interaction HTTP client.
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

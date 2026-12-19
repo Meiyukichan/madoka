@@ -1,9 +1,9 @@
 /**
- * 设置页控制器：GET 初始设置 + 暂存编辑 + 显式保存（与官方 SettingsForm 语义一致）。
+ * Settings page controller: GET initial settings + staged editing + explicit save (same semantics as the official SettingsForm).
  *
- * 只有 `save()` 会写盘；离开页面时组件调用 `discard()` 丢弃未保存的修改。
- * 状态放在 `createSnapshotStore` 里，组件通过 slot 的 `hooks` 拿 `useSettings`；
- * 组件本身不碰 ctx、不订阅 locale。
+ * Only `save()` writes to disk; on leaving the page the component calls `discard()` to drop unsaved changes.
+ * State lives in `createSnapshotStore`; the component gets `useSettings` through the slot's `hooks`,
+ * and the component itself never touches ctx or subscribes to locale.
  * @module dsh-magica-pwa/client/controller
  */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -13,9 +13,9 @@ import { normalizeStoredSettings, PWA_DEFAULT_SETTINGS, PWA_ROUTE, type PwaSetti
 export type PwaSaveStatus = 'loading' | 'idle' | 'saving' | 'saved' | 'load-error' | 'save-error'
 
 export interface PwaDesktopState {
-  /** 当前编辑中的草稿。 */
+  /** Draft currently being edited. */
   settings: PwaSettings
-  /** 最近一次加载/保存成功的值（discard 与 dirty 判定用）。 */
+  /** Last successfully loaded/saved value (used for discard and dirty checks). */
   saved: PwaSettings
   loaded: boolean
   dirty: boolean
@@ -75,7 +75,7 @@ export class PwaDesktopController {
     this.route = route
   }
 
-  /** 初始 GET；已加载或正在加载时直接返回。失败进入 load-error，不产生未处理 rejection。 */
+  /** Initial GET; returns immediately if already loaded or loading. Failure enters load-error without an unhandled rejection. */
   load(): void {
     if (this.disposed || this.loading || this.store.getSnapshot().loaded) return
     this.loading = true
@@ -119,7 +119,7 @@ export class PwaDesktopController {
       })
   }
 
-  /** 暂存编辑：只改本地草稿，不保存。loaded 之前忽略。 */
+  /** Stage an edit: only updates the local draft, never saves. Ignored before loaded. */
   update(patch: Partial<PwaSettings>): void {
     if (this.disposed || !this.store.getSnapshot().loaded) return
     this.store.update((draft) => {
@@ -134,7 +134,7 @@ export class PwaDesktopController {
     })
   }
 
-  /** 丢弃未保存的修改（离开设置页时调用）。 */
+  /** Discard unsaved changes (called when leaving the settings page). */
   discard(): void {
     if (this.disposed) return
     this.store.update((draft) => {
@@ -148,7 +148,7 @@ export class PwaDesktopController {
     })
   }
 
-  /** 保存：只由页面底部的保存按钮显式触发。 */
+  /** Save: triggered only explicitly by the Save button at the bottom of the page. */
   save(): void {
     if (this.disposed || this.saving) return
     const snapshot = this.store.getSnapshot()
@@ -156,7 +156,7 @@ export class PwaDesktopController {
     void this.saveLoop()
   }
 
-  /** 中止在飞请求（由 ctx.effect 调用）。 */
+  /** Abort in-flight requests (called by ctx.effect). */
   dispose(): void {
     this.disposed = true
     this.abort?.abort()
@@ -187,7 +187,7 @@ export class PwaDesktopController {
       if (this.disposed) return
       this.store.update((draft) => {
         draft.saved = { ...saved }
-        // 保存期间用户若又改了，保留草稿并保持 dirty。
+        // If the user edited again while saving, keep the draft and stay dirty.
         const unchanged = sameSettings(draft.settings, payload)
         if (unchanged) draft.settings = { ...saved }
         draft.dirty = !sameSettings(draft.settings, saved)

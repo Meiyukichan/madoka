@@ -1,9 +1,10 @@
 /**
- * host 入口：能力管理的两个通道 + 目录 HTTP。
+ * Host entry: the two ability-management channels plus the catalog HTTP route.
  *
- * 组装顺序与理由见 docs/design/02 §11。一句话：先把 `state` 灌满，
- * 再按「工作区索引 → skill 遮蔽 → restrict → guard → catalog」装挂载点，
- * 最后一条 `loader/volatile-update` 通道驱动全部重挂，所有副作用在一个 `ctx.effect` 里收口。
+ * Assembly order and rationale are in docs/design/02 §11. In short: fill `state` first, then
+ * install the mount points in the order "workspace index → skill shadowing → restrict → guard →
+ * catalog", and let a single `loader/volatile-update` channel drive all remounts; every side
+ * effect is collected in one `ctx.effect`.
  * @module dsh-magica-rune
  */
 
@@ -23,16 +24,16 @@ export { Config }
 export type { RuneConfig }
 export { ABILITY_NS } from './namespace.ts'
 
-/** 插件名（必须与 package.json 的 name 一致，loader 据此定位包）。 */
+/** Plugin name (must match `name` in package.json; the loader uses it to locate the package). */
 export const name = 'dsh-magica-rune'
 
 /**
- * 硬依赖：这三个缺席时门禁无法工作。
- * `settings` / `skills` / `workspaceRegistry` / `agents` 走 `ctx.get` 可选降级。
+ * Hard dependencies: the gate cannot work without these three.
+ * `settings` / `skills` / `workspaceRegistry` / `agents` are optional via `ctx.get` and degrade gracefully.
  */
 export const inject = ['tools', 'webServer', 'systemPrompt']
 
-/** 关掉「插件」页为本 entry 自动生成的大表单（我们有自己的页面）。 */
+/** Turn off the large auto-generated form for this entry on the Plugins page (we have our own page). */
 function installSettingsSelfCheck(ctx: DshContext): void {
   ctx.inject(['settings'], (child) => {
     child.effect(() => {
@@ -58,7 +59,7 @@ function installSettingsSelfCheck(ctx: DshContext): void {
   })
 }
 
-/** 配置里的阈值收敛到 1..100（越界/非数字给 15）。 */
+/** Clamp the configured threshold to 1..100 (out of range or non-numeric becomes 15). */
 function seedNudge(value: number): number {
   if (!Number.isFinite(value)) return 15
   return Math.min(100, Math.max(1, Math.round(value)))
@@ -67,40 +68,43 @@ function seedNudge(value: number): number {
 export function apply(ctx: DshContext, config: RuneConfig): void {
   const state = new GuardState()
 
-  // 0) 可选：settings 自检 + 关掉自动表单
+  // 0) Optional: settings self-check + disable the auto-generated form
   installSettingsSelfCheck(ctx)
 
-  // 0b) 内置 skill：注册到**全局层**（registerProvider，list 只给目录行、get 才读盘）。
-  //     放在最前面：它与门禁无关，且失败只 warn，不影响下面任何一步。
+  // 0b) Built-in skill: register in the **global layer** (registerProvider; list only returns
+  //      catalog rows, get reads from disk). Do this first: it is unrelated to the gate and only
+  //      warns on failure, so it cannot affect any of the steps below.
   const builtinSkill = registerBuiltinSkill(ctx)
 
-  // 1) 种子：先让 state 有名单与 gate，否则 guard 首调读到空集
+  // 1) Seed: give state its lists and gates first; otherwise the first guard call sees an empty set
   const bootstrap = readConfig(config)
   state.sync(bootstrap)
   state.nudgeEvery = seedNudge(bootstrap.nudge.everyToolCalls)
 
-  // 2) 工作区索引（guard 依赖 agentWorkspace）
+  // 2) Workspace index (guard depends on agentWorkspace)
   const workspaceIndex = installWorkspaceIndex(ctx, state)
 
-  // 3) 两个 advisory 通道：先建 handle，下面的 watch 闭包按引用读
+  // 3) Two advisory channels: create their handles first; the watch closure below reads them by reference
   const skillGate = installSkillGate(ctx, state)
   const restrict = installRestrict(ctx, state)
 
-  // 4) 主通道（全局层，权威）
+  // 4) Primary channel (global layer, authoritative)
   const guard = installGuard(ctx, state)
 
-  // 5) 目录 HTTP
+  // 5) Catalog HTTP
   const catalog = installCatalog(ctx, state)
 
-  // 5b) 「连续工具调用无文本输出」提醒：按 session 计数、子代理跳过。
-  //     与门禁链路无关，装失败只 warn，不影响能力管理。
-  // 选项用 getter：通用设置页改了 everyToolCalls 之后，下一次计数就用新值，不用重启。
+  // 5b) "Repeated tool calls with no text output" nudge: counted per session, subagents skipped.
+  //     Unrelated to the gate chain; install failure only warns and does not affect ability management.
+  // Options use getters: after everyToolCalls changes on the general settings page, the next count
+  // uses the new value without a restart.
   const nudgeOptions = (): NudgeOptions => {
     const value = readConfig(config).nudge
     return {
       plugin: name,
       section: 'rune-nudge',
-      // 阈值读**内存值**：设置页点一下就能立刻改变下一次计数，不用等配置落盘。
+      // Read the threshold from the **in-memory value**: one click on the settings page changes
+      // the next count immediately, without waiting for config persistence.
       everyToolCalls: state.nudgeEvery,
       remindEvery: Math.max(1, state.nudgeEvery),
       skipSubagents: value.skipSubagents,
@@ -114,7 +118,7 @@ export function apply(ctx: DshContext, config: RuneConfig): void {
     }
   }
 
-  // 6) 配置热更新：一条通道驱动全部重挂
+  // 6) Hot config update: one channel drives all remounts
   const watch = ctx.effect(() => ctx.on('loader/volatile-update', () => {
     try {
       state.sync(readConfig(config))
@@ -125,7 +129,7 @@ export function apply(ctx: DshContext, config: RuneConfig): void {
     }
   }), 'dsh-magica-rune: config watch')
 
-  // 7) 统一收口
+  // 7) Unified teardown
   ctx.effect(() => () => {
     watch()
     catalog()

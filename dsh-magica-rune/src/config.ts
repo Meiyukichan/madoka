@@ -1,15 +1,15 @@
 /**
- * 插件 Config schema（**替代** 0.1.2 的 `settings.register(ns, schema)` 写法）。
+ * Plugin Config schema (**replaces** the 0.1.2 `settings.register(ns, schema)` approach).
  *
- * 五个 volatile 字段，缺一不可（否则 settings 写不进来，
- * `packages/settings/settings/src/index.ts:385-389`；且配置改动会 remount 插件）：
- * - `tools` / `skills`：用户的开关键（全局 + 按工作区）
- * - `builtinDisabled` / `nonDisableable` / `skillNonDisableable`：三张内置名单
+ * Five volatile fields, all required (otherwise settings cannot write them,
+ * `packages/settings/settings/src/index.ts:385-389`; and a config change remounts the plugin):
+ * - `tools` / `skills`: user enable/disable switches (global + per workspace)
+ * - `builtinDisabled` / `nonDisableable` / `skillNonDisableable`: three built-in lists
  *
- * ⚠️ `.volatile()` **不能**出现在 dict / array 内部
- * （`vendor/schemastery/src/index.ts:488-509`），所以：
- * - 固定路径上的对象/数组整体标 `.volatile()` 是**合法**的；
- * - 但 `tools.workspaces`（dict）的**值**里不能再标 volatile。
+ * ⚠️ `.volatile()` **must not** appear inside a dict / array
+ * (`vendor/schemastery/src/index.ts:488-509`), so:
+ * - marking a fixed-path object/array as a whole with `.volatile()` is **legal**;
+ * - but the **values** of `tools.workspaces` (a dict) must not be marked volatile.
  * @module dsh-magica-rune/config
  */
 
@@ -22,13 +22,13 @@ import {
   DEFAULT_TOOL_NON_DISABLEABLE,
 } from './policy.ts'
 
-/** 一层（不标 volatile —— 它可能位于 dict 内部）。 */
+/** One layer (no volatile marker — it may live inside a dict). */
 const layer = () => z.object({
   disabled: z.array(z.string()).default([]),
   enabled: z.array(z.string()).default([]),
 })
 
-/** 一个 kind：volatile 落在这个固定路径的对象上。 */
+/** One kind: volatile is applied to the object at this fixed path. */
 const kind = () => z.object({
   global: layer().default({ disabled: [], enabled: [] }),
   workspaces: z.dict(layer()).default({}),
@@ -41,27 +41,27 @@ export interface Config {
   nonDisableable: VolatileRef<string[]>
   skillNonDisableable: VolatileRef<string[]>
   /**
-       * 静音的 logger 名字（只压 info，warn/error 照旧）。
-       * 默认压掉 llm-deepseek-account 的「model listing … loaded N model(s)」——
-       * 那行是 info，但每次启动都刷，属于噪声。
+       * Logger names to silence (info only; warn/error are unchanged).
+       * By default this silences llm-deepseek-account's "model listing … loaded N model(s)" —
+       * that line is info, but it is printed on every startup and is noise.
        */
-  /** 「连续工具调用无文本输出」提醒（volatile：设置页可即时改）。 */
+  /** "Repeated tool calls with no text output" nudge (volatile: editable live on the settings page). */
   nudge: VolatileRef<NudgeConfig>
 }
 
-/** 提醒的配置形状。 */
+/** Shape of the nudge configuration. */
 export interface NudgeConfig {
-  /** 关掉后完全不计数、不提醒。 */
+  /** When off, no counting and no reminders at all. */
   enabled: boolean
-  /** 连续多少次工具调用触发一次（默认 15）。 */
+  /** How many consecutive tool calls trigger one reminder (default 15). */
   everyToolCalls: number
-  /** 距上次提醒再隔多少次才允许再提醒（默认 15）。 */
+  /** How many more calls after the last reminder before another is allowed (default 15). */
   remindEvery: number
-  /** 子代理（含 fork）不提醒。 */
+  /** Do not remind for subagents (including forks). */
   skipSubagents: boolean
 }
 
-/** 名单字段：数组整体 volatile（固定路径，合法）。 */
+/** List field: the array as a whole is volatile (fixed path, legal). */
 const nameList = (defaults: readonly string[]) => z.array(z.string()).default([...defaults]).volatile()
 
 export const Config: z<Config> = z.object({
@@ -70,7 +70,8 @@ export const Config: z<Config> = z.object({
   builtinDisabled: nameList(DEFAULT_TOOL_BUILTIN_DISABLED),
   nonDisableable: nameList(DEFAULT_TOOL_NON_DISABLEABLE),
   skillNonDisableable: nameList(DEFAULT_SKILL_NON_DISABLEABLE),
-  // 整段标 volatile：通用设置页要能即时改 everyToolCalls（settings.update 只写 volatile 字段）。
+  // Mark the whole block volatile: the general settings page must be able to change everyToolCalls
+  // immediately (settings.update only writes volatile fields).
   nudge: z.object({
     enabled: z.boolean().default(true),
     everyToolCalls: z.number().default(15),
@@ -79,7 +80,7 @@ export const Config: z<Config> = z.object({
   }).default({ enabled: true, everyToolCalls: 15, remindEvery: 15, skipSubagents: true }).volatile(),
 }) as unknown as z<Config>
 
-/** 从 live config 取一份不可变快照。 */
+/** Take an immutable snapshot from the live config. */
 export function readConfig(config: Config): {
   tools: ReadonlyAbilityKindSettings
   skills: ReadonlyAbilityKindSettings

@@ -1,8 +1,9 @@
 /**
- * 原子文件操作：读 JSON、原子写、`wx` 首发。
+ * Atomic file operations: read JSON, atomic write, `wx` first-write.
  *
- * 纪律（AGENTS.md 二.1）：原子写用 `tmp + fsync + rename`，**保留同步**——它保证的是
- * 文件完整性，不是吞吐。读侧无锁：rename 原子，读到的永远是完整文件。
+ * Rule (AGENTS.md §2.1): atomic writes use `tmp + fsync + rename` and stay **synchronous** — they
+ * guarantee file integrity, not throughput. Reads are lock-free: rename is atomic, so a read
+ * always sees a complete file.
  *
  * @module dsh-magica-castboard/host/imp/storage/atomic
  */
@@ -10,18 +11,18 @@ import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, un
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 
-/** 读 JSON 的结果：缺文件与坏 JSON 分开，调用方决定是否备份。 */
+/** Result of reading JSON: missing file and broken JSON are distinct, so the caller decides whether to back up. */
 export type ReadJsonResult<T> =
   | { ok: true; value: T }
   | { ok: false; reason: 'missing' }
   | { ok: false; reason: 'invalid'; error: string }
 
-/** 递归建目录；已存在不算错。 */
+/** Create directories recursively; already existing is not an error. */
 export function ensureDir(dir: string): void {
   mkdirSync(dir, { recursive: true })
 }
 
-/** 读 JSON；不存在 → `missing`，解析失败 → `invalid`（不抛）。 */
+/** Read JSON; missing → `missing`, parse failure → `invalid` (never throws). */
 export function readJson<T>(file: string): ReadJsonResult<T> {
   let text: string
   try {
@@ -38,8 +39,8 @@ export function readJson<T>(file: string): ReadJsonResult<T> {
 }
 
 /**
- * 原子写文本：同目录 `tmp` → `fsync` → `rename`。
- * 任何一步失败都清掉 tmp，目标文件保持旧内容。
+ * Atomic text write: same-directory `tmp` → `fsync` → `rename`.
+ * Any failing step cleans up tmp and the target keeps its old content.
  */
 export function writeFileAtomic(file: string, data: string): void {
   ensureDir(dirname(file))
@@ -57,26 +58,26 @@ export function writeFileAtomic(file: string, data: string): void {
       try {
         closeSync(fd)
       } catch {
-        // fd 可能已关闭；清理 tmp 才是重点
+        // The fd may already be closed; cleaning up tmp is what matters
       }
     }
     try {
       unlinkSync(tmp)
     } catch {
-      // tmp 没建出来或已被 rename，忽略
+      // tmp was never created or was already renamed; ignore
     }
     throw error
   }
 }
 
-/** 原子写 JSON（2 空格缩进 + 末尾换行，方便人读与 diff）。 */
+/** Atomic JSON write (2-space indent + trailing newline, easy to read and diff). */
 export function writeJsonAtomic(file: string, value: unknown): void {
   writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`)
 }
 
 /**
- * `wx` 首发：文件已存在返回 `false`（**不覆盖**），成功返回 `true`。
- * 两个进程同时首发时，只有一个能落盘。
+ * `wx` first-write: returns `false` when the file already exists (**no overwrite**), `true` on success.
+ * When two processes first-write at once, only one lands.
  */
 export function createFileExclusive(file: string, data: string): boolean {
   ensureDir(dirname(file))
@@ -94,13 +95,13 @@ export function createFileExclusive(file: string, data: string): boolean {
       try {
         closeSync(fd)
       } catch {
-        // 已关闭
+        // Already closed
       }
     }
   }
 }
 
-/** 备份一个读不动的文件：`<file>.corrupt-<ts>`；失败只返回 undefined。 */
+/** Back up an unreadable file as `<file>.corrupt-<ts>`; on failure just returns undefined. */
 export function backupCorrupt(file: string, now: number = Date.now()): string | undefined {
   const target = `${file}.corrupt-${String(now)}`
   try {

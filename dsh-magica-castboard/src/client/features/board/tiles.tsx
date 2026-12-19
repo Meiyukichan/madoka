@@ -1,5 +1,5 @@
 /**
- * 任务卡与待规划卡。
+ * Task cards and planning cards.
  *
  * @module dsh-magica-castboard/client/features/board/tiles
  */
@@ -23,7 +23,7 @@ import type { Translate } from '../../labels/index.ts'
 import { Tip } from '../../kit/index.ts'
 import { COLUMN_LABEL, OUTCOME_LABEL, URGENCY_LABEL, isSessionId, shortSession, stampTime } from '../../data/derive/index.ts'
 
-/** 一条待决交互在卡片上的入口。 */
+/** Entry point on a card for one pending interaction. */
 function CardInteraction({ count, onClick, t }: { count: number; onClick: () => void; t: Translate }) {
   return (
     <Tip label={t('card.interactionTitle', { n: String(count) })}>
@@ -44,7 +44,7 @@ const DRAG_MIME = 'application/x-castboard-task'
 
 export { DRAG_MIME }
 
-/** 任务卡。 */
+/** Task card. */
 export function TaskTile({ task, store, t, lang, draggable, onAlert }: {
   task: TaskSummaryView
   store: BoardStore
@@ -59,7 +59,7 @@ export function TaskTile({ task, store, t, lang, draggable, onAlert }: {
   const interactions = store.interactionsFor(task.id)
   const running = task.hasRunning === true
   const reviewing = task.status === 'in_review' && task.trashedAt === undefined
-  /** 来源 issue 上有未读评论（`/state` 由关系表现算）。 */
+  /** The source issue has unread comments (derived from the relation table in `/state`). */
   const unread = task.issueId !== undefined && snapshot.issueLinks?.[task.issueId]?.hasUnread === true
   /** This card has acceptance strategies: its review decides done vs back to todo. */
   const autoAccept = (task.acceptanceStrategyCount ?? 0) > 0
@@ -228,7 +228,7 @@ export function TaskTile({ task, store, t, lang, draggable, onAlert }: {
   )
 }
 
-/** 待规划卡。 */
+/** Planning card. */
 export function IssueTile({ issue, store, t }: { issue: IssueSummary; store: BoardStore; t: Translate }) {
   const unread = store.getSnapshot().issueLinks?.[issue.issueId]?.hasUnread === true
   const open = (): void => { void store.openIssueEditor(issue.issueId) }

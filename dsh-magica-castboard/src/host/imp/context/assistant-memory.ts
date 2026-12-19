@@ -1,18 +1,19 @@
 /**
- * 助手用 `imp_response({ remember: true })` 主动留下的回复。
+ * Replies an assistant proactively keeps with `imp_response({ remember: true })`.
  *
- * 位置：助手库根下的 `remember/<trackId>/`（与 `persona/`、`memory/`、`queue/`
- * 同级）。`issueId` 会换、`trackId` 不变，所以目录只用 `trackId`；助手库根已带
- * `appId`。布局：
+ * Location: `remember/<trackId>/` under the assistant library root (a sibling of `persona/`,
+ * `memory/`, `queue/`). `issueId` changes while `trackId` does not, so the directory is keyed
+ * by `trackId` only; the library root already includes `appId`. Layout:
  *
  * ```
  * remember/<trackId>/
- * ├── now.json                 # 上一次压缩 → 现在（未消费）
- * └── archive/YYYY-MM/DD.json  # 按压缩当天本地日期归档，batches[] 保留历史
+ * ├── now.json                 # last compaction → now (unconsumed)
+ * └── archive/YYYY-MM/DD.json  # archived by local date of compaction; batches[] keeps history
  * ```
  *
- * 压缩时消费 `now.json`、把这一批追加进当天归档，再清掉 `now.json`；下一次压缩
- * 只处理新的区间。每个区间限制条数与总字数，避免 remember 被滥用后把上下文撑爆。
+ * Compaction consumes `now.json`, appends the batch to that day's archive, then clears
+ * `now.json`; the next compaction only handles the new interval. Each interval caps both the
+ * number of entries and total characters, so abuse of remember cannot blow up the context.
  *
  * @module dsh-magica-castboard/host/imp/context/assistant-memory
  */
@@ -23,21 +24,21 @@ import { rememberArchiveFile, rememberNowFile } from '../storage/paths.ts'
 import { rememberedSectionOf } from './sections.ts'
 import { escapeXml, escapeXmlAttr } from './xml.ts'
 
-/** 每个压缩区间最多保留多少条 remember 回复（新的优先）。 */
+/** Maximum remembered replies kept per compaction interval (newest first). */
 export const MAX_REMEMBERED_REPLIES = 12
 
-/** 每个压缩区间保留回复的总字符上限（超出时丢最旧的；单条超限时截断）。 */
+/** Total character cap for replies kept per compaction interval (overflow drops the oldest; a single over-limit reply is truncated). */
 export const MAX_REMEMBERED_CHARS = 6000
 
 const REMEMBERED_VERSION = 1
 
 export interface RememberedMessage {
-  /** 发送时间（毫秒时间戳）。 */
+  /** Send time (millisecond timestamp). */
   readonly at: number
   readonly text: string
 }
 
-/** `now.json` 的形状。 */
+/** Shape of `now.json`. */
 interface RememberedNow {
   readonly version: number
   readonly trackId: string
@@ -45,17 +46,17 @@ interface RememberedNow {
   readonly messages: readonly RememberedMessage[]
 }
 
-/** 一次压缩消费掉的批次。 */
+/** The batch consumed by one compaction. */
 export interface RememberedBatch {
   readonly compactedAt: number
   readonly messages: readonly RememberedMessage[]
 }
 
-/** 某天归档文件的形状。 */
+/** Shape of a day's archive file. */
 interface RememberedArchive {
   readonly version: number
   readonly trackId: string
-  /** 本地日期 YYYY-MM-DD（与文件名一致）。 */
+  /** Local date YYYY-MM-DD (matches the filename). */
   readonly date: string
   readonly batches: readonly RememberedBatch[]
 }
@@ -65,10 +66,11 @@ export interface RememberedStoreOptions {
 }
 
 /**
- * 助手库内的当前区间 + 日期归档存储。
+ * Current-interval + date-archive storage inside the assistant library.
  *
- * 写盘只发生在 `remember:true` 成功发送后、压缩消费时（同步原子写 tmp + fsync +
- * rename）；失败只记日志，不让已经发出去的消息变成报错。
+ * Disk writes happen only after a successful `remember:true` send and when compaction
+ * consumes a batch (synchronous atomic tmp write + fsync + rename); failures only log, so an
+ * already-sent message never turns into an error.
  */
 export class RememberedStore {
   private readonly log?: RememberedStoreOptions['log']
@@ -77,7 +79,7 @@ export class RememberedStore {
     this.log = options.log
   }
 
-  /** 追加一条已成功发送的助手回复到当前区间；空白、空路径忽略。 */
+  /** Append a successfully sent assistant reply to the current interval; blank text or empty paths are ignored. */
   remember(libraryDir: string, trackId: string, text: string, at: number = Date.now()): void {
     const trimmed = text.trim()
     if (libraryDir === '' || trackId === '' || trimmed === '') return
@@ -95,9 +97,10 @@ export class RememberedStore {
   }
 
   /**
-   * 消费当前压缩区间：归档到当天文件，成功后清掉 `now.json`。
-   * 没有记录时返回空数组，不改动任何文件。归档失败时保留 `now.json`（下次压缩重试），
-   * 但本次仍返回消息用于注入。
+   * Consume the current compaction interval: archive it into today's file, then clear
+   * `now.json` on success. With no records it returns an empty array and touches no files.
+   * If archiving fails, `now.json` is kept (retried next compaction) but the messages are
+   * still returned for injection this time.
    */
   consume(libraryDir: string, trackId: string, compactedAt: number = Date.now()): readonly RememberedMessage[] {
     const messages = this.read(libraryDir, trackId)
@@ -127,7 +130,7 @@ export class RememberedStore {
     return messages
   }
 
-  /** 只读当前压缩区间（测试与排查用）。 */
+  /** Read the current compaction interval (for tests and diagnostics). */
   read(libraryDir: string, trackId: string): readonly RememberedMessage[] {
     if (libraryDir === '' || trackId === '') return []
     const result = readJson<unknown>(rememberNowFile(libraryDir, trackId))
@@ -140,7 +143,7 @@ export class RememberedStore {
     return normalizeMessages(result.value)
   }
 
-  /** 读某天的历史归档（缺文件/坏文件返回空数组，测试与排查用）。 */
+  /** Read a day's history archive (missing/broken files return an empty array; for tests and diagnostics). */
   history(libraryDir: string, trackId: string, at: number): readonly RememberedBatch[] {
     return this.readArchive(rememberArchiveFile(libraryDir, trackId, at))
   }
@@ -168,9 +171,9 @@ export class RememberedStore {
 }
 
 /**
- * 渲染成一条与 `castboard_task_context` 同风格的具名数据上下文：
- * 根标签 `<imp_<label>_context_remembered count="N">`，每条形如
- * `<message bot="<assistant bot>" index="1" at="ISO">正文</message>`。
+ * Render as a named data context in the same style as `castboard_task_context`:
+ * root tag `<imp_<label>_context_remembered count="N">`, each entry shaped like
+ * `<message bot="<assistant bot>" index="1" at="ISO">body</message>`.
  */
 export interface RememberedContextEntry {
   readonly name: string
@@ -180,7 +183,7 @@ export interface RememberedContextEntry {
 
 export function rememberedContextEntry(input: {
   readonly label: string
-  /** persona 的 `<assistant bot="...">`（`imp_response` 只会是 bot 自己发的）。 */
+  /** The persona's `<assistant bot="...">` (imp_response is always sent by the bot itself). */
   readonly bot: string
   readonly messages: readonly RememberedMessage[]
 }): RememberedContextEntry | undefined {
@@ -199,7 +202,7 @@ export function rememberedContextEntry(input: {
   }
 }
 
-/** 把 remember 上下文插到 protocol 之后、其余 after 上下文之前。 */
+/** Insert the remember context after protocol and before the other after-context entries. */
 export function insertAfterProtocol<T extends { readonly name: string }>(
   entries: readonly T[],
   protocolName: string,
@@ -254,7 +257,7 @@ function charCount(text: string): number {
   return Array.from(text).length
 }
 
-/** `Date` 能表示的范围；坏时间戳会让 `toISOString()` 抛错，渲染前必须先挡住。 */
+/** The range `Date` can represent; a bad timestamp makes `toISOString()` throw, so it must be filtered before rendering. */
 function isValidTimestamp(at: number): boolean {
   return Number.isFinite(at) && Math.abs(at) <= 8_640_000_000_000_000
 }

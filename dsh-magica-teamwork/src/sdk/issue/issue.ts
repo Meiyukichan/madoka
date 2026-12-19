@@ -1,12 +1,12 @@
 /**
- * issue 本体（C1–C6）：提交 / 查询 / 覆盖 / 遗弃 / 批量状态 / 列表。
+ * issue core (C1–C6): submit / query / overwrite / abandon / batch status / list.
  *
- * 本层是**协议面 1:1**，只做三件事：
- *  1. 入口校验（`issueId` 形状、枚举），不合格**零请求**；
- *  2. 线格式翻译（`*Meta` → JSON 文本、`dependsOn` → JSON 文本、`permission: ''` → `null`）；
- *  3. 读回归一（`dependsOn` 恒为 `string[]`）。
+ * This layer is **1:1 with the protocol** and only does three things:
+ *  1. input validation (`issueId` shape, enums); invalid input → **zero requests**;
+ *  2. wire translation (`*Meta` → JSON text, `dependsOn` → JSON text, `permission: ''` → `null`);
+ *  3. read normalization (`dependsOn` is always `string[]`).
  *
- * 不做：写后读回（D12）、跨端点组合（那是组合层 `sdk.ts`）。
+ * Does not do: write-then-read-back (D12), cross-endpoint composition (that is the composite layer `sdk.ts`).
  */
 
 import type { CastboardTransport } from '../transport.js'
@@ -36,7 +36,7 @@ import { CastboardCommentApi } from './comment.js'
 import { CastboardSourceApi } from './source.js'
 import { CastboardWorkspaceApi } from './workspaces.js'
 
-/** C1 允许的键（**不含 `assigner`**：身份来自 token） */
+/** Keys allowed for C1 (**no `assigner`**: identity comes from the token) */
 const SUBMIT_KEYS = [
   'issueId',
   'title',
@@ -58,13 +58,13 @@ const SUBMIT_KEYS = [
   'status',
 ] as const
 
-/** C4 允许的键 = C1 去掉 `issueId`（`issueId` 在路径里） */
+/** Keys allowed for C4 = C1 minus `issueId` (`issueId` is in the path) */
 const REPLACE_KEYS = SUBMIT_KEYS.filter((key) => key !== 'issueId')
 
-/** C6 允许的键 */
+/** Keys allowed for C6 */
 const STATUS_KEYS = ['issueId', 'status', 'expectedStatus', 'assigneeTask', 'assigneeInstance', 'assigneeMeta', 'assignedAt'] as const
 
-/** 把门面入参翻成线上请求体（`*Meta` 序列化、`dependsOn` 序列化、`permission` 归一） */
+/** Translate facade input into the wire request body (`*Meta` serialization, `dependsOn` serialization, `permission` normalization) */
 function issueWireBody(
   input: CastboardIssueInput,
   allowed: readonly string[],
@@ -91,9 +91,9 @@ export class CastboardIssueApi {
   }
 
   /**
-   * C1 `POST /issues/batch`：批量提交（**整批原子**，返回 `issueId[]`，顺序与入参一致）。
+   * C1 `POST /issues/batch`: batch submit (**atomic per batch**, returns `issueId[]`, in the same order as input).
    *
-   * `dependsOn` 空清单会整字段剔除（不会写入 `"[]"`）。
+   * An empty `dependsOn` list drops the whole field (never writes `"[]"`).
    */
   async submit(issues: readonly CastboardIssueInput[]): Promise<CastboardResult<string[]>> {
     if (issues.length === 0) return castboardOk(200, [])
@@ -139,7 +139,7 @@ export class CastboardIssueApi {
     return castboardOk(result.status, Array.isArray(result.data) ? result.data : [])
   }
 
-  /** C3 `GET /issues/{issueId}`：单条（读回 `dependsOn` 归一成 `string[]`） */
+  /** C3 `GET /issues/{issueId}`: single (normalizes `dependsOn` back to `string[]`) */
   async get(issueId: string): Promise<CastboardResult<CastboardIssue>> {
     const checked = checkIssueId(issueId, 'issue.get')
     if (checked !== null) return checked
@@ -148,7 +148,7 @@ export class CastboardIssueApi {
     return castboardOk(result.status, normalizeIssue(result.data))
   }
 
-  /** C4 `PUT /issues/{issueId}`：全字段覆盖（**未传字段保留原值**；传 `null` 才清空） */
+  /** C4 `PUT /issues/{issueId}`: full-field overwrite (**omitted fields keep their old value**; only an explicit `null` clears them) */
   async replace(issueId: string, patch: CastboardIssueInput): Promise<CastboardResult<CastboardIssue>> {
     const checked = checkIssueId(issueId, 'issue.replace')
     if (checked !== null) return checked
@@ -165,7 +165,7 @@ export class CastboardIssueApi {
     return castboardOk(result.status, normalizeIssue(result.data))
   }
 
-  /** C5 `DELETE /issues/{issueId}`：遗弃（软删，置 `abandoned`） */
+  /** C5 `DELETE /issues/{issueId}`: abandon (soft delete, sets `abandoned`) */
   async abandon(issueId: string): Promise<CastboardResult<void>> {
     const checked = checkIssueId(issueId, 'issue.abandon')
     if (checked !== null) return checked
@@ -173,9 +173,9 @@ export class CastboardIssueApi {
   }
 
   /**
-   * C6 `POST /issues/status/batch`：批量状态更新（**部分成功**，HTTP 恒 200）。
+   * C6 `POST /issues/status/batch`: batch status update (**partial success**, HTTP always 200).
    *
-   * 逐条失败进 `failed[]`；`status_conflict` 表示并发抢输了、**不要重试**。
+   * Per-item failures go into `failed[]`; `status_conflict` means a concurrent race was lost, **do not retry**.
    */
   async updateStatuses(updates: readonly CastboardStatusUpdate[]): Promise<CastboardResult<CastboardStatusBatchResult>> {
     if (updates.length === 0) return castboardOk(200, { success: 0, failed: [] })
@@ -221,9 +221,9 @@ export class CastboardIssueApi {
   }
 
   /**
-   * C2 `GET /issues`：分页查询。
+   * C2 `GET /issues`: paginated query.
    *
-   * 入参同时接受 `page`（raw 写法）与 `pageNum`；出参**两者都给**且恒等（D11）。
+   * Input accepts both `page` (raw style) and `pageNum`; output **returns both** and they are always equal (D11).
    */
   async list(query: CastboardIssueQuery = {}): Promise<CastboardResult<CastboardIssuePage>> {
     const rawPage = query.pageNum ?? query.page
@@ -267,7 +267,7 @@ export class CastboardIssueApi {
     })
   }
 
-  /** 供组合层判状态用：`CastboardIssueStatus` 的守卫（避免组合层再 import 一次 types） */
+  /** For the composite layer's status check: guard for `CastboardIssueStatus` (avoids importing types again in the composite layer) */
   static isStatus(value: unknown): value is CastboardIssueStatus {
     return isCastboardIssueStatus(value)
   }

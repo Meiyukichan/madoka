@@ -1,10 +1,10 @@
-/** CSS Modules 的形状（本包不引入 bundler 类型，自带一份最小声明）。 */
+/** Shape of CSS Modules (this package does not pull in bundler types, so it ships a minimal declaration). */
 declare module '*.module.css' {
   const classes: Record<string, string>
   export default classes
 }
 
-/** shell 注入的启动信息（目录选择器只用到平台推断所需的部分）。 */
+/** Boot info injected by the shell (the directory picker only uses the part needed for platform inference). */
 interface Window {
   __DSH_BOOT__?: {
     locale?: string

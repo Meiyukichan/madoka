@@ -1,70 +1,71 @@
 /**
- * 能力配置的纯数据层：schema 形状、默认值、生效态计算、开关写回。
+ * Pure data layer for ability config: schema shape, defaults, effective-state computation, and
+ * toggle write-back.
  *
- * 这里**不 import 任何 dsh 运行时**，因此可以被 host、client、单元测试三方共用
- * （client bundle 会把本文件打成字面量，purity gate 不会拦同包相对 import）。
+ * This file **imports no dsh runtime**, so it can be shared by host, client, and unit tests
+ * (the client bundle inlines it as literals; the purity gate does not block same-package relative imports).
  * @module dsh-magica-rune/shared/ability
  */
 
-/** 一层门禁：`disabled` = 本层新增禁用；`enabled` = 本层恢复上层禁用（相对增量）。 */
+/** One gate layer: `disabled` = newly disabled in this layer; `enabled` = restores upper-layer disables (relative delta). */
 export interface AbilityLayer {
   disabled: string[]
   enabled: string[]
 }
 
 /**
- * 只读视图（**宿主 Config 侧用这个**）。
+ * Read-only view (**used by the host Config side**).
  *
- * schemastery 的 `.volatile()` 会把数组推导成 `readonly string[]`，而 UI / 变换函数
- * 需要在副本上 `push`/`splice`，所以两份类型并存：
- * - 写侧（applyToggle / cloneSettings / 组件）用可变的 `AbilityLayer`；
- * - 读侧（Config 声明、buildEffective、GuardState.sync）用这里的只读版本。
+ * schemastery's `.volatile()` infers arrays as `readonly string[]`, while the UI / transform
+ * functions need to `push`/`splice` on copies, so two types coexist:
+ * - Write side (applyToggle / cloneSettings / components) uses mutable `AbilityLayer`;
+ * - Read side (Config declaration, buildEffective, GuardState.sync) uses the read-only version here.
  */
 export interface ReadonlyAbilityLayer {
   readonly disabled: readonly string[]
   readonly enabled: readonly string[]
 }
 
-/** 一个能力类别：全局层 + 按 workspaceId 的覆盖层。 */
+/** One ability kind: global layer + per-workspaceId override layers. */
 export interface AbilityKindSettings {
   global: AbilityLayer
   workspaces: Record<string, AbilityLayer>
 }
 
-/** `AbilityKindSettings` 的只读视图。 */
+/** Read-only view of `AbilityKindSettings`. */
 export interface ReadonlyAbilityKindSettings {
   readonly global: ReadonlyAbilityLayer
   readonly workspaces: Readonly<Record<string, ReadonlyAbilityLayer>>
 }
 
-/** 配置整体的两个子树（只有工具与技能）。 */
+/** The two subtrees of the whole config (only tools and skills). */
 export interface AbilitySettingsValue {
   tools: AbilityKindSettings
   skills: AbilityKindSettings
 }
 
-/** 能力类别标识（只有两个）。 */
+/** Ability kind identifier (only two). */
 export type AbilityKind = 'tools' | 'skills'
 
-/** 作用域：全局或某个工作区。 */
+/** Scope: global or one workspace. */
 export type ScopeKind = 'global' | 'workspace'
 
-/** 空的一层。 */
+/** An empty layer. */
 export function emptyLayer(): AbilityLayer {
   return { disabled: [], enabled: [] }
 }
 
-/** 空的一个 kind。 */
+/** An empty kind. */
 export function emptyKind(): AbilityKindSettings {
   return { global: emptyLayer(), workspaces: {} }
 }
 
-/** 空的整份配置。 */
+/** An empty full config. */
 export function emptySettings(): AbilitySettingsValue {
   return { tools: emptyKind(), skills: emptyKind() }
 }
 
-/** 把可能缺字段的外部输入补成完整结构（settings 值来自 wire，必须防御）。 */
+/** Fill in an external input that may lack fields (settings values come from the wire, so be defensive). */
 export function normalizeKind(raw: unknown): AbilityKindSettings {
   const source = (raw ?? {}) as Partial<AbilityKindSettings>
   return {
@@ -73,7 +74,7 @@ export function normalizeKind(raw: unknown): AbilityKindSettings {
   }
 }
 
-/** 同上，整份。 */
+/** Same as above, for the full config. */
 export function normalizeSettings(raw: unknown): AbilitySettingsValue {
   const source = (raw ?? {}) as Partial<AbilitySettingsValue>
   return { tools: normalizeKind(source.tools), skills: normalizeKind(source.skills) }
@@ -101,12 +102,12 @@ function strings(raw: unknown): string[] {
   return out
 }
 
-/** 该层是否显式写过这个 name。 */
+/** Whether this layer explicitly mentions this name. */
 export function layerMentions(layer: AbilityLayer, name: string): boolean {
   return layer.disabled.includes(name) || layer.enabled.includes(name)
 }
 
-/** 取某个作用域对应的层（工作区未写过时返回 undefined）。 */
+/** Get the layer for a scope (returns undefined when the workspace has never been written). */
 export function layerFor(kind: AbilityKindSettings, scope: ScopeKind, workspaceId?: string): AbilityLayer | undefined {
   if (scope === 'global') return kind.global
   if (workspaceId === undefined) return undefined
@@ -114,10 +115,10 @@ export function layerFor(kind: AbilityKindSettings, scope: ScopeKind, workspaceI
 }
 
 /**
- * 计算某个 name 在某个作用域的**生效态**。
+ * Compute the **effective state** of a name in a scope.
  *
- * `builtin` 命中时恒为 `builtin`（不可编辑）；否则按
- * 工作区 → 全局 → 默认启用的顺序回落。
+ * When `builtin` matches it is always `builtin` (not editable); otherwise it falls back in the
+ * order workspace → global → enabled by default.
  */
 export function effectiveState(
   kind: AbilityKindSettings,
@@ -133,19 +134,20 @@ export function effectiveState(
     if (local.enabled.includes(name)) return 'enabled'
   }
   if (scope === 'global') return 'enabled'
-  // 工作区没写过 → 继承全局
+  // Workspace never written → inherit global
   return kind.global.disabled.includes(name) ? 'disabled' : 'enabled'
 }
 
 /**
- * 一次开关点击对配置的写回（**就地修改**传入的 kind）。
+ * Write back one switch click to config (**mutates the given kind in place**).
  *
- * 语义与 raw 设计一致：
- * - global：enabled → push disabled；disabled → remove from disabled。
- * - workspace：enabled → push disabled 且从 enabled 移除；
- *              disabled → 从 disabled 移除，若全局也禁则 push enabled（捞回），否则顺手清掉陈旧项。
+ * Semantics match the raw design:
+ * - global: enabled → push to disabled; disabled → remove from disabled.
+ * - workspace: enabled → push to disabled and remove from enabled;
+ *              disabled → remove from disabled, and if globally disabled too, push to enabled
+ *              (rescue), otherwise clean up the stale entry.
  *
- * @returns 是否发生了变更（用于乐观更新时判断要不要落盘）
+ * @returns Whether anything changed (used to decide whether to persist during optimistic updates)
  */
 export function applyToggle(
   kind: AbilityKindSettings,
@@ -182,7 +184,7 @@ export function applyToggle(
   return true
 }
 
-/** 批量：不是全启用就全部启用，否则全部禁用。 */
+/** Batch: unless all are enabled, enable all; otherwise disable all. */
 export function batchTarget(
   kind: AbilityKindSettings,
   scope: ScopeKind,
@@ -199,7 +201,7 @@ function remove(list: string[], value: string): void {
   if (index >= 0) list.splice(index, 1)
 }
 
-/** 深拷贝一份配置，供乐观更新前的快照使用。 */
+/** Deep-copy a config for a snapshot before optimistic updates. */
 export function cloneSettings(value: AbilitySettingsValue): AbilitySettingsValue {
   return normalizeSettings(JSON.parse(JSON.stringify(value)))
 }

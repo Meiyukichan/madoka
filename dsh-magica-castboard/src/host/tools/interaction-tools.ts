@@ -210,7 +210,7 @@ async function answerInteraction(
     ok: true,
     status: applied ? 'applied' : 'recorded',
     interactionId,
-    // `recorded` 在跨实例时是常态（对端不在本进程），不是失败，措辞不要让人以为要重试。
+    // `recorded` is normal across instances (the peer is not in this process), not a failure; do not make the wording suggest a retry.
     ...(applied ? {} : { message: '答案已记录；执行侧在另一台机器时由对账送达，无需重复提交。' }),
   })
 }

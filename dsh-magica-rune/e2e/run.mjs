@@ -1,17 +1,17 @@
 /**
- * E2E 入口：起（或复用）一个 dev 实例，然后用 `node --test` 跑 specs。
+ * E2E entry: start (or reuse) a dev instance, then run specs with `node --test`.
  *
- * 为什么由一个进程管服务与配置：
- * - 每个 spec 各起一个 dsh 会抢端口；
- * - **中途改写 profile patch 会让 loader 换 revision**，正在跑的页面会撞上乐观锁冲突
- *   （实测：spec 之间 `restore()` 会让后面的写盘静默失败）。所以快照/还原只在
- *   这里做一次，spec 内部全程不碰文件。
+ * Why one process manages the server and config:
+ * - A dsh per spec would fight over ports;
+ * - **Rewriting the profile patch mid-run makes the loader change revision**, and the running
+ *   page hits optimistic-lock conflicts (observed: a `restore()` between specs makes later disk
+ *   writes fail silently). So snapshot/restore happens only once here; specs never touch files.
  *
- * 用法：
- *   pnpm e2e                                                  # 自动找空闲端口起 dev 实例
- *   DSH_E2E_URL=http://127.0.0.1:3082/?token=... pnpm e2e      # 复用已跑着的实例
- *   DSH_E2E_CHROMIUM=/path/to/chrome pnpm e2e                  # 指定 Chromium
- *   DSH_E2E_PROFILE=web pnpm e2e                               # 换 profile（默认 dev）
+ * Usage:
+ *   pnpm e2e                                                  # find a free port and start a dev instance
+ *   DSH_E2E_URL=http://127.0.0.1:3082/?token=... pnpm e2e      # reuse a running instance
+ *   DSH_E2E_CHROMIUM=/path/to/chrome pnpm e2e                  # pick a Chromium
+ *   DSH_E2E_PROFILE=web pnpm e2e                               # use another profile (default dev)
  * @module dsh-magica-rune/e2e/run
  */
 
@@ -27,8 +27,8 @@ const restorePatch = snapshotPatch()
 const server = await startServer()
 console.log(`[e2e] server: ${server.url}`)
 console.log(`[e2e] profile patch: 已快照，结束后原样写回`)
-// 0.2 的工具按会话（agent）注册：没有任何 live agent 时能力目录为空，
-// 所有等 `.rune-pill` 的用都会超时。先发一条消息把 agent 建出来。
+// 0.2 tools are registered per session (agent): with no live agent the ability catalog is empty
+// and every wait for `.rune-pill` times out. Send one message first to create the agent.
 const agentHost = await ensureLiveAgent(server.url)
 console.log(`[e2e] live agent: 已就绪`)
 

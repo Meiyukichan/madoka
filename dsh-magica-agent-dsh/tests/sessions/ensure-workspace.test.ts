@@ -22,7 +22,7 @@ after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
 })
 
-/** 造一个内存版 workspaceRegistry（形状与 dsh 0.2 一致）。 */
+/** Create an in-memory workspaceRegistry (shape matches dsh 0.2). */
 function fakeRegistry(seed: Array<{ id: string; path: string }> = []) {
   const byId = new Map(seed.map((item) => [item.id, { ...item, attached: [] as string[] }]))
   let next = seed.length + 1
@@ -74,7 +74,7 @@ describe('normalizeProjectPath', () => {
 describe('getWorkspaceRegistry', () => {
   it('缺失 / 形状不符返回 undefined（绝不抛）', () => {
     assert.equal(getWorkspaceRegistry(fakeCtx()), undefined)
-    // 实现刻意不做形状校验：拿到什么返回什么（调用方自己判方法存在）
+    // The implementation deliberately skips shape validation: return whatever is there (the caller checks method presence)
     assert.deepEqual(getWorkspaceRegistry(fakeCtx({ workspaceRegistry: {} })), {})
     const registry = fakeRegistry()
     assert.equal(getWorkspaceRegistry(fakeCtx({ workspaceRegistry: registry })), registry)

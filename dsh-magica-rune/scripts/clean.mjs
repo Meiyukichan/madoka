@@ -1,4 +1,4 @@
-/** 删除构建产物（只删 lib/，目标路径写死并二次校验）。 @module dsh-magica-rune/scripts/clean */
+/** Delete build artifacts (only lib/, with the target path hard-coded and double-checked). @module dsh-magica-rune/scripts/clean */
 
 import { rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

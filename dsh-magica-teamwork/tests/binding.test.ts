@@ -1,4 +1,4 @@
-/** 绑定点安全：只允许回环，防止误绑 0.0.0.0 把服务暴露到局域网 */
+/** Bind safety: loopback only, so mistakenly binding 0.0.0.0 cannot expose the service to the LAN */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

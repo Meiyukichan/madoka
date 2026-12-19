@@ -1,5 +1,5 @@
 /**
- * 诊断弹窗。
+ * Diagnostics dialog.
  *
  * @module dsh-magica-castboard/client/features/board/diagnostics
  */
@@ -7,9 +7,9 @@ import type { BoardStore } from '../../data/state/index.ts'
 import type { Translate } from '../../labels/index.ts'
 import { Sheet, Tip } from '../../kit/index.ts'
 
-// ─── 健康诊断 ────────────────────────────────────────────────────────
+// ─── Health diagnostics ──────────────────────────────────────────────
 
-/** 只读诊断读数（台账修订号 / 条数 / 执行中 / 写权限 / 实例 / 共享库能力）。 */
+/** Read-only diagnostics (ledger revision / counts / running / write access / instance / shared-library capabilities). */
 export function DiagnosticsSheet({ store, t }: { store: BoardStore; t: Translate }) {
   const state = store.getSnapshot()
   const diagnostics = state.diagnostics

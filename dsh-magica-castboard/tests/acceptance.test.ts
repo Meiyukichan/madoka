@@ -1,5 +1,6 @@
 /**
- * 验收策略：严格/宽松两套归一化、文件读写、验收轮规划与历史形状迁移；模板遮蔽。
+ * Acceptance strategies: strict/lenient normalization, file read/write, acceptance-round
+ * planning and legacy shape migration; template shadowing.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

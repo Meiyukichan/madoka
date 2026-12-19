@@ -1,5 +1,6 @@
 /**
- * issue 台账：`id` 主键、异步详情、router 簿记、五类远端合并、墓碑与坏索引重建。
+ * Issue ledger: `id` primary key, async details, router bookkeeping, five kinds of remote
+ * merges, tombstones, and bad-index rebuild.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -114,30 +115,30 @@ test('mergeRemote：插入 / 更新 / 跳过 / 不变 / 拒绝五类', async (t)
   const root = tempRoot(t)
   const store = new IssueStore({ dir: root, now: () => 2_000 })
 
-  // 插入
+  // Insert
   const inserted = await store.mergeRemote([remote({ id: ID_A })], 2_000)
   assert.deepEqual(inserted.inserted, [ID_A])
   assert.deepEqual(inserted.updated, [])
   assert.equal((await store.get(ID_A))?.title, '线上标题')
 
-  // 不变：同一份远端稿再合并一次
+  // Unchanged: merging the same remote draft again
   const unchanged = await store.mergeRemote([remote({ id: ID_A })], 2_100)
   assert.deepEqual(unchanged.unchanged, [ID_A])
 
-  // 更新：本地 pending 的镜像字段被线上覆盖
+  // Update: the local pending mirror fields are overwritten by the remote copy
   const updated = await store.mergeRemote([remote({ id: ID_A, title: '改过的标题', urgency: 'relaxed' })], 2_200)
   assert.deepEqual(updated.updated, [ID_A])
   const record = await store.get(ID_A)
   assert.equal(record?.title, '改过的标题')
   assert.equal(record?.urgency, 'relaxed')
 
-  // 跳过：本地已 routing
+  // Skip: locally already routing
   await store.transfer(ID_A, 't-1')
   const skipped = await store.mergeRemote([remote({ id: ID_A, title: '不该进来' })], 2_300)
   assert.deepEqual(skipped.skipped, [ID_A])
   assert.equal((await store.get(ID_A))?.title, '改过的标题')
 
-  // 拒绝：id 拼不进文件名
+  // Reject: id cannot be used in a filename
   const rejected = await store.mergeRemote([remote({ id: '../evil' })], 2_400)
   assert.deepEqual(rejected.rejected, ['../evil'])
 })

@@ -1,10 +1,11 @@
 /**
- * 技能目录取数的回归测试：**cwd 必须传给 provider**。
+ * Regression test for skill catalog fetching: **cwd must be passed to the provider**.
  *
- * 背景（对比报告指出、已在源码确认）：项目级 skill 的 provider 只按 `cwd` 枚举
- * （`SkillLookupOptions.cwd`，`packages/skill/skill/src/index.ts:102-108`），官方
- * `tool-skill` 也是 `snapshot({ cwd: agent.session.header.cwd, signal, scope: agent })`
- * （`:222`）。如果两次 snapshot 都不带 cwd，这类 skill 在目录里**永远不出现**。
+ * Background (noted in a comparison report, confirmed in source): the project-level skill
+ * provider enumerates only by `cwd` (`SkillLookupOptions.cwd`,
+ * `packages/skill/skill/src/index.ts:102-108`), and the official `tool-skill` also passes
+ * `snapshot({ cwd: agent.session.header.cwd, signal, scope: agent })` (`:222`). If both snapshots
+ * omit cwd, these skills **never appear** in the catalog.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'

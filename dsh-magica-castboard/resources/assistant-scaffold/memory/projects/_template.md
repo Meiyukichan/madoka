@@ -8,7 +8,7 @@
      where it moved.
 
      Example:
-     - Absolute path: `D:\project-code\llm\madoka\dsh-magica-imp`
+     - Absolute path: `D:\workspace\dsh-magica-imp`
      - Package manager: pnpm (single-package workspace)
      - Build: `node scripts/build.mjs`
      - Test: `node --test --test-isolation=none "tests/**/*.test.ts"`

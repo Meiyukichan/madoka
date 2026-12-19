@@ -33,7 +33,7 @@
   ```jsonc
   {
     "message": {
-      "chat_id": "oc_xxx",        // 单聊也有 chat_id
+      "chat_id": "oc_xxx",        // DMs also have a chat_id
       "chat_type": "p2p",
       "message_type": "text",
       "content": "{\"text\":\"你好\"}"
@@ -54,7 +54,7 @@
     "schema": "2.0",
     "header": { "event_type": "im.chat.member.bot.added_v1", "event_id": "…", "token": "…" },
     "event": {
-      "chat_id": "oc_413871888e0d5492e25b173f0812efb7",
+      "chat_id": "oc_example",
       "operator_id": { "open_id": "ou_…", "user_id": "…", "union_id": "…" },
       "external": false,
       "operator_tenant_key": "…",
@@ -192,7 +192,7 @@ Authorization: Bearer <tenant_access_token>
   ```ts
   return {
     toast: { type: 'success', content: '已收到' },
-    card: { type: 'raw', data: answeredCard },   // 整张新卡
+    card: { type: 'raw', data: answeredCard },   // the full new card
   }
   ```
   长连接（WSClient）与 Webhook 两种回调方式都支持；卡片发送时需带

@@ -1,5 +1,5 @@
 /**
- * 交互的进程内客户端：castboard 服务面 → 交互桥记录。
+ * In-process client for interactions: castboard service face → interaction bridge records.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'

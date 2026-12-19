@@ -1,8 +1,8 @@
-// //! 本地存储与基础设施：目录布局、日志轮转、DPAPI 加密、脱敏、token 缓存。
-// 本文件由 main.rs 拆分而来（纯搬移）；共享类型/常量/静态状态仍在 crate 根。
+// //! Local storage and infrastructure: directory layout, log rotation, DPAPI encryption, redaction, token cache.
+// This file was split out of main.rs (pure move); shared types/constants/static state remain at the crate root.
 use crate::*;
 
-/// 毫秒时间戳（LRU 用）。
+/// Millisecond timestamp (for LRU).
 pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -10,10 +10,12 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 壳自己的状态目录：优先 `~/.dsh/storages/pwa`，不可写时退回 `%LOCALAPPDATA%\dsh-pwa`。
+/// The shell's own state directory: prefer `~/.dsh/storages/pwa`, fall back to
+/// `%LOCALAPPDATA%\dsh-pwa` if not writable.
 ///
-/// 两个都要试的原因：某些环境（受限令牌、沙箱、策略）会拒绝对 `~/.dsh` 的写入，
-/// 而进程记录只是运行时辅助数据，不该因为写不了它就让 dsh web 起不来。
+/// Both are tried because some environments (restricted tokens, sandboxes, policies) reject
+/// writes to `~/.dsh`, and the process record is only runtime auxiliary data; failing to
+/// write it must not prevent dsh web from starting.
 pub(crate) fn state_dir() -> Option<PathBuf> {
     if let Some(x) = std::env::var_os("DSH_PWA_STATE_DIR") {
         let d = PathBuf::from(x);
@@ -24,11 +26,13 @@ pub(crate) fn state_dir() -> Option<PathBuf> {
     Some(config_dir())
 }
 
-/// 挑一个真的可写的运行期目录：优先 `%LOCALAPPDATA%\dsh-pwa`，否则 exe 目录。
+/// Pick a truly writable runtime directory: prefer `%LOCALAPPDATA%\dsh-pwa`, otherwise the
+/// exe directory.
 ///
-/// 判据是**写一次探针文件**，不是「目录存在」——受限令牌下目录存在但写不进（实测 EACCES）。
-/// 数据目录：~/.dsh/storages/dsh-magica-pwa（不可写时退回 %LOCALAPPDATA%）。
-/// 数据目录：`%LOCALAPPDATA%\dsh-magica-pwa`（用户级标准位置，不随 exe 走）。
+/// The test is **writing a probe file once**, not "directory exists" — under a restricted
+/// token a directory can exist but not be writable (measured EACCES).
+/// Data directory: ~/.dsh/storages/dsh-magica-pwa (falls back to %LOCALAPPDATA% if not writable).
+/// Data directory: `%LOCALAPPDATA%\dsh-magica-pwa` (standard per-user location, not tied to the exe).
 pub(crate) fn user_data_dir() -> std::path::PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
@@ -38,21 +42,21 @@ pub(crate) fn user_data_dir() -> std::path::PathBuf {
     d
 }
 
-/// 配置目录：%LOCALAPPDATA%\dsh-magica-pwa\config（runtime/token/theme/tabs.json）
+/// Config directory: %LOCALAPPDATA%\dsh-magica-pwa\config (runtime/token/theme/tabs.json)
 pub(crate) fn config_dir() -> PathBuf {
     let d = user_data_dir().join("config");
     let _ = std::fs::create_dir_all(&d);
     d
 }
 
-/// 数据目录：%LOCALAPPDATA%\dsh-magica-pwa\data（downloads.json 等用户数据）
+/// Data directory: %LOCALAPPDATA%\dsh-magica-pwa\data (downloads.json and other user data)
 pub(crate) fn data_dir() -> PathBuf {
     let d = user_data_dir().join("data");
     let _ = std::fs::create_dir_all(&d);
     d
 }
 
-/// 日志目录：%LOCALAPPDATA%\dsh-magica-pwa\logs（按日期轮转：shell-YYYY-MM-DD.log / dsh-web-YYYY-MM-DD.log）
+/// Log directory: %LOCALAPPDATA%\dsh-magica-pwa\logs (rotates daily: shell-YYYY-MM-DD.log / dsh-web-YYYY-MM-DD.log)
 pub(crate) fn logs_dir() -> PathBuf {
     let d = user_data_dir().join("logs");
     let _ = std::fs::create_dir_all(&d);
@@ -98,7 +102,8 @@ pub(crate) fn move_if_exists(from: &Path, to: &Path) {
     }
 }
 
-/// 把旧版散在数据目录顶层的配置/日志迁移到 config/ data/ logs/；并清理旧缓存日志。
+/// Migrate old config/logs scattered at the top of the data directory into config/ data/
+/// logs/; also clean up old cache logs.
 pub(crate) fn migrate_layout() {
     let base = user_data_dir();
     let config = config_dir();
@@ -112,7 +117,8 @@ pub(crate) fn migrate_layout() {
         let _ = std::fs::rename(&legacy_token, token_file());
     }
     move_if_exists(&base.join("token.json"), &token_file());
-    // 下载记录：旧位置 ~/.dsh/storages/dsh-pwa/downloads.json 或数据目录顶层 → data/
+    // Download records: old location ~/.dsh/storages/dsh-pwa/downloads.json or the top of
+    // the data directory → data/
     if let Some(home) = std::env::var_os("USERPROFILE") {
         let old = PathBuf::from(home)
             .join(".dsh")
@@ -122,7 +128,7 @@ pub(crate) fn migrate_layout() {
         move_if_exists(&old, &data.join("downloads.json"));
     }
     move_if_exists(&base.join("downloads.json"), &data.join("downloads.json"));
-    // 旧日志（含明文 token）：脱敏后搬进 logs/legacy-*.log
+    // Old logs (containing plaintext tokens): redact and move to logs/legacy-*.log
     for (name, legacy_name) in [
         ("shell.log", "legacy-shell.log"),
         ("dsh-web.log", "legacy-dsh-web.log"),
@@ -136,7 +142,7 @@ pub(crate) fn migrate_layout() {
             }
         }
     }
-    // 旧的每进程日志副本（cache/shell-*.log）：直接清掉
+    // Old per-process log copies (cache/shell-*.log): delete directly
     if let Ok(entries) = std::fs::read_dir(cache_dir()) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -148,7 +154,7 @@ pub(crate) fn migrate_layout() {
     prune_logs();
 }
 
-/// 日志按日期轮转，保留 14 天（按文件修改时间清理）。
+/// Logs rotate daily and are kept for 14 days (pruned by file modification time).
 pub(crate) fn prune_logs() {
     let Ok(entries) = std::fs::read_dir(logs_dir()) else { return };
     let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(14 * 24 * 3600);
@@ -170,7 +176,7 @@ pub(crate) fn prune_logs() {
     }
 }
 
-/// WebView2 profile 根目录：`%LOCALAPPDATA%\dsh-magica-pwa\WebView2`。
+/// WebView2 profile root: `%LOCALAPPDATA%\dsh-magica-pwa\WebView2`.
 pub(crate) fn local_profile_root() -> std::path::PathBuf {
     user_data_dir().join("WebView2")
 }
@@ -181,7 +187,7 @@ pub(crate) fn writable_dir() -> PathBuf {
     d
 }
 
-/// 把 URL 里的 token 参数遮掉：日志里绝不出现明文 token。
+/// Redact token parameters in URLs: plaintext tokens must never appear in logs.
 pub(crate) fn redact_url(url: &str) -> String {
     let mut out = url.to_string();
     for key in ["token=", "access_token="] {
@@ -227,7 +233,7 @@ pub(crate) fn hex_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// DPAPI 加密（当前用户）。失败返回 None。
+/// DPAPI encryption (current user). Returns None on failure.
 #[cfg(windows)]
 pub(crate) fn encrypt_secret(plain: &str) -> Option<String> {
     use windows_sys::Win32::Foundation::LocalFree;
@@ -262,7 +268,7 @@ pub(crate) fn encrypt_secret(plain: &str) -> Option<String> {
     Some(hex_encode(&bytes))
 }
 
-/// DPAPI 解密（当前用户）。失败返回 None。
+/// DPAPI decryption (current user). Returns None on failure.
 #[cfg(windows)]
 pub(crate) fn decrypt_secret(hex: &str) -> Option<String> {
     use windows_sys::Win32::Foundation::LocalFree;
@@ -307,7 +313,8 @@ pub(crate) fn decrypt_secret(hex: &str) -> Option<String> {
     hex_decode(hex).and_then(|bytes| String::from_utf8(bytes).ok())
 }
 
-/// 一次性清理历史遗留的明文密钥：token.json / runtime.json 迁成 DPAPI，dsh-web.log 遮掉 token。
+/// One-time cleanup of legacy plaintext secrets: migrate token.json / runtime.json to DPAPI
+/// and redact tokens in dsh-web.log.
 pub(crate) fn migrate_plaintext_secrets() {
     let token_path = token_file();
     if let Ok(text) = std::fs::read_to_string(&token_path) {
@@ -364,7 +371,8 @@ pub(crate) fn json_field(text: &str, key: &str) -> Option<String> {
 
 pub(crate) fn read_cached_token(path: &PathBuf) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
-    // 新格式：DPAPI 加密（tokenEnc）。旧格式（明文 token）兼容读取，下次保存自动迁移。
+    // New format: DPAPI-encrypted (tokenEnc). Old format (plaintext token) is still readable
+    // and migrates automatically on the next save.
     if let Some(enc) = json_field(&text, "tokenEnc") {
         if let Some(token) = decrypt_secret(&enc) {
             if token.len() >= 16 {
@@ -401,4 +409,4 @@ pub(crate) fn json_string(value: &str) -> String {
     out
 }
 
-// ── 日志 ───────────────────────────────────────────────────────────────────
+// ── Logging ─────────────────────────────────────────────────────────────────

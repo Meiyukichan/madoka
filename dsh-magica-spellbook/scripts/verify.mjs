@@ -1,13 +1,13 @@
 /**
- * 产物契约校验：`pnpm verify`。
+ * Output contract verification: `pnpm verify`.
  *
- * 六条断言（见 `docs/design/00-overview.zh.md` §3.6）：
- * 1. `lib/` 里恰好两个 `.js`；
- * 2. 两个文件都被压缩过（行数少、无 4 空格缩进代码行）；
- * 3. `lib/index.js` 零运行时 `@deepseek-ai/*` 导入；
- * 4. `lib/client.js` 的裸 import 只在平台白名单内；
- * 5. `undici` 仍以 `require(...)`/动态形式出现（证明惰性没被 inline）；
- * 6. `exports` 目标文件都存在。
+ * Six assertions (see `docs/design/00-overview.zh.md` §3.6):
+ * 1. `lib/` contains exactly two `.js` files;
+ * 2. both files are minified (few lines, no 4-space-indented code lines);
+ * 3. `lib/index.js` has zero runtime `@deepseek-ai/*` imports;
+ * 4. bare imports in `lib/client.js` are only on the platform allowlist;
+ * 5. `undici` still appears as `require(...)`/dynamic form (proving laziness was not inlined);
+ * 6. all `exports` target files exist.
  *
  * @module dsh-magica-spellbook/scripts/verify
  */
@@ -96,8 +96,9 @@ for (const [key, target] of Object.entries(manifest.exports ?? {})) {
   check(existsSync(path), `exports["${key}"] 目标不存在: ${path}`)
 }
 
-// d.ts 声明过、但曾经因为中间 index 漏再导出而在产物里缺席的符号（diff「幽灵声明」十条）。
-// 这条守卫的作用：以后谁删掉再导出，构建会当场红，而不是让消费方 import 到 undefined。
+// Symbols declared in d.ts that were once absent from the output because an intermediate index forgot to re-export
+// (diff "ghost declarations" x10). This guard makes removing a re-export fail the build immediately, instead of
+// letting consumers import undefined.
 const DECLARED_EXPORTS = {
   host: [
     'ensureWorkspace',

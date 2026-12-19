@@ -1,13 +1,13 @@
 /**
- * 组合层：**24 个语义方法 + 1 个扩展（E1）**。这是协同插件真正会调的层。
+ * Composite layer: **24 semantic methods + 1 extension (E1)**. This is the layer the collaboration plugin actually calls.
  *
- * 三层纪律（与原子层的分界）：
- *  1. 每个方法只做"端点按固定顺序拼一次"，**不内部 sleep / 不重试到成功 / 不等远端变化**（D20）；
- *  2. 校验前置：能本地判的错一律**零请求**返回信封；
- *  3. 失败语义要可判：`status_conflict`（别重试）/ `update_rejected`（看 failed[]）/
- *     `read_back_failed`（已写入，带 `created`）。
+ * Three-layer discipline (boundary with the atomic layer):
+ *  1. Each method only "assembles endpoints once in a fixed order"; **no internal sleep / no retry-until-success / no waiting for remote changes** (D20);
+ *  2. Validation first: anything decidable locally returns an envelope with **zero requests**;
+ *  3. Failure semantics must be judgeable: `status_conflict` (do not retry) / `update_rejected` (check failed[]) /
+ *     `read_back_failed` (already written, carries `created`).
  *
- * 与 raw 的 24 个方法一一对应；差异逐条记在 `docs/design/castboard-sdk-design.zh.md` §14。
+ * One-to-one with raw's 24 methods; differences are recorded item by item in `docs/design/castboard-sdk-design.zh.md` §14.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -48,11 +48,11 @@ import { teamworkDefaultDevice, teamworkInstanceName, teamworkUserId } from './e
 import { mapLimit } from './net.js'
 
 // ────────────────────────────────────────────────────────────────────────────
-// 类型（对齐 raw 的组合层形状；见设计文档 §10.2）
+// Types (aligned with raw's composite-layer shapes; see design doc §10.2)
 // ────────────────────────────────────────────────────────────────────────────
 
 export interface CastboardProjectMemberQuery {
-  /** `true` = 只留能派活的角色（owner / manager） */
+  /** `true` = keep only roles that can dispatch work (owner / manager) */
   manager?: boolean
 }
 
@@ -77,18 +77,18 @@ export interface CastboardMyInstanceIssues {
   otherInstance: CastboardIssue[]
 }
 
-/** 附件规格：路径字符串，或带角色/描述的对象（创建时默认角色 `assigner`） */
+/** Attachment spec: a path string, or an object with role/description (default role `assigner` at creation) */
 export type CastboardIssueAttachmentSpec = string | { path: string; role?: CastboardAttachmentRole; description?: string }
 
 export interface CastboardIssueCreateInput {
   issueId?: string
-  /** 顶层优先；缺省从 `assignerMeta.title` 兜底（D9） */
+  /** Top level takes precedence; falls back to `assignerMeta.title` (D9) */
   title?: string
   detail?: string
-  /** 兼容旧 API：**必须等于当前登录账号**（D18） */
+  /** Legacy API compatibility: **must equal the current logged-in account** (D18) */
   assigner?: string
   assignee: string
-  /** 目标实例 `ip:port`（派给哪台机器；raw 的创建入参里有它） */
+  /** Target instance `ip:port` (which machine to dispatch to; raw's create input includes it) */
   assigneeInstance?: string
   assignerTask?: string
   assignerMeta?: string | Record<string, unknown> | unknown[]
@@ -100,14 +100,14 @@ export interface CastboardIssueCreateInput {
   sourceInstance?: string
   dependsOn?: readonly string[] | null
   attachments?: readonly CastboardIssueAttachmentSpec[]
-  /** 撞已有 `issueId` 时：默认 `skip`（读一次、一致就跳过，D13） */
+  /** When hitting an existing `issueId`: default `skip` (read once, skip if consistent, D13) */
   onExist?: 'skip' | 'overwrite'
 }
 
 export interface CastboardIssueCreateResult {
   issue: CastboardIssue
   attachments: CastboardAttachmentInput[]
-  /** `true` = 命中已有记录被跳过（`onExist:'skip'`） */
+  /** `true` = an existing record was hit and skipped (`onExist:'skip'`) */
   skipped: boolean
 }
 
@@ -228,23 +228,23 @@ export interface CastboardWorkspacePortalQuery {
   userId?: string
 }
 
-/** E1（本协议扩展）：依赖门禁用的批量状态查询 */
+/** E1 (protocol extension): batch status query for dependency gating */
 export interface CastboardIssueStatusesQuery {
   issueIds: readonly string[]
-  /** 并发上限，默认 4（底座闸也是 4） */
+  /** Concurrency cap, default 4 (the base gate is also 4) */
   concurrency?: number
 }
 
 export type CastboardIssueStatuses = Record<string, CastboardIssueStatus | null>
 
-/** 依赖门禁用的 ISO-8601 校验（服务端只写不校验格式，这里先拦） */
+/** ISO-8601 validation for dependency gating (the server only stores without validating format; block here first) */
 const ISO_LOCAL_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$/
 
 // ────────────────────────────────────────────────────────────────────────────
-// 内部助手
+// Internal helpers
 // ────────────────────────────────────────────────────────────────────────────
 
-/** 未预期异常兜底：折成 `status:0 / internal_error`，绝不让 reject 冒出去 */
+/** Unexpected exception fallback: fold into `status:0 / internal_error`; never let a reject escape */
 export async function guard<T>(name: string, fn: () => Promise<CastboardResult<T>>): Promise<CastboardResult<T>> {
   try {
     return await fn()
@@ -257,7 +257,7 @@ export async function guard<T>(name: string, fn: () => Promise<CastboardResult<T
   }
 }
 
-/** 校验 `*Meta` 里的 title/detail（D9 的兜底来源） */
+/** Validate title/detail inside `*Meta` (the fallback source for D9) */
 function metaTitleDetail(meta: unknown): { title?: string; detail?: string } {
   if (meta === null || meta === undefined) return {}
   if (typeof meta === 'string') {
@@ -275,7 +275,7 @@ function metaTitleDetail(meta: unknown): { title?: string; detail?: string } {
   }
 }
 
-/** 附件读盘：0 字节拒收（服务端 S3 会 400）；返回可上传的字节与文件名 */
+/** Read attachment from disk: reject 0-byte (the server returns 400); return uploadable bytes and filename */
 async function readAttachmentFile(path: string): Promise<{ name: string; bytes: Uint8Array } | { fail: CastboardFail }> {
   try {
     const info = await stat(path)
@@ -308,7 +308,7 @@ async function readAttachmentFile(path: string): Promise<{ name: string; bytes: 
   }
 }
 
-/** 输出文件名安全化：只取 basename、Windows 非法字符换 `_`、挡 `.` / `..` */
+/** Output filename sanitization: take only the basename, replace Windows-invalid chars with `_`, block `.` / `..` */
 function toSafeFileName(raw: string, fallback: string): string {
   const base = String(raw).split(/[\\/]/).pop() ?? ''
   const cleaned = base.replace(/[<>:"|?*\u0000-\u001f]/g, '_').trim()
@@ -316,19 +316,19 @@ function toSafeFileName(raw: string, fallback: string): string {
   return cleaned.slice(0, 180)
 }
 
-/** 本机平台默认值 */
+/** Default local platform */
 function defaultOs(): CastboardOs {
   return process.platform === 'win32' ? 'windows' : 'linux'
 }
 
-/** E1 的并发夹取 */
+/** E1 concurrency clamp */
 function clampConcurrency(value: number | undefined): number {
   const n = typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : 4
   return n < 1 ? 1 : n > 8 ? 8 : n
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 1–4：查询类
+// 1–4: queries
 // ────────────────────────────────────────────────────────────────────────────
 
 export async function queryMyProjects(client: CastboardClient): Promise<CastboardResult<CastboardProject[]>> {
@@ -423,7 +423,7 @@ export async function queryMyInstanceIssues(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 5：创建（单条 / 批量）
+// 5: create (single / batch)
 // ────────────────────────────────────────────────────────────────────────────
 
 interface NormalizedCreate {
@@ -431,7 +431,7 @@ interface NormalizedCreate {
   input: CastboardIssueInput
   attachments: readonly CastboardIssueAttachmentSpec[]
   onExist: 'skip' | 'overwrite'
-  /** `true` = issueId 是本地现生成的（不会撞已有记录，省一次 GET） */
+  /** `true` = issueId was generated locally (cannot collide with an existing record; saves a GET) */
   generated: boolean
 }
 
@@ -515,7 +515,7 @@ function validateCreateInput(
     ...(raw.assignerTask === undefined ? {} : { assignerTask: raw.assignerTask }),
     ...(raw.assignerMeta === undefined ? {} : { assignerMeta: raw.assignerMeta }),
     ...(raw.dependsOn === undefined ? {} : { dependsOn: raw.dependsOn }),
-    // 拒绝 status / assignedAt / assigneeTask：本协议创建时不该由调用方指定
+    // Reject status / assignedAt / assigneeTask: the protocol does not let the caller set them at creation
   }
   return {
     ok: true,
@@ -529,7 +529,7 @@ function validateCreateInput(
   }
 }
 
-/** 来源字典自愈：给定 code 不存在就注册一次，再读回 */
+/** Source dictionary self-heal: if the given code does not exist, register once and read back */
 async function ensureSource(client: CastboardClient, code: string): Promise<CastboardResult<CastboardSource>> {
   const listed = await client.issue.source.list(code)
   if (!listed.ok) return listed
@@ -557,7 +557,7 @@ export async function issueCreateMany(
   return guard('issueCreateMany', async () => {
     if (inputs.length === 0) return castboardOk(200, { issues: [], attachments: [], skipped: [] })
 
-    // ① 本地校验：任一条不合格 → 整批不发
+    // ① Local validation: if any item is invalid → send nothing for the whole batch
     const normalized: NormalizedCreate[] = []
     for (const [index, raw] of inputs.entries()) {
       const checked = validateCreateInput(raw, index, client.accountId)
@@ -565,8 +565,8 @@ export async function issueCreateMany(
       normalized.push(checked.value)
     }
 
-    // ② 撞已有 issueId：默认跳过（D13：C1 的 upsert 会把 status 打回 pending）。
-    //    本地现生成的 issueId 不可能已存在，省一次 GET。
+    // ② Existing issueId collision: skip by default (D13: C1's upsert resets status to pending).
+    //    A locally generated issueId cannot already exist, saving one GET.
     const skipped: string[] = []
     const toSubmit: NormalizedCreate[] = []
     for (const item of normalized) {
@@ -582,14 +582,14 @@ export async function issueCreateMany(
       toSubmit.push(item)
     }
 
-    // ③ 来源字典（去重后逐个 ensure）
+    // ③ Source dictionary (deduplicate, then ensure each)
     const sources = [...new Set(normalized.map((item) => item.input.source).filter((code): code is string => typeof code === 'string'))]
     for (const code of sources) {
       const ensured = await ensureSource(client, code)
       if (!ensured.ok) return ensured
     }
 
-    // ④ 附件先上传（先传后建，避免"issue 存在但引用了不存在的文件"）
+    // ④ Upload attachments first (upload before create, avoiding "issue exists but references a nonexistent file")
     const uploaded: { issueId: string; attachment: CastboardAttachmentInput }[] = []
     for (const item of toSubmit) {
       for (const spec of item.attachments) {
@@ -614,12 +614,12 @@ export async function issueCreateMany(
       }
     }
 
-    // ⑤ 提交（只发未跳过的）
+    // ⑤ Submit (only the non-skipped ones)
     const submitted = toSubmit.length === 0 ? castboardOk(200, [] as string[]) : await client.issue.submit(toSubmit.map((item) => item.input))
     if (!submitted.ok) return submitted
     const createdIds = submitted.data
 
-    // ⑥ 挂附件关系
+    // ⑥ Attach relations
     if (uploaded.length > 0) {
       const attached = await client.issue.attachment.add(uploaded.map((item) => item.attachment))
       if (!attached.ok) {
@@ -633,7 +633,7 @@ export async function issueCreateMany(
       }
     }
 
-    // ⑦ 读回完整记录
+    // ⑦ Read back full records
     const issues: CastboardIssue[] = []
     for (const issueId of createdIds) {
       const got = await client.issue.get(issueId)
@@ -648,7 +648,7 @@ export async function issueCreateMany(
       issues.push(got.data)
     }
 
-    // 被跳过的也读回（调用方拿到的应当是完整记录）
+    // Also read back the skipped ones (the caller should receive complete records)
     for (const issueId of skipped) {
       const got = await client.issue.get(issueId)
       if (got.ok) issues.push(got.data)
@@ -685,7 +685,7 @@ export async function issueCreate(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 6–9：状态推进
+// 6–9: status transitions
 // ────────────────────────────────────────────────────────────────────────────
 
 export async function issueUpdateStatus(
@@ -829,7 +829,7 @@ export async function issueFinalize(
       })
     }
 
-    // ① 产物先上传（先传再改状态：状态一变就可能被展示，此时不该缺产物）
+    // ① Upload artifacts first (upload before changing status: once status changes it may be displayed, so artifacts must not be missing)
     const attachments: CastboardAttachmentInput[] = []
     for (const spec of input.attachments ?? []) {
       const path = typeof spec === 'string' ? spec : spec.path
@@ -849,7 +849,7 @@ export async function issueFinalize(
       })
     }
 
-    // ② 改状态（失败则整条失败，状态不变）
+    // ② Change status (on failure the whole item fails, status unchanged)
     const statusInput: CastboardIssueUpdateStatusInput = {
       issueId,
       status: input.status,
@@ -860,7 +860,7 @@ export async function issueFinalize(
     const updated = await issueUpdateStatus(client, statusInput)
     if (!updated.ok) return updated
 
-    // ③ 挂产物
+    // ③ Attach artifacts
     if (attachments.length > 0) {
       const attached = await client.issue.attachment.add(attachments)
       if (!attached.ok) {
@@ -873,7 +873,7 @@ export async function issueFinalize(
       }
     }
 
-    // ④ 读回
+    // ④ Read back
     const got = await client.issue.get(issueId)
     if (!got.ok) {
       return castboardFail({
@@ -934,7 +934,7 @@ export async function issueRouted(
       })
     }
 
-    // ① 状态门：只允许 accepted / routing
+    // ① Status gate: only accepted / routing
     const current = await client.issue.get(issueId)
     if (!current.ok) return current
     if (current.data.status !== 'accepted' && current.data.status !== 'routing') {
@@ -946,7 +946,7 @@ export async function issueRouted(
       })
     }
 
-    // ② 只发改动字段（本协议 PUT 是 undefined→保留，不需要旧实现那种"原值回填"）
+    // ② Send only changed fields (this protocol's PUT is undefined→keep; no need for the old implementation's "refill original values")
     const patch: CastboardIssueInput = {
       assigneeTask: input.assigneeTask,
       cwd: input.cwd,
@@ -962,7 +962,7 @@ export async function issueRouted(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 10：来源字典
+// 10: source dictionary
 // ────────────────────────────────────────────────────────────────────────────
 
 export async function castboardIssueSources(client: CastboardClient, code?: string): Promise<CastboardResult<CastboardSource[]>> {
@@ -974,7 +974,7 @@ export async function castboardAddIssueSource(client: CastboardClient, input: Ca
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 11：附件下载
+// 11: attachment download
 // ────────────────────────────────────────────────────────────────────────────
 
 export async function castboardDownloadIssueAttachments(
@@ -994,7 +994,7 @@ export async function castboardDownloadIssueAttachments(
         field: 'role',
       })
     }
-    // 不传 role = 两种角色都要；返回行原样使用（不做类型翻译）
+    // No role = both roles; use returned rows as-is (no type translation)
     const listed = await client.issue.attachment.list({
       targetType: 'issue',
       targetId: issueId,
@@ -1048,7 +1048,7 @@ export async function castboardDownloadIssueAttachments(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 12：评论
+// 12: comments
 // ────────────────────────────────────────────────────────────────────────────
 
 export async function castboardIssueComments(client: CastboardClient, issueId: string): Promise<CastboardResult<CastboardComment[]>> {
@@ -1065,7 +1065,7 @@ export async function castboardAddIssueComments(
     if (checked !== null) return checked
     if (comments.length === 0) return castboardOk(200, { issueId, written: 0, failed: [] })
 
-    // 整批校验：任一条不合格 → 一条都不发
+    // Whole-batch validation: if any item is invalid → send none
     for (const [index, comment] of comments.entries()) {
       if (typeof comment.commentId !== 'string' || comment.commentId.trim() === '' || comment.commentId.length > 100) {
         return castboardFail({
@@ -1088,7 +1088,7 @@ export async function castboardAddIssueComments(
       }
     }
 
-    // 逐条发送：单条失败只进 failed[]
+    // Send one by one: an individual failure only goes into failed[]
     let written = 0
     const failed: CastboardIssueCommentFailure[] = []
     for (const [index, comment] of comments.entries()) {
@@ -1121,7 +1121,7 @@ export async function castboardCommentCursor(client: CastboardClient): Promise<C
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 13：工作区肖像
+// 13: workspace portrait
 // ────────────────────────────────────────────────────────────────────────────
 
 function resolveWorkspaceUser(client: CastboardClient, userId?: string): string | null {
@@ -1134,7 +1134,7 @@ function resolveWorkspaceInstance(client: CastboardClient, instance?: string): s
   return resolved === '' ? null : resolved
 }
 
-/** 上报后读回那一条（`index` 用 `workspaceId === null` 定位） */
+/** Read back the record after reporting (locate `index` by `workspaceId === null`) */
 async function readBackWorkspace(
   client: CastboardClient,
   query: { accountId: string; instance: string; workspaceId?: string; type: 'index' | 'portal' },
@@ -1284,7 +1284,7 @@ export async function castboardUpsertWorkspacePortal(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// E1（扩展）：依赖门禁
+// E1 (extension): dependency gating
 // ────────────────────────────────────────────────────────────────────────────
 
 export async function castboardIssueStatuses(
@@ -1310,7 +1310,7 @@ export async function castboardIssueStatuses(
         map[issueId] = null
         continue
       }
-      // 其它失败：整体失败（code 透传），避免"把网络错误当成未满足"
+      // Other failures: fail the whole call (pass through code), avoiding "treating a network error as unmet"
       return castboardFail({
         status: result.status,
         code: result.code,
@@ -1321,7 +1321,7 @@ export async function castboardIssueStatuses(
   })
 }
 
-/** 组合方法名清单（测试对账用；E1 用 `E:` 前缀单列） */
+/** List of composite method names (for test reconciliation; E1 is listed separately with the `E:` prefix) */
 export const CASTBOARD_COMPOSITES = [
   'castboardMyProjects',
   'castboardProjectMembers',
@@ -1349,15 +1349,15 @@ export const CASTBOARD_COMPOSITES = [
   'castboardUpsertWorkspacePortal',
 ] as const
 
-/** 扩展组合方法（不计入 raw 的 24） */
+/** Extension composite methods (not counted in raw's 24) */
 export const CASTBOARD_EXTENSION_COMPOSITES = ['castboardIssueStatuses'] as const
 
-/** 便于诊断/日志用的默认设备信息 */
+/** Default device info for diagnostics/logging */
 export function defaultDeviceInfo(): { host: string; os: string; port?: number } {
   return teamworkDefaultDevice()
 }
 
-/** 只用一次的工具：给外部拼 `CastboardIssueCommentInput` 时省一次 UUID 生成 */
+/** One-off utility: saves a UUID generation when building an external `CastboardIssueCommentInput` */
 export function newCommentId(): string {
   return randomUUID()
 }

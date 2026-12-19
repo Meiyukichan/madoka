@@ -1,10 +1,12 @@
 /**
- * 自定义通道的两处下游：`<templates>` 与 `</templates>` 之后的扩展节点。
+ * Two downstream spots for custom channels: `<templates>` and the extension nodes after `</templates>`.
  *
- * 关键约束：
- * - 内置三通道的 `<templates>` 形状**一字不变**（`<index>` / `<new_topic>` …）；
- * - 自定义通道按文件名推导同形的元素名（`index.md` → `<index>`，`item/_template.md` → `<new_item>`）；
- * - `renderContext` 的节点插在 `</templates>` 与 `<channel_guidance>` 之间。
+ * Key constraints:
+ * - The `<templates>` shape of the three built-in channels stays **byte-for-byte unchanged**
+ *   (`<index>` / `<new_topic>` …);
+ * - Custom channels derive an element name of the same shape from the filename
+ *   (`index.md` → `<index>`, `item/_template.md` → `<new_item>`);
+ * - `renderContext`'s nodes are inserted between `</templates>` and `<channel_guidance>`.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -53,16 +55,17 @@ describe('templateTagOf', () => {
   })
 
   it('handles edge cases the registry then validates', () => {
-    // 没有扩展名：基名直接用。
+    // No extension: use the base name directly.
     assert.equal(templateTagOf('README'), 'readme')
-    // 顶层的 `_template.md` 没有父目录可单数化 —— 推导出非法标签，注册会被拒。
+    // Top-level `_template.md` has no parent directory to singularize — it derives an invalid
+    // tag, and registration rejects it.
     assert.equal(TAG_HOLDS(templateTagOf('_template.md')), false)
-    // 中文文件名推导出空标签，同样由注册校验拦下。
+    // A Chinese filename derives an empty tag, likewise blocked by registration validation.
     assert.equal(TAG_HOLDS(templateTagOf('文档.md')), false)
   })
 })
 
-/** 与 registry 的 `TAG` 一致：`^[a-z][a-z0-9_]*$`。 */
+/** Same as registry's `TAG`: `^[a-z][a-z0-9_]*$`. */
 function TAG_HOLDS(tag: string): boolean {
   return /^[a-z][a-z0-9_]*$/.test(tag)
 }
@@ -76,7 +79,7 @@ describe('channel templates on disk', () => {
     assert.equal(synced.written, 2)
     assert.deepEqual(listChannelFiles(scaffoldRoot, 'docs'), ['index.md', 'item/_template.md'])
 
-    // 内容相同 → 一个文件都不写（注册可能重复执行）。
+    // Identical content → write no files (registration may run repeatedly).
     const again = writeChannelTemplates(scaffoldRoot, 'docs', {
       'index.md': '# Docs\n',
       'item/_template.md': '# item\n',
@@ -132,7 +135,7 @@ describe('syncScaffold still owns the built-in skeleton', () => {
 
     syncScaffold(pkg, root, scaffoldRoot)
 
-    // 内置骨架落在 scaffold 根，通道目录原样保留。
+    // The built-in scaffold lands at the scaffold root; channel directories are kept as-is.
     assert.equal(existsSync(join(scaffoldRoot, 'index.md')), true)
     assert.deepEqual(listChannelFiles(scaffoldRoot, 'docs'), ['index.md'])
   })

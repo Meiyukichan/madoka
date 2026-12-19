@@ -1,5 +1,6 @@
 /**
- * 宿主装配冒烟：`createRuntime` 拉起四本台账与路由表，跑通探活、任务、设置与 issue 端点。
+ * Host assembly smoke test: `createRuntime` brings up the four ledgers and the route table, and
+ * exercises health, task, settings, and issue endpoints.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -178,7 +179,7 @@ test('设置：默认值可读，整对象替换后立即生效', async (t) => {
   assert.equal((reread.value as { maxConcurrent: number }).maxConcurrent, 5)
   assert.equal(runtime.settings.get().maxConcurrent, 5)
 
-  // 落盘位置：设置进 YAML；台账要不要带 settings 由 task-store 的用例守着。
+  // Where it lands: settings go into YAML; whether the ledger carries settings is guarded by the task-store tests.
   const file = runtime.settings.path
   assert.equal(file.endsWith('castboard.settings.yaml'), true, file)
   assert.equal(existsSync(file), true)
@@ -187,7 +188,7 @@ test('设置：默认值可读，整对象替换后立即生效', async (t) => {
 
 test('issue：本地镜像在列表里可见', async (t) => {
   const runtime = await boot(t)
-  // 所有 issue 都由共享库同步而来：这里直接写本地镜像，不经过建 issue 路由。
+  // All issues come from the shared library: here we write the local mirror directly, without going through the issue-creation route.
   const issue = await runtime.issues.create({
     title: '待规划冒烟',
     workspaceId: 'ws-1',

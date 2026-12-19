@@ -1,18 +1,18 @@
 /**
- * WebSocket 事件传输：飞书长连接实时推送。
+ * WebSocket event transport: real-time push over a Feishu long connection.
  *
- * 生命周期由调用方持有（`close()`），宿主卸载时必须显式关闭，
- * 避免留下无法回收的连接（AGENTS 的硬要求）。
+ * The caller owns its lifecycle (`close()`), and the host must explicitly close it on unload
+ * to avoid leaking unreclaimable connections (an AGENTS hard requirement).
  *
- * SDK 的 console 输出不落到 stdout：这里注入自定义 logger，
- * 只有 warn/error 交给 `onLog`，info/debug/trace 直接丢弃。
+ * SDK console output does not reach stdout: a custom logger is injected here,
+ * and only warn/error are forwarded to `onLog`; info/debug/trace are dropped.
  *
  * @module dsh-magica-imp-lark/lark/ws
  */
 export interface WsTransportOptions {
   readonly appId: string
   readonly appSecret: string
-  /** 事件网关域名覆盖；缺省用 SDK 的 Feishu 域名。 */
+  /** Event-gateway domain override; defaults to the SDK's Feishu domain. */
   readonly domain?: string
   readonly onMessage: (raw: unknown) => void
   /** The bot was added to a group; `raw` is the `im.chat.member.bot.added_v1` event data. */
@@ -60,7 +60,7 @@ function loggerFor(options: WsTransportOptions): SdkLogger {
   }
 }
 
-/** 懒加载 SDK：单测不触发网络依赖。 */
+/** Lazy-load the SDK: unit tests do not trigger network dependencies. */
 export async function startWsTransport(options: WsTransportOptions): Promise<WsTransport> {
   const sdk = await import('@larksuiteoapi/node-sdk') as unknown as SdkModule
   const logger = loggerFor(options)
@@ -87,7 +87,7 @@ export async function startWsTransport(options: WsTransportOptions): Promise<WsT
       try {
         client.close?.()
       } catch {
-        // 已关闭
+        // Already closed
       }
     },
   }

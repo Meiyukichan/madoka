@@ -1,51 +1,54 @@
 /**
- * 「连续工具调用但没有文本输出」提醒。
+ * "Consecutive tool calls with no text output" nudge.
  *
- * 语义（与设计一致）：
- * - **按 session 计数**（`agent id === session id`），每个会话独立；
- * - 每满 `everyToolCalls`（默认 15）次**连续**工具调用、且期间没有任何文本输出，
- *   就往该会话说一句简短的英文提醒，让它给用户几行状态描述；
- * - **子代理不管**：`session.header.origin === 'subagent'` 或带 `parentSession` 的会话直接跳过；
- * - 有文本输出就清零（`assistant/message` 里出现实际文本）；
- * - 提醒默认每 15 次一次（7 次太频繁，实测会打断正常的多步工具链）。
+ * Semantics (matching the design):
+ * - **Counted per session** (`agent id === session id`), independent for each session;
+ * - after every `everyToolCalls` (default 15) **consecutive** tool calls with no text output in
+ *   between, send that session a short English reminder to give the user a few lines of status;
+ * - **Subagents are ignored**: sessions with `session.header.origin === 'subagent'` or a
+ *   `parentSession` are skipped outright;
+ * - any text output resets the count (`assistant/message` with real text);
+ * - the default is one reminder every 15 calls (7 was too frequent and interrupted normal
+ *   multi-step tool chains in practice).
  *
- * 事件来源：`ctx.on('session/event', (session, event) => …)` 是**全局总线**，每个事件自带
- * session 对象。我们要的就是**所有主会话**，所以不做任何「挑某个 agent」的过滤：
- * 计数器按 `session.id` 分桶（Map），各算各的。唯一要排除的是**子代理**（含 fork）。
- * 事件类型见 `packages/core/session`：`tool/call` / `assistant/message` / `step/*` / `turn/*`。
+ * Event source: `ctx.on('session/event', (session, event) => …)` is a **global bus** and each
+ * event carries its session object. We want **all main sessions**, so there is no "pick a
+ * specific agent" filtering: counters are bucketed by `session.id` (a Map) and counted
+ * independently. The only exclusion is **subagents** (including forks).
+ * Event types are in `packages/core/session`: `tool/call` / `assistant/message` / `step/*` / `turn/*`.
  */
 
 
-/** 计数节奏。 */
+/** Counting cadence. */
 export interface NudgeTiming {
-  /** 连续多少次工具调用触发一次提醒。 */
+  /** How many consecutive tool calls trigger one reminder. */
   everyToolCalls: number
-  /** 距上次提醒再隔多少次才允许再提醒（防连续刷屏）。 */
+  /** How many more calls after the last reminder before another is allowed (prevents spamming). */
   remindEvery: number
 }
 
-/** 单个会话的计数器。 */
+/** Counters for a single session. */
 export interface NudgeCounters {
-  /** 自上次文本输出以来的工具调用数。 */
+  /** Number of tool calls since the last text output. */
   toolCalls: number
-  /** 上次提醒时的 `toolCalls`。 */
+  /** The `toolCalls` value at the last reminder. */
   nudgedAt: number
-  /** 已处理的最大事件序号（重放/恢复时会重复投递事件）。 */
+  /** Highest processed event sequence number (replay/recovery can redeliver events). */
   lastSeq: number
-  /** 本轮累积里**第几次**提醒（决定语气强度）；有文本输出时归零。 */
+  /** Which reminder **number** this is in the current run (controls tone strength); reset on text output. */
   level: number
 }
 
 export const EMPTY_COUNTERS: NudgeCounters = { toolCalls: 0, nudgedAt: 0, lastSeq: 0, level: 0 }
 
-/** 会话事件的最小形状（只取用到的字段，避免依赖宿主类型）。 */
+/** Minimal shape of a session event (only the fields used, to avoid depending on host types). */
 export interface NudgeEvent {
   readonly type: string
   readonly seq?: number
   readonly data?: unknown
 }
 
-/** 会话的最小形状。 */
+/** Minimal shape of a session. */
 export interface NudgeSession {
   readonly id: string
   readonly header?: {
@@ -55,12 +58,12 @@ export interface NudgeSession {
 }
 
 /**
- * 提醒文案：短、英文、只说要做什么。
+ * Reminder text: short, English, states only what to do.
  *
- * **语气随次数递增**：提醒了也不一定回答，所以不清零，只是越攒越多、越说越重；
- * 只有真的输出文本才会把计数与语气一起归零。
- * @param toolCalls - 本轮已累积的工具调用数。
- * @param level - 本轮第几次提醒（1 起）。
+ * **Tone escalates with the count**: a reminder may not get a reply, so the count is not reset;
+ * it only grows and gets more forceful. Only actual text output resets both count and tone.
+ * @param toolCalls - Tool calls accumulated in this run.
+ * @param level - Which reminder number this is in this run (1-based).
  */
 export function nudgeText(toolCalls: number, level = 1): string {
   if (level <= 1) {
@@ -81,7 +84,7 @@ export function nudgeText(toolCalls: number, level = 1): string {
   ].join('\n')
 }
 
-/** 该会话是否属于子代理（子代理不提醒）。 */
+/** Whether the session belongs to a subagent (subagents are not nudged). */
 export function isSubagentSession(session: NudgeSession | undefined): boolean {
   const header = session?.header
   if (header === undefined) return false
@@ -89,12 +92,14 @@ export function isSubagentSession(session: NudgeSession | undefined): boolean {
 }
 
 /**
- * 事件里是否包含**给用户看的文本**。
+ * Whether the event contains **text meant for the user**.
  *
- * 逐字对齐 spellbook 的 `extractAssistantText`（`dsh-magica-spellbook/src/sessions/core.ts:429`）：
- * 只看 `event.data.message.content` 里 `type === 'text'` 的块，拼起来 trim 非空才算说话。
- * 不做递归扫描、不猜字段 —— 思考（thinking/reasoning）在 content 里是**另一种 type**，
- * 自然就被排除；之前递归找 `text` 字段会把思考当回答，导致计数被清零、永远不提醒。
+ * Mirrors spellbook's `extractAssistantText` (`dsh-magica-spellbook/src/sessions/core.ts:429`):
+ * only `type === 'text'` blocks in `event.data.message.content` count, and their concatenation
+ * must be non-empty after trimming.
+ * No recursive scanning and no guessing fields — thinking/reasoning has a **different type** in
+ * content and is naturally excluded; an earlier recursive search for a `text` field treated
+ * thinking as a reply, resetting the count and preventing reminders forever.
  */
 export function hasTextOutput(data: unknown): boolean {
   const message = (data as { message?: { content?: unknown } } | undefined)?.message
@@ -111,9 +116,11 @@ export function hasTextOutput(data: unknown): boolean {
 }
 
 /**
- * 纯函数：吃一个会话事件，返回新计数器（以及需要投递时的提醒文本）。
+ * Pure function: take one session event and return the new counters (plus reminder text to
+ * deliver, if needed).
  *
- * 不修改入参；`lastSeq` 只增，旧序号的事件直接忽略（会话恢复/重放场景）。
+ * Does not mutate inputs; `lastSeq` only grows and events with older sequence numbers are
+ * ignored (session recovery/replay).
  */
 export function advance(
   counters: NudgeCounters,
@@ -125,7 +132,7 @@ export function advance(
   const next: NudgeCounters = { ...counters, lastSeq: seq ?? counters.lastSeq }
 
   if (event.type === 'assistant/message' && hasTextOutput(event.data)) {
-    // 真的说了话 → 计数与语气**一起**归零
+    // Real text was produced → reset both count and tone **together**
     next.toolCalls = 0
     next.nudgedAt = 0
     next.level = 0
@@ -145,7 +152,7 @@ export function advance(
   return { counters: next, remind: nudgeText(next.toolCalls, next.level) }
 }
 
-/** 具名上下文消息（与 spellbook 的 `buildPluginMessage` 同形，dsh 的官方扩展点）。 */
+/** Named context message (same shape as spellbook's `buildPluginMessage`, the official dsh extension point). */
 export function buildContextMessage(
   plugin: string,
   text: string,
@@ -165,11 +172,13 @@ export function buildContextMessage(
 }
 
 /**
- * `installNudge` 需要的最小 ctx 形状（只声明用到的成员）。
+ * Minimal ctx shape needed by `installNudge` (only the members used are declared).
  *
- * 为什么必须有 `inject`：未在 `inject` 里声明的服务，`ctx.get('agents')` 会**抛**，
- * 而 `deliver` 的 try/catch 会把它吞成 `false` —— 表现就是「提醒永远投不出去且无声」。
- * 所以监听与取服务都放进 `ctx.inject(['agents'], child => …)` 的子上下文里。
+ * Why `inject` is required: for a service not declared in `inject`, `ctx.get('agents')`
+ * **throws**, and `deliver`'s try/catch swallows that into `false` — the symptom is "reminders
+ * never get delivered and no error is shown".
+ * So both the listener and the service lookup live in a `ctx.inject(['agents'], child => …)`
+ * child context.
  */
 export interface NudgeContext {
   effect(callback: () => () => void, label?: string): unknown
@@ -181,13 +190,13 @@ export interface NudgeContext {
 
 export interface NudgeOptions extends NudgeTiming {
   readonly plugin: string
-  /** 上下文的具名段（GUI 的上下文行会显示它）。 */
+  /** Named section of the context (shown on the GUI's context row). */
   readonly section: string
-  /** 跳过子代理会话（默认 true）。 */
+  /** Skip subagent sessions (default true). */
   readonly skipSubagents: boolean
 }
 
-/** 往会话里投递一条具名上下文（agent 不在/已结束则静默丢弃）。 */
+/** Deliver a named context message to a session (silently dropped if the agent is absent or finished). */
 export function deliver(ctx: NudgeContext, sessionId: string, text: string, options: NudgeOptions): 'sent' | 'skip' | 'retry' {
   let agents: unknown
   try {
@@ -208,8 +217,9 @@ export function deliver(ctx: NudgeContext, sessionId: string, text: string, opti
   if (agent === undefined || agent === null) {
     return 'retry'
   }
-  // 只处理**正在跑**的会话：提醒的意义是「它还在闷头调工具」，插话（steer）
-  // 才能立刻生效。空闲/已结束的会话不管——用户已经在等下一句，不需要我们插嘴。
+  // Only handle **running** sessions: the point of the nudge is "it is still silently calling
+  // tools", so only steering can take effect immediately. Idle/finished sessions are left
+  // alone — the user is already waiting for the next message and does not need us to butt in.
   const live = agent as { status?: string; steer?: (message: unknown) => void }
   if (live.status !== 'running') {
     return 'skip'
@@ -225,16 +235,18 @@ export function deliver(ctx: NudgeContext, sessionId: string, text: string, opti
   }
 }
 
-/** 延后投递的重试间隔（毫秒）；投递成功即停止。 */
+/** Retry intervals for deferred delivery (ms); stops as soon as delivery succeeds. */
 const DELIVERY_RETRY_DELAYS = [0, 60, 200, 500] as const
 
 /**
- * 把投递挪到当前 append 之后，并且**只对 running 会话**用 steer 插话。
+ * Move delivery after the current append and steer **only running sessions**.
  *
- * `session/event` 的派发发生在会话 append 发布期间，此时在监听里同步 `agent.steer()`
- * 会抛 `session append cannot reenter while another append is being published`
- * （0.2.1 实测，seq=134）。用 setTimeout 出栈后再投，并按固定间隔重试几次；
- * 会话没在跑（idle / 已结束）时直接跳过，不 followup、不 inject。
+ * `session/event` is dispatched while the session append is being published; calling
+ * `agent.steer()` synchronously in the listener then throws
+ * `session append cannot reenter while another append is being published`
+ * (observed on 0.2.1, seq=134). Use setTimeout to leave the stack and then deliver, retrying a few
+ * times at fixed intervals; if the session is not running (idle/finished), skip it — no followup,
+ * no inject.
  */
 export function scheduleDelivery(
   ctx: NudgeContext,
@@ -251,8 +263,9 @@ export function scheduleDelivery(
       return
     }
     if (outcome === 'skip') {
-      // 会话此刻没在跑 → 这次没投出去，把「已提醒」的位置退回去，下一个工具调用再试，
-      // 否则 10/20 这种窗口会被白白吃掉，用户只能看到 30 那一次。
+      // Session is not running right now → delivery failed, so roll back the "nudged" marker and
+      // retry on the next tool call; otherwise windows like 10/20 are wasted and the user only
+      // ever sees the one at 30.
       onSkip?.()
       return
     }
@@ -264,10 +277,10 @@ export function scheduleDelivery(
   setTimeout(() => attempt(0), DELIVERY_RETRY_DELAYS[0])
 }
 
-/** 注册监听；`ctx.effect` 负责卸载回收（含计数器）。 */
+/** Register listeners; `ctx.effect` handles unload cleanup (including counters). */
 export function installNudge(ctx: NudgeContext, options: () => NudgeOptions): void {
   const counters = new Map<string, NudgeCounters>()
-  // 在声明过 `agents` 的子上下文里监听：否则 `ctx.get('agents')` 会抛，投递永远失败。
+  // Listen in a child context that declares `agents`: otherwise `ctx.get('agents')` throws and delivery always fails.
   ctx.inject(['agents'], (child) => {
     installListener(child, counters, options)
   })
@@ -285,9 +298,11 @@ function installListener(ctx: NudgeContext, counters: Map<string, NudgeCounters>
       const outcome = advance(current, event, settings)
       counters.set(session.id, outcome.counters)
       if (outcome.remind !== undefined) {
-        // 不能在派发过程中同步 inject：`session/event` 是在会话 append 发布期间派发的，
-        // 此时 append 重入会抛 `session append cannot reenter while another append is being published`。
-        // 所以延后到当前 append 结束后再投递，并做有界重试（可能撞上别的 append）。
+        // Cannot inject synchronously during dispatch: `session/event` is dispatched while the
+        // session append is being published, and re-entering append then throws
+        // `session append cannot reenter while another append is being published`.
+        // So defer delivery until after the current append, with bounded retries (another append
+        // may be in flight).
         scheduleDelivery(ctx, session.id, outcome.remind, settings, isDisposed, () => {
           const latest = counters.get(session.id)
           if (latest === undefined) return

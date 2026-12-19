@@ -1,4 +1,4 @@
-/** 设备与工作区肖像 */
+/** Device and workspace portrait */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bootHarness, isCode, PASSWORD, signToken } from './helpers.js'
@@ -15,14 +15,14 @@ test('全量同步：本批之外置 inactive；空批 = 全部下线', async (t
   assert.equal(first.synced, 2)
   assert.equal(first.deactivated, 0)
 
-  // 只报一台 → 另一台变 inactive
+  // Report only one device → the other becomes inactive
   const second = await alice.devices.sync([{ host: 'laptop-a', port: 3080, os: 'windows' }])
   assert.equal(second.synced, 1)
   assert.equal(second.deactivated, 2)
   assert.equal((await alice.devices.listActive()).length, 1)
   assert.equal((await alice.devices.mine()).total, 2, 'mine 含 inactive')
 
-  // 空数组 → 全部下线
+  // Empty array → all go offline
   const cleared = await alice.devices.sync([])
   assert.equal(cleared.synced, 0)
   assert.equal((await alice.devices.listActive()).length, 0)
@@ -144,7 +144,7 @@ test('工作区查询：cwd 精确 / cwdPrefix 前缀 / 不能同时传 / 跨账
     await alice.workspaces.upsert({ instance: 'i:1', type: 'portal', detail: 'x', workspaceId: ws, cwd })
   }
 
-  // bob 查 alice 的
+  // bob queries alice's workspaces
   assert.equal((await bob.workspaces.list({ accountId: 'alice', cwd: 'D:/work/proj-7' })).length, 1)
   const prefix = await bob.workspaces.list({ accountId: 'alice', cwdPrefix: 'D:/work/proj-7' })
   assert.equal(prefix.length, 2, '前缀匹配 proj-7 与 proj-70')
@@ -155,6 +155,6 @@ test('工作区查询：cwd 精确 / cwdPrefix 前缀 / 不能同时传 / 跨账
     () => bob.workspaces.list({ accountId: 'alice', cwd: 'D:/x', cwdPrefix: 'D:/x' }),
     isCode('invalid_request'),
   )
-  // 默认查自己
+  // Defaults to querying yourself
   assert.equal((await bob.workspaces.list()).length, 0)
 })

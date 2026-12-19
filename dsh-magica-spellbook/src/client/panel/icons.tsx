@@ -1,24 +1,23 @@
 /**
- * 图标薄层：图标**值是 `@deepseek-ai/dsh-client-ui-primitives` 的真实组件**，这里只是转出，
- * 不再自绘任何 `<svg>`。
+ * Icon thin layer: icon **values are real components from `@deepseek-ai/dsh-client-ui-primitives`**; this only
+ * re-exports them and draws no `<svg>` of its own.
  *
- * 0.2 的图标命名是 `IconXxxOutlineRegular` / `IconXxxOutlineMedium`
- * （`lib/types/icons/index.d.ts`），props 是 `IconProps { size?: number; className?: string }`，
- * 尺寸默认值由字形自带（chevron 14px，其余 16px）。
+ * 0.2 icon names are `IconXxxOutlineRegular` / `IconXxxOutlineMedium` (`lib/types/icons/index.d.ts`), props are
+ * `IconProps { size?: number; className?: string }`, and default sizes come from the glyphs (chevron 14px, others 16px).
  *
- * ⚠️ 为什么这里还有一处类型声明（唯一一处）：
- * `0.2.0-rc.2` 的 `lib/types/index.d.ts` 写的是 `export * from './icons/index.tsx'`，但发布物的
- * `files` 只有 `lib/index.js` / `lib/**\/*.css` / `lib/types/**\/*.d.ts` —— 它引用的
- * `lib/types/icons/index.tsx` **没有发布**，于是图标在类型面上不可达：
- * - `import { IconCheckOutlineRegular } from '…/dsh-client-ui-primitives'` → TS2305（没有该导出）；
- * - 直接从 `…/lib/types/icons/index.d.ts` 取 → 被 `exports` 映射挡住（TS2307）。
+ * ⚠️ Why there is one type declaration here (the only one):
+ * `0.2.0-rc.2`'s `lib/types/index.d.ts` says `export * from './icons/index.tsx'`, but the published `files` only
+ * contain `lib/index.js` / `lib/**\/*.css` / `lib/types/**\/*.d.ts` — the referenced `lib/types/icons/index.tsx`
+ * was **never published**, so icons are unreachable on the type surface:
+ * - `import { IconCheckOutlineRegular } from '…/dsh-client-ui-primitives'` → TS2305 (no such export);
+ * - taking it directly from `…/lib/types/icons/index.d.ts` → blocked by the `exports` map (TS2307).
  *
- * 而这些图标在 `lib/index.js` 里**运行时确实存在且可用**（本层逐个核对过）。所以：
- * - 值：照常从同一条 bare specifier 取，永远是宿主模块表提供的真实组件（external，不打进 bundle）；
- * - 类型：只补"这些导出存在，且 props 是 `size`/`className`"这一件事（**不重写**任何 dsh 语义形状）。
+ * Yet these icons **do exist and work at runtime** in `lib/index.js` (this layer checked each one). Therefore:
+ * - Values: still taken from the same bare specifier, always the real component provided by the host module table (external, not bundled);
+ * - Types: only add "these exports exist and props are `size`/`className`" (**never rewrite** any dsh semantic shape).
  *
- * 上游修好（发布 `icons/index.d.ts` 或改成 `export * from './icons/index.d.ts'`）后，
- * 删掉 `RealIcon` 即可直接 `export * from '@deepseek-ai/dsh-client-ui-primitives'`。
+ * Once upstream is fixed (publishes `icons/index.d.ts` or changes to `export * from './icons/index.d.ts'`),
+ * delete `RealIcon` and re-export straight from `@deepseek-ai/dsh-client-ui-primitives`.
  *
  * @module dsh-magica-spellbook/client/panel/icons
  */
@@ -26,10 +25,10 @@
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ComponentType } from 'react'
 
-/** 图标组件的类型面（与 dsh `IconProps` 同形，仅用于让 JSX 见到真实组件）。 */
+/** Type surface of icon components (same shape as dsh `IconProps`; only so JSX can see the real components). */
 type RealIcon = ComponentType<{ size?: number; className?: string }>
 
-/** 见文件头注释：运行时存在、类型面缺失的图标。 */
+/** See the file header: icons that exist at runtime but are missing from the type surface. */
 interface RealIcons {
   IconCheckOutlineRegular: RealIcon
   IconChevronDownOutlineRegular: RealIcon
@@ -60,5 +59,5 @@ export const {
   IconPlusOutlineRegular,
 }: RealIcons = icons
 
-/** 图标 props（同 dsh `IconProps`）。 */
+/** Icon props (same as dsh `IconProps`). */
 export type IconProps = { size?: number; className?: string }

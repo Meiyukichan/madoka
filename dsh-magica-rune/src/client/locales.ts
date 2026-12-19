@@ -1,9 +1,9 @@
 /**
- * i18n 字典与命名空间声明。
+ * i18n dictionaries and namespace declaration.
  *
- * 0.2 要求：`ctx.locale.register(NS, { zh, en })` 的 **zh / en 键集必须完全一致**，
- * 且与 `LocaleNamespaceMap['settings.ability']` 的键集一致（类型化重载会校验）。
- * 因此这里用一张 `keys` 常量同时驱动两份字典。
+ * 0.2 requires the **zh / en key sets of `ctx.locale.register(NS, { zh, en })` to be identical**,
+ * and identical to `LocaleNamespaceMap['settings.ability']` (typed overloads enforce it).
+ * Therefore a single `keys` constant drives both dictionaries.
  * @module dsh-magica-rune/client/locales
  */
 
@@ -11,14 +11,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
-    /** 能力管理页的文案命名空间。 */
+    /** Text namespace of the ability management page. */
     'settings.ability': AbilityLocaleKey
   }
 }
 
 export const NS = 'settings.ability'
 
-/** 全部文案键（目录 / 分组 / 交互 / 占位）。 */
+/** All text keys (catalog / grouping / interactions / placeholders). */
 export type AbilityLocaleKey =
   | 'nav' | 'desc' | 'close'
   | 'tab.tools' | 'tab.skills' | 'tab.settings'

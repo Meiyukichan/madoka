@@ -1,16 +1,16 @@
 /**
- * 认领请求时用到的最小宿主类型（不 import DSH / Cordis 的实现）。
+ * Minimal host types used when claiming requests (does not import DSH / Cordis implementations).
  *
  * @module dsh-magica-castboard/host/imp/interactions/scope-types
  */
 
-/** waterfall 监听：返回结果即认领，`next()` 表示让给下一个 answerer。 */
+/** Waterfall listener: returning a result claims it; `next()` yields to the next answerer. */
 export type ScopeListener = (request: unknown, next: () => Promise<unknown>) => Promise<unknown>
 
-/** 认领处理函数：作用域层已经判定过「这是助手会话」，这里只管业务。 */
+/** Claim handler: the scope layer already decided "this is an assistant session"; this only handles business logic. */
 export type ClaimHandler = (request: unknown, next: () => Promise<unknown>, sessionId: string) => Promise<unknown>
 
-/** 作用域上可用的 `on`：可带 `{ global }`。 */
+/** `on` available on the scope: may take `{ global }`. */
 export interface CordisScopeLike {
   on?: (
     name: string,

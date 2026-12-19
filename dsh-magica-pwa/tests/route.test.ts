@@ -1,5 +1,5 @@
 /**
- * 设置 HTTP 路由（真实 node:http 服务器，验证客户端能通过 fetch 访问）。
+ * Settings HTTP route (real node:http server; verifies the client can access it via fetch).
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'

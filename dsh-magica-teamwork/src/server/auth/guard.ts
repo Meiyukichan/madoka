@@ -1,13 +1,13 @@
 /**
- * 鉴权 guard：两个头 + 无状态 JWT 验签。
+ * Auth guard: two headers + stateless JWT verification.
  *
- * 校验顺序（顺序错了会泄露信息）：
- *  1. 两个头都在 → 否则 401
- *  2. 头里的账号 === token 内的 `a` → 否则 token_account_mismatch
- *  3. 按 `a` 查账号 → 不存在同样报 401（不区分账号是否存在）
- *  4. 用该账号的 `accountToken` 验签 + 判过期 + 判 exp 上限
- *  5. 账号状态必须 active
- *  6. 角色从 DB 取（**不信 token**）
+ * Validation order (getting it wrong leaks information):
+ *  1. Both headers present, else 401
+ *  2. Account in the header === `a` inside the token, else token_account_mismatch
+ *  3. Look up the account by `a`; a missing account also yields 401 (do not reveal existence)
+ *  4. Verify the signature with that account's `accountToken`, then check expiry and the exp cap
+ *  5. Account status must be active
+ *  6. Roles are read from the DB (**never trust the token**)
  */
 import type { DatabaseSync } from 'node:sqlite'
 import { errors } from '../errors.js'
@@ -18,7 +18,7 @@ import type { AuthCache } from './cache.js'
 export const TOKEN_HEADER = 'dsh-teamwork-token'
 export const ACCOUNT_HEADER = 'dsh-teamwork-account'
 
-/** 客户端 exp 最多比服务端时间超前 ttl + 这个余量 */
+/** Maximum amount the client's exp may lead server time: ttl + this skew */
 export const EXP_SKEW_MS = 60_000
 
 export interface CurrentUser {
@@ -36,7 +36,7 @@ export interface AuthenticateOptions {
 }
 
 /**
- * 从请求头解析出当前用户；失败抛 BusinessError（401 / 403）。
+ * Resolve the current user from request headers; on failure throw BusinessError (401 / 403).
  */
 export function authenticateHeaders(
   headers: Record<string, string | string[] | undefined>,
@@ -49,14 +49,14 @@ export function authenticateHeaders(
   const now = options.now ?? Date.now()
   const maxTtl = options.ttlSeconds * 1000 + EXP_SKEW_MS
 
-  // 缓存命中（按 token 指纹），命中也要绑 accountId
+  // Cache hit (by token fingerprint); hits are still bound to accountId
   const cached = options.authCache?.get(rawToken, rawAccount, now)
   if (cached) return { user: cached, fromCache: true }
 
   const mapper = new AccountMapper(options.db)
   const row = mapper.findByAccountId(rawAccount)
 
-  // 账号不存在：走一次等量验签再报 401（避免按耗时判断账号是否存在）
+  // Unknown account: run an equivalent verification before returning 401 (avoid a timing oracle)
   if (!row) {
     verifyJwt(rawToken, '0'.repeat(64), now, maxTtl)
     throw errors.unauthorized()
@@ -86,7 +86,7 @@ function pick(v: string | string[] | undefined): string | undefined {
   return v
 }
 
-/** 需要 administrator 的端点在此之上再包一层 */
+/** Endpoints that require administrator wrap this on top */
 export function requireAdministrator(user: CurrentUser): void {
   if (user.globalRole !== 'administrator') throw errors.forbidden('需要 administrator')
 }

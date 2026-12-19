@@ -1,9 +1,9 @@
-﻿# 结构自检：确认窗口是「单行标题栏 + 原生按钮热区 + 边缘缩放」。
-# 用法（本机默认执行策略禁止未签名脚本，必须带 Bypass）：
+# Structural self-check: confirm the window is "single-row title bar + native button hot zones + edge resize".
+# Usage (the default execution policy on this machine blocks unsigned scripts; Bypass is required):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify/check-window.ps1
-# 判据：客户区宽 == 窗口宽（说明系统标题栏已被 WM_NCCALCSIZE 抹掉，只有一行）；
-#       距右 23/69/115px 返回 HTCLOSE/HTMAXBUTTON/HTMINBUTTON（原生按钮 + Snap）；
-#       四边返回 HTLEFT/HTRIGHT/HTTOP/HTBOTTOM（边缘缩放）。
+# Criteria: client width == window width (system title bar removed by WM_NCCALCSIZE, only one row);
+#           from-right 23/69/115px returns HTCLOSE/HTMAXBUTTON/HTMINBUTTON (native buttons + Snap);
+#           four edges return HTLEFT/HTRIGHT/HTTOP/HTBOTTOM (edge resize).
 param([string]$ProcessName = 'dsh-magica-pwa')
 Add-Type @"
 using System;

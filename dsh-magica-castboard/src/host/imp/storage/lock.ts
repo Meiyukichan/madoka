@@ -1,16 +1,17 @@
 /**
- * 目录锁：`mkdir` 是原子的，抢不到就是 EEXIST。
+ * Directory lock: `mkdir` is atomic, so losing the race means EEXIST.
  *
- * 只用于"读 → 改 → 原子写"的短临界区（注册表、台账、队列压缩），**不是长期租约**：
- * DSH 保证同一个助手的会话只有一个进程在跑，所以这里不需要心跳续约，只需要
- * "持锁者崩了以后别人能接管"。
+ * Used only for short "read → modify → atomic write" critical sections (registries, ledger, queue
+ * compaction), **not a long-lived lease**: DSH guarantees only one process runs a given assistant's
+ * session, so no heartbeat renewal is needed — only "after the holder crashes, someone else can
+ * take over".
  *
  * @module dsh-magica-castboard/host/imp/storage/lock
  */
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-/** 抢锁失败：调用方据此决定"这一拍跳过"还是"直接返回 busy"。 */
+/** Lock acquisition failed: the caller decides whether to "skip this tick" or "return busy". */
 export class LockTimeoutError extends Error {
   readonly code = 'busy' as const
   readonly lockDir: string
@@ -24,11 +25,11 @@ export class LockTimeoutError extends Error {
 }
 
 export interface LockOptions {
-  /** 最长等待；超时抛 {@link LockTimeoutError}。默认 5s。 */
+  /** Maximum wait; throws {@link LockTimeoutError} on timeout. Default 5s. */
   readonly timeoutMs?: number
-  /** 超过这个时长没更新 owner 就视为陈旧、可接管。默认 30s。 */
+  /** An owner not updated for longer than this is stale and takeable. Default 30s. */
   readonly staleMs?: number
-  /** 重试间隔。默认 25ms。 */
+  /** Retry interval. Default 25ms. */
   readonly pollMs?: number
   readonly now?: () => number
   readonly sleep?: (ms: number) => Promise<void>
@@ -49,7 +50,7 @@ function defaultSleep(ms: number): Promise<void> {
   })
 }
 
-/** 读锁的 owner；读不到（刚建、还没写）时返回 undefined。 */
+/** Read the lock owner; returns undefined when unreadable (just created, not written yet). */
 function readOwner(lockDir: string): LockOwner | undefined {
   try {
     const parsed = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8')) as Partial<LockOwner>
@@ -60,7 +61,7 @@ function readOwner(lockDir: string): LockOwner | undefined {
   }
 }
 
-/** 目录的 mtime（owner.json 还没写出来的那个窗口用它判断）。 */
+/** Directory mtime (used in the window before owner.json is written). */
 function dirMtime(lockDir: string): number {
   try {
     return statSync(lockDir).mtimeMs
@@ -70,10 +71,11 @@ function dirMtime(lockDir: string): number {
 }
 
 /**
- * 抢一把锁并执行 `fn`；无论成败都会释放。
+ * Acquire a lock and run `fn`; always released, success or failure.
  *
- * 陈旧判定：`owner.at`（没有 owner 时用目录 mtime）距现在超过 `staleMs`。
- * 接管方式是**把整个锁目录改名挪走**——rename 原子，不会出现"两个进程都以为自己持锁"。
+ * Staleness: `owner.at` (or directory mtime when there is no owner) is more than `staleMs` old.
+ * Takeover works by **renaming the whole lock directory out of the way** — rename is atomic, so
+ * two processes never both believe they hold the lock.
  */
 export async function withDirLock<T>(
   lockDir: string,
@@ -107,7 +109,7 @@ export async function withDirLock<T>(
   try {
     writeFileSync(join(lockDir, 'owner.json'), `${JSON.stringify({ pid: process.pid, at: now() })}\n`, 'utf8')
   } catch {
-    // owner.json 写不进去只影响陈旧判定，不影响互斥
+    // Failing to write owner.json only affects staleness detection, not mutual exclusion
   }
 
   try {
@@ -117,7 +119,7 @@ export async function withDirLock<T>(
   }
 }
 
-/** 把陈旧锁改名挪走；改名失败（别人先接管了）也算成功。 */
+/** Rename a stale lock out of the way; a failed rename (someone else took over first) also counts as success. */
 function takeOver(lockDir: string, now: number): void {  const stale = `${lockDir}.stale-${String(now)}-${String(process.pid)}`
   try {
     renameSync(lockDir, stale)
@@ -127,7 +129,7 @@ function takeOver(lockDir: string, now: number): void {  const stale = `${lockDi
   try {
     rmSync(stale, { recursive: true, force: true })
   } catch {
-    // 留给启动清理
+    // Left for startup cleanup
   }
 }
 
@@ -135,19 +137,19 @@ function release(lockDir: string): void {
   try {
     rmSync(lockDir, { recursive: true, force: true })
   } catch {
-    // 锁目录消失（被当陈旧接管）也算释放
+    // A gone lock directory (taken over as stale) also counts as released
   }
 }
 
-/** 忙等 1~5ms；不阻塞事件循环之外的线程池。 */
+/** Busy-wait 1~5ms; does not block the thread pool outside the event loop. */
 function spinWait(ms: number): void {
   const signal = new Int32Array(new SharedArrayBuffer(4))
   Atomics.wait(signal, 0, 0, ms)
 }
 
 /**
- * 同步版：给"写频率低、调用方是同步方法"的账本用（如 `imp-tracks.json`）。
- * 语义与 {@link withDirLock} 一致，只是等待用忙等。
+ * Synchronous version: for low-write-frequency ledgers called from synchronous methods (e.g.
+ * `imp-tracks.json`). Same semantics as {@link withDirLock}, just busy-waiting.
  */
 export function withDirLockSync<T>(
   lockDir: string,
@@ -179,7 +181,7 @@ export function withDirLockSync<T>(
   try {
     writeFileSync(join(lockDir, 'owner.json'), `${JSON.stringify({ pid: process.pid, at: now() })}\n`, 'utf8')
   } catch {
-    // owner.json 写不进去只影响陈旧判定，不影响互斥
+    // Failing to write owner.json only affects staleness detection, not mutual exclusion
   }
 
   try {
@@ -190,8 +192,9 @@ export function withDirLockSync<T>(
 }
 
 /**
- * 启动清理：把 `parentDir` 下超过 `staleMs` 的真实锁目录挪走，返回清掉的数量。
- * 只处理以 `.lock` 结尾的目录，避免误伤数据目录。
+ * Startup cleanup: move real lock directories under `parentDir` older than `staleMs` out of the
+ * way; returns how many were cleaned. Only directories ending in `.lock` are touched so data
+ * directories are not hit by mistake.
  */
 export function cleanStaleLocks(parentDir: string, staleMs: number, now: () => number = () => Date.now()): number {
   let entries: string[]

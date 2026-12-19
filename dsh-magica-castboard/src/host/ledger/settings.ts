@@ -36,8 +36,9 @@ import { ReadOnlyError } from './task-store.ts'
 /**
  * The complete fallback value, shared by UI display and execution.
  *
- * **单一来源**：`shared/wire.ts` 的 `DEFAULT_SETTINGS`。这里原先另抄了一份，字段集还不一样
- * （少了 `interactionReportEnabled`）；加设置项时漏改一处就会漂移，且只会在某条断言上才暴露。
+ * **Single source**: `DEFAULT_SETTINGS` in `shared/wire.ts`. This file used to keep its own copy,
+ * with a different field set (missing `interactionReportEnabled`); forgetting one place when
+ * adding a setting would drift, and only show up in some assertion.
  *
  * Environment overrides (concurrency, poll interval) are runtime policy handled by the
  * `*Of` helpers and deliberately do not live here.

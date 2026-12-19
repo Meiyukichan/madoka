@@ -1,12 +1,12 @@
 /**
- * issue.workspace（B15 / B16）：工作区肖像两种粒度。
+ * issue.workspace (B15 / B16): workspace portraits at two granularities.
  *
- * DB 形状硬约束（`ck_tw_ws_shape`）：
- *  - `type='index'`：必须有 `instance`/`detail`，**必须没有** `workspaceId`/`cwd`；
- *  - `type='portal'`：`instance`/`workspaceId`/`cwd`/`detail` 全必填。
- * 写错 → 服务端 `400 invalid_workspace_shape`；这里先在本地拦（零请求）。
+ * Hard DB shape constraints (`ck_tw_ws_shape`):
+ *  - `type='index'`: `instance`/`detail` required, **must not have** `workspaceId`/`cwd`;
+ *  - `type='portal'`: `instance`/`workspaceId`/`cwd`/`detail` all required.
+ * Wrong shape → server `400 invalid_workspace_shape`; block locally first (zero requests).
  *
- * 另：没有批量接口、没有删除接口（协议如此）。
+ * Also: no batch endpoint and no delete endpoint (that is the protocol).
  */
 
 import type { CastboardTransport } from '../transport.js'
@@ -24,7 +24,7 @@ const UPSERT_KEYS = ['instance', 'workspaceId', 'cwd', 'type', 'detail'] as cons
 export class CastboardWorkspaceApi {
   constructor(private readonly transport: CastboardTransport) {}
 
-  /** B15 `POST /device-workspaces`：上报一条（覆盖式；同键只刷新 `detail`/`cwd`） */
+  /** B15 `POST /device-workspaces`: report one (replace style; the same key only refreshes `detail`/`cwd`) */
   async upsert(input: CastboardDeviceWorkspaceInput): Promise<CastboardResult<CastboardDeviceWorkspace>> {
     if (!isCastboardWorkspaceType(input.type)) {
       return castboardFail({ status: 400, code: 'invalid_type', reason: 'type 只能是 index / portal', field: 'type' })
@@ -80,10 +80,10 @@ export class CastboardWorkspaceApi {
   }
 
   /**
-   * B16 `GET /device-workspaces`：按条件查（不分页）。
+   * B16 `GET /device-workspaces`: query by conditions (not paginated).
    *
-   * 匹配语义：`accountId`/`instance`/`type`/`workspaceId` 精确；`cwd` 精确；`cwdPrefix` 前缀。
-   * **不提供包含匹配**（`LIKE '%x%'` 会跨实例派错目标）。
+   * Match semantics: `accountId`/`instance`/`type`/`workspaceId` exact; `cwd` exact; `cwdPrefix` prefix.
+   * **No substring matching** (`LIKE '%x%'` would dispatch to the wrong target across instances).
    */
   async list(query: CastboardDeviceWorkspaceQuery = {}): Promise<CastboardResult<CastboardDeviceWorkspace[]>> {
     if (query.cwd !== undefined && query.cwdPrefix !== undefined) {

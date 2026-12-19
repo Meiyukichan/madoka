@@ -68,17 +68,17 @@ cookie 都要为「父页不是它自己」付代价（老 PWA 为了 cookie 才
 wry 0.58 已经把两条 API 暴露出来（源码 `wry/src/lib.rs:2388-2460`）：
 
 ```rust
-use wry::WebViewExtWindows;          // Windows 专有扩展
+use wry::WebViewExtWindows;          // Windows-specific extension
 use wry::MemoryUsageLevel;
 
-// 切走
+// Switch away
 view.set_memory_usage_level(MemoryUsageLevel::Low)?;
-// 需要更强回收时（COM 层）：ICoreWebView2_3
-let core = view.webview();            // wry 暴露 ICoreWebView2
+// When stronger reclamation is needed (COM layer): ICoreWebView2_3
+let core = view.webview();            // wry exposes ICoreWebView2
 // core.cast::<ICoreWebView2_3>()?.TrySuspend(&handler)?;
-// 切回
+// Switch back
 view.set_memory_usage_level(MemoryUsageLevel::Normal)?;
-// Resume 同上
+// Resume is the same
 ```
 
 顺序很重要：**先 `set_visible(false)` → 再 `Low` → 再 `TrySuspend`**；恢复相反。

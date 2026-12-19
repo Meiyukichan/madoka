@@ -1,11 +1,13 @@
 /**
- * `installNudge` 的接线测试（假 ctx）。
+ * Wiring tests for `installNudge` (fake ctx).
  *
- * 锁住三件在真机上很容易悄悄坏掉的事：
- * 1. 监听必须注册在 `ctx.inject(['agents'], child => …)` 的子上下文里 ——
- *    未声明 inject 时 `ctx.get('agents')` 会抛，投递会静默失败（这就是线上「没注入」的候选原因）；
- * 2. 第 15 次连续工具调用时**真的调用** `agent.inject`，且消息 source.kind = `rune-nudge`；
- * 3. 子代理会话不注入、文本输出会清零。
+ * Locks down three things that easily break silently in production:
+ * 1. The listener must register in the `ctx.inject(['agents'], child => …)` child context —
+ *    without a declared inject, `ctx.get('agents')` throws and delivery fails silently (a
+ *    candidate cause for the production "nothing gets injected" issue);
+ * 2. At the 15th consecutive tool call it **actually calls** `agent.inject`, and the message's
+ *    source.kind = `rune-nudge`;
+ * 3. Subagent sessions get no injection, and text output resets the count.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -55,7 +57,7 @@ function makeHarness() {
   }
 }
 
-/** 投递是延后的（避免在 append 发布期重入），断言前等一下。 */
+/** Delivery is deferred (to avoid re-entering while append is published); wait before asserting. */
 const flush = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms))
 
 const MAIN: NudgeSession = { id: 'main-1', header: {} }
@@ -110,14 +112,14 @@ describe('installNudge 接线', () => {
     installNudge(harness.ctx, () => OPTIONS)
 
     for (let i = 1; i <= 10; i++) harness.emit(MAIN, toolCall(i))
-    // 只有工具块的 assistant/message 不算说话
+    // An assistant/message containing only tool blocks does not count as speaking
     harness.emit(MAIN, { type: 'assistant/message', seq: 11, data: { content: [{ type: 'tool-call', name: 'x' }] } })
     harness.emit(MAIN, { type: 'assistant/message', seq: 12, data: { content: [{ type: 'thinking', text: 'hmm' }] } })
     for (let i = 13; i <= 17; i++) harness.emit(MAIN, toolCall(i))
     await flush()
     assert.equal(harness.injected.length, 1, '10 + 5 = 15 次应触发（中间那些块不算文本）')
 
-    // 嵌套结构里的真文本才算说话（data.message.content）
+    // Only real text in the nested structure counts as speaking (data.message.content)
     const second = makeHarness()
     installNudge(second.ctx, () => OPTIONS)
     for (let i = 1; i <= 14; i++) second.emit(MAIN, toolCall(i))

@@ -35,7 +35,7 @@ import type { TaskStore } from '../ledger/task-store.ts'
 import type { ExecutionRecord, TaskRecord, TaskStatus } from '../model.ts'
 
 export interface FinalizeRemoteInput {
-  /** 共享库的 `issueFinalize` 只接受这两个值；本地多出来的 `abandoned` 记在 `assigneeMeta.outcome`。 */
+  /** The shared library's `issueFinalize` accepts only these two values; the local extra `abandoned` is stored in `assigneeMeta.outcome`. */
   status: 'success' | 'failed'
   assigneeMeta: Record<string, unknown>
 }
@@ -61,12 +61,13 @@ export interface IssueFinalizeDeps {
 }
 
 /**
- * 任务终态 → (本地 issue 终态, 远端终态)。
+ * Task final state → (local issue final state, remote final state).
  *
- * 两者不总相同：本地区分 `success / failed / abandoned`，而共享库的 `issueFinalize` 只接受
- * `success / failed`。原先把 `abandoned` 原样发给远端，被 400 `invalid_status` 拒绝后每拍重试
- * （实测刷了 236 条日志且永不收敛）。被遗弃的卡在远端记 `failed`，真实终态写进
- * `assigneeMeta.outcome`，与 runtime-worker 的处理一致。
+ * The two are not always the same: locally we distinguish `success / failed / abandoned`, while
+ * the shared library's `issueFinalize` accepts only `success / failed`. Previously `abandoned`
+ * was sent as-is, rejected with 400 `invalid_status`, and retried every tick (observed: 236 log
+ * lines and never converging). An abandoned card is recorded remotely as `failed`, with the
+ * real outcome in `assigneeMeta.outcome`, matching runtime-worker's handling.
  */
 const TERMINAL_TARGET: Readonly<Partial<Record<TaskStatus, {
   readonly local: IssueStatus
@@ -83,30 +84,33 @@ const IN_FLIGHT: readonly IssueStatus[] = ['routing', 'running']
 const STATUS_CHANGING_KINDS = new Set(['task-moved', 'task-updated', 'execution-recorded'])
 
 /**
- * 远端返回的「这次请求本身不成立」类错误码（`call()` 抛的是 `${code}: ${reason}`）。
+ * Remote error codes meaning "the request itself is invalid" (`call()` throws `${code}: ${reason}`).
  *
- * 这类错误重试多少次结果都一样。原来不分类型、固定 5 秒无限重试，一个
- * `invalid_status` 就能把日志刷成洪水。认不出来的错误仍然重试（可能是网络抖动）。
+ * Retrying these yields the same result every time. Previously there was no classification and
+ * an infinite fixed 5-second retry, so one `invalid_status` could flood the logs. Unrecognized
+ * errors are still retried (could be network jitter).
  */
 const PERMANENT_FAILURE = /^(invalid_|not_found|forbidden|unauthorized|permission_|conflict|stale|unsupported)/
 
-/** 重试节奏，次数即上限（见 `scheduleRetry`）。 */
+/** Retry cadence; the count is the upper bound (see `scheduleRetry`). */
 const RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 20_000, 40_000, 60_000]
 
 /**
- * 这个错误值不值得重试。
+ * Whether this error is worth retrying.
  *
- * 4xx 校验类（远端明确说请求不成立）重试多少次结果都一样，只会把日志刷成洪水；
- * 认不出来的错误按临时错误处理（可能是网络抖动）。
+ * 4xx validation errors (the remote clearly says the request is invalid) give the same result
+ * however often retried and only flood logs; unrecognized errors are treated as transient
+ * (could be network jitter).
  */
 export function isPermanentFinalizeFailure(error: unknown): boolean {
   return PERMANENT_FAILURE.test(errorText(error))
 }
 
 /**
- * 第 `attempt` 次重试前该等多久；返回 `undefined` 表示已经到上限，应当放弃。
+ * How long to wait before retry number `attempt`; returning `undefined` means the limit is
+ * reached and the caller should give up.
  *
- * @param attempt - 已经重试过的次数（0 = 第一次重试）
+ * @param attempt - Number of retries already made (0 = first retry)
  */
 export function finalizeRetryDelayOf(attempt: number): number | undefined {
   return attempt < RETRY_DELAYS_MS.length ? RETRY_DELAYS_MS[attempt] : undefined
@@ -134,7 +138,7 @@ export class IssueFinalizer {
   private chain: Promise<void> = Promise.resolve()
   /** Retry timers for a transient cloud write failure; a terminal task may never emit another event. */
   private readonly retries = new Map<string, ReturnType<typeof setTimeout>>()
-  /** 每个 issue 已重试的次数（配合 `RETRY_DELAYS_MS` 的退避与上限）。 */
+  /** Retry count per issue (paired with `RETRY_DELAYS_MS` backoff and limit). */
   private readonly attempts = new Map<string, number>()
 
   constructor(deps: IssueFinalizeDeps) {
@@ -172,19 +176,20 @@ export class IssueFinalizer {
   }
 
   /**
-   * 远端失败后的重试节奏：5s → 10s → 20s → 40s → 60s（封顶），最多 5 次。
+   * Retry cadence after a remote failure: 5s → 10s → 20s → 40s → 60s (capped), at most 5 times.
    *
-   * 原先固定 5 秒、失败就重新排、**没有上限也不区分错误类型**：一次
-   * `invalid_status: issueFinalize 的 status 只能是 success / failed` 被 400 拒掉之后
-   * 每 5 秒重试一次，实测刷了 283 条日志且永不收敛。校验类错误重试多少次结果都一样，
-   * 所以先分类，再退避。
+   * Previously fixed at 5 seconds, rescheduled on failure, **no limit and no error
+   * classification**: once `invalid_status: issueFinalize status can only be success / failed`
+   * was rejected with 400, it was retried every 5 seconds (observed: 283 log lines and never
+   * converging). Validation errors give the same result however many retries, so classify
+   * first, then back off.
    */
   private scheduleRetry(task: TaskRecord, error: unknown): void {
     if (this.disposed) return
     const key = task.issueId ?? ''
     if (key === '' || this.retries.has(key)) return
     const detail = error === undefined ? '' : errorText(error)
-    // 4xx 校验类错误：远端明确说这次请求不成立，重试是纯粹的噪声。
+    // 4xx validation errors: the remote clearly says this request is invalid; retrying is pure noise.
     if (isPermanentFinalizeFailure(error)) {
       this.attempts.delete(key)
       note('warn', 'issue-finalize-rejected', `${key}: 不再重试（${detail}）`)
@@ -230,7 +235,7 @@ export class IssueFinalizer {
     if (issue === undefined) return
     // Idempotence: only finalize issues still in flight.
     if (!(IN_FLIGHT as readonly string[]).includes(issue.status)) {
-      // 已经不是 in-flight：这轮没有可做的事，之前攒下的重试计数也一并作废。
+      // No longer in-flight: nothing to do this round, and reset the retry count accumulated earlier.
       this.attempts.delete(issueId)
       return
     }
@@ -259,7 +264,7 @@ export class IssueFinalizer {
       ...(sessionExecution?.sessionId !== undefined ? { sessionId: sessionExecution.sessionId } : {}),
       settledAt: this.deps.now(),
       executions: taskExecutions(task),
-      // 远端把 abandoned 记成 failed；真实终态放这里，别让它丢了。
+      // The remote records abandoned as failed; the real outcome goes here, do not lose it.
       ...(entry.remote === entry.local ? {} : { outcome: entry.local }),
     }
     // Cloud first: the local mirror is updated only after the shared library accepted the
@@ -290,7 +295,7 @@ export class IssueFinalizer {
       draft.assigneeTask = task.id
     }, 'issue-updated')
     if (updated === undefined) throw new Error(`issue ${issueId} 的本地镜像更新失败`)
-    // 这一轮彻底成功：清掉重试计数，别让它影响下一次。
+    // This round fully succeeded: clear the retry count so it does not affect the next one.
     this.attempts.delete(issueId)
     note('info', 'issue-finalized', `${issueId} → ${entry.local}（远端 ${entry.remote}；任务 ${task.id} ${task.status}）`)
   }

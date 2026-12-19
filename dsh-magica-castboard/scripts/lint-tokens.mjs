@@ -1,7 +1,7 @@
 /**
- * token 校验：组件库只允许用白名单里的 `--dsw-*` token，且不许硬编码颜色。
+ * token check: components may only use whitelisted `--dsw-*` tokens and must not hardcode colors.
  *
- * 退出码：0 = 干净；1 = 有违规（CI/预提交用）。
+ * Exit codes: 0 = clean; 1 = violations (for CI/pre-commit).
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'

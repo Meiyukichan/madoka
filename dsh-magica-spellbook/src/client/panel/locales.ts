@@ -1,15 +1,15 @@
 /**
- * 卡片文案：`ix.*` 命名空间，中英两份键集必须一致。
+ * Card copy: the `ix.*` namespace; the Chinese and English key sets must match.
  *
  * @module dsh-magica-spellbook/client/panel/locales
  */
 
-import type {} from '@deepseek-ai/dsh-client-ui-slots' // 合并 LocaleNamespaceMap
+import type {} from '@deepseek-ai/dsh-client-ui-slots' // merge LocaleNamespaceMap
 
-/** 命名空间（`ctx.locale.register` 与槽位 `locale:` 都必须用它）。 */
+/** Namespace (both `ctx.locale.register` and the slot's `locale:` must use it). */
 export const INTERACTION_LOCALE_NS = 'magica-interaction'
 
-/** 中文文案（key 的唯一真相）。 */
+/** Chinese copy (the single source of truth for keys). */
 export const zh = {
   'ix.error.incomplete': '还有题目没有作答',
   'ix.error.unanswered': '请先选择或填写答案',
@@ -33,8 +33,8 @@ export const zh = {
   'ix.copied': '已复制',
   'ix.footnotes': '脚注',
   'ix.planReview': '计划评审',
-  // 目录选择器（`DirectoryBrowser`）用同一命名空间：消费方注册一次就够，
-  // 否则按文档装配后组件里全是 `browser.*` 原文（G1 核对表 P0-4）
+  // The directory picker (`DirectoryBrowser`) uses the same namespace: consumers only need to register once;
+  // otherwise after following the docs the component shows raw `browser.*` keys (G1 checklist P0-4)
   'browser.title': '选择目录',
   'browser.loading': '正在读取…',
   'browser.open': '打开',
@@ -49,17 +49,17 @@ export const zh = {
   'browser.drives': '磁盘驱动器',
 } as const
 
-/** 文案 key 域。 */
+/** Copy key domain. */
 export type InteractionKey = keyof typeof zh
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
-    /** spellbook 的待决交互文案（`ix.*` + `browser.*`）。 */
+    /** spellbook's pending-interaction copy (`ix.*` + `browser.*`). */
     'magica-interaction': InteractionKey
   }
 }
 
-/** 英文文案（与中文逐 key 对齐）。 */
+/** English copy (aligned key by key with Chinese). */
 export const en: Record<InteractionKey, string> = {
   'ix.error.incomplete': 'Some questions are still unanswered',
   'ix.error.unanswered': 'Pick or type an answer first',
@@ -97,10 +97,10 @@ export const en: Record<InteractionKey, string> = {
   'browser.drives': 'Drives',
 }
 
-/** 翻译函数形状（比 dsh 的 `Translate` 更窄：参数值必须是字符串）。 */
+/** Translate function shape (narrower than dsh's `Translate`: parameter values must be strings). */
 export type InteractionTranslate = (key: InteractionKey, params?: Record<string, string>) => string
 
-/** 用字典造一个 `t`（surface 在没有 locale 服务时用它兜底）。 */
+/** Build a `t` from a dictionary (the surface uses it as a fallback when no locale service exists). */
 export function makeTranslate(dict: Record<InteractionKey, string>): InteractionTranslate {
   return (key, params) => {
     const template = dict[key] ?? key

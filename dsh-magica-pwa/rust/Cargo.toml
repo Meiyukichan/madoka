@@ -13,10 +13,12 @@ rust-version = "1.85"
 [workspace.dependencies]
 
 tao = "0.38.0"
-# `devtools`：wry 的 WebView::open_devtools 在 release 下由这个 feature 打开（Windows 实现是
-# WebView2 的 OpenDevToolsWindow，新建一个 DevTools 窗口）。没有它 release 里连方法都不存在。
+# `devtools`: wry's WebView::open_devtools is enabled by this feature in release builds
+# (on Windows it maps to WebView2's OpenDevToolsWindow, opening a DevTools window).
+# Without it the method does not even exist in release builds.
 wry = { version = "0.58.2", features = ["devtools"] }
-# 过渡期保留：HTML 标题栏需要一个只发三张静态资源的 loopback 服务。
+# Kept during the transition: the HTML title bar needs a loopback service serving
+# only three static resources.
 tiny_http = "0.12.0"
 windows-sys = { version = "0.101.0", features = [
   "Win32_Foundation",
@@ -33,8 +35,9 @@ windows-sys = { version = "0.101.0", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
-# 单文件 exe：静态 CRT（不依赖 VC 运行库 DLL）+ LTO + strip。
-# 产物只有一个 exe；WebView2 Runtime 是系统组件（Win10 1803+ / Win11 自带），不打包 Chromium。
+# Single-file exe: static CRT (no VC runtime DLL dependency) + LTO + strip.
+# The output is a single exe; WebView2 Runtime is a system component (included in
+# Win10 1803+ / Win11), so Chromium is not bundled.
 [profile.release]
 lto = "fat"
 panic = "unwind"
@@ -42,7 +45,8 @@ strip = true
 codegen-units = 1
 opt-level = "s"
 
-# 本地补丁：tao 事件处理器重入时不再 panic（见 vendor/tao/src/.../runner.rs）+
+# Local patches: tao no longer panics when its event handler re-enters
+# (see vendor/tao/src/.../runner.rs).
 [patch.crates-io]
 tao = { path = "vendor/tao" }
 wry = { path = "vendor/wry" }

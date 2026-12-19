@@ -1,18 +1,19 @@
 /**
- * 进站 HTTP 路由助手：响应写入、同源围栏、读体、query、两级包装器。
+ * Inbound HTTP route helpers: response writing, same-origin fence, body reading, query, two-level wrappers.
  *
- * 为什么需要它：`ctx.webServer.register({ kind, path, handler })` 只给裸 `(req, res)`，
- * 每个插件都会重复抄同一套方法判定 / content-type / 体积上限 / JSON 解析 / 错误信封 / headersSent 守卫。
+ * Why needed: `ctx.webServer.register({ kind, path, handler })` only gives bare `(req, res)`;
+ * every plugin would otherwise copy the same method check / content-type / size limit /
+ * JSON parsing / error envelope / headersSent guard.
  *
- * 闸门顺序（不可调整，见 `docs/design/01-core-utils.zh.md` §3.3）：
- * 方法门 → 信任围栏 → 读体闸门 → 匹配 → 业务 → onError。
+ * Gate order (must not change, see `docs/design/01-core-utils.zh.md` §3.3):
+ * method gate → trust fence → body gate → match → business → onError.
  *
  * @module dsh-magica-agent-dsh/core/router
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-/** 统一错误：闸门只抛它，响应形状由 `onError` 决定。 */
+/** Unified error: gates only throw this; the response shape is decided by `onError`. */
 export class HttpRouteError extends Error {
   readonly status: number
   readonly code: string
@@ -25,7 +26,7 @@ export class HttpRouteError extends Error {
   }
 }
 
-/** 写响应（唯一写响应点；已发头则静默返回）。 */
+/** Write response (the only response-writing point; silently returns if headers are already sent). */
 export function sendResponse(
   response: ServerResponse,
   status: number,
@@ -37,7 +38,7 @@ export function sendResponse(
   response.end(body)
 }
 
-/** 写 JSON（带 `cache-control: no-store`）。 */
+/** Write JSON (with `cache-control: no-store`). */
 export function sendJson(response: ServerResponse, status: number, payload: unknown): void {
   sendResponse(response, status, JSON.stringify(payload), {
     'cache-control': 'no-store',
@@ -45,7 +46,7 @@ export function sendJson(response: ServerResponse, status: number, payload: unkn
   })
 }
 
-/** 写文本（带 `cache-control: no-store`）。 */
+/** Write text (with `cache-control: no-store`). */
 export function sendText(
   response: ServerResponse,
   status: number,
@@ -55,12 +56,12 @@ export function sendText(
   sendResponse(response, status, text, { 'cache-control': 'no-store', 'content-type': contentType })
 }
 
-/** 405 + `Allow` 头。 */
+/** 405 + `Allow` header. */
 export function sendMethodNotAllowed(response: ServerResponse, allow: string): void {
   sendResponse(response, 405, '', { allow })
 }
 
-/** 严格同源判断：`Origin` 缺失即拒；比较**含端口**的 host。 */
+/** Strict same-origin check: reject a missing `Origin`; compare the host **including port**. */
 export function sameOrigin(request: IncomingMessage): boolean {
   const origin = request.headers.origin
   const host = request.headers.host
@@ -72,7 +73,7 @@ export function sameOrigin(request: IncomingMessage): boolean {
   }
 }
 
-/** 读 JSON 请求体；超限抛 `request body too large`。 */
+/** Read a JSON request body; throws `request body too large` when over the limit. */
 export async function readJsonBody(request: IncomingMessage, maxBytes = 8192): Promise<unknown> {
   const chunks: Buffer[] = []
   let total = 0
@@ -88,7 +89,7 @@ export async function readJsonBody(request: IncomingMessage, maxBytes = 8192): P
 
 function safeDecode(text: string, plusAsSpace = false): string | null {
   try {
-    // `+` 只在 query 里表示空格；路径参数里的 `+` 是加号本身（diff C20）
+    // `+` means space only in the query; `+` in a path param is a literal plus (diff C20)
     return decodeURIComponent(plusAsSpace ? text.replace(/\+/g, ' ') : text)
   } catch {
     return null
@@ -96,10 +97,10 @@ function safeDecode(text: string, plusAsSpace = false): string | null {
 }
 
 /**
- * 取 query 参数（手写解析：非法 URL 不抛错；**畸形 pair 直接跳过**）。
+ * Get a query parameter (hand-written parsing: invalid URLs do not throw; **malformed pairs are skipped**).
  *
- * 真机回归：`?a=%E0%A4&a=2` 以前会把 `%E0%A4`（解码失败）当值返回，
- * 正确行为是丢掉这个 pair、返回下一条能解码的 `2`。
+ * Real-world regression: `?a=%E0%A4&a=2` used to return `%E0%A4` (a decode failure) as the value;
+ * the correct behavior is to drop that pair and return the next decodable `2`.
  */
 export function queryOf(request: IncomingMessage, key: string): string | null {
   const url = request.url ?? ''
@@ -111,7 +112,7 @@ export function queryOf(request: IncomingMessage, key: string): string | null {
     const rawKey = eq < 0 ? pair : pair.slice(0, eq)
     if (safeDecode(rawKey, true) !== key) continue
     if (eq < 0) return ''
-    // query 的 value 也把 `+` 当空格（form-encoded 约定）；只有路径参数才保留加号
+    // Query values also treat `+` as space (form-encoded convention); only path params preserve the plus
     const value = safeDecode(pair.slice(eq + 1), true)
     if (value === null) continue
     return value
@@ -119,16 +120,16 @@ export function queryOf(request: IncomingMessage, key: string): string | null {
   return null
 }
 
-/** 单条路由的上下文（不含 response）。 */
+/** Context for a single route (no response). */
 export interface JsonRouteContext {
   request: IncomingMessage
   query(key: string): string | null
 }
 
-/** 单条路由的返回值：任意值走 200；`{ status, body }` 走指定状态码。 */
+/** Return value of a single route: any value uses 200; `{ status, body }` uses the specified status code. */
 export type JsonRouteResult = unknown | { status: number; body?: unknown }
 
-/** 单条路由选项（恒严格同源）。 */
+/** Single-route options (always strict same-origin). */
 export interface JsonRouteOptions {
   method: string
   maxBytes?: number
@@ -143,7 +144,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** 单条路由包装器：方法门 → 同源 → 读体 → 业务 → 兜底。 */
+/** Single-route wrapper: method gate → same-origin → body → business → fallback. */
 export function jsonRoute(
   options: JsonRouteOptions,
 ): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
@@ -180,23 +181,24 @@ export function jsonRoute(
   }
 }
 
-/** 表驱动路由器支持的方法。 */
+/** Methods supported by the table-driven router. */
 export type JsonRouterMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS'
 
 /**
- * DSH 的浏览器鉴权面（结构类型，避免 SDK 反向依赖宿主包）。
+ * DSH's browser auth surface (structural type, avoiding a reverse SDK dependency on host packages).
  *
- * `ctx.connection.requestRejection(req)` 是 DSH 对 Web 路由的标准入口：
- * 它同时处理 Host / Origin 校验和浏览器会话认证，返回 `401` / `403` 表示拒绝。
+ * `ctx.connection.requestRejection(req)` is DSH's standard entry for web routes:
+ * it handles both Host / Origin validation and browser session authentication,
+ * returning `401` / `403` to reject.
  */
 export interface JsonRouterConnection {
   requestRejection(request: { readonly headers: IncomingMessage['headers'] }): 401 | 403 | undefined
 }
 
-/** 信任档位。 */
+/** Trust level. */
 export type JsonRouterTrust = 'strict' | 'browser'
 
-/** 入站请求是否可信（`browser` 档放行不带 Origin 的请求）。 */
+/** Whether an inbound request is trusted (`browser` level allows requests without Origin). */
 export function isTrustedInbound(request: IncomingMessage, trust: JsonRouterTrust = 'strict'): boolean {
   const site = request.headers['sec-fetch-site']
   if (typeof site === 'string' && site.toLowerCase() === 'cross-site') return false
@@ -205,18 +207,19 @@ export function isTrustedInbound(request: IncomingMessage, trust: JsonRouterTrus
 }
 
 /**
- * Host 头是不是回环地址（可带端口，IPv6 可带方括号）。
+ * Whether the Host header is a loopback address (port allowed, IPv6 brackets allowed).
  *
- * 为什么要它：只校验 Origin 挡不住 **DNS rebinding**——攻击者把域名解析到 127.0.0.1 后，
- * 浏览器发出的 `Host` 与 `Origin` 同为 `evil.example`、`Sec-Fetch-Site` 也是 `same-origin`，
- * 三道 old 判定全过。所以 Host 必须**默认**限定为回环（部署在域名后面的场景用 `trustedHosts` 显式放行）。
+ * Why it is needed: checking Origin alone cannot stop **DNS rebinding**—after an attacker
+ * resolves a domain to 127.0.0.1, the browser's `Host` and `Origin` are both `evil.example`
+ * and `Sec-Fetch-Site` is `same-origin`; all three checks pass. So Host must be
+ * **limited to loopback by default** (deployments behind a domain use `trustedHosts` to explicitly allow).
  */
 export function isLoopbackHost(host: string): boolean {
   const bare = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase()
   return bare === '127.0.0.1' || bare === 'localhost' || bare === '::1'
 }
 
-/** Host 是否被允许：显式白名单优先，否则必须是回环。 */
+/** Whether the host is allowed: explicit allowlist first, otherwise it must be loopback. */
 export function isTrustedHost(host: string | undefined, trustedHosts: readonly string[] = []): boolean {
   if (typeof host !== 'string' || host === '') return false
   const normalized = host.toLowerCase()
@@ -224,7 +227,7 @@ export function isTrustedHost(host: string | undefined, trustedHosts: readonly s
   return isLoopbackHost(normalized)
 }
 
-/** 表驱动路由器的 handler 上下文（带 response：handler 自己写响应）。 */
+/** Handler context for the table-driven router (with response: the handler writes the response itself). */
 export interface JsonRouterContext {
   readonly request: IncomingMessage
   readonly response: ServerResponse
@@ -233,14 +236,14 @@ export interface JsonRouterContext {
   readonly body: Readonly<Record<string, unknown>>
 }
 
-/** 一行路由。 */
+/** One route row. */
 export interface JsonRouterRoute {
   readonly method: JsonRouterMethod
   readonly path: string
   handler(context: JsonRouterContext): Promise<void> | void
 }
 
-/** 路由器选项。 */
+/** Router options. */
 export interface JsonRouterOptions {
   readonly prefix: string
   readonly routes: readonly JsonRouterRoute[]
@@ -250,8 +253,9 @@ export interface JsonRouterOptions {
   readonly allow?: string
   readonly trustedHosts?: readonly string[]
   /**
-   * DSH Connection 门面。传了它就以 `requestRejection` 为准（标准 Host/Origin +
-   * 浏览器认证）；不传时才退回 `trust` / `trustedHosts` 的 standalone 校验。
+   * DSH Connection facade. If passed, `requestRejection` is authoritative (standard
+   * Host/Origin + browser authentication); only without it does it fall back to
+   * standalone `trust` / `trustedHosts` checks.
    */
   readonly connection?: JsonRouterConnection
   onError?(response: ServerResponse, error: unknown): void
@@ -313,7 +317,7 @@ function splitRoutePath(path: string): readonly string[] {
   return path.split('/').filter((segment) => segment !== '')
 }
 
-/** 去掉 query 与 hash：路径匹配只看 pathname（真机 bug：带 `?id=` 的 GET 曾落到空体 404）。 */
+/** Strip query and hash: path matching only looks at pathname (real-world bug: a GET with `?id=` once landed on an empty-body 404). */
 function pathnameOf(url: string): string {
   const hash = url.indexOf('#')
   const withoutHash = hash < 0 ? url : url.slice(0, hash)
@@ -351,9 +355,9 @@ function matchRoute(
           ok = false
           break
         }
-        // 路径参数解码失败：**保留原文**（c.md:433 / `decodePathSegment` 的语义）。
-        // 早前改成"整条不匹配"是错的口径：形如 `/x/a%2Fb` 的合法编码、
-        // 以及 `%ZZ` 这类脏串都应当照原样落到 params，由 handler 自己决定怎么处理。
+        // Path param decode failure: **keep the original text** (c.md:433 / semantics of `decodePathSegment`).
+        // Earlier "the whole route does not match" was wrong: valid encodings such as `/x/a%2Fb`
+        // and dirty strings such as `%ZZ` should land in params as-is, letting the handler decide.
         const decoded = safeDecode(actual, false)
         params[expected.slice(PARAM_PREFIX.length)] = decoded ?? actual
         continue
@@ -369,8 +373,8 @@ function matchRoute(
 }
 
 /**
- * 造一个可直接交给 `webServer.register({ kind: 'prefix', path, handler })` 的处理器。
- * @param options - 前缀、路由表、信任档位等。
+ * Create a handler that can be passed directly to `webServer.register({ kind: 'prefix', path, handler })`.
+ * @param options - Prefix, route table, trust level, etc.
  */
 export function createJsonRouter(
   options: JsonRouterOptions,
@@ -395,8 +399,8 @@ export function createJsonRouter(
 
   return async (request, response) => {
     try {
-      // 1. DSH 标准鉴权：Connection 同时负责 Host / Origin 校验和浏览器会话认证。
-      //    没接 Connection 的 standalone 用法才退回下面的本地 trust 判定。
+      // 1. DSH standard auth: Connection handles Host / Origin validation and browser session authentication.
+      //    Only standalone use without Connection falls back to the local trust checks below.
       if (options.connection !== undefined) {
         const rejection = options.connection.requestRejection(request)
         if (rejection !== undefined) {
@@ -404,14 +408,14 @@ export function createJsonRouter(
           return
         }
       }
-      // 2. 方法门（表级：不泄漏路径是否存在）
+      // 2. Method gate (table-level: does not leak whether a path exists)
       const method = (request.method ?? 'GET').toUpperCase()
       if (!compiled.some((entry) => entry.method === method)) {
         if (options.onMethodNotAllowed !== undefined) options.onMethodNotAllowed(response, allow)
         else sendMethodNotAllowed(response, allow)
         return
       }
-      // 3. standalone 信任围栏：Host 默认必须是回环（挡 DNS rebinding），再判 Origin / Sec-Fetch-Site
+      // 3. Standalone trust fence: Host must be loopback by default (blocks DNS rebinding), then check Origin / Sec-Fetch-Site
       if (options.connection === undefined) {
         if (!isTrustedHost(request.headers.host, options.trustedHosts)) {
           throw new HttpRouteError(403, 'forbidden', 'untrusted host')
@@ -420,12 +424,12 @@ export function createJsonRouter(
           throw new HttpRouteError(403, 'forbidden', 'cross-origin request rejected')
         }
       }
-      // 4. 读体闸门
+      // 4. Body gate
       let body: Record<string, unknown> = {}
       if (BODY_METHODS.has(method)) {
         body = await readMutationBody(request, maxBytes, requireJsonContentType)
       }
-      // 5. 匹配（只按 pathname：query/hash 不参与路径段）
+      // 5. Match (pathname only: query/hash are not path segments)
       const rest = segmentsAfterPrefix(pathnameOf(request.url ?? ''), options.prefix)
       const matched = rest === undefined ? undefined : matchRoute(compiled, method, rest)
       if (matched === undefined) {
@@ -436,7 +440,7 @@ export function createJsonRouter(
         sendResponse(response, 404, '')
         return
       }
-      // 6. 业务
+      // 6. Business
       await matched.route.handler({
         request,
         response,
@@ -445,7 +449,7 @@ export function createJsonRouter(
         body,
       })
     } catch (error) {
-      // 7. 兜底
+      // 7. Fallback
       onError(response, error)
     }
   }

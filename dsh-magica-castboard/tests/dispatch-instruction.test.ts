@@ -1,4 +1,4 @@
-/** 分发指令：目标三字段以属性交给模型，请求正文单独转义。 */
+/** Dispatch instruction: the three target fields are handed to the model as attributes; the request body is escaped separately. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 

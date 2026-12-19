@@ -1,12 +1,14 @@
 /**
- * 设备分组（B11 / B12）：全量同步 + 在线设备。
+ * Device group (B11 / B12): full sync + online devices.
  *
- * 两个语义陷阱（旧实现踩过，注释必须留着）：
- *  1. `sync()` 是**全量同步**：先把该账号所有设备标 `inactive`，再 upsert 本批。
- *     **传空数组 = 把该用户所有设备下线**。
- *  2. 同批 `(host, port)` 重复会撞唯一键（服务端 500），本层不做去重（调用方自己保证）。
+ * Two semantic traps (the old implementation hit them; keep these comments):
+ *  1. `sync()` is a **full sync**: first mark all devices of that account `inactive`, then upsert this batch.
+ *     **Passing an empty array = taking every device of that user offline**.
+ *  2. Duplicate `(host, port)` within a batch hits the unique key (server 500); this layer does not deduplicate
+ *     (the caller must guarantee it).
  *
- * `list()` 只回 `active`（派活寻址用）；要看含历史的全量请用 `teamwork.device.mine()`。
+ * `list()` returns only `active` devices (for dispatching work); use `teamwork.device.mine()` for the full
+ * set including history.
  */
 
 import type { CastboardTransport } from './transport.js'
@@ -18,9 +20,9 @@ export class CastboardDeviceApi {
   constructor(private readonly transport: CastboardTransport) {}
 
   /**
-   * B11 `POST /devices/batch`：全量同步我的设备。
+   * B11 `POST /devices/batch`: full sync of my devices.
    *
-   * ⚠️ 传空数组等于"我这台机器下线了"——该账号所有设备会被标 `inactive`。
+   * ⚠️ Passing an empty array means "this machine of mine is offline" — all devices of that account get marked `inactive`.
    */
   async sync(devices: readonly CastboardDeviceInput[]): Promise<CastboardResult<{ synced: number; deactivated: number }>> {
     const batch: Record<string, unknown>[] = []
@@ -60,7 +62,7 @@ export class CastboardDeviceApi {
     })
   }
 
-  /** B12 `GET /devices?accountId=`：在线设备（只含 `active`；省略 = 查自己） */
+  /** B12 `GET /devices?accountId=`: online devices (only `active`; omitted = query yourself) */
   async list(accountId?: string): Promise<CastboardResult<CastboardDevice[]>> {
     let query: Record<string, string> = {}
     if (accountId !== undefined) {

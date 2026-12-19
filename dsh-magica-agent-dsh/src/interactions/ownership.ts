@@ -1,27 +1,28 @@
 /**
- * 归属判定：这个 `sessionId` 是不是 spellbook 门面创建的？
+ * Ownership check: was this `sessionId` created by the spellbook facade?
  *
- * 唯一凭证是会话台账；负缓存只省一次读盘，丢了不影响正确性。
- * 额外的**进程内白名单**用于"台账写失败"这一种放大风险：写不进去也不能让待决项永不可见。
+ * The only proof is the session ledger; the negative cache only saves a disk read and losing it
+ * does not affect correctness. An additional **in-process allowlist** covers the one amplified risk
+ * of "ledger write failed": even if writing fails, pending items must not become permanently invisible.
  *
  * @module dsh-magica-agent-dsh/interactions/ownership
  */
 
 import { getSessionRecord, getSessionStore } from '../sessions/store.ts'
 
-/** 宿主面：只要 `get`（刻意不用 cordis 的 Context —— 跨包实例可能不兼容）。 */
+/** Host face: only needs `get` (deliberately not cordis's Context—instances across packages may be incompatible). */
 export interface InteractionHostFace {
   get?(name: string): unknown
 }
 
-/** 已知「不是 spellbook 创建」的会话（负缓存）。 */
+/** Sessions known **not** to be created by spellbook (negative cache). */
 const foreign = new Set<string>()
 
-/** 已知「是 spellbook 创建」的会话（进程内白名单，台账写失败时的兜底）。 */
+/** Sessions known to be created by spellbook (in-process allowlist, fallback when the ledger write fails). */
 const known = new Set<string>()
 
 const FOREIGN_CACHE_MAX = 1024
-/** 进程内白名单上限（防止长时间运行的宿主无限增长）。 */
+/** In-process allowlist limit (prevents unbounded growth in a long-running host). */
 const KNOWN_MAX = 4096
 
 function foreignKey(sessionId: string, storeDir?: string): string {
@@ -29,14 +30,16 @@ function foreignKey(sessionId: string, storeDir?: string): string {
 }
 
 /**
- * 判定归属：白名单 → 负缓存 → 台账单文件直读。
+ * Determine ownership: allowlist → negative cache → direct single-file ledger read.
  *
- * **正结果不缓存**（D-054 / E-018）：台账可能被删/被清理，缓存了就会一直认一个已经不存在的会话。
- * 只有门面自己写台账时（{@link noteMagicaSession}）才进白名单——那是"本进程造的"，可长期信任。
+ * **Positive results are not cached** (D-054 / E-018): the ledger may be deleted/cleaned, and
+ * caching would keep recognizing a session that no longer exists. Only when the facade itself
+ * writes the ledger ({@link noteMagicaSession}) does it enter the allowlist—that is
+ * "created by this process" and can be trusted long-term.
  *
- * @param host - 宿主面。
- * @param sessionId - 候选会话。
- * @param storeDir - 台账目录覆盖（必须与门面一致）。
+ * @param host - Host face.
+ * @param sessionId - Candidate session.
+ * @param storeDir - Ledger directory override (must match the facade).
  */
 export function isMagicaSession(host: InteractionHostFace, sessionId: string, storeDir?: string): boolean {
   const key = foreignKey(sessionId, storeDir)
@@ -49,7 +52,7 @@ export function isMagicaSession(host: InteractionHostFace, sessionId: string, st
   return false
 }
 
-/** 门面写完台账后调用（抹掉负缓存、补进白名单）。 */
+/** Called after the facade writes the ledger (clears the negative cache, adds to the allowlist). */
 export function noteMagicaSession(sessionId: string, storeDir?: string): void {
   const key = foreignKey(sessionId, storeDir)
   if (known.size >= KNOWN_MAX) known.clear()
@@ -57,18 +60,18 @@ export function noteMagicaSession(sessionId: string, storeDir?: string): void {
   foreign.delete(key)
 }
 
-/** 台账写失败时调用：即使磁盘上没有记录，本进程也认这个会话。 */
+/** Called when ledger writing fails: this process recognizes the session even without a record on disk. */
 export function noteMagicaSessionInMemory(sessionId: string, storeDir?: string): void {
   noteMagicaSession(sessionId, storeDir)
 }
 
-/** 清空两张缓存（测试 / 诊断用）。 */
+/** Clear both caches (for tests / diagnostics). */
 export function resetMagicaSessionCache(): void {
   foreign.clear()
   known.clear()
 }
 
-/** 台账是否可用（诊断：`false` 时所有归属判定都会落到"不是我们的"）。 */
+/** Whether the ledger is available (diagnostic: `false` means all ownership checks fall back to "not ours"). */
 export function sessionStoreAvailable(host: InteractionHostFace, storeDir?: string): boolean {
   return getSessionStore(host as never, storeDir) !== null
 }

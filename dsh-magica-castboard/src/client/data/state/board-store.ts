@@ -1,5 +1,5 @@
 /**
- * 面板状态机：唯一持有业务状态、轮询游标与全部写操作的地方。
+ * Panel state machine: the single owner of business state, polling cursors, and all writes.
  *
  * @module dsh-magica-castboard/client/data/state/board-store
  */
@@ -72,12 +72,12 @@ import { errorText, fingerprintOf, interactionKey, isHidden, isUnchanged, sameIn
 import { persistView } from './persist.ts'
 import type { AbandonTarget, BoardState, ComposerState, SessionArchiveResult, SortBy } from './types.ts'
 
-/** 基轮询间隔（插件规范要求 ≥5s）。 */
+/** Base polling interval (the plugin spec requires ≥5s). */
 export const POLL_MS = 5_000
-/** 失败退避上限。 */
+/** Failure backoff cap. */
 export const POLL_MAX_MS = 30_000
 
-/** 看板状态机。 */
+/** Board state machine. */
 export class BoardStore {
   private state: BoardState = initialState()
   private readonly subscribers = new Set<() => void>()
@@ -104,12 +104,12 @@ export class BoardStore {
   private acceptanceLoaded = false
   private answeredAt = new Map<string, number>()
 
-  /** 当前快照。 */
+  /** Current snapshot. */
   getSnapshot(): BoardState {
     return this.state
   }
 
-  /** 订阅。 */
+  /** Subscribe. */
   subscribe(listener: () => void): () => void {
     this.subscribers.add(listener)
     return () => { this.subscribers.delete(listener) }
@@ -133,16 +133,17 @@ export class BoardStore {
     this.patchState({ issueComposer: { ...this.state.issueComposer, ...patch } })
   }
 
-  /** 启动轮询。 */
+  /** Start polling. */
   start(): void {
     if (this.disposed) return
     this.watchVisibility()
-    // 验收策略是全局的，详情里「哪些卡归自动验收」要看它；不打开设置页也要先知道。
+    // Acceptance strategies are global; the detail view needs them to know which cards
+    // go through auto-acceptance, so load them even before the settings page is opened.
     void this.loadAcceptance()
     void this.poll()
   }
 
-  /** 停掉计时器、可见性监听与订阅。 */
+  /** Stop timers, visibility listeners, and subscriptions. */
   dispose(): void {
     this.disposed = true
     this.clearTimer()
@@ -193,8 +194,9 @@ export class BoardStore {
   }
 
   /**
-   * 拉一拍。正在飞的时候再来的调用只排一次「下一拍」——写完之后 `await refresh()`
-   * 一定拿到的是写入后的快照，而不是在飞的那份（它可能发起于写入之前）。
+   * Pull one round. A call that arrives while a pull is in flight queues exactly one
+   * "next round" — so after a write, `await refresh()` always returns the post-write
+   * snapshot rather than the in-flight one (which may have started before the write).
    */
   async refresh(): Promise<void> {
     if (this.inFlight !== undefined) {
@@ -228,7 +230,8 @@ export class BoardStore {
           ixSince: polled.interactionRevision ?? '',
         }
         this.clearPollError()
-        // 快路径不换快照：只在首次 / 离线恢复时改一下状态，避免每 5s 一次空渲染。
+        // The fast path does not replace the snapshot: only change status on first load /
+        // offline recovery, avoiding an empty render every 5s.
         if (this.state.status !== 'ready') this.patchState({ status: 'ready' })
         return
       }
@@ -241,7 +244,8 @@ export class BoardStore {
         linkSince: String(snapshot.linkRevision),
         ixSince: snapshot.interactions === undefined ? (this.cursors.ixSince ?? '') : fingerprintOf(snapshot.interactions),
       }
-      // 设置与轮询解耦：`/state` 不带 settings，首次快照时拉一次；设置页每次打开再拉一次。
+      // Settings are decoupled from polling: `/state` does not include settings, so fetch
+      // them once on the first snapshot and again each time the settings page opens.
       let settings = this.state.settings
       if (!this.settingsLoaded || snapshot.settings !== undefined) {
         if (snapshot.settings !== undefined) {
@@ -330,7 +334,7 @@ export class BoardStore {
     return next
   }
 
-  // ── 视图 ───────────────────────────────────────────────────────────
+  // ── View ───────────────────────────────────────────────────────────
 
   setSearch(search: string): void {
     this.patchState({ search })
@@ -359,7 +363,7 @@ export class BoardStore {
     this.patchState({ secondaryOpen: !this.state.secondaryOpen })
   }
 
-  // ── 详情 ───────────────────────────────────────────────────────────
+  // ── Detail ─────────────────────────────────────────────────────────
 
   select(taskId?: string): void {
     if (taskId === undefined) {
@@ -372,7 +376,7 @@ export class BoardStore {
     if (issueId !== undefined) void this.markIssueRead(issueId)
   }
 
-  /** 取任务详情（缓存 / 并发放大）。 */
+  /** Fetch task detail (cached / deduplicated in-flight). */
   async ensureDetail(taskId: string): Promise<TaskDetailResponse | undefined> {
     const cached = this.state.details.get(taskId)
     if (cached !== undefined) return cached
@@ -422,7 +426,7 @@ export class BoardStore {
     this.updateComposer({ open: true, editingId: taskId, prefill: undefined })
   }
 
-  // ── 待规划 ─────────────────────────────────────────────────────────
+  // ── Planning ───────────────────────────────────────────────────────
 
   async openIssueEditor(issueId: string): Promise<void> {
     const detail = await this.ensureIssueDetail(issueId)
@@ -469,14 +473,14 @@ export class BoardStore {
   async markIssueRead(issueId: string): Promise<void> {
     try {
       await apiMarkIssueRead(issueId)
-    } catch { /* 尽力而为 */ }
+    } catch { /* best effort */ }
   }
 
   async issueState(issueId: string): Promise<IssueDetail> {
     return apiIssueState(issueId)
   }
 
-  /** 在线派发：直接进共享库，完成后刷新看板。 */
+  /** Online dispatch: writes directly to the shared library, then refreshes the board. */
   async createIssue(input: import('../index.ts').CreateIssueInput): Promise<{ issueId: string; assignee: string } | undefined> {
     try {
       const created = await apiCreateIssue(input)
@@ -518,7 +522,7 @@ export class BoardStore {
     return apiDispatchedIssues()
   }
 
-  // ── 删除确认 ───────────────────────────────────────────────────────
+  // ── Delete confirmation ────────────────────────────────────────────
 
   openAbandon(target: AbandonTarget): void {
     this.patchState({ abandonTarget: target })
@@ -540,7 +544,7 @@ export class BoardStore {
     await this.abandon(target.id)
   }
 
-  // ── 任务写操作 ─────────────────────────────────────────────────────
+  // ── Task writes ────────────────────────────────────────────────────
 
   async create(input: CreateTaskInput): Promise<string | undefined> {
     try {
@@ -625,8 +629,9 @@ export class BoardStore {
     try {
       await apiComment(taskId, body)
       await this.refresh()
-      // 评论不改任务的 updatedAt（只写评论流），所以摘要刷新不会重拉详情；
-      // 这里显式补一次，让时间线立刻出现刚发的这条。
+      // Comments do not bump the task's updatedAt (they only write the comment stream), so
+      // the summary refresh will not refetch the detail. Fetch it explicitly here so the
+      // new comment appears on the timeline immediately.
       const detail = await apiTask(taskId).catch(() => undefined)
       if (detail !== undefined) this.patchState({ details: new Map(this.state.details).set(taskId, detail) })
       return true
@@ -691,9 +696,10 @@ export class BoardStore {
   }
 
   /**
-   * 安装「归档执行会话」实现（0.2 的 `uiWorkspace.archiveSession`）。
+   * Install the "archive execution sessions" implementation (0.2's `uiWorkspace.archiveSession`).
    *
-   * 不安装 = 当前宿主没有会话归档面，界面只给「仅归档卡片」。
+   * Not installing it means the current host has no session archive surface, so the UI
+   * offers only "archive card only".
    */
   installModelCatalog(load: (() => Promise<ModelCatalogView>) | undefined): void {
     this.modelCatalogFace = load
@@ -745,10 +751,12 @@ export class BoardStore {
   }
 
   /**
-   * 把一张卡关联的执行会话全部归档，结果写进 `sessionArchive`。
+   * Archive every execution session associated with a card and write the result to
+   * `sessionArchive`.
    *
-   * 逐会话记录成功 / 失败 / 不支持；没有会话或没有归档面时也写一条结果，
-   * 让界面能如实说明发生了什么（而不是静默什么都不做）。
+   * Records success / failure / unsupported per session; when there are no sessions or no
+   * archive surface, it still writes a result so the UI can report what happened instead of
+   * silently doing nothing.
    */
   async archiveTaskSessions(taskId: string): Promise<SessionArchiveResult> {
     const detail = await this.ensureDetail(taskId)
@@ -778,12 +786,12 @@ export class BoardStore {
     }
   }
 
-  /** 已归档的卡上「归档 / 重试归档执行会话」。 */
+  /** "Archive / retry archiving execution sessions" on an archived card. */
   async retryArchiveSessions(taskId: string): Promise<void> {
     await this.archiveTaskSessions(taskId)
   }
 
-  // ── 会话跳转 ───────────────────────────────────────────────────────
+  // ── Session jump ───────────────────────────────────────────────────
 
   installSessionJumper(jump: (sessionId: string) => Promise<'opened' | 'archived' | 'missing' | 'unavailable'>): void {
     this.sessionJumper = jump
@@ -806,7 +814,7 @@ export class BoardStore {
     this.patchState({ workspaces: rows })
   }
 
-  // ── 待决交互 ───────────────────────────────────────────────────────
+  // ── Pending interactions ───────────────────────────────────────────
 
   setInteractions(list: readonly InteractionView[]): void {
     const now = Date.now()
@@ -814,10 +822,12 @@ export class BoardStore {
     const fresh = this.answeredAt.size === 0
       ? [...list]
       : list.filter(item => !this.answeredAt.has(interactionKey(item)))
-    // 弹窗是否该关，只看**新列表**里还有没有它负责的会话。
+    // Whether the dialog should close depends only on whether the **new list** still has
+    // any of the sessions it owns.
     //
-    // 这一步必须放在「集合没变就返回」之前：应答后那条本来就已经不在列表里时，集合不变，
-    // 早退会把清 target 一起跳过 —— 表现就是「点了应答，弹窗还留在那儿」。
+    // This step must come before the "return when the set is unchanged" check: when the
+    // answered item was already gone from the list, the set is unchanged and an early
+    // return would skip clearing the target — the user clicks answer and the dialog stays.
     const target = this.state.interactionTarget
     if (target !== undefined && this.targetHasNoInteraction(target, fresh)) {
       this.patchState({ interactionTarget: undefined })
@@ -826,7 +836,7 @@ export class BoardStore {
     this.patchState({ interactions: fresh })
   }
 
-  /** 某个卡片（`interactionTarget`）在新列表里是否已经没有任何待决交互。 */
+  /** Whether a card (`interactionTarget`) has no pending interactions left in the new list. */
   private targetHasNoInteraction(taskId: string, list: readonly InteractionView[]): boolean {
     const task = this.state.tasks.find(item => item.id === taskId)
     if (task === undefined) return true
@@ -846,7 +856,7 @@ export class BoardStore {
   }
 
   allInteractions(): readonly InteractionView[] {
-    // 等得最久的在前（0.1.2 的列表就是 `since` 升序）。
+    // Longest wait first (the 0.1.2 list was ordered by `since` ascending).
     return [...this.state.interactions].sort((left, right) => left.createdAt - right.createdAt)
   }
 
@@ -886,7 +896,8 @@ export class BoardStore {
       await this.refresh()
       return true
     } catch (error) {
-      // 服务端已经没有这条（别处先答掉了）：本地也撤掉，否则会留一张点了没反应的卡片。
+      // The server no longer has this item (answered elsewhere first): drop it locally too,
+      // or a card that does nothing when clicked would remain.
       if (this.dropIfGone(view, error)) return false
       this.patchState({ error: errorText(error) })
       return false
@@ -927,18 +938,19 @@ export class BoardStore {
     }
   }
 
-  /** 本地移除一条待决交互；顺带关掉已经没有内容的浮层。 */
+  /** Remove a pending interaction locally; also closes the overlay when it is now empty. */
   private dropInteraction(view: InteractionView): void {
     this.setInteractions(this.state.interactions.filter(item => interactionKey(item) !== interactionKey(view)))
   }
 
   /**
-   * 应答被服务端拒绝，且原因是「这条已经没了」时，本地也撤掉。
+   * When the server rejects an answer because the item is already gone, drop it locally too.
    *
-   * 场景：另一个入口（IM 卡片 / 另一个窗口）先答了，这里的列表还没刷新，用户点了就会拿到
-   * `not_found`。此时**必须**把卡片撤掉——否则界面上留着一张点了没反应的卡片，看起来像卡死。
+   * Scenario: another entry point (IM card / another window) answered first, this list has
+   * not refreshed yet, and the user's click gets `not_found`. At that point the card **must**
+   * be removed — otherwise a card that does nothing when clicked remains, looking stuck.
    *
-   * @returns 是否已按「已处理」撤掉。
+   * @returns Whether it was removed as "already handled".
    */
   private dropIfGone(view: InteractionView | undefined, error: unknown): boolean {
     const gone = error instanceof ApiError && (error.code === 'not_found' || error.status === 404)
@@ -948,7 +960,7 @@ export class BoardStore {
     return true
   }
 
-  // ── 分发 ───────────────────────────────────────────────────────────
+  // ── Dispatch ───────────────────────────────────────────────────────
 
   openDispatch(taskId: string): void {
     this.patchState({ dispatchTarget: taskId })
@@ -962,7 +974,8 @@ export class BoardStore {
     try {
       return await apiTargets(projectId, userId)
     } catch (error) {
-      // 网络失败也要让弹窗知道「共享库连不上」，不能伪装成「没有项目组」。
+      // A network failure must still tell the dialog that the shared library is unreachable,
+      // not disguise it as "no project groups".
       return { projects: [], members: [], instances: [], degraded: true, reason: errorText(error) }
     }
   }
@@ -979,11 +992,12 @@ export class BoardStore {
     }
   }
 
-  // ── 设置 ───────────────────────────────────────────────────────────
+  // ── Settings ───────────────────────────────────────────────────────
 
   openSettings(): void {
     this.patchState({ settingsOpen: true })
-    // 设置存在独立文件里（可手改、别的窗口也可能改过），打开设置页时重新读一次。
+    // Settings live in a separate file (hand-editable and possibly changed by another
+    // window), so re-read them each time the settings page opens.
     void this.loadSettings()
     void this.loadNotes()
     void this.loadRouterStrategies()
@@ -996,7 +1010,7 @@ export class BoardStore {
       this.patchState({ settings: await apiSettings() })
       this.settingsLoaded = true
     } catch {
-      // 读不到就沿用上一次的值，不能因为设置在打开弹窗时把整页打崩。
+      // If reading fails, keep the previous value; opening the dialog must not crash the page.
     }
   }
 
@@ -1006,7 +1020,8 @@ export class BoardStore {
 
   async updateSettings(next: import('../../../shared/wire.ts').BoardSettings): Promise<boolean> {
     try {
-      // 响应就是落盘后的有效值（含默认），直接采用，免得重开设置页看到旧数字。
+      // The response is the effective persisted value (including defaults); use it directly
+      // so reopening the settings page does not show stale numbers.
       const saved = await apiUpdateSettings(next)
       this.settingsLoaded = true
       this.patchState({ settings: saved, error: undefined })
@@ -1097,7 +1112,7 @@ export class BoardStore {
     }
   }
 
-  // ── 诊断 ───────────────────────────────────────────────────────────
+  // ── Diagnostics ────────────────────────────────────────────────────
 
   openDiagnostics(): void {
     this.patchState({ diagOpen: true })
@@ -1110,7 +1125,7 @@ export class BoardStore {
     this.patchState({ diagOpen: false })
   }
 
-  // ── 模板 ───────────────────────────────────────────────────────────
+  // ── Templates ──────────────────────────────────────────────────────
 
   async loadTemplates(): Promise<readonly TemplateView[]> {
     try {

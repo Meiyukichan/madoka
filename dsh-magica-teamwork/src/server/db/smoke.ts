@@ -1,13 +1,13 @@
-﻿/**
- * 自动迁移冒烟验证（不依赖任何第三方包）：
+/**
+ * Automatic migration smoke verification (no third-party packages):
  *
  *   node src/server/db/smoke.ts
  *
- * 验证四件事：
- *  1. 全新目录 → 自动建库 + 建表，用户不需要手动执行任何 SQL
- *  2. 重复打开 → 幂等（不会重复应用迁移）
- *  3. 迁移失败 → 整体回滚且 user_version 不推进
- *  4. 旧版程序打开新版库 → 明确报错而不是静默降级
+ * Verifies four things:
+ *  1. Fresh directory → DB + tables auto-created, no manual SQL needed
+ *  2. Reopening → idempotent (migrations not applied twice)
+ *  3. Migration failure → full rollback and user_version not advanced
+ *  4. Old program opening a newer DB → explicit error instead of silent downgrade
  */
 import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -28,7 +28,7 @@ const check = (label: string, cond: boolean, extra = ''): void => {
   }
 }
 
-// ── 1. 全新目录
+// ── 1. Fresh directory
 const dir = mkdtempSync(join(tmpdir(), 'tw-smoke-'))
 const dbPath = join(dir, 'nested', 'deeper', 'teamwork.db')
 console.log(`\n【1】全新目录（含多层不存在目录）：${dir}`)
@@ -44,14 +44,14 @@ check('journal_mode = wal', handle.journalMode.toLowerCase() === 'wal', handle.j
   check('30 个索引', idx.c === 30, String(idx.c))
   const preset = handle.db.prepare('SELECT code FROM dsh_teamwork_issue_source ORDER BY code').all() as { code: string }[]
   check('预置来源 3 条', preset.map((r) => r.code).join(',') === 'dsh,im-group,self', preset.map((r) => r.code).join(','))
-  // 真的能写
+  // actually writable
   handle.db.prepare("INSERT INTO dsh_teamwork_account(account_id, account_token) VALUES('smoke', ?)").run('a'.repeat(64))
   const n = handle.db.prepare('SELECT count(*) AS c FROM dsh_teamwork_account').get() as { c: number }
   check('可写入数据', n.c === 1)
 }
 handle.close()
 
-// ── 2. 重复打开（幂等）
+// ── 2. Reopen (idempotent)
 console.log('\n【2】重复打开同一个库')
 const again = openDatabase({ path: dbPath, log: (m) => console.log(`     · ${m}`) })
 check('user_version 仍为 1', again.userVersion === 1)
@@ -61,7 +61,7 @@ check('user_version 仍为 1', again.userVersion === 1)
 }
 again.close()
 
-// ── 3. 迁移失败必须整体回滚
+// ── 3. Migration failure must roll back fully
 console.log('\n【3】迁移失败 → 回滚 + 不推进版本')
 {
   const bad = new DatabaseSync(':memory:')
@@ -86,7 +86,7 @@ console.log('\n【3】迁移失败 → 回滚 + 不推进版本')
   bad.close()
 }
 
-// ── 4. 旧程序打开新版库
+// ── 4. Old program opening a newer DB
 console.log('\n【4】数据库版本高于程序支持版本')
 {
   const newer = new DatabaseSync(join(dir, 'newer.db'))

@@ -1,5 +1,5 @@
 /**
- * 轮询端点：`/state` 的四游标快照。
+ * Polling endpoint: the four-cursor `/state` snapshot.
  *
  * @module dsh-magica-castboard/client/data/endpoints/live
  */
@@ -116,7 +116,7 @@ function summaryView(raw: RawSummary): TaskSummaryView {
   }
 }
 
-/** 轮询看板（`since` / `issueSince` / `ixSince` / `linkSince` 都带上才走快路径）。 */
+/** Poll the board (uses the fast path only when `since` / `issueSince` / `ixSince` / `linkSince` are all supplied). */
 export async function apiState(cursors: { since?: number; issueSince?: number; linkSince?: string; ixSince?: string }): Promise<Snapshot | { unchanged: true; revision: number; issueRevision: number; linkRevision: number; interactionRevision?: string }> {
   const query = new URLSearchParams()
   if (cursors.since !== undefined) query.set('since', String(cursors.since))

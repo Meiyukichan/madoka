@@ -1,20 +1,22 @@
 /**
- * �������??4 ������ȫ��ֻ??props����??ctx / fetch / ȫ��״̬?? *
- * ��ʽ���� `UI_CSS`��`dsh-atw-*` �ࣩ������ע??`<style data-plugin>`?? *
+ * Component library: 14 components, all driven only by props, never touching ctx / fetch / global state.
+ *
+ * Styles come from `UI_CSS` (`dsh-atw-*` classes), injected by the host as `<style data-plugin>`.
+ *
  * @module dsh-magica-teamwork/client/components
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 
 import type { Lang } from '../model/labels.js'
 
-/** ͨ�� props??*/
+/** Common props. */
 export interface BaseProps {
   className?: string
   style?: CSSProperties
   children?: ReactNode
 }
 
-/** 1) ��ť??*/
+/** 1) Button. */
 export function Button(props: {
   children: ReactNode
   onClick?: () => void
@@ -37,7 +39,7 @@ export function Button(props: {
   )
 }
 
-/** 2) �ձ�??*/
+/** 2) Badge. */
 export function Badge(props: { children: ReactNode; tone?: 'neutral' | 'urgent' | 'warn' | 'ok' }): ReactNode {
   return (
     <span className="dsh-atw-badge" data-tone={props.tone ?? 'neutral'}>
@@ -46,7 +48,7 @@ export function Badge(props: { children: ReactNode; tone?: 'neutral' | 'urgent' 
   )
 }
 
-/** 3) ͷ��ȡ����ĸ��??*/
+/** 3) Avatar (first letter). */
 export function Avatar(props: { name: string; size?: number }): ReactNode {
   const initial = props.name.trim().slice(0, 1).toUpperCase() || '?'
   return (
@@ -56,7 +58,7 @@ export function Avatar(props: { name: string; size?: number }): ReactNode {
   )
 }
 
-/** 4) �����??*/
+/** 4) Input. */
 export function Input(props: {
   value: string
   onChange: (value: string) => void
@@ -78,7 +80,7 @@ export function Input(props: {
   )
 }
 
-/** 5) ��̬??*/
+/** 5) Empty state. */
 export function Empty(props: { text: string; action?: ReactNode }): ReactNode {
   return (
     <div className="dsh-atw-empty">
@@ -88,12 +90,12 @@ export function Empty(props: { text: string; action?: ReactNode }): ReactNode {
   )
 }
 
-/** 6) תȦ??*/
+/** 6) Spinner. */
 export function Spinner(): ReactNode {
   return <span className="dsh-atw-spinner" role="status" aria-label="loading" />
 }
 
-/** 7) ��ҳǩ??*/
+/** 7) Tabs. */
 export function Tabs<T extends string>(props: {
   items: readonly { key: T; label: string }[]
   active: T
@@ -118,7 +120,7 @@ export function Tabs<T extends string>(props: {
   )
 }
 
-/** 8) ������Esc �رգ�����ʱ����Ⱦ���֣�??*/
+/** 8) Modal (Esc closes it; the footer renders only when provided). */
 export function Modal(props: {
   open: boolean
   title: string
@@ -152,7 +154,7 @@ export function Modal(props: {
   )
 }
 
-/** 9) ��Ƭ??*/
+/** 9) Card. */
 export function Card(props: {
   id: string
   title: string
@@ -179,7 +181,7 @@ export function Card(props: {
   )
 }
 
-/** 10) ��??*/
+/** 10) Column. */
 export function Column(props: {
   status: string
   label: string
@@ -211,7 +213,7 @@ export function Column(props: {
   )
 }
 
-/** 11) ����բ�ţ���????����/���������ڼ䱣������ݲ���??*/
+/** 11) List gate (shows a placeholder while loading; keeps the previous value during a retry). */
 export function ListGate<T>(props: {
   state: { status: 'idle' | 'loading' | 'ready' | 'error'; message?: string; value?: T }
   children: (value: T) => ReactNode
@@ -234,7 +236,7 @@ export function ListGate<T>(props: {
   return <>{props.children(state.value)}</>
 }
 
-/** 12) ��Աѡ��`search` �������ṩ�������ֱ�����磩??*/
+/** 12) Person picker (`search` is optional; candidates can be supplied by the host). */
 export function PersonPicker(props: {
   value?: string
   candidates: readonly { id: string; name: string }[]
@@ -270,7 +272,7 @@ export function PersonPicker(props: {
   )
 }
 
-/** 13) 项目卡片墙。 */
+/** 13) Project card wall. */
 export function ProjectsCards(props: {
   items: readonly { id: string; name: string; description?: string; members?: number; private?: boolean }[]
   onOpen: (id: string) => void
@@ -295,7 +297,7 @@ export function ProjectsCards(props: {
   )
 }
 
-/** 14) toast 容器（数据来自模块级队列，卸载时宿主调 `resetToasts()`）。 */
+/** 14) Toast container (data comes from the module-level queue; the host calls `resetToasts()` on unmount). */
 export function Toasts(props: { items: readonly { id: number; level: string; text: string }[]; onDismiss?: (id: number) => void }): ReactNode {
   if (props.items.length === 0) return null
   return (

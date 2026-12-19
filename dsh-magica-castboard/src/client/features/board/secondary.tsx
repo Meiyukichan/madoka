@@ -1,5 +1,5 @@
 /**
- * 次页签：已取消 / 已归档 / 已删除。
+ * Secondary tabs: canceled / archived / deleted.
  *
  * @module dsh-magica-castboard/client/features/board/secondary
  */
@@ -10,7 +10,7 @@ import { COLUMN_LABEL } from '../../data/derive/index.ts'
 import { StatusOrb } from '../../kit/index.ts'
 import { TaskTile } from './tiles.tsx'
 
-/** 次页签：已取消 / 已归档 / 已删除。 */
+/** Secondary tabs: canceled / archived / deleted. */
 export function SecondaryPage({ store, tasks, t, lang, onAlert }: {
   store: BoardStore
   tasks: readonly TaskSummaryView[]

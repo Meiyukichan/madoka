@@ -1,4 +1,4 @@
-/** 新鉴权：/auth/token 交换、headers 缓存/过期/单飞刷新、凭据 v2。 */
+/** New auth: /auth/token exchange, headers cache/expiry/single-flight refresh, credentials v2. */
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -75,7 +75,7 @@ test('过期/401 后重新交换；并发只发一次', async () => {
   assert.deepEqual(await first, { authorization: 'Bearer fresh' })
   assert.deepEqual(await second, { authorization: 'Bearer fresh' })
 
-  // expiresAt 只有 10ms，30s 保护窗内直接要求重新交换
+  // expiresAt is only 10ms away, inside the 30s safety window, so a fresh exchange is required immediately
   const third = auth.headers()
   assert.equal(calls, 2)
   release(grant({ headers: { authorization: 'Bearer next' } }))

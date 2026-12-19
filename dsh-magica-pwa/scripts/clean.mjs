@@ -1,5 +1,5 @@
 /**
- * 清掉插件构建产物（lib / build）；不碰 rust/target（cargo 自己的增量缓存）。
+ * Remove plugin build artifacts (lib / build); leave rust/target alone (cargo's own incremental cache).
  * @module dsh-magica-pwa/scripts/clean
  */
 import { existsSync, rmSync } from 'node:fs'

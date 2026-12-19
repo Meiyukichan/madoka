@@ -1,5 +1,5 @@
 /**
- * 馆长台账 `curator.json`：一条常驻临时会话 + 每个队列的游标。
+ * Curator ledger `curator.json`: one persistent ephemeral session plus a cursor per queue.
  *
  * @module dsh-magica-castboard/host/imp/curator/schema
  */
@@ -8,11 +8,12 @@ import type { ImpXmlNode } from '../context/xml.ts'
 export const CURATOR_VERSION = 1 as const
 
 export interface QueueCursor {
-  /** 已消费的行数；处理成功才推进。 */
+  /** Lines consumed; advances only after successful processing. */
   readonly consumed: number
   /**
-   * 当前这批连续失败了几次。记在台账里而不是内存：重启后计数要保留，
-   * 否则每重启一次就把「连续失败 3 次停车」的计数清零（与 castboard 肖像会话的 `attempts` 同义）。
+   * Consecutive failures for the current batch. Stored in the ledger rather than memory because
+   * the count must survive restarts; otherwise every restart would reset the "park after 3
+   * consecutive failures" counter (same meaning as castboard portrait sessions' `attempts`).
    */
   readonly attempts?: number
 }
@@ -20,10 +21,11 @@ export interface QueueCursor {
 export interface CuratorFile {
   readonly version: number
   /**
-   * 当前会话。空串 = 下一拍新建。
+   * Current session. Empty string = create one on the next tick.
    *
-   * 它在会话打开成功的那一刻就写入，而不是等本轮成功：否则一轮失败就记不下 id，
-   * 下一拍因「没有可续的会话」再建一条，失败几次就堆出几条馆长会话。
+   * It is written the moment the session opens successfully, not after the turn succeeds;
+   * otherwise a failed turn would not record an id and the next tick would create another one
+   * for lack of a resumable session, piling up curator sessions with every failure.
    */
   readonly sessionId: string
   readonly queues: Readonly<Record<string, Readonly<Record<string, QueueCursor>>>>
@@ -31,32 +33,33 @@ export interface CuratorFile {
   readonly lastDrainOk?: boolean
   readonly failureCount: number
   readonly lastError?: string
-  /** 上一次失败后的退避截止时间（毫秒时间戳）；早于它不开会话。 */
+  /** Backoff deadline after the last failure (ms timestamp); no session is opened before it. */
   readonly retryNotBefore?: number
 }
 
-/** 通道扩展节点拿到的助手信息（蒸馏上下文与协议渲染共用）。 */
+/** Assistant info passed to channel extension nodes (shared by distillation context and protocol rendering). */
 export interface CuratorChannelInput {
   readonly appId: string
   readonly appName: string
-  /** 助手库目录。 */
+  /** Assistant library directory. */
   readonly cwd: string
 }
 
 export interface CuratorChannel {
   readonly id: string
-  /** 写哪些路径（相对助手根）；用于成功判定与越界检测。 */
+  /** Paths it may write (relative to the assistant root); used for success detection and boundary checks. */
   readonly writes: readonly string[]
-  /** 每轮注入的通道指引。 */
+  /** Channel guidance injected each turn. */
   readonly guidance: string
-  /** 只对这些模板 label 生效；缺省对全部。 */
+  /** Applies only to these template labels; all templates by default. */
   readonly labels?: readonly string[]
-  /** 失败的批次最多重试几次，超过就停车（缺省 3）。 */
+  /** Maximum retries for a failed batch before parking (default 3). */
   readonly maxAttempts?: number
   /**
-   * 每轮蒸馏上下文的扩展节点，插在 `</templates>` 之后。
+   * Extension nodes for the per-turn distillation context, inserted after `</templates>`.
    *
-   * 只有自定义通道会提供；内置三通道没有，所以那段 XML 对它们一字不变。
+   * Only custom channels provide these; the three built-in channels do not, so that XML is
+   * byte-for-byte unchanged for them.
    */
   readonly renderContext?: (input: CuratorChannelInput) => readonly ImpXmlNode[] | undefined
 }
@@ -64,17 +67,18 @@ export interface CuratorChannel {
 export const DEFAULT_MAX_ATTEMPTS = 3
 export const QUEUE_COMPACT_BYTES = 512 * 1024
 export const QUEUE_COMPACT_QUIET_MS = 5 * 60_000
-/** 一轮失败后等多久再开会话；与 router 的 `OPEN_RETRY_MS` 取同一个值。 */
+/** How long to wait after a failed turn before opening a session; same value as the router's `OPEN_RETRY_MS`. */
 export const FAILED_OPEN_BACKOFF_MS = 30_000
 
-/** 三个默认通道的写入范围与指引。 */
+/** Write scopes and guidance for the three default channels. */
 export function defaultChannels(): readonly CuratorChannel[] {
   return [
     {
       id: 'persona',
-      // `person.md` **不在可写范围内**：它是「蒸馏永不碰」的文件，只来自创建参数、之后归人。
-      // 用 `writes` 排除比在指引里写一句 "never touch" 更硬——判定「写没写」时它根本不参与，
-      // `<writes>` 告诉模型的路径里也没有它。
+      // `person.md` is **not writable**: it is "never touched by distillation", comes only from
+      // creation parameters, and belongs to the human afterwards. Excluding it via `writes` is
+      // stronger than saying "never touch" in the guidance — it does not take part in the
+      // written-or-not check, and is not among the paths `<writes>` shows the model either.
       writes: [
         'persona/character.md',
         'persona/discipline.md',
@@ -84,8 +88,9 @@ export function defaultChannels(): readonly CuratorChannel[] {
       ],
       labels: undefined,
       guidance: 'Update persona/ in place. Only durable self-facts: character, discipline (only explicit must/never, tagged [observed YYYY-MM-DD]), goals, places, relationships. Never touch person.md.\n'
-        // character.md 的模板是空文件（底层设定不含任何注释），写法只能写在这里：
-        // 一条一个持久特质的格式、350 字预算、以及「什么才算持久」。
+        // The character.md template is an empty file (the base setting carries no comments), so the
+        // format lives here: one durable trait per line, the 350-character budget, and what
+        // counts as durable.
         + 'character.md: one durable trait per line, tagged [observed YYYY-MM-DD] or [inferred]; a trait is durable when it would still be true next month, so moods and task facts do not belong; keep the whole file under 350 characters and merge near-duplicates instead of appending.',
     },
     {
@@ -101,7 +106,7 @@ export function defaultChannels(): readonly CuratorChannel[] {
   ]
 }
 
-/** 通道是否适用于这个模板 label。 */
+/** Whether the channel applies to this template label. */
 export function channelApplies(channel: CuratorChannel, label: string): boolean {
   return channel.labels === undefined || channel.labels.includes(label)
 }

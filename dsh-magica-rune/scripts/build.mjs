@@ -1,18 +1,18 @@
 /**
- * 构建：两个入口 →
- *   - `lib/index.js`  host 半侧（ESM / node22 / minified）
- *   - `lib/client.js` client 半侧（CJS 闭包工厂 / minified）
+ * Build: two entries →
+ *   - `lib/index.js`  host half (ESM / node22 / minified)
+ *   - `lib/client.js` client half (CJS closure factory / minified)
  *
- * 契约（见 docs/design/04 §4）：
- * - `lib/` 只允许 `index.js`、`client.js` 与 `lib/types/**`（声明文件）：
- *   **不产出 `*.js.map`**（仓库硬规则；构建末尾还会清掉历史残留）。
- * - client 的裸 import 只允许「平台模块表」里的 9 个 specifier
- *   （dsh 源码 `packages/client/web/src/platform.ts:7-21`），其余必须打进 bundle。
- * - client 必须是 `window.__ModuleLoader__.load({ id, factory })` 闭包工厂，
- *   intro/footer 两段不可省，否则模块系统无法回收它的 `<style>` 与副作用。
+ * Contract (see docs/design/04 §4):
+ * - `lib/` may contain only `index.js`, `client.js`, and `lib/types/**` (declaration files):
+ *   **no `*.js.map` is produced** (repo hard rule; the build also cleans up historical leftovers at the end).
+ * - The client's bare imports are limited to the 9 specifiers in the "platform module table"
+ *   (dsh source `packages/client/web/src/platform.ts:7-21`); everything else must be bundled.
+ * - The client must be a `window.__ModuleLoader__.load({ id, factory })` closure factory, with both
+ *   intro/footer present; otherwise the module system cannot reclaim its `<style>` and side effects.
  *
- * 实现说明：这里调 **esbuild CLI**（`spawnSync` + `stdio:'inherit'`），不用它的 JS API
- * ——后者会起一个 pipe 通信的子进程，在受限沙箱下会 EPERM。
+ * Implementation note: this calls the **esbuild CLI** (`spawnSync` + `stdio:'inherit'`), not its JS
+ * API — the latter spawns a pipe-communicating child process, which gets EPERM in the restricted sandbox.
  * @module dsh-magica-rune/scripts/build
  */
 
@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url'
 const PKG = '@meiyukichan/dsh-magica-rune'
 const LIB_DIR = fileURLToPath(new URL('../lib', import.meta.url))
 
-/** 平台模块表（不可增删）：这些 specifier 由 shell 注入，不打包。 */
+/** Platform module table (do not add/remove): these specifiers are injected by the shell and not bundled. */
 const CLIENT_EXTERNALS = [
   'react',
   'react/jsx-runtime',
@@ -43,7 +43,7 @@ const CLIENT_BANNER = [
 
 const CLIENT_FOOTER = 'return module.exports; } });'
 
-/** 在候选路径里找可执行的 esbuild（本地优先，其次本仓同级包）。 */
+/** Find the esbuild executable among candidates (local first, then a sibling package in this repo). */
 function findEsbuild() {
   const candidates = [
     new URL('../node_modules/esbuild/bin/esbuild', import.meta.url),
@@ -53,7 +53,7 @@ function findEsbuild() {
   throw new Error(`esbuild not found; looked in:\n${candidates.join('\n')}`)
 }
 
-/** 同上，用于可选的声明文件构建。 */
+/** Same as above, for the optional declaration-file build. */
 function findTsc() {
   const candidates = [
     new URL('../node_modules/typescript/bin/tsc', import.meta.url),
@@ -84,7 +84,7 @@ function run(label, args, optional = false) {
 
 const esbuild = findEsbuild()
 
-// ① host 半侧
+// ① Host half
 run('host bundle', [
   esbuild,
   'src/index.ts',
@@ -95,12 +95,12 @@ run('host bundle', [
   '--minify',
   '--legal-comments=none',
   '--outfile=lib/index.js',
-  // 与宿主共享实例的类型/值一律不打包；本包 host 侧实际只有 type-only import，
-  // 这条规则是防止后续误加运行时依赖。
+  // Types/values shared with the host are never bundled; this package's host side actually has
+  // only type-only imports, and this rule prevents accidentally adding runtime dependencies later.
   '--external:@deepseek-ai/*',
 ])
 
-// ② client 半侧（闭包工厂）
+// ② Client half (closure factory)
 run('client bundle', [
   esbuild,
   'src/client.ts',
@@ -114,14 +114,14 @@ run('client bundle', [
   '--outfile=lib/client.js',
   `--banner:js=${CLIENT_BANNER}`,
   `--footer:js=${CLIENT_FOOTER}`,
-  // 三个 define 缺一不可：CJS 产物没有 import.meta，双模库会探测它。
+  // All three defines are required: the CJS output has no import.meta, and dual-mode libraries probe it.
   '--define:process.env.NODE_ENV="production"',
   '--define:import.meta.env.MODE="production"',
   '--define:import.meta.env="{\\"MODE\\":\\"production\\"}"',
   ...CLIENT_EXTERNALS.flatMap(name => [`--external:${name}`]),
 ])
 
-// ③ 声明文件（可选：本机未安装 typescript 时跳过，不影响运行时产物）
+// ③ Declaration files (optional: skipped when typescript is not installed locally; runtime artifacts are unaffected)
 const tsc = findTsc()
 if (tsc === undefined) {
   console.warn('[build] typescript not found; skipping lib/types (runtime artifacts are complete)')
@@ -129,7 +129,7 @@ if (tsc === undefined) {
   run('dts', [tsc, '-p', 'tsconfig.dts.json'], true)
 }
 
-// ④ 清理：`lib/` 里禁止出现 `*.js.map`（含历史残留与 esbuild 的默认行为）
+// ④ Cleanup: `lib/` must not contain `*.js.map` (including historical leftovers and esbuild's default behavior)
 function dropSourcemaps() {
   if (!existsSync(LIB_DIR)) return
   for (const name of readdirSync(LIB_DIR)) {

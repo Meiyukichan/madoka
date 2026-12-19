@@ -1,5 +1,6 @@
 /**
- * 助手频道账本的单测：建频道、主 issue 复用/换代、去重游标、持久化。
+ * Assistant channel ledger unit tests: create a channel, main issue reuse/rotation, dedupe
+ * cursor, and persistence.
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -34,8 +35,8 @@ const gateway: IssueGateway = {
     abandoned.push(issueId)
     return { ok: true as const }
   },
-  // assignee 只认共享库登录账号（本机 owner），与 app.account.owner 无关。
-  ownerAccount: () => 'yukino',
+  // assignee only accepts the shared library login account (this machine's owner); unrelated to app.account.owner.
+  ownerAccount: () => 'demo-account',
 }
 
 const app = {
@@ -98,11 +99,11 @@ describe('ensureIssue', () => {
     assert.equal(outcome.result.issueId, 'issue-1')
     assert.equal(outcome.result.created, true)
     assert.equal(submitted[0]?.title, '知识管家 - 测试群')
-    // assignee 是共享库登录账号（yukino），不是 app.account.owner 里的展示值 r1。
-    assert.equal(submitted[0]?.assignee, 'yukino')
+    // assignee is the shared library login account (demo-account), not the display value r1 in app.account.owner.
+    assert.equal(submitted[0]?.assignee, 'demo-account')
     assert.equal(submitted[0]?.assigneeInstance, '127.0.0.1:3939')
     assert.equal(submitted[0]?.source, 'im')
-    // castboard 的 remoteInputOf 同时写 sourceInstance（发起机器），两处同值。
+    // castboard's remoteInputOf also writes sourceInstance (the originating machine); both hold the same value.
     assert.equal(submitted[0]?.sourceInstance, '127.0.0.1:3939')
     assert.equal(submitted[0]?.assignerMetaTitle, '知识管家 - 测试群')
     assert.equal(submitted[0]?.urgency, 'direct')
@@ -122,7 +123,7 @@ describe('ensureIssue', () => {
     assert.equal(submitted[0]?.assigneeInstance, '192.168.1.5:3080')
     assert.equal(submitted[0]?.sourceInstance, '192.168.1.5:3080')
 
-    // 连共享库都不知道时，`:0` 按 castboard 的规矩补成 `:3080`。
+    // When even the shared library is unknown, `:0` is filled in as `:3080` per castboard's convention.
     const alone = new TrackRegistry({
       root,
       apps: { get: id => (id === 'app-1' ? app : undefined), setOwner: async () => undefined },
@@ -155,7 +156,7 @@ describe('ensureIssue', () => {
     assert.equal(first.ok, true)
     tracks.markSeen('app-1', trackId, '100')
     tracks.touchTurn('app-1', trackId)
-    // 关系表里**也不认识**这条 issue，且已过宽限期 → 才换单
+    // The relation table does **not** know this issue either, and the grace period has passed → then rotate
     tracks.setHasLink(() => false)
     clock += 3 * 60_000
     const second = await tracks.ensureIssue('app-1', trackId)
@@ -164,7 +165,7 @@ describe('ensureIssue', () => {
     assert.equal(second.result.created, true)
     assert.notEqual(second.result.issueId, first.ok ? first.result.issueId : '')
     assert.equal(submitted.length, 2)
-    // 换单必须把旧 issue 收口，否则调度器又会给它拉起会话。
+    // Rotating must close the old issue, or the dispatcher will start a session for it again.
     assert.deepEqual(abandoned, [first.ok ? first.result.issueId : ''])
     assert.equal(submitted.length, 2)
   })
@@ -177,7 +178,8 @@ describe('ensureIssue', () => {
     assert.equal(first.ok, true)
     tracks.markSeen('app-1', trackId, '100')
     tracks.touchTurn('app-1', trackId)
-    // 会话还在关系表里，但它被归档了（归档 = 关掉）→ 直接换单，不等宽限期。
+    // The session is still in the relation table, but it was archived (archived = closed) → rotate
+    // directly without waiting for the grace period.
     tracks.setHasLink(() => true)
     tracks.setSessionOf(() => 'session-1')
     tracks.setIsArchivedSession(sessionId => sessionId === 'session-1')
@@ -194,11 +196,11 @@ describe('ensureIssue', () => {
     const { trackId } = tracks.createTrack('app-1')
     const base = 1_700_000_000_000
     assert.equal(tracks.markSeen('app-1', trackId, 'om_new', base), true)
-    // 早 10 分钟以上：历史重放，丢掉
+    // More than 10 minutes earlier: historical replay, drop it
     assert.equal(tracks.hasSeen('app-1', trackId, 'om_old', base - 11 * 60_000), true)
-    // 只晚到 3 分钟：真实网络延迟，必须收
+    // Only 3 minutes late: real network delay, must accept
     assert.equal(tracks.hasSeen('app-1', trackId, 'om_late', base - 3 * 60_000), false)
-    // 更晚：新消息
+    // Later: new message
     assert.equal(tracks.hasSeen('app-1', trackId, 'om_next', base + 1_000), false)
     assert.equal(tracks.getTrack('app-1', trackId)?.lastMsgAt, base)
   })
@@ -206,11 +208,11 @@ describe('ensureIssue', () => {
   it('never dedupes non-numeric platform ids by cursor comparison', () => {
     const tracks = make()
     const { trackId } = tracks.createTrack('app-1')
-    // 飞书给的是 om_xxx：字符串比较会得出"新消息更小"，只能精确判重。
-    assert.equal(tracks.markSeen('app-1', trackId, 'om_x100b7e26426'), true)
-    assert.equal(tracks.markSeen('app-1', trackId, 'om_x100b7e21539'), true)
-    assert.equal(tracks.hasSeen('app-1', trackId, 'om_x100b7e21539'), true)
-    assert.equal(tracks.hasSeen('app-1', trackId, 'om_x100b7e99999'), false)
+    // Feishu gives om_xxx: string comparison would conclude "the new message is smaller", so only exact dedupe works.
+    assert.equal(tracks.markSeen('app-1', trackId, 'om_fake_0001'), true)
+    assert.equal(tracks.markSeen('app-1', trackId, 'om_fake_0002'), true)
+    assert.equal(tracks.hasSeen('app-1', trackId, 'om_fake_0002'), true)
+    assert.equal(tracks.hasSeen('app-1', trackId, 'om_fake_9999'), false)
   })
 
   it('still uses the cursor for numeric ids', () => {
@@ -222,7 +224,8 @@ describe('ensureIssue', () => {
   })
 
   it('uses the shared-library account as assignee, never the display owner', async () => {
-    // account.owner 是展示用的「名字 (open_id)」，拿它建单会被共享库拒绝（account_not_found）。
+    // account.owner is the display value "name (open_id)"; creating an issue with it is rejected
+    // by the shared library (account_not_found).
     const tracks = new TrackRegistry({
       root,
       apps: { get: id => (id === 'app-1' ? app : undefined), setOwner: async () => undefined },
@@ -232,7 +235,7 @@ describe('ensureIssue', () => {
     const { trackId } = tracks.createTrack('app-1')
     const ensured = await tracks.ensureIssue('app-1', trackId)
     assert.equal(ensured.ok, true)
-    assert.equal(submitted[0]?.assignee, 'yukino')
+    assert.equal(submitted[0]?.assignee, 'demo-account')
   })
 
   it('refuses to create an issue when no owner account is known', async () => {
@@ -292,7 +295,7 @@ describe('ensureIssue', () => {
       const before = await tracks.ensureIssue('app-1', trackId)
       assert.equal(before.ok, true)
       if (!before.ok) return
-      statuses.set(before.result.issueId, null) // 模拟 404
+      statuses.set(before.result.issueId, null) // simulate 404
     }
     const track = tracks.getTrack('app-1', trackId)
     assert.equal(track?.previousIssueIds.length, 5)

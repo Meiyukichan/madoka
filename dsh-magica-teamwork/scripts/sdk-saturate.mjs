@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * SDK 饱和测试入口（真机）：**先起本地服务，再用 SDK 打满每个端点与每个组合方法**。
+ * SDK saturation entry (real run): **start a local service first, then hit every endpoint and every composite method with the SDK**.
  *
- * 用法：
- *   node scripts/sdk-saturate.mjs                  # 自起本地服务（随机端口 / 临时目录）
- *   node scripts/sdk-saturate.mjs --verbose        # 逐条打印断言
- *   node scripts/sdk-saturate.mjs --url <baseUrl>  # 打已部署服务（第三方实现验收；跳过停机与凭据文件用例）
+ * Usage:
+ *   node scripts/sdk-saturate.mjs                  # starts its own local service (random port / temp dir)
+ *   node scripts/sdk-saturate.mjs --verbose        # print each assertion
+ *   node scripts/sdk-saturate.mjs --url <baseUrl>  # target an already-deployed service (third-party implementation acceptance; skips shutdown and credential-file cases)
  *
- * 前置：`lib-tests/` 已编译（`pnpm pretest` 或 `tsc -p tsconfig.tests.json`）。
- * 退出码：0 = 全绿；1 = 有断言失败或端点未覆盖；2 = 没编译。
+ * Prerequisite: `lib-tests/` is compiled (`pnpm pretest` or `tsc -p tsconfig.tests.json`).
+ * Exit codes: 0 = all green; 1 = assertion failures or uncovered endpoints; 2 = not compiled.
  */
 import { existsSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'

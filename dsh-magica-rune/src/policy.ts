@@ -1,17 +1,17 @@
 /**
- * 生效集计算 + 名单匹配（纯函数，无 ctx，可单测）。
+ * Effective-set computation + list matching (pure functions, no ctx, unit-testable).
  *
- * 两张名单（都可在 `cordis.patch.yml` 里改，见 src/config.ts）：
- * - `builtinDisabled`：开箱即禁，且用户 `enabled` **不能**恢复
- * - `nonDisableable` ：永不禁用（guard 放行 / restrict 跳过 / UI 不下发）
+ * Two lists (both editable in `cordis.patch.yml`, see src/config.ts):
+ * - `builtinDisabled`: off out of the box, and the user's `enabled` **cannot** restore it
+ * - `nonDisableable`: never disabled (guard allows / restrict skips / UI does not send it)
  *
- * 名单项以 `*` 结尾表示**前缀匹配**（`sandore_*` 就是这个语义）。
+ * A list item ending in `*` means **prefix matching** (`sandore_*` has this meaning).
  *
- * 「restrict 不能命名」不单独设表：`restrict` 只 deny 那些**通过**
- * `toolProtected()` 的名字，所以一个名字进了 `nonDisableable` 就不会被 restrict
- * 命名 —— 约束天然成立。
+ * "restrict cannot name it" does not need a separate list: `restrict` only denies names that
+ * **pass** `toolProtected()`, so a name in `nonDisableable` is never named by restrict — the
+ * constraint holds naturally.
  *
- * 合并语义：
+ * Merge semantics:
  * ```
  * global = builtin ∪ kind.global.disabled
  *        − { n ∈ kind.global.enabled | n ∉ builtin }
@@ -19,20 +19,21 @@
  *   effective(ws) = global ∪ ws.disabled
  *                 − { n ∈ ws.enabled | n ∉ builtin }
  * ```
- * **永不禁的剔除不在折叠阶段做**，而是在查询阶段（`Policy` 的谓词），
- * 因为前缀规则无法塞进 `Set`，而折叠阶段只知道配置里的名字。
+ * **Filtering of never-disable names is not done in the folding stage** but at query time (the
+ * `Policy` predicates), because prefix rules cannot be put into a `Set`, while the folding stage
+ * only knows the names in the config.
  * @module dsh-magica-rune/policy
  */
 
 import type { AbilityLayer, ReadonlyAbilityKindSettings, ReadonlyAbilityLayer } from './shared/ability.ts'
 
-/** 一份折叠完成的门禁（只反映配置，不含保护名单）。 */
+/** A folded gate (reflects config only, without the protection lists). */
 export interface EffectiveGate {
   global: ReadonlySet<string>
   workspaces: ReadonlyMap<string, ReadonlySet<string>>
 }
 
-/** 名单输入（来自插件 Config）。 */
+/** List inputs (from the plugin Config). */
 export interface PolicyInput {
   toolBuiltin: readonly string[]
   toolNonDisableable: readonly string[]
@@ -40,30 +41,34 @@ export interface PolicyInput {
 }
 
 /**
- * **不可通过配置解除**的保护名字。
+ * Protected names that **cannot be lifted through config**.
  *
- * `run_code` 是 PTC 呈现传输（不是能力工具）：`tools.restrict` 一旦命名它就抛错
- * （`packages/core/tools/src/index.ts:1111-1112`），注册同名工具也被拒（`:1080-1081`）。
- * 所以它在代码里硬保护 —— 即使有人把它从 `nonDisableable` 里删掉，也依然受保护。
+ * `run_code` is the PTC presentation transport (not an ability tool): `tools.restrict` throws as
+ * soon as it is named (`packages/core/tools/src/index.ts:1111-1112`), and registering a tool with
+ * the same name is rejected too (`:1080-1081`). So it is hard-protected in code — even if someone
+ * removes it from `nonDisableable`, it stays protected.
  */
 export const HARD_RESERVED: ReadonlySet<string> = new Set<string>(['run_code'])
 
 /**
- * schema 默认值 —— 与 `cordis.patch.yml` 保持一致。
+ * Schema defaults — kept consistent with `cordis.patch.yml`.
  *
- * 权威来源是 **patch**（它是组件期的 base 层）；这里的默认值只在 patch 里
- * 整块删掉该字段时兜底。两处不一致时以 patch 为准。
+ * The authoritative source is the **patch** (it is the composition-time base layer); the defaults
+ * here only serve as a fallback if the whole field is deleted from the patch. Where the two
+ * disagree, the patch wins.
  */
 export const DEFAULT_TOOL_BUILTIN_DISABLED: readonly string[] = []
 /**
- * 默认受保护名单（与 `cordis.patch.yml` 保持一致）。
+ * Default protected list (kept consistent with `cordis.patch.yml`).
  *
- * `subagent` 之所以在这里：它由 `tool-subagent` 的 **standing 形态**按 agent 注册
- * （`packages/subagent/tool-subagent/src/index.ts:654-683`：`candidate.ctx.inject(...)`
- * 把工具注册进 agent 自己的 ctx），因此落在 **own-layer**——`tools.view()` 不把
- * own 注册放进 `restrictableNames`、也不参与过滤（`packages/core/tools/src/index.ts:1204-1208`），
- * 于是 `restrict` 命名它会抛 `unknown global tool`，**无法从模型工具表移除**。
- * 既然藏不掉，就不该在能力管理页给一个「看起来能禁、其实只是调用被拒」的开关。
+ * Why `subagent` is here: it is registered per agent by `tool-subagent` in its **standing
+ * form** (`packages/subagent/tool-subagent/src/index.ts:654-683`: `candidate.ctx.inject(...)`
+ * registers the tool in the agent's own ctx), so it lands in the **own-layer** — `tools.view()`
+ * does not put own registrations into `restrictableNames` and does not filter them
+ * (`packages/core/tools/src/index.ts:1204-1208`), so `restrict` naming it throws
+ * `unknown global tool`, and it **cannot be removed from the model's tool list**.
+ * Since it cannot be hidden, the ability management page should not offer a switch that
+ * "looks disableable but only rejects calls".
  */
 export const DEFAULT_TOOL_NON_DISABLEABLE: readonly string[] = ['run_code', 'sandore_*', 'subagent']
 export const DEFAULT_SKILL_NON_DISABLEABLE: readonly string[] = [
@@ -73,7 +78,7 @@ export const DEFAULT_SKILL_NON_DISABLEABLE: readonly string[] = [
   'editing-cordis-compositions',
 ]
 
-/** 名单匹配器。 */
+/** List matcher. */
 export class Policy {
   readonly builtinTool: ReadonlySet<string>
   readonly toolNonDisableable: readonly string[]
@@ -85,24 +90,24 @@ export class Policy {
     this.skillNonDisableable = [...input.skillNonDisableable]
   }
 
-  /** 该工具是否**永不禁用**（同时意味着 restrict 不会命名它、UI 不下发它）。 */
+  /** Whether this tool is **never disabled** (also means restrict never names it and the UI never sends it). */
   toolProtected(name: string): boolean {
     if (HARD_RESERVED.has(name)) return true
     return matches(this.toolNonDisableable, name)
   }
 
-  /** 该 skill 是否永不禁用。 */
+  /** Whether this skill is never disabled. */
   skillProtected(name: string): boolean {
     return matches(this.skillNonDisableable, name)
   }
 
-  /** 内置禁用（开箱即禁，`enabled` 不能恢复）。 */
+  /** Built-in disabled (off out of the box; `enabled` cannot restore it). */
   isBuiltinDisabled(name: string): boolean {
     return this.builtinTool.has(name)
   }
 }
 
-/** `*` 结尾 = 前缀匹配；否则精确匹配。 */
+/** Trailing `*` = prefix match; otherwise exact match. */
 export function matches(patterns: readonly string[], name: string): boolean {
   for (const pattern of patterns) {
     if (pattern === name) return true
@@ -111,7 +116,7 @@ export function matches(patterns: readonly string[], name: string): boolean {
   return false
 }
 
-/** 把一份 kind 配置折叠成 `EffectiveGate`（只处理内置禁用与用户覆盖）。 */
+/** Fold a kind config into an `EffectiveGate` (handles built-in disabled and user overrides only). */
 export function buildEffective(kind: ReadonlyAbilityKindSettings, builtin: ReadonlySet<string>): EffectiveGate {
   const global = mergeLayer(builtin, kind.global, builtin)
   const workspaces = new Map<string, ReadonlySet<string>>()
@@ -121,7 +126,7 @@ export function buildEffective(kind: ReadonlyAbilityKindSettings, builtin: Reado
   return { global, workspaces }
 }
 
-/** 空的 gate（配置还没到的初始值）。 */
+/** Empty gate (the initial value before config arrives). */
 export function emptyGate(): EffectiveGate {
   return { global: new Set<string>(), workspaces: new Map<string, ReadonlySet<string>>() }
 }
@@ -130,26 +135,28 @@ function mergeLayer(base: ReadonlySet<string>, layer: ReadonlyAbilityLayer, buil
   const next = new Set(base)
   for (const name of layer.disabled) next.add(name)
   for (const name of layer.enabled) {
-    // 内置禁用不可被工作区「捞回」
+    // A built-in disabled item cannot be "rescued" by a workspace
     if (builtin.has(name)) continue
     next.delete(name)
   }
   return next
 }
 /**
- * 逐名降级地应用 `tools.restrict`，返回**藏不掉**的名字。
+ * Apply `tools.restrict` with per-name fallback and return the names that **cannot be hidden**.
  *
- * 为什么不能一次传整批：`restrict({ deny })` 只要有一个名字不在
- * `view(scope).restrictableNames` 里就**整体抛错**（`tools/src/index.ts:1114-1118`），
- * 而这个集合只含「继承层」的名字——agent 自己那一层注册的工具（`subagent`、
- * `subagent_fork` 这类按 agent 注册的）不在其中，虽然它们对模型可见、却无法被
- * restrict 摘掉。整批调用因此会被一个坏名字毒死，连能藏的也一起放弃。
+ * Why not pass the whole batch at once: `restrict({ deny })` **throws for the whole batch** if
+ * even one name is not in `view(scope).restrictableNames` (`tools/src/index.ts:1114-1118`), and
+ * that set contains only names from "inherited layers" — tools registered in the agent's own
+ * layer (per-agent registrations such as `subagent` and `subagent_fork`) are not in it; they are
+ * visible to the model but cannot be removed by restrict. A whole-batch call is therefore poisoned
+ * by one bad name and gives up even the ones that could be hidden.
  *
- * 策略：先整批试（常见情况一次成功、只留一条 restriction），失败再逐名重试。
- * 藏不掉的名字返回给调用方记日志——它们仍由 guard 在执行期拒绝。
- * @param restrict - 真正调用 `tools.restrict` 的薄封装（注入以便单测）
- * @param names - 目标 deny 名单
- * @returns 无法 restrict 的名字（已被 guard 兜底）
+ * Strategy: try the whole batch first (the common case succeeds in one call with one restriction),
+ * and retry per name on failure. Names that cannot be hidden are returned so the caller can log
+ * them — guard still rejects them at execution time.
+ * @param restrict - Thin wrapper that actually calls `tools.restrict` (injected for unit tests)
+ * @param names - Target deny list
+ * @returns Names that cannot be restricted (already covered by guard)
  */
 export function restrictWithFallback(
   restrict: (names: string[]) => void,
@@ -160,7 +167,7 @@ export function restrictWithFallback(
     restrict([...names])
     return []
   } catch {
-    // 整批被拒：逐名重试，能藏几个藏几个
+    // Whole batch rejected: retry per name, hiding as many as possible
   }
   const skipped: string[] = []
   for (const name of names) {
@@ -173,13 +180,14 @@ export function restrictWithFallback(
   return skipped
 }
 /**
- * 「藏不掉、只能拒」的工具该在系统提示词里怎么讲。
+ * How the system prompt should explain tools that are "cannot hide, only reject".
  *
- * 对应设计里的第三层兜底：`tools.restrict` 摘不掉 agent 自有层注册的工具
- * （`view()` 对 own 层不参与过滤），guard 会在执行期拒绝，但模型仍看得到
- * 工具定义、会白调一轮。这条提示紧跟工具描述之后，明确告诉它不要调。
- * @param names - 本次无法 restrict 的禁用工具名
- * @returns 提示段文本；名字为空时返回空串（调用方据此跳过注入）
+ * This is the design's third fallback layer: `tools.restrict` cannot remove tools registered in
+ * the agent's own layer (`view()` does not filter the own layer), so guard rejects them at
+ * execution time, but the model still sees the tool definition and wastes a round. This notice
+ * follows the tool descriptions and explicitly says not to call them.
+ * @param names - Disabled tool names that could not be restricted this time
+ * @returns Notice text; empty string when there are no names (the caller then skips injection)
  */
 export function disabledToolsNotice(names: readonly string[]): string {
   if (names.length === 0) return ''
@@ -188,15 +196,16 @@ export function disabledToolsNotice(names: readonly string[]): string {
     + 'If you need one of them, ask the user to enable it in Settings → 能力管理.'
 }
 /**
- * 从「禁用名单」里挑出**可以交给 `tools.restrict` 命名**的那些。
+ * Pick the entries from the deny list that **can be named to `tools.restrict`**.
  *
- * `universe` 必须传 **restrict 之前的全量快照**（`state.internalTools`），不能传
- * `tools.schemas(agent)` 的实时视图：旧 mask 的 `dispose()` 是异步的，刷新那一刻它
- * 通常还在生效，实时视图里看不到「上一轮已被隐藏的工具」，交集就会把它们漏掉，
- * 于是新一轮 mask 不含它们 —— 表现就是「先禁用 A 类、再禁用 B 类，A 类复活」。
- * @param denied - 目标禁用名单（已剔除受保护名字）
- * @param universe - restrict-free 的工具名全量
- * @returns 可命名的子集，保持 denied 的顺序
+ * `universe` must be the **full snapshot before restrict** (`state.internalTools`), not the live
+ * view from `tools.schemas(agent)`: the old mask's `dispose()` is asynchronous and is usually
+ * still in effect at refresh time, so tools hidden in the previous round are missing from the
+ * live view; the intersection would drop them and the new mask would not contain them — the
+ * symptom is "disable category A, then category B, and A comes back".
+ * @param denied - Target deny list (protected names already removed)
+ * @param universe - Full set of restrict-free tool names
+ * @returns The nameable subset, preserving the order of denied
  */
 export function knownDenied(
   denied: readonly string[],

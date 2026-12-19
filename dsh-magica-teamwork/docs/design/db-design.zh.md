@@ -58,10 +58,10 @@
 ### 1.2 连接初始化（每个连接开库后立刻执行，不可省）
 
 ```sql
-PRAGMA journal_mode = WAL;      -- 并发读 + 单写；文件库生效
-PRAGMA synchronous  = NORMAL;   -- WAL 下的合理取舍
-PRAGMA busy_timeout = 5000;     -- 遇到锁等 5s 而不是立刻 SQLITE_BUSY
-PRAGMA foreign_keys = ON;       -- 默认是 OFF！漏了级联就不生效
+PRAGMA journal_mode = WAL;      -- concurrent reads + single writer; effective for file-based DBs
+PRAGMA synchronous  = NORMAL;   -- reasonable tradeoff under WAL
+PRAGMA busy_timeout = 5000;     -- wait up to 5s on a lock instead of failing immediately with SQLITE_BUSY
+PRAGMA foreign_keys = ON;       -- defaults to OFF! Cascades won't work without it
 ```
 
 > `PRAGMA foreign_keys` 在事务内设置**无效**，只能在事务外设置。迁移脚本里不要依赖它。
@@ -252,7 +252,7 @@ account_token = SHA256( utf8( account_id + ":" + password ) )   → 小写 hex�
 
 ```sql
 BEGIN IMMEDIATE;
-  -- 单语句：把「数一下」放进 CASE 的子查询里，避免跨语句引用别名
+  -- single statement: put the count in a CASE subquery to avoid referencing aliases across statements
   INSERT INTO dsh_teamwork_account(account_id, display_name, account_token, global_role)
   SELECT ?, ?, ?,
          CASE WHEN (SELECT COUNT(*) FROM dsh_teamwork_account) = 0
@@ -377,7 +377,7 @@ COMMIT;
 （表示「在这个项目里能管成员」，见 §3.5）。两套枚举分属不同域，代码里必须分开声明：
 ```ts
 type GlobalRole  = 'administrator' | 'leader' | 'user'      // account.global_role
-type ProjectRole = 'owner' | 'manager' | 'member'           // project_member.role（见 §3.5）
+type ProjectRole = 'owner' | 'manager' | 'member'           // project_member.role (see §3.5)
 ```
 
 TS 下这是两个独立类型，跨域比较过不了编译；**禁止**把两个角色混进同一个变量或同一个判定函数。
@@ -385,7 +385,7 @@ TS 下这是两个独立类型，跨域比较过不了编译；**禁止**把两�
 
 文档里一律写「全局 `leader`」/「项目内 `manager`」，不混用。「项目 `owner`」指的是成员表的 `owner` 角色，不是全局角色。
 
-**刻意不加** `readonly` / `guest`：每加一个值，所有权限判定都要多一个分支，而内网场景用不到
+**刻意不加** `readonly` / `guest`：每加一个值，所有权限判定都要多一个分支，而私有网络场景用不到
 （要看只读，把人加进项目但不给管理权即可）。
 
 ### 3.4 `dsh_teamwork_project`（项目）
@@ -413,7 +413,7 @@ CONSTRAINT ck_tw_project_visibility CHECK (visibility IN ('public','private'))
 **`ProjectVo.owner` 变成派生字段**（接口形状不变，来源变了）：
 
 ```sql
--- 「负责人」= 成员表里 joined_at 最早的 owner；没有则 null
+-- "owner" = the owner with the earliest joined_at in the member table; null if none
 SELECT m.account_id
   FROM dsh_teamwork_project_member m
  WHERE m.project_id = ? AND m.role = 'owner'
@@ -448,7 +448,7 @@ SELECT m.account_id
 
 ```
 BEGIN IMMEDIATE;
-  SELECT COUNT(*) FROM dsh_teamwork_project_member WHERE project_id = ?;   -- 事务内取，防并发
+  SELECT COUNT(*) FROM dsh_teamwork_project_member WHERE project_id = ?;   -- read inside the transaction to avoid races
   if (visibility = 'private' && count >= 5) → 409 project_member_limit
   INSERT INTO dsh_teamwork_project_member(...);
 COMMIT;
@@ -492,7 +492,7 @@ COMMIT;
 
 ```sql
 CREATE UNIQUE INDEX uk_tw_member       ON dsh_teamwork_project_member(project_id, account_id);
--- 每个项目【恰好一个】owner（部分唯一索引，DB 强制）
+-- exactly one owner per project (partial unique index, enforced by the DB)
 CREATE UNIQUE INDEX uk_tw_member_owner ON dsh_teamwork_project_member(project_id) WHERE role = 'owner';
 CREATE INDEX        idx_tw_member_acct ON dsh_teamwork_project_member(account_id);
 CREATE INDEX        idx_tw_member_pid  ON dsh_teamwork_project_member(project_id);
@@ -534,10 +534,10 @@ CONSTRAINT ck_tw_member_role CHECK (role IN ('owner','manager','member'))
 
 ```sql
 BEGIN IMMEDIATE;
-  -- ① 先降旧 owner（否则新 owner 插入时两个 owner 同时存在 → UNIQUE 失败）
+  -- ① demote the old owner first (otherwise two owners coexist when the new one is inserted → UNIQUE failure)
   UPDATE dsh_teamwork_project_member SET role='manager', updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
    WHERE project_id=? AND role='owner' AND account_id<>?;
-  -- ② 再升新 owner（upsert，允许目标原来就是成员，也可能需要先插一行）
+  -- ② then promote the new owner (upsert; the target may already be a member, or a row may need inserting)
   INSERT INTO dsh_teamwork_project_member(project_id, account_id, role) VALUES(?,?,'owner')
   ON CONFLICT(project_id, account_id) DO UPDATE SET role='owner', updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now');
 COMMIT;
@@ -546,13 +546,13 @@ COMMIT;
 **加入成员 / 改角色（成员接口，只能 manager/member）**
 
 ```sql
--- role 只允许 'manager' / 'member'（'owner' 由 service 层拒绝）
+-- role accepts only 'manager' / 'member' ('owner' is rejected by the service layer)
 INSERT INTO dsh_teamwork_project_member(project_id, account_id, role)
 VALUES (?, ?, ?)
 ON CONFLICT(project_id, account_id) DO UPDATE SET
   role       = excluded.role,
   updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
--- 注意：ON CONFLICT 里【不改 joined_at】→ 移除后重新加入仍保留首次加入时间
+-- note: ON CONFLICT does not update joined_at → rejoining after removal keeps the first join time
 ```
 
 ### 3.6 `dsh_teamwork_device`（用户设备）
@@ -583,12 +583,12 @@ CONSTRAINT ck_tw_device_status CHECK (status IN ('active','inactive'))
 **全量同步（两条语句，必须同事务）**
 
 ```sql
--- ① 该账号全部设备先标 inactive（不删，留历史）
+-- ① mark all devices for this account inactive first (don't delete; keep history)
 UPDATE dsh_teamwork_device
    SET status = 'inactive', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
  WHERE account_id = ? AND status <> 'inactive';
 
--- ② 本次上报的设备 upsert 回 active（每 500 条一批）
+-- ② upsert the devices reported in this batch back to active (500 per batch)
 INSERT INTO dsh_teamwork_device(account_id, host, port, os, status, last_active_at)
 VALUES (?, ?, ?, ?, ?, 'active', strftime('%Y-%m-%dT%H:%M:%fZ','now')), ...
 ON CONFLICT(account_id, host, port) DO UPDATE SET
@@ -615,15 +615,15 @@ ON CONFLICT(account_id, host, port) DO UPDATE SET
 | 9 | `updated_at` | TEXT | 否 | `now` | |
 
 ```sql
--- 两条部分唯一索引：index 行 workspace_id 是 NULL，NULL 互不相等，单条索引管不住
+-- two partial unique indexes: index rows have workspace_id NULL, and NULLs are distinct, so one index can't cover both
 CREATE UNIQUE INDEX uk_tw_ws_portal ON dsh_teamwork_device_workspace(account_id, instance, workspace_id)
   WHERE workspace_id IS NOT NULL;
 CREATE UNIQUE INDEX uk_tw_ws_index  ON dsh_teamwork_device_workspace(account_id, instance)
   WHERE workspace_id IS NULL;
 
--- 复合索引的最左前缀已覆盖「按 account_id 查」，所以【不再单独建 idx_tw_ws_acct】（实测白建）
+-- the composite index's leftmost prefix already covers lookups by account_id, so no separate idx_tw_ws_acct (measured: never used)
 CREATE INDEX idx_tw_ws_acct_instance ON dsh_teamwork_device_workspace(account_id, instance);
--- 只服务 cwd 的【精确/范围】查询；LIKE '%x%' 与 LIKE 'x%' 都用不上它（实测 SCAN）
+-- serves only exact/range cwd queries; LIKE '%x%' and LIKE 'x%' cannot use it (measured: SCAN)
 CREATE INDEX idx_tw_ws_cwd           ON dsh_teamwork_device_workspace(cwd);
 
 CONSTRAINT ck_tw_ws_type CHECK (type IN ('index','portal'))
@@ -636,13 +636,13 @@ CONSTRAINT ck_tw_ws_shape CHECK (
 **upsert（两种形状各一条，实测幂等）**
 
 ```sql
--- index：同一实例重复上报只刷新 detail
+-- index: repeated reports for the same instance only refresh detail
 INSERT INTO dsh_teamwork_device_workspace(account_id, instance, workspace_id, cwd, type, detail)
 VALUES (?, ?, NULL, NULL, 'index', ?)
 ON CONFLICT(account_id, instance) WHERE workspace_id IS NULL
 DO UPDATE SET detail = excluded.detail, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
 
--- portal：按 (账号, 实例, 工作区) 刷新 cwd + detail
+-- portal: refresh cwd + detail by (account, instance, workspace)
 INSERT INTO dsh_teamwork_device_workspace(account_id, instance, workspace_id, cwd, type, detail)
 VALUES (?, ?, ?, ?, 'portal', ?)
 ON CONFLICT(account_id, instance, workspace_id) WHERE workspace_id IS NOT NULL
@@ -696,7 +696,7 @@ CREATE INDEX idx_tw_issue_assigner_task     ON dsh_teamwork_issue(assigner_task)
 CREATE INDEX idx_tw_issue_assignee_task     ON dsh_teamwork_issue(assignee_task);
 CREATE INDEX idx_tw_issue_status            ON dsh_teamwork_issue(status);
 CREATE INDEX idx_tw_issue_source            ON dsh_teamwork_issue(source);
--- 项目归属：复合索引（过滤 + 排序一次走完）
+-- project ownership: composite index (filter + sort in one pass)
 CREATE INDEX idx_tw_issue_project ON dsh_teamwork_issue(project_id, created_at DESC);
 
 CONSTRAINT ck_tw_issue_id_len  CHECK (length(issue_id) BETWEEN 1 AND 100)
@@ -736,7 +736,7 @@ CREATE INDEX idx_tw_attachment_issue      ON dsh_teamwork_issue_attachment(issue
 CREATE INDEX idx_tw_attachment_issue_type ON dsh_teamwork_issue_attachment(issue_id, type);
 CONSTRAINT ck_tw_attachment_type CHECK (type IN ('assigner','assignee'))
 
--- upsert：description 传空保留原值
+-- upsert: an empty description keeps the existing value
 INSERT INTO dsh_teamwork_issue_attachment(issue_id, file_id, file_name, type, description)
 VALUES (?,?,?,?,?)
 ON CONFLICT(issue_id, file_id) DO UPDATE SET
@@ -768,16 +768,16 @@ CREATE UNIQUE INDEX uk_tw_comment_id ON dsh_teamwork_issue_comment(comment_id);
 CREATE INDEX idx_tw_comment_issue    ON dsh_teamwork_issue_comment(issue_id);
 CONSTRAINT ck_tw_comment_content CHECK (length(content) >= 1)
 
--- 幂等插入：重复 comment_id 返回 0 行
+-- idempotent insert: a duplicate comment_id returns 0 rows
 INSERT INTO dsh_teamwork_issue_comment(comment_id, issue_id, author, content,
                                        comment_role, comment_author_type, comment_at)
 VALUES (?,?,?,?,?,?,COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')))
 ON CONFLICT(comment_id) DO NOTHING;
 
--- 增量：主键范围扫，与表总量无关（游标必须用 id，不能用 comment_at/created_at）
+-- incremental: primary-key range scan, independent of table size (cursor must use id, not comment_at/created_at)
 SELECT * FROM dsh_teamwork_issue_comment WHERE id > ? ORDER BY id ASC LIMIT ?;
 
--- 游标初始化
+-- cursor initialization
 SELECT COALESCE(MAX(id), 0) AS maxId FROM dsh_teamwork_issue_comment;
 ```
 
@@ -796,7 +796,7 @@ SELECT COALESCE(MAX(id), 0) AS maxId FROM dsh_teamwork_issue_comment;
 
 ```sql
 CREATE UNIQUE INDEX uk_tw_source_code ON dsh_teamwork_issue_source(code);
--- 格式：只允许小写字母与小写中划线，且不能以 - 开头/结尾、不能出现 --
+-- format: lowercase letters and hyphens only; cannot start/end with - or contain --
 CONSTRAINT ck_tw_source_code CHECK (
      length(code) BETWEEN 1 AND 64
  AND code NOT GLOB '*[^a-z-]*'
@@ -805,7 +805,7 @@ CONSTRAINT ck_tw_source_code CHECK (
  AND code NOT GLOB '*--*'
 )
 
--- 批量注册：先按 code 去重（保留最后一条），再分批 upsert
+-- bulk registration: dedupe by code first (keep the last one), then upsert in batches
 INSERT INTO dsh_teamwork_issue_source(code, description, plugin_name) VALUES (?,?,?), ...
 ON CONFLICT(code) DO UPDATE SET
   description = COALESCE(excluded.description, description),
@@ -833,9 +833,9 @@ ON CONFLICT(code) DO UPDATE SET
 
 ```sql
 -- dsh-teamwork · 001_init.sql
--- 目标：SQLite >= 3.35（依赖 RETURNING 与部分唯一索引）
--- 约定：所有时间列为 TEXT，UTC ISO-8601 毫秒；所有索引显式命名
--- 执行：BEGIN IMMEDIATE; <本文件>; PRAGMA user_version = 1; COMMIT;
+-- target: SQLite >= 3.35 (relies on RETURNING and partial unique indexes)
+-- conventions: all time columns are TEXT, UTC ISO-8601 milliseconds; all indexes explicitly named
+-- execution: BEGIN IMMEDIATE; <this file>; PRAGMA user_version = 1; COMMIT;
 
 CREATE TABLE dsh_teamwork_account (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -884,7 +884,7 @@ CREATE TABLE dsh_teamwork_project_member (
   CONSTRAINT ck_tw_member_role CHECK (role IN ('owner','manager','member'))
 );
 CREATE UNIQUE INDEX uk_tw_member       ON dsh_teamwork_project_member(project_id, account_id);
--- 每个项目【恰好一个】owner（部分唯一索引，DB 强制）
+-- exactly one owner per project (partial unique index, enforced by the DB)
 CREATE UNIQUE INDEX uk_tw_member_owner ON dsh_teamwork_project_member(project_id) WHERE role = 'owner';
 CREATE INDEX        idx_tw_member_acct ON dsh_teamwork_project_member(account_id);
 CREATE INDEX        idx_tw_member_pid  ON dsh_teamwork_project_member(project_id);
@@ -1136,58 +1136,58 @@ PRAGMA user_version = 1;
 ## 9. 常用查询
 
 ```sql
--- 1) 拉待认领（跨实例轮询，本人）
+-- 1) pull pending claims (cross-instance polling, own account)
 SELECT * FROM dsh_teamwork_issue
  WHERE assignee = ? AND status = 'pending'
  ORDER BY created_at ASC LIMIT 50;
 
--- 2) 某实例手上的活
+-- 2) work held by an instance
 SELECT * FROM dsh_teamwork_issue
  WHERE assignee_instance = ? AND status IN ('accepted','routing','running')
  ORDER BY updated_at DESC;
 
--- 3) 我的全部 issue（按 token 身份：assignee 或 assigner）
+-- 3) all my issues (by token identity: assignee or assigner)
 SELECT * FROM dsh_teamwork_issue
  WHERE (assignee = ? OR assigner = ?) AND (? IS NULL OR status = ?)
  ORDER BY created_at DESC LIMIT ? OFFSET ?;
 
--- 4) 某项目下的 issue（project_id 复合索引）
+-- 4) issues under a project (project_id composite index)
 SELECT * FROM dsh_teamwork_issue
  WHERE project_id = ?
  ORDER BY created_at DESC LIMIT ? OFFSET ?;
 
--- 5) 血缘反查
-SELECT * FROM dsh_teamwork_issue WHERE assigner_task = ?;   -- 某 task 拆出的 issue
-SELECT * FROM dsh_teamwork_issue WHERE assignee_task = ?;   -- 某 task 由哪条 issue 转换
+-- 5) reverse lineage lookup
+SELECT * FROM dsh_teamwork_issue WHERE assigner_task = ?;   -- issues split out of a task
+SELECT * FROM dsh_teamwork_issue WHERE assignee_task = ?;   -- which issue a task was converted from
 
--- 6) 评论增量 + 游标
+-- 6) comment increments + cursor
 SELECT * FROM dsh_teamwork_issue_comment WHERE id > ? ORDER BY id ASC LIMIT ?;
 SELECT COALESCE(MAX(id), 0) AS maxId FROM dsh_teamwork_issue_comment;
 
--- 7) 我参与的项目 + 成员数
+-- 7) projects I'm in + member count
 SELECT p.*, (SELECT COUNT(*) FROM dsh_teamwork_project_member m WHERE m.project_id = p.id) AS member_count
   FROM dsh_teamwork_project p
  WHERE p.id IN (SELECT project_id FROM dsh_teamwork_project_member WHERE account_id = ?)
  ORDER BY p.updated_at DESC;
 
--- 8) 我在线设备 / 历史设备
+-- 8) my online devices / device history
 SELECT * FROM dsh_teamwork_device WHERE account_id = ? AND status = 'active' ORDER BY last_active_at DESC;
 SELECT * FROM dsh_teamwork_device WHERE account_id = ? ORDER BY status, id;
 
--- 9) 跨实例找项目所在工作区（分发前）
+-- 9) locate a project's workspace across instances (before dispatch)
 SELECT account_id, instance, workspace_id, cwd
   FROM dsh_teamwork_device_workspace
- WHERE cwd = ? AND type = 'portal';   -- 精确匹配（走索引）；前缀用 cwd >= ? AND cwd < ?
+ WHERE cwd = ? AND type = 'portal';   -- exact match (uses index); prefix uses cwd >= ? AND cwd < ?
 
--- 10) 某实例的项目索引
+-- 10) project index for an instance
 SELECT * FROM dsh_teamwork_device_workspace
  WHERE account_id = ? AND instance = ? AND workspace_id IS NULL;
 
--- 11) 权限判定（最热）
+-- 11) permission checks (hottest path)
 SELECT role FROM dsh_teamwork_project_member WHERE project_id = ? AND account_id = ?;
 SELECT global_role FROM dsh_teamwork_account WHERE account_id = ?;
 
--- 12) 自检
+-- 12) self-check
 SELECT status, COUNT(*) FROM dsh_teamwork_issue GROUP BY status ORDER BY 2 DESC;
 SELECT global_role, COUNT(*) FROM dsh_teamwork_account GROUP BY global_role;
 SELECT code,   COUNT(*) FROM dsh_teamwork_issue_source GROUP BY code;

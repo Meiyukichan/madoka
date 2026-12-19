@@ -1,11 +1,11 @@
 /**
- * 把共享库里由 IM 桥创建的 issue 全部推到终态（默认 `abandoned`），让下一次消息重新建单。
+ * Push every IM-bridge-created issue in the shared library to a terminal state (default `abandoned`) so the next message creates a new one.
  *
- * 用法：
+ * Usage:
  *   node tools/archive-issues.mjs [--status abandoned|success] [--source im] [--dry]
  *
- * 注意：这些 issue 属于共享库（teamwork 服务），与 castboard 的租约无关；
- * 但写完 castboard 会同步到它的投影里，UI 上就出现在“历史/终态”分组。
+ * Note: these issues belong to the shared library (teamwork service) and are unrelated to castboard's lease;
+ * but writes sync into castboard's projection, so they show up under the "history/terminal" group in the UI.
  */
 const { CastboardClient } = await import('file:///D:/project-code/llm/madoka/dsh-magica-teamwork/lib/index.js')
 

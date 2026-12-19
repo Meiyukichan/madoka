@@ -7,8 +7,8 @@
 SDK **只认 HTTP**：
 
 ```text
-POST /dsh-teamwork/v1/auth/token     # 账号 + 长期凭据 → 一组请求 headers
-POST /dsh-teamwork/v1/auth/logout    # 带当前 headers，服务端自行撤销
+POST /dsh-teamwork/v1/auth/token     # account + long-lived credential → a set of request headers
+POST /dsh-teamwork/v1/auth/logout    # with the current headers; the server revokes on its own
 ```
 
 SDK 不关心 JWT、header 名字、企业 IdP。企业部署自己的 teamwork 服务时，只要满足本协议（以及其余业务端点）即可，不需要实现样例服务的 TypeScript `AuthProvider`。

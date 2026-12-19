@@ -1,18 +1,18 @@
 /**
- * 到达秩序：飞书长连接是「尽力送达」，不保证时效也不保证顺序。
+ * Arrival order: Feishu long connections are "best effort" and guarantee neither timeliness nor order.
  *
- * 实测：带附件的消息会晚到几分钟，而且**乱序**（后发的先到）。这个模块负责三件事——
+ * Observed: messages with attachments can arrive minutes late, and **out of order** (later messages first). This module does three things:
  *
- * 1. **检测**：用飞书的 `create_time`（用户发出时间）对比到达时间，算出这条晚了多久；
- * 2. **标记**：晚到的消息在正文前加一行中英对照的说明，让助手与用户都知道它是旧的；
- * 3. **补漏**：每收到一条消息就回头拉该会话最近几分钟的历史，把「发出更早、却还没到」的
- *    消息按时间顺序补进来，而不是干等飞书把它推过来。
+ * 1. **Detect**: compare the Feishu `create_time` (when the user sent it) with the arrival time to compute how late the message is;
+ * 2. **Mark**: prepend a Chinese/English note to late messages so both the assistant and the user know the message is old;
+ * 3. **Backfill**: on every received message, fetch the chat's recent history and pull in messages that "were sent earlier but have not arrived yet"
+ *    in chronological order, instead of waiting for Feishu to push them.
  *
- * 设计约束：
- * - 去重交给下游（imp 按 `msgId` 去重），所以重叠拉取是安全的；
- * - 补漏只补**用户**发的消息，且只补「发出时间早于当前这条」的，避免把之后的消息提前拉进来
- *   打乱顺序；
- * - 所有网络调用失败都只记日志，绝不影响当前这条消息的处理。
+ * Design constraints:
+ * - Deduplication is handled downstream (imp dedupes by `msgId`), so overlapping fetches are safe;
+ * - Backfill only pulls **user** messages, and only those "sent before the current message", so later messages are not pulled in early and
+ *   out of order;
+ * - Every network failure is only logged and never affects processing of the current message.
  *
  * @module dsh-magica-imp-lark/lark/arrival
  */
@@ -20,10 +20,10 @@ import type { LarkClient } from './client.ts'
 import { listChatHistory } from './history.ts'
 import type { LarkInboundMessage } from './normalize.ts'
 
-/** 晚到超过这个时长就算「延迟消息」。 */
+/** Messages later than this threshold count as "delayed". */
 export const DELAY_THRESHOLD_MS = 10_000
 
-/** 回头补漏的时间窗口：只看当前这条之前这么久以内的消息。 */
+/** Backfill window: only look at messages from this long before the current one. */
 export const BACKFILL_WINDOW_MS = 10 * 60_000
 
 export interface ArrivalOptions {
@@ -31,24 +31,24 @@ export interface ArrivalOptions {
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
 }
 
-/** 一条消息的到达分析结果。 */
+/** Arrival analysis result for one message. */
 export interface Arrival {
-  /** 晚到了多久（毫秒）；准时为 0。 */
+  /** How late it arrived (ms); 0 when on time. */
   readonly delayMs: number
-  /** 是否算延迟消息。 */
+  /** Whether it counts as a delayed message. */
   readonly delayed: boolean
 }
 
 /**
- * 判断一条消息是不是晚到的。
+ * Determine whether a message arrived late.
  *
- * @param message - 入向消息（`at` 是飞书记的发出时间）。
- * @param options - 时钟与日志。
- * @returns 到达分析。
+ * @param message - Inbound message (`at` is the send time recorded by Feishu).
+ * @param options - Clock and logger.
+ * @returns Arrival analysis.
  */
 export function analyzeArrival(message: LarkInboundMessage, options: ArrivalOptions = {}): Arrival {
   const now = (options.now ?? Date.now)()
-  // 没有发出时间就无法判断，按准时处理（不要凭空标一条「延迟」）。
+  // Without a send time we cannot tell, so treat it as on time (never invent a "delayed" mark).
   if (message.at === undefined || !Number.isFinite(message.at) || message.at <= 0) {
     return { delayMs: 0, delayed: false }
   }
@@ -58,19 +58,19 @@ export function analyzeArrival(message: LarkInboundMessage, options: ArrivalOpti
 
 const pad = (value: number): string => String(value).padStart(2, '0')
 
-/** `HH:mm:ss`（本地时区）。 */
+/** `HH:mm:ss` (local time zone). */
 export function clockOf(ms: number): string {
   const date = new Date(ms)
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
 /**
- * 给晚到的消息加一行说明（中英对照，放在正文最前面）。
+ * Prepend a note to a late message (Chinese/English, at the very start of the body).
  *
- * @param message - 入向消息。
- * @param arrival - 到达分析。
- * @param receivedAt - 到达时间（毫秒）。
- * @returns 加了说明的新消息；准时到达的原样返回。
+ * @param message - Inbound message.
+ * @param arrival - Arrival analysis.
+ * @param receivedAt - Arrival time (ms).
+ * @returns A new message with the note; messages on time are returned unchanged.
  */
 export function markDelayed(
   message: LarkInboundMessage,
@@ -88,21 +88,21 @@ export function markDelayed(
 }
 
 export interface BackfillResult {
-  /** 补进来的消息数。 */
+  /** Number of messages recovered. */
   readonly recovered: number
 }
 
 /**
- * 回头补漏：拉该会话最近一段历史，把「发出时间早于 `before`、且还没进过系统」的消息
- * 按时间顺序交给 `ingest`。
+ * Backfill: fetch the chat's recent history and hand messages "sent before `before` and not yet seen"
+ * to `ingest` in chronological order.
  *
- * @param client - 飞书客户端。
- * @param chatId - 会话 id。
- * @param before - 当前这条消息（只补它之前的）。
- * @param seen - 已知消息 id 的判断（由调用方持有）。
- * @param ingest - 补进来的消息走这里（与正常消息同一条路）。
- * @param options - 时钟与日志。
- * @returns 补了多少条。
+ * @param client - Feishu client.
+ * @param chatId - Chat id.
+ * @param before - The current message (only backfill messages before it).
+ * @param seen - Predicate for already-known message ids (held by the caller).
+ * @param ingest - Backfilled messages go here (same path as normal messages).
+ * @param options - Clock and logger.
+ * @returns How many messages were recovered.
  */
 export async function backfillArrival(
   client: LarkClient,
@@ -123,7 +123,7 @@ export async function backfillArrival(
   }
   let recovered = 0
   for (const item of history) {
-    // 只补「发出更早」的：之后的消息让飞书自己按顺序推，不要在这里提前拉进来。
+    // Only backfill messages sent earlier: let Feishu push later ones in order; do not pull them in early here.
     if (item.at === undefined || before.at === undefined || item.at >= before.at) continue
     if (seen(item.messageId)) continue
     await ingest(item)

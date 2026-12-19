@@ -1,8 +1,8 @@
 /**
- * 设置页用 HTTP API：真实读取/修改 lark 应用状态（多助手）。
+ * HTTP API for the settings page: read/modify real lark app state (multiple assistants).
  *
- * 挂载：`ctx.webServer.register({ kind: 'prefix', path: '/lark-api' })`。
- * 浏览器同源请求自带 cookie，无需额外鉴权。
+ * Mounted via: `ctx.webServer.register({ kind: 'prefix', path: '/lark-api' })`.
+ * Same-origin browser requests carry cookies, so no extra auth is needed.
  *
  * @module dsh-magica-imp-lark/http/api
  */
@@ -19,7 +19,7 @@ export interface ApiProfile {
   readonly skills: readonly { readonly name: string; readonly description: string }[]
 }
 
-/** 助手设定的读写一律走 imp（§4.5）；lark 不自己存一份。 */
+/** Assistant profiles are always read/written through imp (§4.5); lark keeps no copy. */
 export interface ApiProfileFace {
   read(impAppId: string): ApiProfile | undefined
   update(
@@ -34,7 +34,7 @@ export interface ApiDeps {
   readonly runtime: LarkRuntime
   readonly registrar: AppRegistrar
   readonly profiles?: ApiProfileFace
-  /** 开发用：`POST /dev/inject` 把一条入向消息喂给 ingest（缺省关闭）。 */
+  /** Dev only: `POST /dev/inject` feeds an inbound message to ingest (off by default). */
   readonly devInject?: boolean
   readonly inject?: (input: {
     readonly appId?: string
@@ -44,10 +44,10 @@ export interface ApiDeps {
     readonly messageId?: string
     readonly senderId?: string
     readonly senderName?: string
-    /** 开发用：本地已下载好的附件（跳过飞书下载）。 */
+    /** Dev only: attachment already downloaded locally (skip the Feishu download). */
     readonly attachments?: readonly { readonly kind: 'image' | 'file'; readonly path: string; readonly name?: string }[]
   }) => Promise<{ ok: boolean; error?: string; trackId?: string; duplicate?: boolean }>
-  /** 开发用：模拟卡片点击。 */
+  /** Dev only: simulate a card click. */
   readonly cardAction?: (input: { appId?: string; payload: unknown }) => Promise<Record<string, unknown> | undefined>
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
   readonly bindAssistant?: (appId: string, chatId: string) => Promise<{ ok: boolean; trackId?: string; error?: string }>
@@ -101,7 +101,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         deps.apps.setAllowlist(appId, ids)
         return send(res, 200, { ok: true, state: await state(deps) })
       }
-      // 用户确认「白名单为空 = 任意飞书用户都能驱动本机 Agent」；确认前空名单不放行。
+      // User acknowledges that an empty allowlist lets any Feishu user drive the local Agent; an empty list stays blocked until then.
       if (method === 'POST' && path.endsWith('/acknowledge')) {
         if (appId === undefined) return send(res, 404, { ok: false, error: 'no-app' })
         if (deps.apps.get(appId) === undefined) return send(res, 404, { ok: false, error: 'app-not-found' })
@@ -137,7 +137,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
           ...(typeof body['name'] === 'string' && body['name'].trim() !== '' ? { name: body['name'].trim() } : {}),
           ...(typeof body['persona'] === 'string' ? { persona: body['persona'] } : {}),
           ...(Array.isArray(body['skills']) ? { skills: skillsOf(body['skills']) } : {}),
-          // 创建向导里选「所有人可用」才传 true；缺省表示只用白名单。
+          // Only true when "open to everyone" is picked in the creation wizard; default means allowlist only.
           openToEveryone: body['openToEveryone'] === true,
         })
         return send(res, 200, { ok: true, ...snapshot })
@@ -160,7 +160,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         }
         return send(res, 400, { ok: false, error: 'unknown-action' })
       }
-      // 开发用：脚本把一条入向消息喂给 lark（与飞书推送同一条 ingest 链路）。
+      // Dev only: a script feeds an inbound message to lark (same ingest pipeline as Feishu push).
       if (method === 'POST' && path.endsWith('/dev/inject')) {
         if (deps.devInject !== true || deps.inject === undefined) {
           return send(res, 404, { ok: false, error: 'dev-inject-disabled' })
@@ -181,7 +181,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         })
         return send(res, result.ok ? 200 : 500, result)
       }
-      // 开发用：模拟一次飞书卡片点击（走与真实回调完全相同的 `handleCardAction`）。
+      // Dev only: simulate a Feishu card click (same `handleCardAction` as a real callback).
       if (method === 'POST' && path.endsWith('/dev/card')) {
         if (deps.devInject !== true || deps.cardAction === undefined) {
           return send(res, 404, { ok: false, error: 'dev-card-disabled' })
@@ -223,8 +223,8 @@ async function state(deps: ApiDeps): Promise<Record<string, unknown>> {
 }
 
 /**
- * 技能带描述一起存：设置页列出技能时已经有 description，创建/更新助手时原样写入 `skills.json`。
- * 旧客户端可能仍只传名字，那种情况描述留空。
+ * Skills are stored together with their descriptions: the settings page already has descriptions when listing skills, so create/update writes them into `skills.json` as-is.
+ * Old clients may still send only the name; in that case the description is left empty.
  */
 export function skillsOf(value: readonly unknown[]): { name: string; description: string }[] {
   return value

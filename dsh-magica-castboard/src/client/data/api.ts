@@ -1,15 +1,15 @@
 /**
- * 传输层：路径前缀、信封拆包、超时与可读错误。
+ * Transport layer: path prefix, envelope unwrapping, timeouts, and readable errors.
  *
  * @module dsh-magica-castboard/client/data/api
  */
 
 import { ROUTE_PREFIX } from '../../shared/wire.ts'
 
-/** 接口前缀（与 host 共用同一个常量）。 */
+/** API prefix (shared with the host). */
 export const BASE = ROUTE_PREFIX
 
-/** 请求失败（带稳定错误码）。 */
+/** Request failure (with a stable error code). */
 export class ApiError extends Error {
   readonly code: string
   readonly status: number
@@ -46,7 +46,7 @@ async function unwrap<T>(pending: Promise<Response>): Promise<T> {
   return envelope.value as T
 }
 
-/** GET 一条。 */
+/** GET one resource. */
 export function apiGet<T>(path: string): Promise<T> {
   return unwrap<T>(fetch(`${BASE}${path}`, {
     headers: { accept: 'application/json' },
@@ -54,7 +54,7 @@ export function apiGet<T>(path: string): Promise<T> {
   }))
 }
 
-/** POST 一条（无 body 时发 `{}`）。 */
+/** POST one resource (sends `{}` when there is no body). */
 export function apiPost<T>(path: string, body?: unknown): Promise<T> {
   return unwrap<T>(fetch(`${BASE}${path}`, {
     method: 'POST',

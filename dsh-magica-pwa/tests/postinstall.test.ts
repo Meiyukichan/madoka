@@ -39,7 +39,7 @@ test('postinstall: 桌面没有 exe 时复制过去；已存在则跳过；源�
 test('postinstall: 写文件失败时返回 failed 而不抛错', () => {
   const { root, source } = setup()
   try {
-    // 目标桌面路径指向一个已存在的“文件”，复制必然失败。
+    // The desktop target path points at an existing "file", so the copy must fail.
     const bogusDesktop = join(root, 'not-a-dir')
     writeFileSync(bogusDesktop, 'x')
     const result = ensureDesktopExe({ source, desktopCandidates: [bogusDesktop] })

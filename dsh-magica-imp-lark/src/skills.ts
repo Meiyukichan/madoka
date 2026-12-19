@@ -1,7 +1,7 @@
 /**
- * 技能目录扫描：设置页没有会话/工作区 scope，`ctx.skills.list()` 只能看到全局层。
- * 这里补扫常见的技能根目录，把 `SKILL.md` 的 name/description 读出来，
- * 与注册表结果合并去重（注册表优先）。
+ * Skill directory scanning: the settings page has no session/workspace scope, so `ctx.skills.list()` only sees the global layer.
+ * This scans common skill roots, reads name/description from `SKILL.md`,
+ * and merges them with registry results, deduplicated (registry wins).
  *
  * @module dsh-magica-imp-lark/skills
  */
@@ -15,7 +15,7 @@ export interface SkillInfo {
   readonly source: 'registry' | 'filesystem'
 }
 
-/** 解析 SKILL.md 顶部的 YAML frontmatter（只取 name / description）。 */
+/** Parse the YAML frontmatter at the top of SKILL.md (only name / description). */
 export function parseFrontmatter(text: string): { name?: string; description?: string } {
   if (!text.startsWith('---')) return {}
   const end = text.indexOf('\n---', 3)
@@ -36,7 +36,7 @@ export function parseFrontmatter(text: string): { name?: string; description?: s
   return result
 }
 
-/** 找一个目录下所有 `<dir>/<skill>/SKILL.md`。 */
+/** Find every `<dir>/<skill>/SKILL.md` under a directory. */
 export function scanSkillDir(dir: string): SkillInfo[] {
   if (!existsSync(dir)) return []
   const out: SkillInfo[] = []
@@ -57,13 +57,13 @@ export function scanSkillDir(dir: string): SkillInfo[] {
         source: 'filesystem',
       })
     } catch {
-      // 单个技能坏掉不影响整表
+      // One broken skill does not affect the whole list
     }
   }
   return out
 }
 
-/** 常见技能根目录（项目 + 用户）。 */
+/** Common skill roots (project + user). */
 export function skillRoots(cwd: string | undefined): string[] {
   const roots: string[] = []
   if (cwd !== undefined && cwd !== '') {

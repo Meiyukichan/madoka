@@ -1,4 +1,4 @@
-/** 类型检查：源码 + 测试 + 脚本。 */
+/** Typecheck: source + tests + scripts. */
 import { spawnSync } from 'node:child_process'
 
 import { PKG_ROOT, tscBin } from './deps.mjs'

@@ -1,7 +1,7 @@
 /**
- * 飞书事件 → 内部消息模型。
+ * Feishu events → internal message model.
  *
- * 只依赖事件体本身，不碰网络与存储，便于单测。
+ * Depends only on the event payload itself, with no network or storage access, for easy unit testing.
  *
  * @module dsh-magica-imp-lark/lark/normalize
  */
@@ -10,7 +10,7 @@ export type LarkChatType = 'p2p' | 'group'
 
 export interface LarkAttachmentRef {
   readonly kind: 'image' | 'file'
-  /** 图片的 image_key 或文件的 file_key。 */
+  /** Image's image_key or file's file_key. */
   readonly key: string
   readonly name?: string
 }
@@ -30,17 +30,17 @@ export interface LarkInboundMessage {
   /** Per-app `open_id`, kept only for APIs that require it (contact lookup, @mentions). */
   readonly senderOpenId?: string
   /**
-   * 发送者类型：`user` 或 `bot`。
+   * Sender type: `user` or `bot`.
    *
-   * 事件体里是 `sender.sender_type`，值是 `user` / `bot`（历史接口用的是 `app`）。
-   * 用来剔除「自己发的」消息——同一个群里其他机器人的消息要照常收下。
+   * In event payloads this is `sender.sender_type` with values `user` / `bot` (the history API uses `app`).
+   * Used to filter out messages "we sent" — messages from other bots in the same group are still accepted.
    */
   readonly senderType?: 'user' | 'bot'
   readonly senderName?: string
   readonly text: string
   readonly attachments: readonly LarkAttachmentRef[]
   readonly mentions: readonly { readonly key: string; readonly id?: string; readonly name?: string }[]
-  /** 平台时间戳（毫秒）；历史回填与去重游标都用它。 */
+  /** Platform timestamp (ms); used by history backfill and the dedupe cursor. */
   readonly at?: number
 }
 
@@ -50,7 +50,7 @@ export interface LarkMention {
   readonly name?: string
 }
 
-/** 把 `@_user_N` 与 `<at>` 统一成 `@名字`。 */
+/** Normalize both `@_user_N` and `<at>` to `@name`. */
 export function renderMentions(text: string, mentions: readonly LarkMention[] = []): string {
   const nameOf = (key: string): string => {
     const hit = mentions.find(item => item.key === key)
@@ -71,12 +71,12 @@ interface MessagePayload {
     readonly message_type?: string
     readonly content?: string
     readonly mentions?: readonly LarkMention[]
-    /** 事件体里没有；历史接口用 create_time（毫秒字符串）。 */
+    /** Absent from event payloads; the history API uses create_time (millisecond string). */
     readonly create_time?: string
   }
   readonly sender?: {
     readonly sender_id?: { readonly open_id?: string; readonly union_id?: string; readonly user_id?: string }
-    /** `user` / `bot`（事件体）；历史接口给的是 `user` / `app`。 */
+    /** `user` / `bot` (event payload); the history API gives `user` / `app`. */
     readonly sender_type?: string
   }
 }
@@ -89,7 +89,7 @@ interface ContentJson {
   readonly image_key?: string
   readonly file_key?: string
   readonly file_name?: string
-  /** 语音 / 视频的时长（毫秒）。 */
+  /** Audio/video duration (ms). */
   readonly duration?: number
 }
 
@@ -141,7 +141,7 @@ function parseContent(content: string | undefined): ContentJson {
   }
 }
 
-/** 语音 / 视频的时长标注：`2000` → ` 2 秒`；缺失或非法时为空串。 */
+/** Audio/video duration suffix: `2000` → ` 2 秒`; empty string when missing or invalid. */
 function durationSuffix(duration: number | undefined): string {
   const ms = Number(duration)
   if (!Number.isFinite(ms) || ms <= 0) return ''
@@ -164,8 +164,8 @@ function textOf(content: ContentJson, messageType: string, mentions: readonly La
     }
     return renderMentions(lines.join('\n'), mentions)
   }
-  // 语音 / 视频没有正文：留一行说明，否则这条消息会变成一条空评论，模型看不出用户发过东西。
-  // 内容本身随附件一起下载，交给下游（子 issue）处理。
+  // Audio/video have no text: leave a one-line note, otherwise the message becomes an empty comment and the model cannot tell the user sent something.
+  // The content itself downloads as an attachment and is handled downstream (child issue).
   if (messageType === 'audio') return `[语音${durationSuffix(content.duration)}]`
   if (messageType === 'media') return `[视频${durationSuffix(content.duration)}]`
   if (typeof content.title === 'string') return renderMentions(content.title, mentions)
@@ -173,7 +173,7 @@ function textOf(content: ContentJson, messageType: string, mentions: readonly La
 }
 
 function senderTypeOf(raw: string | undefined): 'user' | 'bot' | undefined {
-  // 事件体是 `user` / `bot`；历史接口是 `user` / `app`。两种来源都归一到这里。
+  // Event payloads use `user` / `bot`; the history API uses `user` / `app`. Both sources normalize here.
   if (raw === 'user') return 'user'
   if (raw === 'bot' || raw === 'app') return 'bot'
   return undefined
@@ -188,15 +188,15 @@ function attachmentsOf(content: ContentJson, messageType: string): readonly Lark
     result.push({ kind: 'file', key: content.file_key, ...(content.file_name === undefined ? {} : { name: content.file_name }) })
   }
   if (messageType === 'audio' && typeof content.file_key === 'string') {
-    // 飞书客户端录的语音是 opus；下载器在没给 name 时会退化成裸 file_key（没有扩展名），
-    // 下游就看不出这是什么文件，所以这里显式给名。
+    // Audio recorded by the Feishu client is opus; without a name the downloader falls back to the bare file_key (no extension),
+    // so downstream cannot tell what file it is. Give it an explicit name here.
     result.push({ kind: 'file', key: content.file_key, name: 'voice.opus' })
   }
   if (messageType === 'media') {
     if (typeof content.file_key === 'string') {
       result.push({ kind: 'file', key: content.file_key, name: content.file_name ?? 'video.mp4' })
     }
-    // 封面是图片资源，模型能直接看，值得一并带上。
+    // The cover is an image resource the model can view directly, so include it too.
     if (typeof content.image_key === 'string') result.push({ kind: 'image', key: content.image_key })
   }
   if (messageType === 'post') {

@@ -1,24 +1,24 @@
 /**
- * 测试桩：可编排的 agents 注册表 + Agent。
+ * Test double: an orchestratable agents registry + Agent.
  * @module dsh-magica-spellbook/tests/helpers/fake-agent
  */
 
 import { fakeCtx, type FakeCtx } from './fake.ts'
 
 export interface FakeAgentOptions {
-  /** 每次 followup 后是否自动产出一轮（文本 + turn/end）。 */
+  /** Whether each followup automatically produces a turn (text + turn/end). */
   autoTurn?: boolean
   text?: string
   endKind?: string
-  /** `whenIdle()` 是否永不收敛（看门狗用例）。 */
+  /** Whether `whenIdle()` never settles (watchdog test case). */
   neverIdle?: boolean
   provider?: string
   model?: string
-  /** 初始 `agent.status`（`pushNamedContext` 的三档投递靠它区分）。 */
+  /** Initial `agent.status` (`pushNamedContext` distinguishes its three delivery tiers by it). */
   status?: 'idle' | 'running' | 'closed'
 }
 
-/** 一次投递记录（followup / steer / inject）。 */
+/** One delivery record (followup / steer / inject). */
 export interface FakeDelivery {
   kind: 'followup' | 'steer' | 'inject'
   id: string
@@ -35,17 +35,17 @@ export interface FakeAgentBundle {
   created: any[]
   resumed: any[]
   disposed: number
-  /** 每一次投递（按发生顺序）。 */
+  /** Every delivery (in occurrence order). */
   calls: FakeDelivery[]
-  /** 改 `agent.status`（模拟运行中 / 已结束）。 */
+  /** Change `agent.status` (simulate running / finished). */
   setStatus(next: 'idle' | 'running' | 'closed'): void
-  /** 当前 `agent.status`。 */
+  /** Current `agent.status`. */
   status(): string
-  /** 手动结束一轮（autoTurn 关闭时用）。 */
+  /** Manually end a turn (used when autoTurn is off). */
   endTurn(kind?: string, text?: string): void
 }
 
-/** 造一套可编排的 agents。 */
+/** Build an orchestratable set of agents. */
 export function fakeAgents(options: FakeAgentOptions = {}): FakeAgentBundle {
   const agentCtx = fakeCtx()
   const created: any[] = []
@@ -130,7 +130,7 @@ export function fakeAgents(options: FakeAgentOptions = {}): FakeAgentBundle {
         return new Promise<void>((resolve) => {
           idleWaiters.push(resolve)
           if (options.autoTurn === false) return
-          // autoTurn 时由 endTurn 触发
+          // With autoTurn, endTurn triggers it
         })
       },
     }
@@ -139,7 +139,7 @@ export function fakeAgents(options: FakeAgentOptions = {}): FakeAgentBundle {
   return bundle
 }
 
-/** 直接造一个只有 `append` 的会话对象（不需要 agents 的场景）。 */
+/** Build a session object with only `append` (for scenarios that need no agents). */
 export function fakeSession(id = 'session-1'): FakeAgentBundle['session'] {
   return {
     id,

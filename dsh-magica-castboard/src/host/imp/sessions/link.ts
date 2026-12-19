@@ -1,7 +1,7 @@
 /**
- * castboard 关系表（`castboard-link.json`）的只读视图。
+ * Read-only view of castboard's relation table (`castboard-link.json`).
  *
- * 它是 `issueId → sessionId` 的唯一权威来源；imp 不落盘会话（docs §5）。
+ * It is the sole authority for `issueId → sessionId`; imp never persists sessions itself (docs §5).
  *
  * @module dsh-magica-castboard/host/imp/sessions/link
  */
@@ -18,7 +18,7 @@ export interface LinkTable {
   readonly links: Readonly<Record<string, LinkRecord>>
 }
 
-/** 读关系表；不存在 / 解析失败 / 版本不认识都返回 undefined（调用方保留旧状态）。 */
+/** Read the relation table; missing / unparseable / unknown version all return undefined (the caller keeps the old state). */
 export function readLinkTable(file: string): LinkTable | undefined {
   let text: string
   try {
@@ -37,7 +37,7 @@ export function readLinkTable(file: string): LinkTable | undefined {
   }
 }
 
-/** 取某个 issue 的执行会话（assignee）；没有就 undefined。 */
+/** Get an issue's execution session (assignee); undefined when absent. */
 export function assigneeSessionOf(table: LinkTable, issueId: string): string | undefined {
   const session = table.links[issueId]?.assigneeSessionId
   return typeof session === 'string' && session !== '' ? session : undefined

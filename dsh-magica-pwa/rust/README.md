@@ -36,8 +36,8 @@
 以下命令在 `rust/` 目录下执行：
 
 ```powershell
-cargo build            # 调试
-cargo build --release  # 单文件 exe：target/release/dsh-magica-pwa.exe
+cargo build            # debug
+cargo build --release  # single-file exe: target/release/dsh-magica-pwa.exe
 cargo test -p pwa-theme -p pwa-titlebar -p pwa-runtime -p pwa-webviews
 ```
 
@@ -68,12 +68,12 @@ release 产物约 **986 KB**，静态链接 CRT（不依赖 `vcruntime140.dll`�
 ## 验证手段
 
 ```powershell
-# 结构自检：单行（客户区==窗口）、三个原生按钮码、四向缩放
+# Structure self-check: single row (client area == window), three native button codes, four-way resize
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify/check-window.ps1
 
-# 主题同步：用可控页面（写死 data-ds-dark-theme / meta[theme-color]）跑一遍
+# Theme sync: run against a controlled page (hard-coded data-ds-dark-theme / meta[theme-color])
 .\target\debug\dsh-magica-pwa.exe --url "file:///$($PWD.Path -replace '\\','/')/scripts/verify/theme-light.html"
-# 期望日志：主题同步：light #ffffff
+# Expected log: the theme-sync line reports light #ffffff
 ```
 
 ## 压测

@@ -1,4 +1,4 @@
-/* 目录选择器样式：全部走 --dsw-alias-* 语义 token，发丝描边一律 0.5px。 */
+/* Directory picker styles: all use --dsw-alias-* semantic tokens; hairline borders are always 0.5px. */
 
 .dialog.dialog {
   display: flex;

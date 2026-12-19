@@ -1,11 +1,11 @@
 /**
- * 组合层对真服务：**24 个语义方法 + E1** 的协同闭环。
+ * Composite layer against a real server: the collaborative loop of **24 semantic methods + E1**.
  *
- * 剧本 = 设计文档 §16.7 的裁剪版（两人 / 两实例 / 一个外部来源）：
- *   派活四步 → 创建（带附件/来源/dependsOn）→ 认领仲裁 → 进规划 → 回填 → 执行 → 收尾
- *   → 评论双向 → 产物回拉 → 依赖门禁 → 工作区上报 → E1
+ * Scenario = a trimmed version of design doc §16.7 (two people / two instances / one external source):
+ *   four dispatch steps → create (with attachments/source/dependsOn) → claim arbitration → enter planning → write back → execute → wrap up
+ *   → two-way comments → artifact pull-back → dependency gate → workspace reporting → E1
  *
- * 这里断言的都是**协同根基**，不是"能不能调到"。
+ * Everything asserted here is a **coordination foundation**, not "whether it can be called".
  */
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -43,7 +43,7 @@ before(async () => {
   alice = await registeredClient(baseUrl, 'comp-alice')
   await registeredClient(baseUrl, 'comp-bob')
 
-  // 换成"带显式实例"的 client（模拟两台机器），同一个账号重新登录一次
+  // Switch to clients with explicit instances (simulating two machines) and sign the same accounts in again
   alice = makeClient(baseUrl, { instance: ALICE_INSTANCE, userId: 'comp-alice' })
   const aliceLogin = await alice.auth.login({ accountId: 'comp-alice', password: 'correct horse battery' })
   assert.equal(aliceLogin.ok, true, aliceLogin.ok ? '' : `${aliceLogin.code}: ${aliceLogin.reason}`)
@@ -59,7 +59,7 @@ after(async () => {
 })
 
 test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → 执行 → 收尾 → 评论/产物回拉', async () => {
-  // ① 派活第 1 步：我参与的项目
+  // ① Dispatch step 1: projects I take part in
   const project = await alice.teamwork.project.create({ name: '协同项目', visibility: 'private' })
   assert.equal(project.ok, true, project.ok ? '' : `${project.code}: ${project.reason}`)
   if (!project.ok) return
@@ -72,7 +72,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
   assert.equal(myProjects.ok, true)
   if (myProjects.ok) assert.ok(myProjects.data.some((p) => p.id === projectId))
 
-  // ② 派活第 2 步：能派活的人（owner + manager，bob 是 manager）
+  // ② Dispatch step 2: people who can dispatch (owner + manager; bob is a manager)
   const members = await alice.castboardProjectMembers(projectId, { manager: true })
   assert.equal(members.ok, true, members.ok ? '' : `${members.code}: ${members.reason}`)
   if (members.ok) {
@@ -80,14 +80,14 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
     assert.deepEqual(ids, ['comp-alice', 'comp-bob'])
   }
 
-  // ③ 派活第 3 步：bob 的实例（先上报设备）
+  // ③ Dispatch step 3: bob's instance (report the device first)
   const bobDevice = await bob.device.sync([{ host: '10.9.9.9', port: 3090, os: 'linux' }])
   assert.equal(bobDevice.ok, true)
   const bobDevices = await alice.castboardUserDevices('comp-bob')
   assert.equal(bobDevices.ok, true)
   if (bobDevices.ok) assert.ok(bobDevices.data.some((d) => `${d.host}:${d.port}` === BOB_INSTANCE))
 
-  // ④ 派活第 4 步：bob 那台机器的项目索引（先上报）
+  // ④ Dispatch step 4: the project index on bob's machine (report first)
   const index = await bob.castboardUpsertWorkspaceIndex({ detail: '# comp-bob 的索引' })
   assert.equal(index.ok, true, index.ok ? '' : `${index.code}: ${index.reason}`)
   if (index.ok) assert.equal(index.data.type, 'index')
@@ -96,7 +96,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
   assert.equal(indexes.ok, true)
   if (indexes.ok) assert.ok(indexes.data.some((row) => row.instance === BOB_INSTANCE))
 
-  // ⑤ 来源字典 + 创建（带附件、dependsOn、source）
+  // ⑤ Source dictionary + create (with attachments, dependsOn, source)
   const source = await alice.castboardAddIssueSource({ code: 'comp-source', pluginName: 'composite-test' })
   assert.equal(source.ok, true, source.ok ? '' : `${source.code}: ${source.reason}`)
 
@@ -121,7 +121,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
   assert.equal(created.data.issue.assigner, 'comp-alice', 'assigner 由 token 决定')
   assert.equal(created.data.issue.source, 'comp-source')
 
-  // ⑥ 重放同一个 issueId：默认 skip（不许把 accepted 打回 pending）
+  // ⑥ Replay the same issueId: skipped by default (must not push accepted back to pending)
   const replay = await alice.issueCreate({
     issueId,
     title: '组合层 issue',
@@ -134,7 +134,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
     assert.equal(replay.data.issue.status, 'pending')
   }
 
-  // ⑦ bob 拉本机待办：应当能看到这条 + unclaimed
+  // ⑦ bob pulls this machine's todos: this issue should appear + unclaimed
   const bobPending = await bob.castboardMyInstanceIssues({ status: 'pending' })
   assert.equal(bobPending.ok, true, bobPending.ok ? '' : `${bobPending.code}: ${bobPending.reason}`)
   if (bobPending.ok) {
@@ -144,7 +144,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
     assert.equal(bobPending.data.userId, 'comp-bob')
   }
 
-  // ⑧ 认领仲裁：两个 client 同时抢 → 恰好一个成功
+  // ⑧ Claim arbitration: two clients race → exactly one wins
   const [claimA, claimB] = await Promise.all([alice.issueClaim([issueId]), bob.issueClaim([issueId])])
   assert.equal(claimA.ok, true)
   assert.equal(claimB.ok, true)
@@ -163,7 +163,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
     assert.equal(claimedIssue.data.assigneeInstance, executor === alice ? ALICE_INSTANCE : BOB_INSTANCE)
   }
 
-  // ⑨ 进规划 → 回填（转成 task）
+  // ⑨ Enter planning → write back (turn into a task)
   const routing = await executor.issueRouting([issueId])
   assert.equal(routing.ok, true)
   if (routing.ok) assert.deepEqual(routing.data.routed, [issueId])
@@ -179,13 +179,13 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
     assert.equal(routed.data.status, 'routing')
     assert.equal(routed.data.assigneeTask, 'task-1')
     assert.equal(routed.data.assignee, 'comp-bob')
-    // 关键：回填不许把其它字段清空
+    // Key: write-back must not clear the other fields
     assert.equal(routed.data.title, '组合层 issue')
     assert.equal(routed.data.detail, '正文（应被保留）')
     assert.deepEqual(routed.data.dependsOn, ['dep-fake'])
   }
 
-  // 状态门：非 accepted/routing 时本地拒绝
+  // Status gate: reject locally unless accepted/routing
   const gate = await executor.issueRouted(issueId, {
     assigneeTask: 'task-2',
     cwd: 'D:/proj',
@@ -205,7 +205,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
   assert.equal(blocked.ok, false, 'running 之后不能再回填')
   if (!blocked.ok) assert.equal(blocked.code, 'invalid_request')
 
-  // ⑩ 收尾：先上传产物再改状态
+  // ⑩ Wrap up: upload artifacts first, then change status
   const finalized = await executor.issueFinalize(issueId, {
     status: 'success',
     assigneeMeta: { summary: '做完', changedFiles: ['a.ts'], checks: ['ok'] },
@@ -218,7 +218,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
     assert.equal(finalized.data.attachments[0]!.role, 'assignee')
   }
 
-  // ⑪ 评论双向 + 幂等
+  // ⑪ Two-way comments + idempotency
   const commentId = `c-${issueId}`
   const firstComments = await executor.castboardAddIssueComments(issueId, [
     { commentId, content: '执行中，需要确认', commentRole: 'assignee', commentAuthorType: 'agent' },
@@ -243,7 +243,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
   assert.equal(since.ok, true)
   if (since.ok) assert.ok(since.data.items.length >= 1)
 
-  // ⑫ 产物回拉（只取 assignee；assigner 的输入件不该被当产物）
+  // ⑫ Artifact pull-back (assignee only; the assigner's inputs should not be treated as artifacts)
   const outDir = join(workdir, 'products')
   mkdirSync(outDir, { recursive: true })
   const downloaded = await alice.castboardDownloadIssueAttachments(issueId, outDir, { role: 'assignee' })
@@ -255,7 +255,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
     assert.equal(downloaded.data.downloaded[0]!.size, Buffer.byteLength('执行产物'))
   }
 
-  // 不传 role = 两种角色都要（assigner 的输入件 + assignee 的产物）
+  // Omitting role = both roles (assigner inputs + assignee artifacts)
   const allDir = join(workdir, 'products-all')
   mkdirSync(allDir, { recursive: true })
   const allDownloaded = await alice.castboardDownloadIssueAttachments(issueId, allDir)
@@ -268,7 +268,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
     )
   }
 
-  // ⑬ E1：依赖门禁（存在 + 不存在 → null）
+  // ⑬ E1: dependency gate (exists + missing → null)
   const statuses = await alice.castboardIssueStatuses({ issueIds: [issueId, 'does-not-exist'] })
   assert.equal(statuses.ok, true, statuses.ok ? '' : `${statuses.code}: ${statuses.reason}`)
   if (statuses.ok) {
@@ -276,7 +276,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
     assert.equal(statuses.data['does-not-exist'], null)
   }
 
-  // ⑭ 工作区门户：上报 → 查询
+  // ⑭ Workspace portal: report → query
   const portal = await bob.castboardUpsertWorkspacePortal({
     workspaceId: 'ws-comp',
     cwd: 'D:/proj',
@@ -284,7 +284,7 @@ test('组合层：派活 → 创建 → 认领仲裁 → 规划 → 回填 → �
   })
   assert.equal(portal.ok, true, portal.ok ? '' : `${portal.code}: ${portal.reason}`)
 
-  // 查别人的肖像必须显式给 userId（缺省是本机账号）
+  // Querying someone else's portrait requires an explicit userId (defaults to the local account)
   const found = await alice.castboardWorkspacePortal({ workspaceId: 'ws-comp', instance: BOB_INSTANCE, userId: 'comp-bob' })
   assert.equal(found.ok, true)
   if (found.ok) {
@@ -329,7 +329,7 @@ test('组合层：单条状态更新 / 放弃 / 校验前置 / 能力闸', async
   const abandonedAgain = await alice.issueAbandon([secondId])
   assert.equal(abandonedAgain.ok, true, '已是终态时服务端仍接受（不做终态校验）')
 
-  // 本地校验：非法 issueId（含空格）→ 零请求
+  // Local validation: invalid issueId (with spaces) → zero requests
   const gated = makeClient(baseUrl)
   await gated.auth.login({ accountId: 'comp-alice', password: 'correct horse battery' })
   const gatedResult = await gated.castboardIssueStatuses({ issueIds: ['x'.repeat(101)] })

@@ -1,4 +1,4 @@
-/** 项目与成员：可见性 / owner 唯一 / private 上限 / 归档只读 / 角色矩阵 */
+/** Projects and members: visibility / unique owner / private cap / archived read-only / role matrix */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bootHarness, isCode, signToken } from './helpers.js'
@@ -43,7 +43,7 @@ test('可见性：非成员看不到项目详情（404 而非 403）', async (t)
   await assert.rejects(() => bob.projects.get(p.id), isCode('project_not_found'))
   await assert.rejects(() => bob.projects.members(p.id), isCode('project_not_found'))
 
-  // 第三个账号 carol 也不是成员 → 同样 404
+  // The third account, carol, is not a member either → also 404
   await assert.rejects(() => carol.projects.get(p.id), isCode('project_not_found'))
 })
 
@@ -101,13 +101,13 @@ test('成员角色矩阵：只能授予 manager/member；manager 不能提别人
     () => carol.projects.addMember(p.id, { accountId: 'dave', role: 'manager' }),
     isCode('forbidden'),
   )
-  // manager 可以加 member
+  // A manager can add members
   const added = await carol.projects.addMember(p.id, { accountId: 'dave', role: 'member' })
   assert.equal(added.role, 'member')
 
-  // 不存在账号
+  // Non-existent account
   await assert.rejects(() => bob.projects.addMember(p.id, { accountId: 'ghost' }), isCode('account_not_found'))
-  // 修改 owner 的角色被拒
+  // Changing the owner's role is rejected
   await assert.rejects(() => bob.projects.addMember(p.id, { accountId: 'bob', role: 'member' }), isCode('owner_role_immutable'))
   void admin
 })
@@ -124,11 +124,11 @@ test('private 成员上限：满了拒绝新增，但改已有成员角色不占
   await h.register('mem5')
   await assert.rejects(() => owner.projects.addMember(p.id, { accountId: 'mem5' }), isCode('project_member_limit'))
 
-  // 改已有成员角色没问题
+  // Changing an existing member's role is fine
   const upgraded = await owner.projects.addMember(p.id, { accountId: 'mem1', role: 'manager' })
   assert.equal(upgraded.role, 'manager')
 
-  // 移除一个后可以再加
+  // After removing one, another can be added
   await owner.projects.removeMember(p.id, 'mem2')
   const added = await owner.projects.addMember(p.id, { accountId: 'mem5' })
   assert.equal(added.accountId, 'mem5')
@@ -143,13 +143,13 @@ test('public → private 受成员上限约束；private → public 要求 owner
     await h.register(id)
     await admin.projects.addMember(pub.id, { accountId: id })
   }
-  // 现在 6 人（admin + 5）
+  // Now 6 people (admin + 5)
   await assert.rejects(() => admin.projects.update(pub.id, { visibility: 'private' }), isCode('cannot_shrink_to_private'))
   await admin.projects.removeMember(pub.id, 'usr5')
   const shrunk = await admin.projects.update(pub.id, { visibility: 'private' })
   assert.equal(shrunk.visibility, 'private')
 
-  // private 项目的 owner 是普通 user → 不能转 public
+  // The private project's owner is a regular user → cannot turn it public
   const bob = await h.register('bob')
   const priv = await bob.projects.create({ name: 'bob-priv', visibility: 'private' })
   await assert.rejects(() => bob.projects.update(priv.id, { visibility: 'public' }), isCode('cannot_publish'))
@@ -169,9 +169,9 @@ test('owner 转让：原 owner 降为 manager；public 项目要求新 owner 是
 
   const pub = await admin.projects.create({ name: 'pub', visibility: 'public' })
   await assert.rejects(() => admin.projects.transferOwner(pub.id, 'bob'), isCode('owner_must_be_leader'))
-  // 目标不存在
+  // Target does not exist
   await assert.rejects(() => admin.projects.transferOwner(pub.id, 'ghost'), isCode('account_not_found'))
-  // 非 owner 不能转让
+  // Non-owners cannot transfer
   await assert.rejects(() => bob.projects.transferOwner(pub.id, 'bob'), isCode('project_not_found'))
 })
 
@@ -185,7 +185,7 @@ test('归档：只读（只允许改 status）；归档项目不能加成员/建
   await admin.projects.update(p.id, { status: 'archived' })
   await assert.rejects(() => admin.projects.update(p.id, { name: 'rename' }), isCode('project_archived'))
   await assert.rejects(() => admin.projects.addMember(p.id, { accountId: 'bob' }), isCode('project_archived'))
-  // 归档判定先于成员判定，所以这里报 project_archived
+  // The archived check runs before the membership check, so this reports project_archived
   await assert.rejects(
     () => bob.issues.create([{ title: 't', assignee: 'bob', projectId: p.id }]),
     isCode('project_archived'),
@@ -204,7 +204,7 @@ test('删除：有 issue 时拒绝；无 issue 时可删且级联清成员', asy
   await assert.rejects(() => admin.projects.remove(p.id), isCode('project_has_issues'))
 
   await admin.issues.abandon((await admin.issues.list({ projectId: p.id })).items[0]!.issueId)
-  // 遗弃不影响计数（行还在），先改成不带 projectId 再建
+  // Abandoning does not affect the count (the row remains), so create again without projectId
   const p2 = await admin.projects.create({ name: 'p2' })
   await admin.projects.remove(p2.id)
   await assert.rejects(() => admin.projects.get(p2.id), isCode('project_not_found'))
@@ -224,9 +224,9 @@ test('移除成员：不能移除 owner；manager 只能移除 member', async (t
 
   const mgr = h.client()
   await mgr.login({ accountId: 'mgr1', password: 'correct horse battery' })
-  // manager 不能移除另一个 manager
+  // A manager cannot remove another manager
   await assert.rejects(() => mgr.projects.removeMember(p.id, 'mgr1'), isCode('forbidden'))
-  // 但能移除 member
+  // But they can remove a member
   await mgr.projects.removeMember(p.id, 'mem1')
   await assert.rejects(() => mgr.projects.removeMember(p.id, 'mem1'), isCode('member_not_found'))
 })

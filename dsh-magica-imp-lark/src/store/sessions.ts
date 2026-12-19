@@ -1,10 +1,10 @@
 /**
- * `lark-sessions.json`：对话表（chatId ↔ imp app/track）。
+ * `lark-sessions.json`: conversation table (chatId ↔ imp app/track).
  *
- * 三条铁律：
- * 1. 一个 chatId 只有一个活跃 track；
- * 2. 出向只认当前活跃绑定，旧 issue 的迟到事件查不到；
- * 3. 读表前先 `await store.ready()`（重启后第一条消息可能比加载先到）。
+ * Three hard rules:
+ * 1. A chatId has only one active track;
+ * 2. Outbound only recognizes the current active binding, so late events for old issues find nothing;
+ * 3. Always `await store.ready()` before reading (after a restart, the first message can arrive before loading finishes).
  *
  * @module dsh-magica-imp-lark/store/sessions
  */
@@ -55,7 +55,7 @@ export class SessionStore {
     this.file = sessionsFile(root)
   }
 
-  /** 异步加载一次；并发调用共享同一个 promise。 */
+  /** Load once asynchronously; concurrent calls share the same promise. */
   ready(): Promise<void> {
     if (this.loaded) return Promise.resolve()
     this.loading ??= this.load()
@@ -78,7 +78,7 @@ export class SessionStore {
     return this.state[sessionKey(key)]
   }
 
-  /** 按 imp trackId 反查（after 上下文渲染用）。 */
+  /** Look up by imp trackId (used for rendering after-contexts). */
   byTrack(impTrackId: string, appId?: string): LarkSession | undefined {
     return Object.values(this.state).find(session =>
       session.impTrackId === impTrackId && (appId === undefined || session.appId === appId))
@@ -90,7 +90,7 @@ export class SessionStore {
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
-  /** 新建或更新一次绑定；同 chatId 只保留一个活跃 track。 */
+  /** Create or update a binding; only one active track is kept per chatId. */
   upsert(input: {
     appId: string
     chatId: string
@@ -124,7 +124,7 @@ export class SessionStore {
     return next
   }
 
-  /** 记录当前主 issue；旧 issue 进 recent（最多 5 条）。 */
+  /** Record the current main issue; old issues go into recent (at most 5). */
   bindIssue(key: SessionKey, issueId: string): void {
     const current = this.state[sessionKey(key)]
     if (current === undefined) return
@@ -138,7 +138,7 @@ export class SessionStore {
     this.flush()
   }
 
-  /** 退役（换绑/退群）；保留历史但不再活跃。 */
+  /** Retire (rebind/leave group); history is kept but the binding is no longer active. */
   retire(key: SessionKey): void {
     const current = this.state[sessionKey(key)]
     if (current === undefined) return
@@ -146,7 +146,7 @@ export class SessionStore {
     this.flush()
   }
 
-  /** 删除某个应用下的全部对话绑定（删除助手时用）。 */
+  /** Delete all conversation bindings for an app (used when deleting an assistant). */
   removeApp(appId: string): number {
     const next: Record<string, LarkSession> = {}
     let removed = 0
@@ -164,7 +164,7 @@ export class SessionStore {
     return removed
   }
 
-  /** 落盘：先写临时文件再 rename，避免半截 JSON。 */
+  /** Persist: write a temp file then rename, avoiding half-written JSON. */
   private flush(): void {
     const payload: SessionsFile = { version: 1, chats: this.state }
     mkdirSync(dirname(this.file), { recursive: true })

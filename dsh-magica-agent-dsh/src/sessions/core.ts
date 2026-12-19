@@ -1,12 +1,12 @@
 /**
- * 会话运行内核：两个门面共用的全部机制。
+ * Session runtime kernel: all mechanisms shared by the two facades.
  *
- * 三件事（也是它存在的理由）：
- * ① `whenIdle()` 不是成功信号 —— 结局只有 `turn/end` 的 `reason` 说了算；
- * ② `agents.create()` 不会自动挂 agent preset —— 不挂就是空全局层；
- * ③ `agents.resume()` 需要的参数，会话日志里一个都没有 —— 只能靠台账。
+ * Three things (also why it exists):
+ * ① `whenIdle()` is not a success signal—the outcome is decided only by the `reason` of `turn/end`;
+ * ② `agents.create()` does not automatically mount an agent preset—without it the global layer is empty;
+ * ③ none of the parameters `agents.resume()` needs exist in the session log—they must come from the ledger.
  *
- * 本文件**不 import 任何同目录模块**（除类型），是纯内核。
+ * This file **imports no sibling module** (except types): it is the pure kernel.
  *
  * @module dsh-magica-agent-dsh/sessions/core
  */
@@ -39,7 +39,7 @@ import {
 import { WATERFALL_TAKEOVER } from '../shared/interaction.ts'
 import type { SessionRecord } from './store.ts'
 
-/** 0.2 的 7 种结局（`.0.1.6` 只有 6 种，缺 `forked`）。 */
+/** The 7 outcomes in 0.2 (`0.1.6` had only 6, missing `forked`). */
 export const TURN_END_KINDS = [
   'completed',
   'aborted',
@@ -52,7 +52,7 @@ export const TURN_END_KINDS = [
 
 type TurnEndKind = (typeof TURN_END_KINDS)[number]
 
-/** 编译期双向断言：dsh 增删 kind 时这里会报错，而不是运行时静默漂移。 */
+/** Compile-time bidirectional assertion: adding/removing a kind in dsh errors here instead of silently drifting at runtime. */
 type KindsMatchDsh = DshTurnEndReason['kind'] extends TurnEndKind
   ? TurnEndKind extends DshTurnEndReason['kind']
     ? true
@@ -62,11 +62,11 @@ const _assertKindsMatchDsh: KindsMatchDsh = true
 void _assertKindsMatchDsh
 
 /**
- * 三个合法沙箱模式（dsh `SandboxMode` 全集）。
+ * The three valid sandbox modes (the full set of dsh `SandboxMode`).
  *
- * 为什么还要在运行时枚举：`applyPermission` 的 `name` 来自调用方字符串（可能来自 HTTP /
- * 配置），dsh 的 `session.append('sandbox/mode', …)` 只接受 brand 过后的联合成员。
- * 下面的编译期断言保证这个数组与 dsh 的联合始终一致。
+ * Why enumerate at runtime: `applyPermission`'s `name` comes from a caller string (possibly from HTTP /
+ * configuration), and dsh's `session.append('sandbox/mode', …)` only accepts branded union members.
+ * The compile-time assertion below keeps this array always consistent with dsh's union.
  */
 export const SANDBOX_MODES = [
   'read-only',
@@ -78,12 +78,12 @@ type MissingSandboxMode = Exclude<DshSandboxMode, (typeof SANDBOX_MODES)[number]
 const _assertAllSandboxModes: MissingSandboxMode extends never ? true : never = true
 void _assertAllSandboxModes
 
-/** 只有 `completed` 算完成；`undefined`（没观察到 `turn/end`）也算未完成。 */
+/** Only `completed` counts as completed; `undefined` (no `turn/end` observed) also counts as incomplete. */
 export function isTurnCompleted(reason: DshTurnEndReason | undefined): boolean {
   return reason?.kind === 'completed'
 }
 
-/** 把任意结局归一成英文短语（本地化交给调用方）。 */
+/** Normalize any outcome into an English phrase (localization is left to the caller). */
 export function describeTurnEnd(reason: DshTurnEndReason | undefined): string {
   if (reason === undefined) return 'no turn/end observed'
   switch (reason.kind) {
@@ -94,7 +94,7 @@ export function describeTurnEnd(reason: DshTurnEndReason | undefined): string {
     case 'blocked':
       return 'blocked'
     case 'error': {
-      // dsh 给的是结构化 `LlmFailure`；缺 `message` 的历史数据仍要能读
+      // dsh provides a structured `LlmFailure`; historical data missing `message` must still be readable
       const message = typeof reason.error.message === 'string' && reason.error.message !== ''
         ? reason.error.message
         : 'unknown'
@@ -107,12 +107,12 @@ export function describeTurnEnd(reason: DshTurnEndReason | undefined): string {
     case 'forked':
       return 'forked (fork seed)'
     default:
-      // 理论上不可达（联合是穷尽的）；历史日志里的未知 kind 仍要能读出一个词
+      // Theoretically unreachable (the union is exhaustive); unknown kinds in historical logs must still yield a word
       return String((reason as { kind?: unknown }).kind)
   }
 }
 
-/** 一条审批的历史记录。 */
+/** History record for one approval. */
 export interface ApprovalRecord {
   toolName: string
   callId?: string
@@ -122,7 +122,7 @@ export interface ApprovalRecord {
   waitedMs: number
 }
 
-/** 运行状态（门面与内核共用）。 */
+/** Run state (shared by the facades and the kernel). */
 export interface SessionRunState {
   running: boolean
   messages: string[]
@@ -140,7 +140,7 @@ export interface SessionRunState {
   planMode?: boolean
 }
 
-/** 消费方钩子（异常会被吞掉并记一条日志）。 */
+/** Consumer hooks (exceptions are swallowed and logged). */
 export interface ObserverHooks {
   onText?: (text: string) => void
   onTurnEnd?: (reason: DshTurnEndReason, turn: number) => void
@@ -149,7 +149,7 @@ export interface ObserverHooks {
   onDisposed?: () => void
 }
 
-/** 一轮的结算。 */
+/** Settlement of one turn. */
 export interface TurnSettlement {
   reason?: DshTurnEndReason
   kind?: TurnEndKind
@@ -159,7 +159,7 @@ export interface TurnSettlement {
   timedOut?: boolean
 }
 
-/** 空的运行状态（`running` 初始为 `true`）。 */
+/** Empty run state (`running` starts as `true`). */
 export function emptyRunState(): SessionRunState {
   return {
     running: true,
@@ -173,7 +173,7 @@ export function emptyRunState(): SessionRunState {
   }
 }
 
-/** 状态的深副本（可选键在 `undefined` 时**不出现**）。 */
+/** Deep copy of the state (optional keys **do not appear** when `undefined`). */
 export function snapshotRunState(state: SessionRunState): Omit<SessionRunState, 'approvals'> & {
   approvals: ApprovalRecord[]
 } {
@@ -196,8 +196,8 @@ export function snapshotRunState(state: SessionRunState): Omit<SessionRunState, 
 }
 
 /**
- * 释放句柄持有的会话累计输出（句柄本身还被下游引用，闭包里挂着整场会话的字符串）。
- * 不清 `outcome` / `error`：调用方还要靠它们判成败。
+ * Release the session's accumulated output held by the handle (the handle is still referenced downstream, and its closure holds the whole session's strings).
+ * Does not clear `outcome` / `error`: callers still need them to judge success/failure.
  */
 export function releaseRunState(state: SessionRunState): void {
   state.running = false
@@ -210,7 +210,7 @@ export function releaseRunState(state: SessionRunState): void {
 
 let messageSeq = 0
 
-/** 造一个消息 id（本地单调计数器 + 时间 + 随机，不 import dsh 的品牌函数）。 */
+/** Mint a message id (local monotonic counter + time + random; no dsh brand function import). */
 export function mintMessageId(): string {
   messageSeq += 1
   return `magica-msg-${Date.now().toString(36)}-${messageSeq.toString(36)}-${Math.random()
@@ -218,22 +218,23 @@ export function mintMessageId(): string {
     .slice(2, 8)}`
 }
 
-/** 会话 id 的自定义铸造器允许的字符集（比文件名正则更严：不允许点号）。 */
+/** Character set allowed by the custom session id minter (stricter than the filename regex: no dots). */
 export const SESSION_ID_SAFE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/
 
-/** 造一个标准的 dsh 会话 id（UUID；与 dsh ACP / Web 新建会话同口径）。
+/** Mint a standard dsh session id (UUID; same convention as dsh ACP / Web new sessions).
  *
- * `prefix` 仅为兼容旧调用保留；dsh 会话 id 的标准形状是 `session-<uuid>`，
- * 不再自造 `magica-...` 前缀，避免台账、workspace 附件和 GUI 会话列表对不上。
+ * `prefix` is kept only for compatibility with old callers; the standard dsh session id shape is
+ * `session-<uuid>`, no longer a self-invented `magica-...` prefix, so the ledger, workspace
+ * attachments, and GUI session list stay consistent.
  */
 export function mintSessionId(_prefix: string): string {
   return `session-${randomUUID()}`
 }
 
-/** 会话 id 的 brand 铸造器集中在 `shared/dsh.ts`（这里转出以保持公开 API 不变）。 */
+/** The session id brand minter lives in `shared/dsh.ts` (re-exported here to keep the public API unchanged). */
 export { asSessionId }
 
-/** 普通用户消息（`string[]` → 同一条消息的多个 block）。 */
+/** Plain user message (`string[]` → multiple blocks in the same message). */
 export function buildUserMessage(text: string | string[]): DshUserMessageLike {
   const blocks = Array.isArray(text) ? text : [text]
   return {
@@ -244,34 +245,35 @@ export function buildUserMessage(text: string | string[]): DshUserMessageLike {
   }
 }
 
-/** 无名插件上下文的缺省 source kind（0.2 的 v4 会话格式拒绝 `kind: 'plugin'`）。 */
+/** Default source kind for unnamed plugin contexts (0.2's v4 session format rejects `kind: 'plugin'`). */
 export const DEFAULT_CONTEXT_KIND = 'spellbook-context'
 
-/** 上下文消息的内容形态（dsh `ContextForm` 中本 SDK 实际使用的三种）。 */
+/** Content form of a context message (the three forms this SDK actually uses from dsh `ContextForm`). */
 export type PluginContextForm = 'snapshot' | 'instructions' | 'notice'
 
-/** 单条上下文消息的形态选项。 */
+/** Shape options for a single context message. */
 export interface PluginContextOptions {
-  /** 缺省 `snapshot`（具名 section 放在 `sections` 里）。 */
+  /** Defaults to `snapshot` (named sections go in `sections`). */
   readonly form?: PluginContextForm
-  /** `notice` 必填：折叠行的一行说明。 */
+  /** Required for `notice`: a one-line description for the collapsed row. */
   readonly summary?: string
 }
 
 /**
- * 插件上下文消息。
+ * Plugin context message.
  *
- * ⚠️ 0.2 破坏性变更：会话格式 v4 要求 user 消息带**生产者自有**的 `source.kind`，
- * 并且**明确拒绝** `kind: 'plugin'`（`packages/session/session-format-v3-to-v4/src/message-sources.ts`：
- * `refuses retired plugin wrappers`）。所以这里永远发具名 kind：
- * - 传了 `section` → 用 section 名当 kind（GUI 的上下文行显示它，例：`lattice-rules`）；
- * - 没传 → 用 {@link DEFAULT_CONTEXT_KIND}。
+ * ⚠️ 0.2 breaking change: session format v4 requires user messages to carry a **producer-owned**
+ * `source.kind` and **explicitly rejects** `kind: 'plugin'`
+ * (`packages/session/session-format-v3-to-v4/src/message-sources.ts`:
+ * `refuses retired plugin wrappers`). So we always send a named kind:
+ * - `section` given → use the section name as the kind (shown in the GUI context row, e.g. `lattice-rules`);
+ * - not given → use {@link DEFAULT_CONTEXT_KIND}.
  *
- * `form` 决定消费者如何展示内容：`snapshot` 带 `sections`，`instructions` 是纯指令，
- * `notice` 必须带一行 `summary`。V4 source 不再写退役的 `plugin` 字段；生产者身份由
- * `kind` 表达。
+ * `form` decides how consumers display the content: `snapshot` carries `sections`, `instructions`
+ * are pure instructions, `notice` must carry a one-line `summary`. V4 sources no longer write the
+ * retired `plugin` field; producer identity is expressed by `kind`.
  *
- * @param plugin - 生产者名，仅用于报错/诊断；不会进入消息 source。
+ * @param plugin - Producer name, only for errors/diagnostics; never enters the message source.
  */
 export function buildPluginMessage(
   plugin: string,
@@ -318,7 +320,7 @@ export function buildPluginMessage(
   }
 }
 
-/** 插件上下文条目。 */
+/** Plugin context entry. */
 export interface PluginContextEntryObject {
   readonly name: string
   readonly text: string
@@ -328,7 +330,7 @@ export interface PluginContextEntryObject {
 
 export type PluginContextEntry = string | PluginContextEntryObject
 
-/** 归一插件上下文条目（空串 / 非对象 / 无 text 一律静默丢弃）。 */
+/** Normalize plugin context entries (empty strings / non-objects / missing text are silently dropped). */
 export function toContextEntries(
   value: PluginContextEntry | readonly PluginContextEntry[] | undefined,
 ): Array<{ name?: string; text: string; form?: PluginContextForm; summary?: string }> {
@@ -358,7 +360,7 @@ export function toContextEntries(
   return out
 }
 
-/** 插件上下文条目 → 消息列表。 */
+/** Plugin context entries → message list. */
 export function toMessages(
   plugin: string,
   value: PluginContextEntry | readonly PluginContextEntry[] | undefined,
@@ -375,8 +377,8 @@ export function toMessages(
 }
 
 /**
- * 时长文案：小于 1 分钟说毫秒/秒，避免 `Math.round(120/60000)=0` 写成「0 分钟」。
- * @param ms - 毫秒数。
+ * Duration text: under 1 minute say ms/seconds, avoiding `Math.round(120/60000)=0` becoming "0 minutes".
+ * @param ms - Milliseconds.
  */
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)} 毫秒`
@@ -387,7 +389,7 @@ export function formatDuration(ms: number): string {
   return `${Math.round(ms / 60_000)} 分钟`
 }
 
-/** 解析后的模型路由（provider/model 都非空才算数）。 */
+/** Resolved model route (counts only when both provider/model are non-empty). */
 export interface ResolvedModel {
   provider: string
   model: string
@@ -395,11 +397,12 @@ export interface ResolvedModel {
 }
 
 /**
- * 取 dsh 的默认模型选择。
+ * Get dsh's default model selection.
  *
- * `agentDefaultModel` 是**拉取式**服务（`currentSelection()`）：dsh 自己的入口（web / headless）
- * 在创建 agent 时主动查询它并填 `agentOptions`。库如果不查，agent 就没有模型路由，
- * 首个 turn 会在 system-prompt 组装阶段炸成 `prompt variable "{{model}}" has no value`。
+ * `agentDefaultModel` is a **pull-based** service (`currentSelection()`): dsh's own entry points
+ * (web / headless) query it when creating an agent and fill `agentOptions`. If the library does not
+ * query it, the agent has no model route, and the first turn explodes during system-prompt assembly
+ * with `prompt variable "{{model}}" has no value`.
  */
 export function resolveDefaultModel(ctx: unknown): ResolvedModel | undefined {
   const service = serviceOf<{ currentSelection?: () => unknown }>(ctx, 'agentDefaultModel')
@@ -421,10 +424,10 @@ export function resolveDefaultModel(ctx: unknown): ResolvedModel | undefined {
 }
 
 /**
- * 选模型：调用方显式给 → 台账里的 → dsh 默认。都没有就抛可读错误（早于建 agent）。
- * @param ctx - 宿主 context。
- * @param explicit - 调用方给的模型。
- * @param record - 台账记录（续跑沿用原路由）。
+ * Pick a model: explicit caller value → ledger → dsh default. Throw a readable error if none (before creating the agent).
+ * @param ctx - Host context.
+ * @param explicit - Model from the caller.
+ * @param record - Ledger record (resume reuses the original route).
  */
 export function pickModel(
   ctx: unknown,
@@ -447,7 +450,7 @@ export function pickModel(
   )
 }
 
-/** 取 `agents` 服务并校验形状（这是调用时的硬要求，所以抛可读错误）。 */
+/** Get the `agents` service and validate its shape (a hard requirement at call time, so throw a readable error). */
 export function resolveAgents(ctx: unknown): DshAgentRegistryLike {
   const agents = serviceOf<DshAgentRegistryLike>(ctx, 'agents')
   if (agents === undefined || typeof agents.create !== 'function') {
@@ -458,14 +461,14 @@ export function resolveAgents(ctx: unknown): DshAgentRegistryLike {
   return agents
 }
 
-/** 取可选服务并做形状校验。 */
+/** Get an optional service and validate its shape. */
 export function resolveAgentPresets(ctx: unknown): DshAgentPresetsLike | undefined {
   const presets = serviceOf<DshAgentPresetsLike>(ctx, 'agentPresets')
   if (presets === undefined || typeof presets.mount !== 'function') return undefined
   return presets
 }
 
-/** 解析默认 preset 的**具体 id**（`meta.agentPreset` 是创建参数，必须在创建前拿到）。 */
+/** Resolve the **concrete id** of the default preset (`meta.agentPreset` is a creation parameter, so it must be known before creation). */
 export async function resolveAgentPresetId(
   ctx: unknown,
   requested?: string | undefined,
@@ -480,7 +483,7 @@ export async function resolveAgentPresetId(
   }
 }
 
-/** 从会话事件里抽纯文本（只取 text block，多 block 用 `join('')`）。 */
+/** Extract plain text from a session event (text blocks only; multiple blocks use `join('')`). */
 export function extractAssistantText(event: DshSessionEvent): string | null {
   if (event.type !== 'assistant/message') return null
   const parts: string[] = []
@@ -492,7 +495,7 @@ export function extractAssistantText(event: DshSessionEvent): string | null {
   return text === '' ? null : text
 }
 
-/** 结局判定的观察者：装在 agent scope 上，仍显式比对 `session.id`（纵深防御）。 */
+/** Outcome observer: installed on the agent scope, still explicitly comparing `session.id` (defense in depth). */
 export function installObservers(
   agentCtx: unknown,
   sessionId: string,
@@ -512,7 +515,7 @@ export function installObservers(
     try {
       process.stderr.write(`[spellbook] ${parts.join(' ')}\n`)
     } catch {
-      // 连 stderr 都写不了：放弃
+      // Cannot even write to stderr: give up
     }
   }
 
@@ -530,7 +533,7 @@ export function installObservers(
 
   try {
     const off = ctx.on('session/event', (session: DshSessionLike, event: DshSessionEvent) => {
-      // disposed 闸门（l.md:192）：句柄释放后事件还会漏一拍，回调不该再触发用户的观察者
+      // Disposed gate (l.md:192): events still slip through one beat after the handle is released; callbacks must not trigger user observers
       if (state.disposed) return
       if (String(session.id) !== String(sessionId)) return
       switch (event.type) {
@@ -544,11 +547,11 @@ export function installObservers(
         }
         case 'turn/end': {
           const reason = event.data.reason
-          // 未知/损坏的结局不写进账：否则 `outcome` 会变成 undefined
+          // Do not record unknown/corrupt outcomes: otherwise `outcome` becomes undefined
           if (reason === undefined || typeof reason.kind !== 'string') return
           state.turnEnds.push(reason)
           state.outcome = reason.kind
-          // 审批对是 turn-enclosed 的：turn 结束时还挂着的必然悬空
+          // Approvals are turn-enclosed: any still open at turn end is necessarily dangling
           openApprovals.clear()
           const turn = Number.isFinite(event.data.turn) ? event.data.turn : state.turnEnds.length + 1
           safeHook('onTurnEnd', hooks.onTurnEnd === undefined ? undefined : () => hooks.onTurnEnd?.(reason, turn))
@@ -585,7 +588,7 @@ export function installObservers(
         }
         case 'approval/policy': {
           const policy: DshApprovalPolicy = event.data.policy
-          // 历史日志里可能有非法值：运行时仍按闭集收窄
+          // Historical logs may contain invalid values: still narrow to the closed set at runtime
           if (policy === 'ask' || policy === 'never') state.approvalPolicy = policy
           return
         }
@@ -619,7 +622,7 @@ export function installObservers(
     })
     offs.push(off)
   } catch {
-    // agentCtx 形状不符：降级（调用方仍可用 whenIdle 拿「活动归零」，但拿不到结局原因）
+    // agentCtx shape mismatch: degrade (callers can still use whenIdle for "activity at zero", but get no outcome reason)
   }
 
   try {
@@ -629,7 +632,7 @@ export function installObservers(
     })
     offs.push(off)
   } catch {
-    // 同上
+    // same as above
   }
 
   return () => {
@@ -639,25 +642,26 @@ export function installObservers(
       try {
         off()
       } catch {
-        // 注销失败不影响后续
+        // unregister failure does not affect the rest
       }
     }
     offs.length = 0
   }
 }
 
-/** 上下文投递器（常驻会话可反复 push）。 */
+/** Context delivery handle (a persistent session can push repeatedly). */
 export interface ContextDeliveryHandle {
   push(entries: readonly DshUserMessageLike[]): void
   dispose(): void
 }
 
 /**
- * 把插件上下文追加在首个**进入**的 step 的消息**末尾**（只投一次）。
+ * Append plugin contexts to the **end** of the first **entering** step's messages (delivered once).
  *
- * 为什么不用 `agent.inject()`：`inject` 排进 `next-step` 队列，而 turn 的第一个 step 边界
- * 先排空 `next-step`、再从 `next-turn` 取 1 条 → 上下文必然排在用户消息**前面**，规则占住会话开头。
- * 为什么 `{ prepend: true }`：最外层监听在 `next()` 返回之后才追加，于是排在其它所有监听产出之后。
+ * Why not `agent.inject()`: `inject` goes into the `next-step` queue, while the first step boundary
+ * of a turn drains `next-step` and then takes 1 item from `next-turn` → the context necessarily lands
+ * **before** user messages, with rules occupying the start of the session. Why `{ prepend: true }`:
+ * the outermost listener appends only after `next()` returns, so it lands after every other listener's output.
  */
 export function installContextDelivery(
   agentCtx: unknown,
@@ -696,16 +700,16 @@ export function installContextDelivery(
       try {
         off?.()
       } catch {
-        // agent scope 可能已拆掉
+        // the agent scope may already be torn down
       }
     },
   }
 }
 
-/** 默认权限预设（与 dsh composition 默认一致）。 */
+/** Default permission preset (matches the dsh composition default). */
 export const DEFAULT_PERMISSION_PRESET = 'workspace-write'
 
-/** 权限名三级回退：调用方传的 → dsh 全局默认 → composition 默认。 */
+/** Permission name three-level fallback: caller value → dsh global default → composition default. */
 export function resolvePermission(ctx: unknown, explicit?: string): string {
   if (explicit !== undefined && explicit !== '') return explicit
   const presets = serviceOf<DshPermissionPresetsLike>(ctx, 'permissionPresets')
@@ -714,15 +718,15 @@ export function resolvePermission(ctx: unknown, explicit?: string): string {
       const preset = presets.defaultPreset
       if (typeof preset === 'string' && preset !== '') return preset
     } catch {
-      // 服务已 dispose 或未注册 settings：落到 composition 默认
+      // Service already disposed or settings not registered: fall back to the composition default
     }
   }
   return DEFAULT_PERMISSION_PRESET
 }
 
 /**
- * 应用权限：优先走 `permissionPresets.set()`（三个 knob 都写），否则降级为 `sandbox/mode`。
- * `'read-only'` 是合法沙箱模式但**不是预设名**，必然走降级路径。
+ * Apply permission: prefer `permissionPresets.set()` (writes all three knobs), otherwise fall back to `sandbox/mode`.
+ * `'read-only'` is a valid sandbox mode but **not a preset name**, so it necessarily takes the fallback path.
  */
 export function applyPermission(
   ctx: unknown,
@@ -735,10 +739,10 @@ export function applyPermission(
       presets.set(session, name)
       return 'preset'
     } catch {
-      // 未知预设名 / 服务内部错误：降级
+      // Unknown preset name / service internal error: fall back
     }
   }
-  // `sandbox/mode` 只接受 dsh 的 `SandboxMode`；非法名不能假装写进去了
+  // `sandbox/mode` only accepts dsh's `SandboxMode`; do not pretend an invalid name was written
   const mode = SANDBOX_MODES.find((candidate) => candidate === name)
   if (mode === undefined) return 'none'
   try {
@@ -750,9 +754,9 @@ export function applyPermission(
 }
 
 /**
- * waterfall 监听的统一收口：幂等注销 + `ctx.effect` 兜底。
+ * Unified waterfall listener handling: idempotent unregister + `ctx.effect` fallback.
  *
- * `register` 写成回调而不是直接收事件名，是为了让每个调用点保留 dsh 的 `Events` 增强类型检查。
+ * `register` is a callback rather than an event name so each call site keeps dsh's augmented `Events` type checking.
  */
 export function manageWaterfallListener(
   ctx: unknown,
@@ -767,7 +771,7 @@ export function manageWaterfallListener(
   try {
     off = register()
   } catch {
-    // 无事件总线（测试 mock / 非 cordis 环境）：不接管
+    // No event bus (test mocks / non-cordis environments): do not take over
     onUninstall?.()
     return () => {}
   }
@@ -778,14 +782,14 @@ export function manageWaterfallListener(
     try {
       off?.()
     } catch {
-      // 已注销
+      // already unregistered
     }
     onUninstall?.()
-    // 只有调用 disposer 才会摘掉 ctx.effect 里那条登记记录
+    // Only calling the disposer removes the registration from ctx.effect
     try {
       effectDisposer?.()
     } catch {
-      // fiber 已 inactive
+      // fiber already inactive
     }
   }
 
@@ -793,13 +797,14 @@ export function manageWaterfallListener(
   return uninstall
 }
 
-/** 看门狗超时的结算（形状完整，不再用 `as` 断言绕过）。 */
+/** Watchdog timeout settlement (complete shape, no more bypassing with an `as` assertion). */
 /**
- * 看门狗超时的结算。
+ * Watchdog timeout settlement.
  *
- * **必须带上本轮已产出的文本**（旧实现 `core.ts:778-786` 的语义）：模型可能已经说了
- * 一半、卡在工具调用上；超时只代表"本轮没收敛"，不代表"什么都没说"。
- * 早前这里硬编码 `texts: []`，调用方会以为模型没输出（D11-1 退步）。
+ * **Must include the text already produced in this turn** (semantics of the old implementation `core.ts:778-786`):
+ * the model may have said half of it and be stuck on a tool call; a timeout only means "this turn did
+ * not converge", not "nothing was said". Earlier this hardcoded `texts: []`, making callers think the
+ * model produced no output (D11-1 regression).
  */
 function timeoutSettlement(texts: string[], externallyDisposed: boolean): TurnSettlement {
   return {
@@ -812,7 +817,7 @@ function timeoutSettlement(texts: string[], externallyDisposed: boolean): TurnSe
   }
 }
 
-/** 交叉验证：`whenIdle()` 只判「活动归零」，结局取本轮新增的最后一条 `turn/end`。 */
+/** Cross-verification: `whenIdle()` only checks "activity at zero"; the outcome is the last newly added `turn/end`. */
 export async function runTurnVerified(
   handle: DshAgentHandleLike,
   state: SessionRunState,
@@ -838,7 +843,7 @@ export async function runTurnVerified(
       try {
         handle.agent.cancel({ kind: 'hook', reason: 'magica:idle-timeout' }, { keepInbox: true })
       } catch {
-        // 已结束
+        // already ended
       }
       return timeoutSettlement(state.messages.slice(msgCountBefore), state.externallyDisposed)
     }
@@ -856,14 +861,14 @@ export async function runTurnVerified(
   }
 }
 
-/** 续跑失败的可判读码（调用方按 code 分支，不要匹配 message）。 */
+/** Machine-readable codes for resume failures (callers branch on code, not message text). */
 export type ResumeFailure =
   | 'SESSION_LIVE'
   | 'SESSION_ALREADY_ACTIVE'
   | 'SESSION_LOG_MISSING'
   | 'SESSION_SETUP_REQUIRED'
 
-/** 续跑错误。 */
+/** Resume error. */
 export class SessionResumeError extends Error {
   readonly code: ResumeFailure
 
@@ -874,21 +879,21 @@ export class SessionResumeError extends Error {
   }
 }
 
-/** 续跑分派结果。 */
+/** Resume dispatch result. */
 export interface ResumeTarget {
   resumed: boolean
   sessionId: SessionIdLike
   record?: SessionRecord
 }
 
-/** 从任意错误里取一句人话。 */
+/** Get a human-readable sentence from any error. */
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
 /**
- * 续跑分派：台账是唯一凭证。
- * 台账不可用 / 无记录 / kind 不符 → **新建并忽略传入 id**（绝不改写别人的记录）。
+ * Resume dispatch: the ledger is the only proof.
+ * Ledger unavailable / no record / kind mismatch → **create a new one and ignore the passed id** (never overwrite someone else's record).
  */
 export function resolveResumeTarget(
   store: { get(id: string): SessionRecord | null } | null,
@@ -913,7 +918,7 @@ export function resolveResumeTarget(
   return { resumed: true, sessionId: asSessionId(requestedId), record }
 }
 
-/** 会话是否还在活层（提前查是为了给可读错误，而不是让调用方去猜 `already exists`）。 */
+/** Whether the session is still in the live layer (checked early for a readable error instead of letting callers guess from `already exists`). */
 export function assertSessionNotLive(agents: DshAgentRegistryLike, sessionId: SessionIdLike): void {
   let live: DshAgentLike | undefined
   try {
@@ -929,7 +934,7 @@ export function assertSessionNotLive(agents: DshAgentRegistryLike, sessionId: Se
   }
 }
 
-/** 把 resume 抛出的原始错误归一成 `SessionResumeError`（结构化 code 优先，正则只做兜底）。 */
+/** Normalize raw errors thrown by resume into `SessionResumeError` (structured code first; regex only as fallback). */
 export function toResumeError(error: unknown, sessionId: string): Error {
   if (error instanceof SessionResumeError) return error
   const code = (error as { code?: unknown }).code
@@ -937,7 +942,7 @@ export function toResumeError(error: unknown, sessionId: string): Error {
     return new SessionResumeError('SESSION_LOG_MISSING', errorMessage(error), { cause: error })
   }
   const message = errorMessage(error)
-  // 真机实测：同一 sessionId 还有活动写 handle 时，dsh 会拒绝并给这句话
+  // Observed in production: when the same sessionId still has an active write handle, dsh rejects with this message
   if (/already owned by an active write handle|is still live/i.test(message)) {
     return new SessionResumeError(
       'SESSION_ALREADY_ACTIVE',
@@ -953,14 +958,14 @@ export function toResumeError(error: unknown, sessionId: string): Error {
   return error instanceof Error ? error : new Error(message)
 }
 
-/** agent scope 装配结果。 */
+/** Agent scope composition result. */
 export interface AgentScopeComposition {
   unsubscribe: () => void
   commit?: DshAgentSetupCommit
   presetId?: string
 }
 
-/** 装配 agent scope：**先装监听 → 再挂 preset → 最后跑调用方 setup**。 */
+/** Compose the agent scope: **install listeners first → mount preset next → run caller setup last**. */
 export async function composeAgentScope(options: {
   readonly ctx: unknown
   readonly agentCtx: unknown
@@ -1004,13 +1009,13 @@ export async function composeAgentScope(options: {
     try {
       unsubscribe()
     } catch {
-      // 已回滚
+      // already rolled back
     }
     throw error
   }
 }
 
-/** 台账写失败告警：logger → stderr → 放弃（三级）。 */
+/** Ledger write failure warning: logger → stderr → give up (three levels). */
 export function warnLedgerWriteFailure(ctx: unknown, message: string): void {
   const logger = serviceOf<{ warn?: (m: string) => void }>(ctx, 'logger')
   if (typeof logger?.warn === 'function') {
@@ -1018,18 +1023,18 @@ export function warnLedgerWriteFailure(ctx: unknown, message: string): void {
       logger.warn(message)
       return
     } catch {
-      // 落到 stderr
+      // fall back to stderr
     }
   }
   try {
     process.stderr.write(`[dsh-magica-spellbook] ${message}\n`)
   } catch {
-    // 放弃
+    // give up
   }
 }
 
-/** agent 选项（转出给调用方）。 */
+/** Agent options (re-exported to callers). */
 export type { DshAgentOptions, DshAgentSetup, DshAgentSetupCommit, DshCancelCause, DshTurnEndReason }
 
-/** 瀑布式接管的常量（单点导出，避免各处手写从而漏掉某个选项）。 */
+/** Waterfall takeover constants (exported from one place so no call site hand-writes and drops an option). */
 export const TAKEOVER_OPTIONS = WATERFALL_TAKEOVER

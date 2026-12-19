@@ -1,6 +1,6 @@
 /**
- * 以助手身份发一张本地图片到单聊/群。
- * 用法：node tools/send-image.mjs <图片绝对路径> [chat_id]
+ * Send a local image to a direct chat/group as the assistant.
+ * Usage: node tools/send-image.mjs <absolute image path> [chat_id]
  */
 import { readFileSync, existsSync } from 'node:fs'
 import { basename, join } from 'node:path'

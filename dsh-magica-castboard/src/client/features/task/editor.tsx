@@ -1,13 +1,14 @@
 /**
- * 任务编辑器：字段、执行方式、清单与两种提交路径。
+ * Task editor: fields, execution mode, checklist, and the two submit paths.
  *
  * @module dsh-magica-castboard/client/features/task/editor
  */
 /**
- * 建卡 / 改卡与待规划表单。
+ * Card creation / editing and the planning form.
  *
- * 表单只负责收集字段并调 store；写入的串行、状态机、清单覆盖语义都在宿主侧。
- * 模型是自由文本（`provider/model`），留空 = 用宿主默认模型。
+ * The form only collects fields and calls store methods; write serialization, the state
+ * machine, and checklist overwrite semantics all live on the host side.
+ * The model is free text (`provider/model`); empty means the host default model.
  *
  * @module dsh-magica-castboard/client/composer
  */
@@ -23,7 +24,7 @@ import type { TemplateView } from '../../data/index.ts'
 import type { Translate } from '../../labels/index.ts'
 import { stampTime, templateName } from '../../data/derive/index.ts'
 
-/** 一个表单字段。 */
+/** A form field. */
 export function Field({ label, required = false, full = false, children }: { label: string; required?: boolean; full?: boolean; children: ReactNode }) {
   return (
     <div className="lt-field" data-full={full ? 'true' : undefined}>
@@ -62,11 +63,11 @@ interface ChecklistRow {
   done: boolean
   checkedBy?: string
   checkedAt?: number
-  /** 勾选证据（agent 提交的 note）；编辑时原样带回，不能丢。 */
+  /** Check evidence (the note submitted by the agent); preserved verbatim when editing, never dropped. */
   note?: string
 }
 
-/** 清单编辑器。 */
+/** Checklist editor. */
 function ChecklistEditor({ rows, onChange, t, editing }: { rows: readonly ChecklistRow[]; onChange: (rows: ChecklistRow[]) => void; t: Translate; editing: boolean }) {
   const done = rows.filter(row => row.done).length
   const update = (index: number, patch: Partial<ChecklistRow>): void => {
@@ -259,7 +260,7 @@ const CRON_PRESETS = [
   { key: 'form.cronWeekly', cron: '0 9 * * 1' },
 ] as const
 
-/** 建卡 / 改卡表单。 */
+/** Card creation / editing form. */
 export function Composer({ store, t, lang, task, prefill }: {
   store: BoardStore
   t: Translate
@@ -334,7 +335,8 @@ export function Composer({ store, t, lang, task, prefill }: {
 
   useEffect(() => { titleRef.current?.focus() }, [])
 
-  // 项目列表是异步到的：默认项目失效（或被另一个窗口改了）时回落到记住的 / 筛选的 / 第一项。
+  // The project list arrives asynchronously: if the default project is gone (or changed by
+  // another window), fall back to the remembered / filtered / first item.
   useEffect(() => {
     if (state.workspaces.length === 0) return
     if (workspaceId !== '' && state.workspaces.some(workspace => workspace.id === workspaceId)) return

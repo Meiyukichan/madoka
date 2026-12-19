@@ -1,5 +1,5 @@
 /**
- * 交互弹窗：卡片级与总览。
+ * Interaction dialogs: card-level and inbox.
  *
  * @module dsh-magica-castboard/client/features/interactions/dialogs
  */
@@ -10,7 +10,7 @@ import { ActionButton, Sheet, Tip } from '../../kit/index.ts'
 import { waitedText } from '../../data/derive/index.ts'
 import { InteractionRow } from './card.tsx'
 
-/** 单卡弹窗。 */
+/** Card-level dialog. */
 export function InteractionDialog({ views, taskTitle, store, t, onClose }: {
   views: readonly InteractionView[]
   taskTitle?: string
@@ -34,7 +34,7 @@ export function InteractionDialog({ views, taskTitle, store, t, onClose }: {
   )
 }
 
-/** 总览弹窗。 */
+/** Inbox dialog. */
 export function InteractionInbox({ views, taskTitleOf, store, t, onClose }: {
   views: readonly InteractionView[]
   taskTitleOf: (sessionId: string) => string | undefined

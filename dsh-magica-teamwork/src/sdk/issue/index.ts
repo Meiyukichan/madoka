@@ -1,5 +1,5 @@
 /**
- * issue 子系统出口：5 个原子客户端（本体 + 附件 / 评论 / 来源 / 工作区）。
+ * issue subsystem entry: 5 atomic clients (core + attachment / comment / source / workspace).
  */
 
 export { CastboardIssueApi } from './issue.js'

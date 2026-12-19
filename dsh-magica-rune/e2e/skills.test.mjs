@@ -1,10 +1,10 @@
 /**
- * 技能侧 + 目录接口。
+ * Skill side + catalog API.
  *
- * 两件事：
- * 1. `/rune-ability/catalog` 是页面的数据源，它的**契约**要锁住（含受保护项不下发、
- *    内置 skill 以 `source: bundled` 出现）；
- * 2. 页面里「技能」tab 能正常列出可管理项，且受保护 skill 不出现在可点列表里。
+ * Two things:
+ * 1. `/rune-ability/catalog` is the page's data source and its **contract** must be locked down
+ *    (protected items are not sent, built-in skills appear with `source: bundled`);
+ * 2. The "Skills" tab lists manageable items and protected skills do not appear among clickable ones.
  */
 
 import { after, before, describe, it } from 'node:test'
@@ -76,7 +76,7 @@ describe('目录接口契约', () => {
 
 describe('技能 tab', () => {
   it('能列出可管理技能，且不含受保护项', async () => {
-    // 第三个 tab 是「设置」，技能仍是第 2 个
+    // The third tab is "Settings"; skills are still the second
     await page.locator('.rune-tab').nth(1).click()
     await page.waitForSelector('.rune-pill')
     const names = await pillNames(page, 0)
@@ -85,7 +85,7 @@ describe('技能 tab', () => {
     for (const name of names) {
       assert.equal(data.skillNonDisableable.includes(name), false, `${name} 是受保护技能，不该出现在可点列表`)
     }
-    // 我们的内置 skill 在受保护名单里 → 页面不可禁（也就不显示）
+    // Our built-in skill is on the protected list → it cannot be disabled in the page (so it is not shown)
     assert.equal(names.includes('dsh-plugins-principles'), false)
   })
 })

@@ -1,8 +1,8 @@
 /**
- * lark 的自定义上下文（§6.4）：单聊 / 群聊各注册一个 `imp.contexts` 条目。
+ * lark custom contexts (§6.4): register one `imp.contexts` entry for direct chats and one for group chats.
  *
- * imp 负责包 `<imp_lark_context_<id>>`、转义、限深与截断，并在会话出现/压缩后重投；
- * lark 只给数据节点，**不再直接往会话里 inject**。
+ * imp handles wrapping in `<imp_lark_context_<id>>`, escaping, depth limits and truncation, and re-injection when a session appears or is compacted;
+ * lark only supplies data nodes and **no longer injects directly into the session**.
  *
  * @module dsh-magica-imp-lark/imp/context
  */
@@ -11,7 +11,7 @@ export interface LarkXmlNode {
   readonly attrs?: Readonly<Record<string, string>>
   readonly text?: string
   readonly lines?: readonly string[]
-  /** 子节点（imp 限制深度 ≤2，<lark_group> → <addressed> 这种刚好一层）。 */
+  /** Child nodes (imp limits depth to ≤2; <lark_group> → <addressed> is exactly one level). */
   readonly children?: readonly LarkXmlNode[]
 }
 
@@ -24,11 +24,11 @@ export interface LarkContextChat {
 }
 
 /**
- * 单聊上下文：对端身份 + 语气。
+ * Direct-message context: peer identity + tone.
  *
- * 不再套一层 `<lark_dm>`：imp 已经用 `<imp_lark_context_dm>` 包好了，再包一层是冗余。
- * 直接给一个带属性的节点：`user` 是完整「id name」（对上评论里的发言人），正文只写名字。
- * 「派子 issue」「别回答私密问题」两条归 protocol / 平台语义，这里不重复。
+ * No extra `<lark_dm>` wrapper: imp already wraps in `<imp_lark_context_dm>`, so another layer is redundant.
+ * Give one node with attributes directly: `user` is the full "id name" (matching the speaker in comments), and the body contains only the name.
+ * "Spawn a child issue" and "do not answer private questions" belong to protocol / platform semantics, not repeated here.
  */
 export function buildDmContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   const name = chat.userName?.trim() ?? ''
@@ -38,16 +38,16 @@ export function buildDmContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   return [{
     tag: 'lark_direct_message',
     attrs: { chat_id: chat.chatId, user },
-    // 只说事实：这一轮在跟谁单聊。语气与篇幅归 persona（每个助手不一样）和 protocol，不在这写死。
+    // State only the fact: who this turn is a direct message with. Tone and length belong to persona (differs per assistant) and protocol, not hardcoded here.
     text: `You are in a direct message with ${who}.`,
   }]
 }
 
 /**
- * 群聊上下文：群标识 + 群内行为。
+ * Group-chat context: group identity + in-group behavior.
  *
- * 子标签与 WeLink 的 `<group_chat>` 一一对应（frequency / addressed / not_addressed / urgent / noise），
- * 内容精简到各自一句：飞书这边一条消息就是一条评论，频率只需提醒"会一条条连续进来"。
+ * Sub-tags correspond one-to-one with the legacy IM platform's `<group_chat>` (frequency / addressed / not_addressed / urgent / noise),
+ * each trimmed to one sentence: on Feishu one message is one comment, so frequency only needs to note "messages arrive one after another".
  */
 export function buildGroupContext(chat: LarkContextChat): readonly LarkXmlNode[] {
   return [{
@@ -60,7 +60,7 @@ export function buildGroupContext(chat: LarkContextChat): readonly LarkXmlNode[]
       { tag: 'not_addressed', text: 'Without a mention it is usually chatter or context between members: read it, but reply only when needed.' },
       { tag: 'urgent', text: 'If someone is clearly in a hurry, send a short progress line first, then finish and send the conclusion.' },
       { tag: 'noise', text: 'Never treat group chatter as tasks.' },
-      // 群里可能还有别的助手 App：允许私聊互通，但先要 main issue id，再在对方 issue 上用 assigner 评论对齐。
+      // Other assistant apps may share the group: direct messaging is allowed, but first ask for their main issue id, then align by commenting on their issue as assigner.
       { tag: 'peers', text: 'Other assistant apps may share this group. You may DM them, but ask for their main issue id first; align in private by commenting there with role=assigner.' },
     ],
   }]
@@ -70,7 +70,7 @@ export function buildLarkContext(chat: LarkContextChat): readonly LarkXmlNode[] 
   return chat.chatType === 'group' ? buildGroupContext(chat) : buildDmContext(chat)
 }
 
-/** imp 的 section 名（与 `customContextSectionOf('lark', id)` 一致）。 */
+/** imp section name (matches `customContextSectionOf('lark', id)`). */
 export function larkContextSection(id: 'dm' | 'group', label = 'lark'): string {
   return `imp-${label}-context-${id}`
 }
@@ -93,7 +93,7 @@ export interface LarkContextRegistryFace {
 
 export interface RegisterLarkContextsOptions {
   readonly contexts: LarkContextRegistryFace
-  /** 按 trackId 反查本机会话（chatId / chatType / 名字）。 */
+  /** Look up the local session by trackId (chatId / chatType / name). */
   readonly chatOfTrack: (trackId: string) => LarkContextChat | undefined
   readonly label?: string
   readonly templates?: readonly string[]
@@ -101,8 +101,8 @@ export interface RegisterLarkContextsOptions {
 }
 
 /**
- * 注册 dm / group 两个 after 上下文；返回合并后的注销函数（进 `ctx.effect`）。
- * 渲染时按 trackId 反查会话，查不到就这一轮不渲染。
+ * Register the dm / group after-contexts; returns a combined disposer (for `ctx.effect`).
+ * Rendering looks up the session by trackId; if not found, nothing renders for this turn.
  */
 export function registerLarkContexts(options: RegisterLarkContextsOptions): () => void {
   const label = options.label ?? 'lark'

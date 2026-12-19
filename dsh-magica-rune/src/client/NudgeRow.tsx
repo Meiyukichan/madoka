@@ -1,19 +1,19 @@
 /**
- * 通用设置里的「提醒阈值」行。
+ * The "reminder threshold" row in general settings.
  *
- * 视觉逐项照 `ui-theme` 的 FontSizeRow：同一套行距（16px 上下 + 0.5px 分隔线）、
- * 同一个 stepper 药丸（min-width 72 / 高 36 / radius md / bg-module-platform）、
- * 数字用 tabular-nums 居中，右侧箭头列 hover 才显现，单位跟在药丸后面。
+ * Visuals copied item by item from `ui-theme`'s FontSizeRow: the same row spacing (16px vertical +
+ * 0.5px divider), the same stepper pill (min-width 72 / height 36 / radius md / bg-module-platform),
+ * centered tabular-nums digits, right-side arrows revealed on hover, and the unit after the pill.
  */
 import {
   IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 
-/** 本行需要的注入面（slot 把 `hooks` 的每个键变成 `use<Key>` 钩子）。 */
+/** Injection surface needed by this row (the slot turns each `hooks` key into a `use<Key>` hook). */
 export interface NudgeRowProps {
-  /** slot 把 `hooks: { everyToolCalls }` 变成这个钩子；快照是**整个 state 对象**。 */
+  /** The slot turns `hooks: { everyToolCalls }` into this hook; the snapshot is the **whole state object**. */
   useEveryToolCalls: <R>(selector: (value: { everyToolCalls: number }) => R) => R
-  /** 乐观更新 + 去抖：调用后立刻回显，写盘在后台合并。 */
+  /** Optimistic update + debounce: echoes immediately, persistence is merged in the background. */
   setEveryToolCalls: (value: number) => void
   t: (key: string) => string
 }
@@ -22,9 +22,9 @@ const MIN = 1
 const MAX = 100
 
 /**
- * 通用设置行：连续多少次工具调用无文本输出后提醒。
- * @param props - 当前值、写入器与文案。
- * @returns 一行设置项。
+ * General-settings row: after how many consecutive tool calls with no text output to remind.
+ * @param props - Current value, setter, and text.
+ * @returns One settings row.
  */
 export function NudgeRow({ useEveryToolCalls, setEveryToolCalls, t }: NudgeRowProps) {
   const value = useEveryToolCalls(state => state.everyToolCalls)

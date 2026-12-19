@@ -1,9 +1,9 @@
 /**
- * 装配：把注册表、上下文投递、工具、会话发现与馆长接起来。
+ * Assembly: wire up registries, context delivery, tools, session discovery, and the curator.
  *
- * 所有副作用都收口在返回句柄的 `dispose()` 里（`ctx.effect` 在入口包一层）。
- * `wrapTool` 由入口注入——只有入口需要 import `@deepseek-ai/dsh-tools`，
- * 这样装配层与单测都不必拖 10 个基线 peer。
+ * All side effects are collected in the returned handle's `dispose()` (`ctx.effect` wraps once at
+ * the entry). `wrapTool` is injected by the entry — only the entry imports
+ * `@deepseek-ai/dsh-tools`, so assembly and unit tests do not drag in 10 baseline peers.
  *
  * @module dsh-magica-castboard/host/imp/assembly
  */
@@ -48,22 +48,23 @@ import { buildImpResponseSpec, type ImpResponseSpec } from './tools/imp-response
 
 export type ToolSpec = ImpResponseSpec | ImpNoteSpec
 
-/** castboard 在本进程 web 服务上的挂载前缀（`dsh-magica-castboard` 写死的常量）。 */
+/** castboard's mount prefix on this process's web service (hard-coded constant in `dsh-magica-castboard`). */
 export const CASTBOARD_BASE_PATH = '/api/castboard'
 
-/** 工作区标题重试：拍数与间隔（DSH 的工作区比助手表晚登记，启动那拍必然扑空）。 */
+/** Workspace title retries: count and interval (DSH workspaces register later than the assistant table, so the startup tick always misses). */
 export const TITLE_RETRY_MS = 15_000
 export const MAX_TITLE_RETRIES = 4
 
 /**
- * 工作区标题对账（§4.8）：DSH 按 cwd 注册工作区，默认标题是目录名（appId）；
- * 一个助手一个库目录，所以标题应当就是助手名。缺 workspace 服务时只记 info。
+ * Workspace title reconciliation (§4.8): DSH registers workspaces by cwd, with the directory name
+ * (appId) as the default title; one assistant per library directory, so the title should be the
+ * assistant name. Only logs info when the workspace service is missing.
  */
 export async function syncWorkspaceTitles(ctx: unknown, service: ImpService, log: EventLogger): Promise<number> {
   const face = ctx as { get?: (name: string) => unknown } | undefined
   let workspaces: readonly { path?: unknown; title?: unknown; setTitle?: (title: string) => Promise<void> }[] = []
   try {
-    // DSH 的服务名是 `workspaceRegistry`（`ctx.workspaceRegistry`）；`workspace` 只是老写法兜底。
+    // DSH's service name is `workspaceRegistry` (`ctx.workspaceRegistry`); `workspace` is only a legacy fallback.
     const workspace = (face?.get?.('workspaceRegistry') ?? face?.get?.('workspace')) as
       | { list?: () => readonly never[] }
       | undefined
@@ -95,8 +96,9 @@ export async function syncWorkspaceTitles(ctx: unknown, service: ImpService, log
 }
 
 /**
- * DSH 的「已归档会话」集合（workspaceRegistry.archivedSessionIds）。
- * 归档等于把会话关掉，castboard 恢复不了，所以调用方要据此换单；服务没就绪时按空集处理。
+ * DSH's "archived sessions" set (workspaceRegistry.archivedSessionIds).
+ * Archived means the session is closed and castboard cannot restore it, so the caller replaces the
+ * issue accordingly; treated as an empty set when the service is not ready.
  */
 function archivedSessionIdsOf(ctx: unknown): ReadonlySet<string> {
   const face = ctx as { get?: (name: string) => unknown } | undefined
@@ -107,21 +109,22 @@ function archivedSessionIdsOf(ctx: unknown): ReadonlySet<string> {
   return new Set(Array.isArray(ids) ? ids.map(String) : [])
 }
 
-/** 路径比较：Windows 上大小写不敏感，分隔符统一。 */
+/** Path comparison: case-insensitive on Windows, with separators normalized. */
 function normalizePath(value: string): string {
   return value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 }
 
 /**
- * 把新标题同步到 DSH 的会话标题（侧栏那一行）。
+ * Sync the new title to DSH's session title (the sidebar row).
  *
- * `retitle` 改的是共享库 issue 标题；会话标题在建会话时钉住，之后不会跟着变，
- * 所以群名改了必须在这里补一次。取不到会话/服务时静默跳过——标题是外观，不该影响主链路。
+ * `retitle` changes the shared-library issue title; the session title is pinned at session creation
+ * and never follows, so a renamed group must be patched here. Silently skip when the session/service
+ * is unavailable — the title is cosmetic and must not affect the main path.
  *
- * @param ctx - 插件 ctx。
- * @param sessionId - 会话 id。
- * @param title - 新标题。
- * @param log - 日志出口。
+ * @param ctx - Plugin ctx.
+ * @param sessionId - Session id.
+ * @param title - New title.
+ * @param log - Log sink.
  */
 function renameSessionTitle(
   ctx: unknown,
@@ -136,7 +139,7 @@ function renameSessionTitle(
       | undefined
     const agent = agents?.get?.(sessionId)
     if (agent?.session === undefined) {
-      // 会话没在运行（进程刚起、还没恢复）：记下来，重启后靠恢复流程再试。
+      // The session is not running (process just started, not restored yet): record it and retry via the restore flow after restart.
       log.logEvent('warn', 'session-retitle-skipped', `${sessionId}: agent or session is not live`)
       return
     }
@@ -155,11 +158,11 @@ function renameSessionTitle(
 }
 
 /**
- * 取某个会话的 agent 作用域 ctx（挂提问接管、补段落都要用）。
+ * Get a session's agent-scoped ctx (needed for question takeover and section patching).
  *
- * @param ctx - 插件 ctx。
- * @param sessionId - 会话 id。
- * @returns agent 作用域 ctx；会话不活跃时 undefined。
+ * @param ctx - Plugin ctx.
+ * @param sessionId - Session id.
+ * @returns Agent-scoped ctx; undefined when the session is not active.
  */
 function agentCtxOf(ctx: unknown, sessionId: string): unknown {
   try {
@@ -173,7 +176,7 @@ function agentCtxOf(ctx: unknown, sessionId: string): unknown {
 }
 
 /**
- * 取 castboard 提供的进程内交互面；没有（或还没就位）就是 undefined，调用方退回 HTTP。
+ * Get the in-process interaction face provided by castboard; undefined when absent (or not ready), so the caller falls back to HTTP.
  */export function castboardClientOf(ctx: unknown): InteractionClient | undefined {
   const face = ctx as { get?: (name: string) => unknown } | undefined
   try {
@@ -187,9 +190,9 @@ function agentCtxOf(ctx: unknown, sessionId: string): unknown {
 }
 
 /**
- * HTTP 兜底的 base URL：固定路径 + 本机 web 服务的 origin。
- * `getOrigin()` 给的就是用户实际访问的那个端口，所以换端口不用改配置；
- * 服务还没 listen 时退化到 `DSH_WEB_URL`。
+ * Base URL for the HTTP fallback: fixed path + this machine's web service origin.
+ * `getOrigin()` is the port the user actually visits, so changing ports needs no config change;
+ * falls back to `DSH_WEB_URL` when the service is not listening yet.
  */
 export function defaultInteractionBase(ctx: unknown): string | undefined {
   const face = ctx as { get?: (name: string) => unknown } | undefined
@@ -198,7 +201,7 @@ export function defaultInteractionBase(ctx: unknown): string | undefined {
     const origin = server?.getOrigin?.()
     if (typeof origin === 'string' && origin !== '') return `${origin.replace(/\/+$/, '')}${CASTBOARD_BASE_PATH}`
   } catch {
-    // 还没 listen：退化到环境变量
+    // Not listening yet: fall back to the environment variable
   }
   const fromEnv = process.env['DSH_WEB_URL']
   return fromEnv === undefined || fromEnv === '' ? undefined : `${fromEnv.replace(/\/+$/, '')}${CASTBOARD_BASE_PATH}`
@@ -208,21 +211,21 @@ export interface AssemblyOptions {
   readonly ctx: unknown
   readonly config: ResolvedConfig
   readonly log: EventLogger
-  /** 把纯规格包成 DSH 工具；入口注入，测试可用恒等函数。 */
+  /** Wrap a pure spec into a DSH tool; injected by the entry, tests may use the identity function. */
   readonly wrapTool?: (spec: ToolSpec) => unknown
-  /** 注册工具；缺省走 `ctx.tools.register`。 */
+  /** Register tools; defaults to `ctx.tools.register`. */
   readonly registerTool?: (tool: unknown) => void
   readonly setTimer?: (run: () => void | Promise<void>, ms: number) => unknown
   readonly clearTimer?: (handle: unknown) => void
   readonly channels?: readonly CuratorChannel[]
-  /** 关掉馆长（测试或只读装配）。 */
+  /** Disable the curator (for tests or read-only assembly). */
   readonly curator?: boolean
-  /** 交互轮询客户端；不传就不轮询（测试或未启用交互时）。 */
+  /** Interaction polling client; no polling when omitted (tests or interactions disabled). */
   readonly interactionClient?: InteractionClient
   /**
-   * 同包内取 castboard 的交互来源（延迟求值：runtime 建好之后才有）。
+   * Get castboard's interaction source within the package (lazily evaluated: only after runtime is built).
    *
-   * 合并后这是唯一来源——不再需要 `ctx.get('castboard')`，也不再需要 HTTP。
+   * After the merge this is the only source — no `ctx.get('castboard')` and no HTTP needed.
    */
   readonly castboardInteractions?: () => InteractionClient | undefined
 }
@@ -230,41 +233,42 @@ export interface AssemblyOptions {
 export interface AssemblyHandle {
   readonly service: ImpService
   readonly sessions: SessionRegistry
-  /** 交互桥；没传 client 时为 undefined。 */
+  /** Interaction bridge; undefined when no client was passed. */
   readonly interactions?: InteractionBridge
-  /** 助手自己认领的那一路交互（注入 castboard 的待决表，让 DSH 侧也看得到）。 */
+  /** The interaction leg the assistant claims itself (injected into castboard's pending table so the DSH side sees it too). */
   readonly nativeInteractions: InteractionClient
-  /** 触发器：关系表轮询 + 馆长定时器 + 交互轮询。 */
+  /** Triggers: relation-table polling + curator timer + interaction polling. */
   start(): void
-  /** 一次会话发现（测试直接调）。 */
+  /** One session-discovery pass (called directly by tests). */
   pollSessions(): ReturnType<LinkWatcher['poll']>
-  /** 会话跑起来之后补一次标题（群名变更时会话常常还没起）。 */
+  /** Patch the title once the session runs (when the group name changes the session is often not started yet). */
   syncSessionTitle(sessionId: string): boolean
   /**
   /**
-   * 给 castboard 的**正式会话**准备的具名上下文（按 issue 反查助手/频道）。
-   * castboard 把它们并进 StartSessionOptions.context → 第一轮就有（与 task-protocol 同路）。
+   * Named context prepared for castboard's **formal sessions** (resolve assistant/channel by issue).
+   * castboard merges them into StartSessionOptions.context → present from the first turn (same path as task-protocol).
    */
   taskContextsOf(issueId: string | undefined): readonly {
     name: string
     text: string
     form?: 'instructions'
-    /** 作为系统提示词 section 时的排序（sections 要求数字）。 */
+    /** Ordering when used as a system prompt section (sections require a number). */
     order?: number
   }[]
 
   /**
-   * 工作区标题对账（§4.8）：DSH 工作区按 cwd 创建，默认标题是目录名（appId）；
-   * imp 负责把它改成助手名。缺 workspace 服务时只记 info。
+   * Workspace title reconciliation (§4.8): DSH workspaces are created by cwd with the directory
+   * name (appId) as the default title; imp changes it to the assistant name. Only logs info when
+   * the workspace service is missing.
    */
   syncWorkspaceTitles(): Promise<number>
 
-  /** 会话 → 我们的路由（助手 + 频道）；不是我们的会话返回 undefined。 */
+  /** Session → our route (assistant + channel); undefined for sessions that are not ours. */
   routeOfSession(sessionId: string): { readonly appId: string; readonly trackId: string } | undefined
   /**
-   * 会话当前的具名上下文（每次现算，供重投用，§6.5）。
-   * `afterCompaction: true` 时额外带上助手用 `imp_response remember:true` 留下的回复，
-   * 并在渲染时消费、归档当前 remember 窗口。
+   * The session's current named context (computed each time, for re-injection, §6.5).
+   * With `afterCompaction: true`, also includes replies the assistant kept with `imp_response
+   * remember:true`, and consumes/archives the current remember window while rendering.
    */
   contextsOfSession(sessionId: string, options?: { readonly afterCompaction?: boolean }): readonly {
     name: string
@@ -272,18 +276,19 @@ export interface AssemblyHandle {
     form?: 'instructions'
     order?: number
   }[]
-  /** imp 已知的全部会话 id（系统提示词重建时逐个补挂段落）。 */
+  /** All session ids known to imp (sections are re-mounted one by one when the system prompt is rebuilt). */
   sessionIds(): readonly string[]
   /**
-   * 在该助手会话的 agent 作用域上挂交互认领（提问 + 审批）。
+   * Mount interaction claims (questions + approvals) on this assistant session's agent scope.
    *
-   * 事件是 scope-filtered 的，只有作用域内的监听才稳定收得到；会话一出现调一次即可，幂等。
+   * Events are scope-filtered, so only listeners within scope reliably receive them; call once
+   * when the session appears — it is idempotent.
    *
-   * @returns 这次是否新挂上了至少一项。
+   * @returns Whether this call newly mounted at least one.
    */
   attachInteractionBridges(sessionId: string): boolean
 
-  /** 一次馆长（测试直接调）。 */
+  /** One curator tick (called directly by tests). */
   tickCurator(): Promise<TickSummary>
   dispose(): void
 }
@@ -301,18 +306,20 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     apps: service.apps,
     templates: service.templates,
     tracks: service.tracks,
-    // 归属实时算：我们的 issueId（imp-tracks）× castboard 关系表的 assigneeSessionId。
+    // Ownership computed live: our issueIds (imp-tracks) × castboard relation table's assigneeSessionId.
     issueIdsOf: () => service.tracks.allIssueIds(),
     linkTableOf: () => readLinkTable(castboardLinkFile(config.root)),
   })
-  // §4.4 条件 3：issue 的会话没了就换单。
-  // 换单判断要区分「关系表里没这条 issue」和「会话还没起来」：后者一律复用（文档 5.2）。
+  // §4.4 condition 3: replace the issue when its session is gone.
+  // Replacing must distinguish "the relation table lacks this issue" from "the session has not
+  // started": the latter is always reused (doc 5.2).
   service.tracks.setHasLink(issueId => sessions.hasLink(issueId))
   service.tracks.setSessionOf(issueId => sessions.sessionOf(issueId))
-  // 会话被归档 = 被关掉：DSH 的 workspaceRegistry.archivedSessionIds 是唯一事实源。
+  // An archived session is closed: DSH's workspaceRegistry.archivedSessionIds is the sole source of truth.
   service.tracks.setIsArchivedSession(sessionId => archivedSessionIdsOf(options.ctx).has(sessionId))
-  // 会话能不能真的打开：id 在、也没归档，但 awake / 续跑都失败时，只能换单重开。
-  // 两个服务都可能不在（旧宿主）：都缺时返回 true（＝不干扰旧的复用行为）。
+  // Can the session really open: if the id exists and it is not archived, but awake/resume fails,
+  // the issue must be replaced and reopened. Both services may be absent (old host): when both are
+  // missing, return true (= do not disturb the old reuse behavior).
   service.tracks.setSessionOpenable(async sessionId => {
     const agents = (options.ctx as { get?: (key: string) => unknown }).get?.('agents') as
       | { get?: (id: string) => unknown }
@@ -328,27 +335,27 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       return false
     }
   })
-  // 群名/频道标签变了要重写 issue 标题，**也**要改会话标题（侧栏显示后者）。
+  // A changed group name/channel label requires rewriting the issue title and **also** the session title (the sidebar shows the latter).
   service.tracks.setRenameSession((issueId, title) => {
     const sessionId = sessions.sessionOf(issueId)
     if (sessionId === undefined) {
-      // 关系表里还没有这条 issue 的会话（群刚建、会话还没起）：记下来，别静默。
+      // The relation table has no session for this issue yet (group just created, session not started): record it, do not stay silent.
       log.logEvent('warn', 'session-retitle-skipped', `${issueId}: no session in the link table`)
       return
     }
     renameSessionTitle(options.ctx, sessionId, title, log)
   })
-  // §7.2：`sessionId → 助手频道` 的解析也归 imp（接入插件不必自己查关系表）。
+  // §7.2: resolving `sessionId → assistant channel` is also imp's job (integration plugins need not query the relation table).
   service.messages.setSessionResolver(sessionId => sessions.resolve(sessionId))
-  // §7.1：出向/附件回调都按模板 label 注册，一个平台一份。
+  // §7.1: outbound/attachment callbacks are registered by template label, one per platform.
   service.messages.setLabelOf(appId => {
     const app = service.apps.get(appId)
     return app === undefined ? undefined : service.templates.get(app.templateId)?.label
   })
 
-  // 上下文注入只有一条腿：随 castboard 建会话时作为**具名上下文**交进去
-  // （`castboard` 服务的 `contexts.register`，与 `castboard-task-protocol` 同路）。
-  // 运行时再 `inject`/`pre-step` 追加是重复的，已删除。
+  // Context injection has only one leg: handed in as **named context** when castboard creates the
+  // session (the `castboard` service's `contexts.register`, same path as `castboard-task-protocol`).
+  // Runtime `inject`/`pre-step` appending would duplicate it and has been removed.
   const watcher = new LinkWatcher({
     file: castboardLinkFile(config.root),
     registry: sessions,
@@ -358,7 +365,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     ...(options.clearTimer === undefined ? {} : { clearTimer: options.clearTimer }),
   })
 
-  // 惰性：接入插件在 apply 阶段才注册自定义通道，快照会让它们永远不参与蒸馏。
+  // Lazy: integration plugins register custom channels during apply; a snapshot would exclude them from distillation forever.
   const channelsOf = (): readonly CuratorChannel[] => service.channels.curatorChannels()
   const runner = new CuratorSessionRunner({
     ctx: options.ctx,
@@ -380,17 +387,17 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
 
   registerTools(options, service, sessions, log, remembered)
 
-  /** 装配期注册的监听器，卸载时统一注销。 */
+  /** Listeners registered during assembly, all unregistered on dispose. */
   const disposers: Array<() => void> = []
 
-  // 通道/扩展块变化 → 重建 `imp_note` 描述（旧注册先撤）
+  // Channel/extension-block changes → rebuild the `imp_note` description (undo old registrations first)
   let toolDisposers: Array<() => void> = []
   const rebuildTools = (): void => {
     for (const dispose of toolDisposers.splice(0)) {
       try {
         dispose()
       } catch {
-        // 已卸载
+        // Already disposed
       }
     }
     toolDisposers = registerTools(options, service, sessions, log, remembered)
@@ -399,31 +406,32 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   const offChannels = service.channels.onChange(rebuildTools)
   disposers.push(offChannels)
 
-  // 交互来源：同包内直接取 castboard 的 `InteractionService`。
-  // **必须延迟解析**：装配时 runtime 还没建，构造期判断「不存在」会把这条路整个砍掉。
-  // 没有 HTTP 兜底——那条路会被 DSH 的连接鉴权挡成 401，且轮询有延迟。
+  // Interaction source: take castboard's `InteractionService` directly within the package.
+  // **Must be lazily resolved**: at assembly time runtime is not built yet, and deciding "absent"
+  // at construction would cut the whole path. No HTTP fallback — that path is blocked by DSH's
+  // connection auth with 401, and polling adds latency.
   const castboardClient = options.interactionClient
     ?? (options.castboardInteractions === undefined
       ? undefined
       : deferredInteractionClient(() => options.castboardInteractions?.()))
-  // 助手会话范围：imp 自己的 track 反查（link 表全量里还有普通任务会话，不能碰）。
+  // Assistant session scope: resolved through imp's own tracks (the full link table also has ordinary task sessions, which must not be touched).
   const assistantSessions = (): readonly string[] => service.tracks.allIssueIds()
     .map(issueId => sessions.sessionOf(issueId))
     .filter((sessionId): sessionId is string => sessionId !== undefined)
 
-  // 两个来源并起来：
-  // - imp 自己认领 `user-questions/request`（只认助手会话）——不管这一轮是谁驱动的都成立；
-  // - castboard / agent-dsh 的待决表——它们的会话仍走那边。
+  // Merge two sources:
+  // - imp claims `user-questions/request` itself (only assistant sessions) — true regardless of who drives the turn;
+  // - the pending table of castboard / agent-dsh — those sessions still go that way.
   const nativeQuestions = createNativeQuestionSource({
     sessionIds: assistantSessions,
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
-  // 审批没有待决投影，只能自己当 answerer；结果恒为拒绝，与 agent-dsh 抢到也无差别。
+  // Approvals have no pending projection, so imp must be the answerer itself; the result is always rejected, so racing with agent-dsh makes no difference.
   const approvalDenier = createApprovalDenier({
     sessionIds: assistantSessions,
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
-  // 根作用域兜底：会话还没被看见就发请求时，agent 作用域那份还没挂上，这两条能接住。
+  // Root-scope fallback: when a request is sent before the session is seen, the agent-scope listener is not mounted yet; these two catch it.
   nativeQuestions.attachGlobal(options.ctx)
   approvalDenier.attachGlobal(options.ctx)
   const interactionsClient: InteractionClient = composeInteractionClients([
@@ -437,24 +445,27 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     sessions,
     log: (level, event, detail) => { log.logEvent(level, event, detail) },
   })
-  // 接入插件从服务上取交互桥（`imp.interactions.onInteraction(...)`），与 doc 的 ImpService 面一致。
+  // Integration plugins take the interaction bridge from the service (`imp.interactions.onInteraction(...)`), consistent with the documented ImpService face.
   service.interactions = interactions
 
   const setTimer = options.setTimer ?? ((run, ms) => setTimeout(() => { void run() }, ms))  /**
-   * 周期任务：`setTimer` 是**一次性**的（默认就是 setTimeout），跑完必须自己续一次，
-   * 否则整个定时链路只执行一拍（交互轮询/馆长/投影都踩过）。
+   * Periodic task: `setTimer` is **one-shot** (just setTimeout by default), so it must reschedule
+   * itself after each run; otherwise the whole timer chain runs one tick only (hit by interaction
+   * polling / curator / projection alike).
    *
-   * 续拍放到超时守卫之后：一次任务**卡住不返回**（底层 `list()` 挂死）不能把整条链路钉死，
-   * 到点就记 `timer-task-hung` 并继续排下一拍。
+   * Rescheduling happens after the timeout guard: a task that **hangs and never returns** (an
+   * underlying `list()` hanging) must not pin the whole chain; when time is up, log
+   * `timer-task-hung` and schedule the next tick.
    */
   let running = false
-  /** 周期任务派出去的定时器句柄：卸载时要全部清掉（否则测试里 clearTimer 次数对不上）。 */
+  /** Timer handles dispatched by periodic tasks: all cleared on dispose (otherwise clearTimer counts do not match in tests). */
   const timerHandles = new Set<unknown>()
   /**
-   * 周期任务：跑完后自动续下一拍。
+   * Periodic task: automatically schedules the next tick after each run.
    *
-   * `firstMs` 是首拍延迟，之后每 `ms` 一拍——馆长启动后先跑一次，再按间隔重复
-   * （与 castboard 肖像会话「启动补跑 + 每批结束再排」同义）。
+   * `firstMs` is the initial tick delay, then one tick per `ms` — the curator runs once after
+   * startup and then repeats at the interval (same meaning as castboard portrait sessions'
+   * "catch up on startup + reschedule after each batch").
    */
   const every = (run: () => void | Promise<void>, ms: number, label = 'timer', firstMs: number = ms): void => {
     if (!running) return
@@ -491,17 +502,19 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     service,
     sessions,
     ...(interactions === undefined ? {} : { interactions }),
-    /** 助手自己认领的那一路（提问/审批），注入 castboard 的 InteractionService 用。 */
+    /** The leg the assistant claims itself (questions/approvals), injected into castboard's InteractionService. */
     nativeInteractions: nativeQuestions.client,
     start() {
       running = true
       watcher.start()
       /**
-       * 工作区标题对账（§4.8）：DSH 按 cwd 注册工作区、默认标题是目录名。
+       * Workspace title reconciliation (§4.8): DSH registers workspaces by cwd, with the directory name as the default title.
        *
-       * 工作区是**会话第一次运行时**才登记的，比助手表晚，所以开关加载那拍常常扑空（测2 就卡在这）：
-       * 每次加载先立刻试一次，再补几拍；抓到一次就停。`chainId` 保证同一时刻只有一条重试链
-       * （助手表连续变化时，后一条直接把前一条顶掉）。
+       * A workspace is registered only **the first time its session runs**, later than the
+       * assistant table, so the load tick often misses (test 2 got stuck here): try once immediately
+       * on each load, then retry a few ticks; stop after one hit. `chainId` guarantees only one
+       * retry chain at a time (when the assistant table changes repeatedly, the newer chain
+       * replaces the older one).
        */
       let chainId = 0
       const syncTitles = async (): Promise<number> => {
@@ -518,7 +531,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
           if (remaining <= 0 || id !== chainId) return
           let handle: unknown
           handle = setTimer(() => {
-            // 句柄用完即摘：卸载时只剩真正还在等的那一个（测试也按这个数）。
+            // Drop the handle as soon as it is used: on dispose only the one still waiting remains (tests count this).
             timerHandles.delete(handle)
             if (id !== chainId) return
             void syncTitles().then(renamed => {
@@ -537,7 +550,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       void syncTitles()
       scheduleTitleRetries()
       if (options.curator !== false) {
-        // 启动后先蒸馏一次（首拍延迟），之后每小时一拍；用 `every` 保证每拍结束后会续下一拍。
+        // Distill once after startup (initial tick delay), then once per hour; `every` ensures the next tick is scheduled after each run.
         every(async () => { await curator.tick() }, config.distillIntervalMs, 'curator', config.distillFirstDelayMs)
       }
       log.logEvent('info', 'interaction-timer', `present=${String(interactions !== undefined)} ms=${String(config.interactionPollMs)}`)
@@ -563,13 +576,14 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
     },
     pollSessions: () => watcher.poll(),
     /**
-     * 把「此会话应有的标题」同步到 DSH 的会话标题。
+     * Sync "the title this session should have" to DSH's session title.
      *
-     * 为什么需要独立入口：群名变更时（`syncChatLabel`）会话往往**还没起**，那一刻拿不到 agent，
-     * 标题只能等会话真正运行起来再补——由 `agent/created` 调用这里。
+     * Why a separate entry: when the group name changes (`syncChatLabel`) the session is often
+     * **not started yet**, so there is no agent at that moment; the title can only be patched once
+     * the session actually runs — `agent/created` calls this.
      *
-     * @param sessionId - 会话 id。
-     * @returns 是否找到并尝试了同步。
+     * @param sessionId - Session id.
+     * @returns Whether a sync was found and attempted.
      */
     syncSessionTitle: (sessionId: string): boolean => {
       const route = sessions.resolve(sessionId)
@@ -589,8 +603,8 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       if (label === undefined) return []
       const sections = sectionsFor(service, { appId: found.appId, trackId: found.track.trackId, label })
       log.logEvent('info', 'task-contexts-lookup', `${issueId}: ${sections.length} sections`)
-      // `order` 一起透出去：同一份内容还要当系统提示词 section 用（apply 里的 sections.register），
-      // section 需要数字 order 才能排位；undefined 时不写字段，保持旧行为。
+      // Pass `order` through: the same content is also used as a system prompt section (sections.register
+      // in apply), and sections need a numeric order to position; when undefined, omit the field to keep old behavior.
       return sections.map(item => ({
         name: item.name,
         text: item.text,
@@ -611,11 +625,11 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       if (route === undefined) return entries
       const app = service.apps.get(route.appId)
       if (app === undefined) return entries
-      // 只取「上一次压缩 → 这一次压缩」之间的记录，取完即清空本区间；历史进归档。
+      // Take only records "from the last compaction → this compaction", clearing the interval on read; history goes to the archive.
       const messages = remembered.consume(app.libraryDir, route.trackId)
       if (messages.length === 0) return entries
-      // `imp_response` 只会是 bot 自己发的：bot 用 persona 里 <assistant bot="..."> 的值；
-      // 极端情况下助手表读不到 bot 时退回 appId，至少仍能辨认是哪条助手线。
+      // `imp_response` is always sent by the bot itself: `bot` uses the value of <assistant bot="..."> in persona;
+      // in the rare case the assistant table has no bot, fall back to appId so the assistant line is still identifiable.
       const bot = app.account.bot.trim() || route.appId
       const entry = rememberedContextEntry({ label: route.label, bot, messages })
       if (entry === undefined) return entries
@@ -624,10 +638,11 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
       return insertAfterProtocol(entries, protocolSectionOf(route.label), entry)
     },
     /**
-     * **助手（IM）会话**的 id：由 imp 自己的 track 反查，而不是 link 表全量。
+     * Ids of **assistant (IM) sessions**: resolved through imp's own tracks, not the full link table.
      *
-     * link 表里还有普通任务卡片的执行会话，那些不归 imp 管——补挂段落、读原生提问都不能碰它们。
-     * track 只存在于助手频道上，所以按 track 的 issue 反查才是精确的助手会话集合。
+     * The link table also has execution sessions for ordinary task cards, which do not belong to
+     * imp — section patching and native question reads must not touch them. Tracks exist only on
+     * assistant channels, so resolving by track issues is the exact set of assistant sessions.
      */
     sessionIds: () => service.tracks.allIssueIds()
       .map(issueId => sessions.sessionOf(issueId))
@@ -650,15 +665,15 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
         try {
           off()
         } catch {
-          // 已卸载
+          // Already disposed
         }
       }
-      // 工具注册同样要还原：`rebuildTools` 每次重建会换掉这一批，卸载时最后一次得由这里收。
+      // Tool registrations must be restored too: `rebuildTools` replaces this batch on every rebuild, so dispose must undo the last one.
       for (const dispose of toolDisposers.splice(0)) {
         try {
           dispose()
         } catch {
-          // 已卸载
+          // Already disposed
         }
       }
       void runner.dispose()
@@ -666,7 +681,7 @@ export function assemble(options: AssemblyOptions): AssemblyHandle {
   }
 }
 
-/** 会话 → 两条具名上下文（persona + protocol）。 */
+/** Session → two named contexts (persona + protocol). */
 function sectionsOfSession(
   service: ImpService,
   sessions: SessionRegistry,
@@ -678,11 +693,12 @@ function sectionsOfSession(
 }
 
 /**
- * 一条会话（助手 + 频道）的具名上下文：before → persona → protocol → after。
+ * Named context for one session (assistant + channel): before → persona → protocol → after.
  *
- * 同一份结果有两处消费者：①注入（`agents.get(sessionId).inject`）；②作为 **prompt section**
- * 交给 castboard 的正式会话（`StartSessionOptions.sections`），与它自己的
- * `castboard-task-protocol` 走同一条路，这样第一轮就在系统提示词里、压缩后自动回来。
+ * The same result has two consumers: ① injection (`agents.get(sessionId).inject`); ② as **prompt
+ * sections** handed to castboard's formal sessions (`StartSessionOptions.sections`), the same path
+ * as its own `castboard-task-protocol`, so it is in the system prompt from the first turn and
+ * comes back automatically after compaction.
  */
 function sectionsFor(
   service: ImpService,
@@ -730,7 +746,7 @@ function sectionsFor(
   ]
 }
 
-/** 馆长的静态 protocol：先给最小可用版本（P9 再接自定义通道的扩展）。 */
+/** Curator's static protocol: a minimal working version first (custom channel extensions come in P9). */
 function buildCuratorProtocol(): string {
   return [
     '<imp_curator_protocol>',
@@ -785,11 +801,11 @@ function registerTools(
     respond: async (sessionId, message) => {
       const route = sessions.resolve(sessionId)
       if (route === undefined) return { ok: false, error: 'no-session' }
-      // §7.2：换代后的旧 issue 不再接收回复，宁可不发也不发错地方。
+      // §7.2: a superseded old issue no longer receives replies; better to not send than to send to the wrong place.
       const track = service.tracks.getTrack(route.appId, route.trackId)
       if (isStaleIssue(track, route.issueId)) return { ok: false, error: 'issue-rotated' }
       const result = await service.messages.deliverTo(route.label, message, route)
-      // 只有真的送出去了才记：没送到的回复不该在压缩后冒充「已经告诉过用户」。
+      // Record only what was really sent: an undelivered reply must not pose as "already told the user" after compaction.
       if (result.ok && message.remember === true && message.silent !== true) {
         const app = service.apps.get(route.appId)
         if (app === undefined) {

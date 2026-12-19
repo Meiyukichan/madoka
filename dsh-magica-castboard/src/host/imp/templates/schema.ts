@@ -1,14 +1,15 @@
 /**
- * 助手模板的字段约定与校验：publish 与读取两侧都跑同一套。
+ * Assistant template field conventions and validation: the same set runs on both publish and read.
  *
- * 严格拒绝未知键，是为了让"加字段"必须配 `version` 升级——否则老版本会静默丢掉
- * 新字段再写回去，两个进程对同一模板的理解就分叉了。
+ * Unknown keys are rejected strictly so that "adding a field" must come with a `version` bump —
+ * otherwise an old version would silently drop new fields and write them back, and two processes
+ * would disagree on the same template.
  *
  * @module dsh-magica-castboard/host/imp/templates/schema
  */
 export const TEMPLATE_VERSION = 1 as const
 
-/** 插件发布时给的草稿：不含 imp 维护的 version / rev / 时间戳。 */
+/** Draft supplied by a plugin at publish: excludes imp-maintained version / rev / timestamps. */
 export interface ImpTemplateDraft {
   readonly templateId: string
   readonly label: string
@@ -20,7 +21,7 @@ export interface ImpTemplateDraft {
   readonly channels?: Readonly<Record<string, { readonly templates: Readonly<Record<string, string>> }>>
 }
 
-/** 落盘形态：草稿 + 格式版本 + 修订号 + 时间戳。 */
+/** On-disk form: draft + format version + revision + timestamps. */
 export interface ImpTemplate extends ImpTemplateDraft {
   readonly version: number
   readonly rev: number
@@ -66,7 +67,7 @@ const KNOWN_KEYS = new Set([
 
 const KNOWN_PACKAGE_KEYS = new Set(['fileId', 'sha256', 'bytes'])
 
-/** 校验一份草稿；返回空数组表示通过。 */
+/** Validate a draft; an empty array means it passed. */
 export function validateDraft(draft: unknown): readonly ImpProblem[] {
   const problems: ImpProblem[] = []
   if (typeof draft !== 'object' || draft === null) return [{ field: '', code: 'not-an-object' }]
@@ -88,7 +89,7 @@ export function validateDraft(draft: unknown): readonly ImpProblem[] {
   return problems
 }
 
-/** 落盘前归一：只保留已知键，保证写回去的文件不被杂项污染。 */
+/** Normalize before writing: keep only known keys so the file written back is not polluted by extras. */
 export function normalizeDraft(draft: ImpTemplateDraft): ImpTemplateDraft {
   return {
     templateId: draft.templateId,
@@ -102,12 +103,12 @@ export function normalizeDraft(draft: ImpTemplateDraft): ImpTemplateDraft {
   }
 }
 
-/** 内容是否与既有模板一致（忽略 imp 维护的字段）。 */
+/** Whether content matches the existing template (ignoring imp-maintained fields). */
 export function sameContent(a: ImpTemplateDraft, b: ImpTemplate): boolean {
   return JSON.stringify(normalizeDraft(a)) === JSON.stringify(normalizeDraft(b))
 }
 
-/** 从任意读到的 JSON 里认出模板；认不出返回 undefined。 */
+/** Recognize a template from arbitrary JSON read from disk; returns undefined when unrecognized. */
 export function asTemplate(value: unknown): ImpTemplate | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const raw = value as Record<string, unknown>

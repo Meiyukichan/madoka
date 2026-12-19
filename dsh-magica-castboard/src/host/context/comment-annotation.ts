@@ -1,22 +1,24 @@
 /**
- * 评论附注：插件可以按 commentId 给某条评论挂结构化节点（如 imp 的 `<reminder>`）。
+ * Comment annotations: plugins can attach a structured node to a comment by commentId
+ * (such as imp's `<reminder>`).
  *
- * 评论协议本身是固定的纯文本；附注是进程内的旁路元数据，不写进共享库正文。
- * castboard 只知道 `{ tag, text }`，不认识任何具体插件或标签含义。
+ * The comment protocol itself is fixed plain text; annotations are in-process side-channel
+ * metadata and never written to the shared-library body. castboard only knows `{ tag, text }`
+ * and does not understand any specific plugin or tag meaning.
  *
  * @module dsh-magica-castboard/host/context/comment-annotation
  */
 import { escapeXml } from './xml-escape.ts'
 
 export interface CommentAnnotation {
-  /** 合法 XML 标签名（小写，如 `reminder`）。 */
+  /** Valid XML tag name (lowercase, e.g. `reminder`). */
   readonly tag: string
-  /** 节点正文；渲染时逐行转义。 */
+  /** Node body; escaped per line when rendered. */
   readonly text: string
 }
 
 export interface CommentAnnotationsFace {
-  /** 给评论挂一个附注；返回撤销函数。 */
+  /** Attach an annotation to a comment; returns an undo function. */
   annotate(commentId: string, annotation: CommentAnnotation): () => void
 }
 
@@ -26,7 +28,7 @@ const MAX_COMMENTS = 500
 export class CommentAnnotations {
   private readonly byComment = new Map<string, CommentAnnotation[]>()
 
-  /** 暴露给其他插件的窄面（通过 castboard service）。 */
+  /** Narrow face exposed to other plugins (through the castboard service). */
   face(): CommentAnnotationsFace {
     return {
       annotate: (commentId, annotation) => this.annotate(commentId, annotation),
@@ -69,7 +71,7 @@ export class CommentAnnotations {
   }
 }
 
-/** 渲染成与 `<comment>` 同级的节点；标签保留结构，正文逐行转义。 */
+/** Render as a sibling of `<comment>`; the tag keeps its structure and the body is escaped per line. */
 export function commentAnnotationLines(annotations: readonly CommentAnnotation[], indent = '  '): string[] {
   const lines: string[] = []
   for (const annotation of annotations) {

@@ -1,31 +1,32 @@
 /**
- * 本页全部样式（**唯一来源**）。
+ * All styles for this page (**single source of truth**).
  *
- * 交付方式说明（docs/design/04 §4.2）：官方 0.2 用 CSS Modules + lightningcss，
- * 由共享 tsdown 预设编译并在**模块工厂执行期**注入带 `data-plugin` 的 `<style>`。
- * 本仓构建走 esbuild CLI（避开沙箱里的 pipe EPERM），esbuild 不做 CSS Modules，
- * 因此这里采用文档里的「轻量 (B)」方案：类名统一 `rune-` 前缀保证唯一，
- * 样式在**模块顶部**注入一次（与官方一样在工厂执行期，不是组件 render 里），
- * 并由模块系统按 `data-plugin` 回收。
+ * Delivery note (docs/design/04 §4.2): official 0.2 uses CSS Modules + lightningcss, compiled by
+ * the shared tsdown preset and injected as a `<style>` with `data-plugin` **when the module
+ * factory runs**. This repo builds with the esbuild CLI (to avoid pipe EPERM in the sandbox), and
+ * esbuild does not do CSS Modules, so we use the docs' "lightweight (B)" approach: class names all
+ * use the `rune-` prefix for uniqueness, styles are injected once **at module top** (at factory
+ * execution, like the official approach, not during component render), and the module system
+ * reclaims them by `data-plugin`.
  *
- * 全量数值照抄 docs/raw/a.md §5，只有 4 处按 0.2 的真名映射：
- *   1. `--dsw-alias-brand-primary`（0.2 = 近黑/近白）→ `--dsw-alias-state-business-primary`
- *   2. `border-l4` 深色是 .2（不写死数值，直接用 token）
- *   3. 焦点环 → `--dsw-focus-ring-*`（0.1.2 的 `outline: 2px solid` + brand 色）
- *   4. `--dsw-alias-state-warn-primary` 等状态色沿用同名 token
+ * All values are copied from docs/raw/a.md §5, with only 4 mapped to their real 0.2 names:
+ *   1. `--dsw-alias-brand-primary` (0.2 = near-black/near-white) → `--dsw-alias-state-business-primary`
+ *   2. `border-l4` is .2 in dark mode (use the token directly rather than hard-coding a value)
+ *   3. Focus ring → `--dsw-focus-ring-*` (0.1.2's `outline: 2px solid` + brand color)
+ *   4. State colors such as `--dsw-alias-state-warn-primary` keep the same token name
  *
- * ⚠️ 三处**故意保留字面 px**（raw 是 6px / 6px / 5px，0.2 的 `--dsw-radius-*`
- * 只有 4/8/12/16/20/28，取 token 会变成 8px / 8px / 4px，视觉对不上）：
+ * ⚠️ Three spots **deliberately keep literal px** (raw is 6px / 6px / 5px; 0.2's `--dsw-radius-*`
+ * only has 4/8/12/16/20/28, so using tokens would yield 8px / 8px / 4px, which does not match):
  *   - `.rune-search-input` / `.rune-pill` → `border-radius: 6px`
  *   - `.rune-badge` → `border-radius: 5px`
- * 这三处不是遗漏，是「与 raw 逐值一致」优先于「只用 token」的取舍。
+ * These three are not oversights; they are the tradeoff of "match raw value for value" over "use only tokens".
  * @module dsh-magica-rune/client/styles
  */
 
 export const PLUGIN_ID = '@meiyukichan/dsh-magica-rune'
 const STYLE_TAG_ID = `${PLUGIN_ID}/ability.css`
 
-/** 类名常量（与下面的 CSS 一一对应）。 */
+/** Class-name constants (one-to-one with the CSS below). */
 export const cls = {
   section: 'rune-section',
   header: 'rune-header',
@@ -62,7 +63,7 @@ export const cls = {
   error: 'rune-error',
 } as const
 
-/** 样式表文本。数值与 raw/a.md §5 逐条对应。 */
+/** Stylesheet text. Values correspond to raw/a.md §5 item by item. */
 const CSS = `
 .${cls.section} {
   display: flex; flex-direction: column; gap: 12px; max-width: 760px;
@@ -115,10 +116,10 @@ const CSS = `
 
 .${cls.searchRow} { display: flex; gap: 8px; }
 /*
- * 搜索框由 ui-primitives 的 Input 原语渲染（SKILL §3.2 复用原语）：
- * className 落在外层 wrapper 上，所以高度/内距/圆角覆盖 wrapper；
- * 字号与占位色作用到内层 input —— 下面那条子选择器 (0,1,1) 胜过原语的 (0,1,0)；
- * focus-within 的品牌色描边由原语自己提供。
+ * The search box is rendered by ui-primitives' Input (SKILL §3.2: reuse primitives):
+ * className lands on the outer wrapper, so height/padding/radius are overridden on the wrapper;
+ * font size and placeholder color target the inner input — the child selector below (0,1,1) beats
+ * the primitive's (0,1,0); the focus-within brand-color outline is provided by the primitive itself.
  */
 .${cls.searchInput} {
   flex: 1; height: 30px; padding: 0 10px;
@@ -152,12 +153,12 @@ const CSS = `
 
 .${cls.grid} { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
 /*
- * 药丸由 ui-primitives 的 Button 原语渲染（variant=ghost + size=sm）：sm 自带 H28，
- * 正是 raw 的数值，其余按 raw 覆盖。
+ * The pill is rendered by ui-primitives' Button (variant=ghost + size=sm): sm already gives H28,
+ * exactly the raw value, and the rest is overridden per raw.
  *
- * ⚠️ hover 规则必须提权：原语的 ghost:hover:not(:disabled) 是 (0,3,0)，
- * 而单类的 .rune-pill:hover 只有 (0,2,0)，所以下面写成双类选择器
- * （同样 (0,3,0)，但我们的样式表更晚注入 → 胜出）。
+ * ⚠️ The hover rule must gain specificity: the primitive's ghost:hover:not(:disabled) is (0,3,0),
+ * while the single-class .rune-pill:hover is only (0,2,0), so the rule below uses a two-class
+ * selector (also (0,3,0), but our stylesheet is injected later → it wins).
  */
 .${cls.pill} {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px;
@@ -196,9 +197,9 @@ const CSS = `
   position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
   color: var(--dsw-alias-label-tertiary); pointer-events: none;
 }
-/* 工作区下拉浮层：Menu 的 listClassName 落在卡片上，内部 .viewport
-   在 scrollable 模式下已带 overflow-y:auto（Menu.module.css:65-77），
-   所以只要压住卡片高度，工作区很多时就在浮层内部滚动，不会顶穿视口。 */
+/* Workspace dropdown overlay: Menu's listClassName lands on the card, and its inner .viewport
+   already has overflow-y:auto in scrollable mode (Menu.module.css:65-77), so capping the card
+   height lets many workspaces scroll inside the overlay without overflowing the viewport. */
 .${cls.menu} { min-width: 160px; max-width: 280px; max-height: 260px; }
 
 .${cls.empty} {
@@ -214,17 +215,17 @@ const CSS = `
 `
 
 /**
- * 注入一次样式表（**模块工厂执行期**调用，不是组件 render）。
- * 带 `data-plugin` 让模块系统在卸载 / HMR 时按插件回收。
+ * Inject the stylesheet once (**called when the module factory runs**, not during component render).
+ * `data-plugin` lets the module system reclaim it per plugin on unload / HMR.
  */
 
 /**
- * 通用设置里「提醒阈值」那一行的样式。
+ * Styles for the "reminder threshold" row in general settings.
  *
- * 逐项照 `packages/client/ui-theme/src/client/FontSizeRow.module.css` 抄的：
- * row（16px 上下内边距 + 0.5px 分隔线 + gap 8）、stepper（min-width 72 / 高 36 /
- * radius md / bg-module-platform）、value（14/22 tabular-nums）、unit（14/22 secondary）、
- * 以及 hover 才显现的右侧箭头列。这样它和「字号大小」那行视觉一致。
+ * Copied item by item from `packages/client/ui-theme/src/client/FontSizeRow.module.css`:
+ * row (16px vertical padding + 0.5px divider + gap 8), stepper (min-width 72 / height 36 /
+ * radius md / bg-module-platform), value (14/22 tabular-nums), unit (14/22 secondary), and the
+ * right-side arrow column shown on hover. This makes it visually identical to the "font size" row.
  */
 export const SETTINGS_CSS = `
 .rune-setting-row {

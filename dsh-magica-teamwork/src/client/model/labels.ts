@@ -1,27 +1,27 @@
 /**
- * 六张标签映射表（列 / 状态 / 迁移 / 紧急度 / 结局 / 触发），中英双语。
+ * Six label lookup tables (column / status / transition / urgency / outcome / trigger), bilingual.
  *
- * 组件只查表、不拼字符串；缺键回退原值（不抛错、不显示 undefined）。
+ * Components only look up strings, never concatenate them; missing keys fall back to the raw value (no throw, no undefined).
  *
  * @module dsh-magica-teamwork/client/model/labels
  */
 
-/** 语言。 */
+/** Language. */
 export type Lang = 'zh' | 'en'
 
-/** 一组双语文案。 */
+/** A bilingual pair of labels. */
 export interface Bilingual {
   zh: string
   en: string
 }
 
-/** 取文案。 */
+/** Pick the label for the language. */
 export function pick(text: Bilingual | undefined, lang: Lang, fallback = ''): string {
   if (text === undefined) return fallback
   return text[lang] || text.zh || text.en || fallback
 }
 
-/** 1) 看板列。 */
+/** 1) Board columns. */
 export const COLUMN_LABELS: Record<string, Bilingual> = {
   todo: { zh: '待办', en: 'To do' },
   in_progress: { zh: '进行中', en: 'In progress' },
@@ -32,7 +32,7 @@ export const COLUMN_LABELS: Record<string, Bilingual> = {
   abandoned: { zh: '已遗弃', en: 'Abandoned' },
 }
 
-/** 2) 状态标签（同列但用于徽标，措辞更短）。 */
+/** 2) Status labels (same as columns but used on badges, with shorter wording). */
 export const STATUS_LABELS: Record<string, Bilingual> = {
   todo: { zh: '待办', en: 'To do' },
   in_progress: { zh: '进行', en: 'Doing' },
@@ -43,7 +43,7 @@ export const STATUS_LABELS: Record<string, Bilingual> = {
   abandoned: { zh: '遗弃', en: 'Abandoned' },
 }
 
-/** 3) 迁移动作（拖拽到某列时菜单里显示什么）。 */
+/** 3) Transition actions (what the menu shows when dropping on a column). */
 export const TRANSITION_LABELS: Record<string, Bilingual> = {
   'todo->in_progress': { zh: '开始执行', en: 'Start' },
   'in_progress->in_review': { zh: '提交验收', en: 'Submit for review' },
@@ -55,7 +55,7 @@ export const TRANSITION_LABELS: Record<string, Bilingual> = {
   '*->abandoned': { zh: '遗弃', en: 'Abandon' },
 }
 
-/** 4) 紧急度。 */
+/** 4) Urgency. */
 export const URGENCY_LABELS: Record<string, Bilingual> = {
   urgent: { zh: '紧急', en: 'Urgent' },
   high: { zh: '高', en: 'High' },
@@ -64,7 +64,7 @@ export const URGENCY_LABELS: Record<string, Bilingual> = {
   relaxed: { zh: '不急', en: 'Relaxed' },
 }
 
-/** 5) 执行结局。 */
+/** 5) Execution outcome. */
 export const OUTCOME_LABELS: Record<string, Bilingual> = {
   running: { zh: '执行中', en: 'Running' },
   succeeded: { zh: '成功', en: 'Succeeded' },
@@ -72,7 +72,7 @@ export const OUTCOME_LABELS: Record<string, Bilingual> = {
   cancelled: { zh: '被取消', en: 'Cancelled' },
 }
 
-/** 6) 触发方式。 */
+/** 6) Trigger type. */
 export const TRIGGER_LABELS: Record<string, Bilingual> = {
   user: { zh: '手动', en: 'Manual' },
   dispatch: { zh: '派发', en: 'Dispatch' },
@@ -82,7 +82,7 @@ export const TRIGGER_LABELS: Record<string, Bilingual> = {
   comment: { zh: '评论唤醒', en: 'Comment' },
 }
 
-/** 六张表的总入口（测试与组件统一从这里取）。 */
+/** Aggregate entry for all six tables (tests and components take labels from here). */
 export const LABEL_TABLES = {
   column: COLUMN_LABELS,
   status: STATUS_LABELS,
@@ -92,12 +92,12 @@ export const LABEL_TABLES = {
   trigger: TRIGGER_LABELS,
 } as const
 
-/** 查表；查不到原样返回 key。 */
+/** Look up a label; return the key unchanged when missing. */
 export function labelOf(table: keyof typeof LABEL_TABLES, key: string, lang: Lang): string {
   return pick(LABEL_TABLES[table][key], lang, key)
 }
 
-/** 迁移文案：先查精确 key，再退通配。 */
+/** Transition label: try the exact key first, then the wildcard. */
 export function transitionLabel(from: string, to: string, lang: Lang): string {
   return labelOf('transition', `${from}->${to}`, lang) === `${from}->${to}`
     ? labelOf('transition', `*->${to}`, lang)

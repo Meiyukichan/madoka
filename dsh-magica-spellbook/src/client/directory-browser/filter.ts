@@ -1,13 +1,14 @@
 /**
- * 目录选择器的**纯**过滤/导航辅助（不碰 React，Node 里可单测）。
+ * **Pure** filtering/navigation helpers for the directory picker (no React, unit-testable in Node).
  *
- * 口径来自 `a.md` 的预览需求：用户在路径输入框里打字时，**只过滤当前列**，
- * 不发起任何网络请求（预览腿在 0.2 里明确不做，见 `05-conformance-client.md` Round 10 记录）。
+ * The rule comes from the preview requirement in `a.md`: while the user types in the path input, **only the
+ * current column is filtered**; no network request is made (the preview leg is explicitly out of scope for 0.2,
+ * see the Round 10 note in `05-conformance-client.md`).
  *
  * @module dsh-magica-spellbook/client/directory-browser/filter
  */
 
-/** 目录条目（与 `DirectoryListing.entries` 兼容的最小子集）。 */
+/** Directory entry (the minimal subset compatible with `DirectoryListing.entries`). */
 export interface FilterEntry {
   name: string
   path: string
@@ -15,13 +16,13 @@ export interface FilterEntry {
 }
 
 /**
- * 从草稿路径里取"当前列的前缀"。
+ * Take the "current column prefix" from a draft path.
  *
- * 规则：取最后一段（`/` 或 `\` 之后）。整段是分隔符/空串时返回空串（= 不过滤）。
- * Windows 盘符根（`D:\`）的尾段也是空串。
+ * Rule: take the last segment (after `/` or `\`). If that segment is a separator/empty string, return an empty
+ * string (= no filtering). A Windows drive root (`D:\`) also yields an empty tail.
  *
- * @param draft - 输入框里的草稿路径。
- * @returns 需要匹配的前缀（已 trim，保持原大小写由调用方决定）。
+ * @param draft - Draft path in the input box.
+ * @returns The prefix to match (trimmed; the caller decides case sensitivity).
  */
 export function tailPrefixOf(draft: string): string {
   const cut = Math.max(draft.lastIndexOf('/'), draft.lastIndexOf('\\'))
@@ -29,19 +30,20 @@ export function tailPrefixOf(draft: string): string {
 }
 
 /**
- * 编辑草稿相对**当前层目录**的前缀（等价于 0.1.6 `readDraft` 的关键分支）。
+ * Prefix of an edit draft relative to the **current-level directory** (equivalent to the key branch of 0.1.6's
+ * `readDraft`).
  *
- * 为什么需要它：点铅笔时会把**完整路径**填进草稿（`D:\p\src`）。若直接用
- * `tailPrefixOf` 取最后一段，前缀变成 `p`（Windows 反斜杠场景下会被拼成
- * `D:\p` 的尾段），当前列 `src` 一个都匹配不上 → **一进编辑列表就空**。
+ * Why it is needed: clicking the pencil fills the draft with the **full path** (`D:\p\src`). Using `tailPrefixOf`
+ * directly to take the last segment would make the prefix `p` (spliced as the tail of `D:\p` in the Windows
+ * backslash case), which matches nothing in the current column `src` → **the edit list is empty as soon as it opens**.
  *
- * 规则：
- * - 草稿就是当前层目录本身（或只多了个尾部斜杠）→ 前缀为空（不过滤）；
- * - 草稿是当前层目录的子串（`dir\abc`）→ 前缀是剩余那段的**第一段**；
- * - 其余情况（用户在输入完全不同的路径）→ 退回 `tailPrefixOf`。
+ * Rules:
+ * - The draft is the current directory itself (or only adds a trailing slash) → prefix empty (no filtering);
+ * - The draft is a substring of the current directory (`dir\abc`) → prefix is the **first** remaining segment;
+ * - Otherwise (the user typed a completely different path) → fall back to `tailPrefixOf`.
  *
- * @param dir - 当前层目录（`listing.path`）。
- * @param draft - 输入框里的草稿路径。
+ * @param dir - Current-level directory (`listing.path`).
+ * @param draft - Draft path in the input box.
  */
 export function prefixWithin(dir: string | undefined, draft: string): string {
   const base = (dir ?? '').trim().replace(/[\\/]+$/, '')
@@ -57,13 +59,13 @@ export function prefixWithin(dir: string | undefined, draft: string): string {
 }
 
 /**
- * 按前缀过滤条目。
+ * Filter entries by prefix.
  *
- * @param entries - 当前列条目。
- * @param prefix - 前缀；空串表示不过滤。
- * @param showHidden - 是否显示隐藏项。
- * @param selectedPath - 当前选中项的路径（**始终保留**，避免选中项被过滤掉导致焦点丢失）。
- * @param caseInsensitive - 是否忽略大小写（Windows 习惯；默认忽略）。
+ * @param entries - Entries in the current column.
+ * @param prefix - Prefix; an empty string means no filtering.
+ * @param showHidden - Whether to show hidden entries.
+ * @param selectedPath - Path of the currently selected entry (**always kept**, so filtering cannot drop it and lose focus).
+ * @param caseInsensitive - Whether to ignore case (the Windows convention; case is ignored by default).
  */
 export function filterEntries<T extends FilterEntry>(
   entries: readonly T[],

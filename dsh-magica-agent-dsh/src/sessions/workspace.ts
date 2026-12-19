@@ -1,7 +1,7 @@
 /**
- * 正式会话门面：挂到 workspace、进 GUI 列表、可选接管人工交互。
+ * Workspace session facade: attach to a workspace, appear in the GUI list, and optionally take over human interaction.
  *
- * 与临时会话的差异只在**创建参数**与**生命周期策略**（内核完全共用）。
+ * Differences from ephemeral sessions are only in **creation parameters** and **lifecycle policy** (the kernel is fully shared).
  *
  * @module dsh-magica-agent-dsh/sessions/workspace
  */
@@ -53,46 +53,46 @@ import type {
 } from '../shared/dsh.ts'
 import type { SessionPermission } from './ephemeral.ts'
 
-/** 人工交互接管选项。 */
+/** Human interaction takeover options. */
 export interface HumanInteractionOptions {
   approvalTimeoutMs?: number
   questionTimeoutMs?: number
 }
 
-/** 构造选项。 */
+/** Construction options. */
 export interface RunWorkspaceSessionOptions {
   sessionId?: string
   newSessionId?: () => string
   workspaceId: string
-  /** 必须等于 workspace 的 canonical path（attach 会严格比对会话头 cwd）。 */
+  /** Must equal the workspace's canonical path (attach strictly compares the session header cwd). */
   workspacePath: string
   /** First user turn; omit to wake with the named `context` only (no user bubble). */
   prompt?: string | string[]
   title?: string
-  /** 生产者名：只用于诊断/报错，不写入消息 source。 */
+  /** Producer name: only for diagnostics/errors; not written into message sources. */
   contextPlugin?: string
   context?: PluginContextEntry | readonly PluginContextEntry[]
   agentPresetId?: string | false
   setup?: DshAgentSetup
-  /** ⚠️ 刻意不支持 `reasoningEffort`（与临时会话不同）。 */
+  /** ⚠️ Deliberately does not support `reasoningEffort` (unlike ephemeral sessions). */
   model?: { provider: string; model: string }
   permission?: SessionPermission
   humanInteraction?: HumanInteractionOptions
   onText?: (text: string) => void
   onTurnEnd?: (reason: DshTurnEndReason, turn: number) => void
   ttlMs?: number
-  /** ★ 看门狗：`whenIdle()` 不收敛时的兜底。 */
+  /** ★ Watchdog: fallback when `whenIdle()` does not converge. */
   idleTimeoutMs?: number
   storeDir?: string
-  /** 创建者身份（规范 id）；写入台账，续跑时校验。 */
+  /** Creator identity (canonical id); written to the ledger and checked on resume. */
   agentId?: string
-  /** 调用方原始别名；发生回退时与 agentId 不同。 */
+  /** Original caller alias; differs from agentId when a fallback occurs. */
   requestedAgent?: string
-  /** `requestedAgent` 未安装、实际回退到 `agentId`。 */
+  /** `requestedAgent` is not installed; actually fell back to `agentId`. */
   agentFallback?: boolean
 }
 
-/** 对外状态。 */
+/** Public state. */
 export interface WorkspaceSessionState {
   running: boolean
   messages: string[]
@@ -109,15 +109,15 @@ export interface WorkspaceSessionState {
   ledgerWriteFailed?: boolean
   pendingApprovals: PendingApproval[]
   pendingQuestions: PendingQuestion[]
-  /** 审批历史（m.md §13.5：看板要读 `waitedMs` 等，不能只有"待决"）。 */
+  /** Approval history (m.md §13.5: the board needs `waitedMs` etc., not just "pending"). */
   approvals: ApprovalRecord[]
-  /** 运行期策略/模式快照（l.md:38 明确看板读 `state.sandboxMode`）。 */
+  /** Runtime policy/mode snapshot (l.md:38: the board reads `state.sandboxMode`). */
   approvalPolicy?: string
   sandboxMode?: string
   planMode?: boolean
 }
 
-/** 对外句柄。 */
+/** Public handle. */
 export type PushMode = 'followup' | 'steer' | 'inject' | 'skipped'
 
 export interface WorkspaceSessionHandle {
@@ -126,12 +126,12 @@ export interface WorkspaceSessionHandle {
   firstTurn: Promise<TurnSettlement>
   getState(): WorkspaceSessionState
   followup(message: string | string[]): Promise<TurnSettlement>
-  /** 用具名插件上下文唤醒一轮，并返回该轮结算（不产生用户消息）。 */
+  /** Wake one turn with named plugin contexts and return its settlement (no user message). */
   followupNamedContext(entries: PluginContextEntry | readonly PluginContextEntry[]): Promise<TurnSettlement>
   injectContext(entries: PluginContextEntry | readonly PluginContextEntry[]): boolean
-  /** 三档投递：idle→followup / running→steer / 其余 inject（S2）。 */
+  /** Three delivery modes: idle→followup / running→steer / otherwise inject (S2). */
   pushNamedContext(entries: PluginContextEntry | readonly PluginContextEntry[], options?: { wake?: 'idle' | 'always' }): PushMode
-  /** 直接插话（不等下一轮，S1）。 */
+  /** Interject directly (does not wait for the next turn, S1). */
   steer(message: string | string[]): boolean
   cancel(cause?: DshCancelCause): void
   dispose(): Promise<void>
@@ -156,9 +156,9 @@ function lastSettlement(state: SessionRunState): TurnSettlement {
 }
 
 /**
- * 跑一个正式会话。
- * @param ctx - 宿主 context。
- * @param options - 见类型。
+ * Run a workspace session.
+ * @param ctx - Host context.
+ * @param options - See the type.
  */
 
 
@@ -185,7 +185,7 @@ export function runWorkspaceSession(
   const workspacePath = normalizeProjectPath(options.workspacePath)
 
   const contextPlugin = options.contextPlugin ?? DEFAULT_CONTEXT_PLUGIN
-  // 模型：调用方显式 → 台账 → dsh 的 agentDefaultModel；都没有就同步抛（不要建出一个没模型的 agent）
+  // Model: explicit caller value → ledger → dsh's agentDefaultModel; throw synchronously if none (do not create an agent without a model)
   const model = pickModel(ctx, options.model, record)
   const ttlMs = options.ttlMs
   const state = emptyRunState()
@@ -193,14 +193,14 @@ export function runWorkspaceSession(
 
   let handle: DshAgentHandleLike | null = null
 
-/** 一条具名上下文 → 投递档位。 */
+/** One named context → delivery mode. */
 
 /**
- * 三档投递（把复核报告 §7-S2 收敛进 SDK）。
+ * Three delivery modes (folding review report §7-S2 into the SDK).
  *
- * - 会话空闲 → `followup`（起一轮）；
- * - 正在跑 → `steer`（插进最近的 step，不排队等下一轮）；
- * - 状态取不到/已结束 → `inject`（挂进收件箱，等下一次唤醒）。
+ * - Session idle → `followup` (start a turn);
+ * - Running → `steer` (insert into the nearest step, without queueing for the next turn);
+ * - Status unavailable/ended → `inject` (hang in the inbox and wait for the next wake).
  */
 function pushNamedContextImpl(
   entries: PluginContextEntry | readonly PluginContextEntry[],
@@ -222,7 +222,7 @@ function pushNamedContextImpl(
   return 'inject'
 }
 
-/** 直接插话（不排队）。 */
+/** Interject directly (no queueing). */
 function steerImpl(message: string | string[]): boolean {
   if (disposed || handle === null) return false
   const blocks = Array.isArray(message) ? message : [message]
@@ -247,7 +247,7 @@ function steerImpl(message: string | string[]): boolean {
   const hooks: ObserverHooks = {
     ...(options.onText !== undefined ? { onText: options.onText } : {}),
     ...(options.onTurnEnd !== undefined ? { onTurnEnd: options.onTurnEnd } : {}),
-    // 只在需要人机交互时才记工具入参（否则白占内存）
+    // Record tool args only when human interaction is needed (otherwise it wastes memory)
     ...(options.humanInteraction !== undefined
       ? {
           onToolCall: (callId: string, _toolName: string, args: string) => {
@@ -273,12 +273,12 @@ function steerImpl(message: string | string[]): boolean {
       })
       unsubscribe = composition.unsubscribe
       if (composition.presetId !== undefined) mountedPresetId = composition.presetId
-      // 投递器必须**常驻安装**：wake 之后 `injectContext` 还要能用。早前用 `!reattached`
-      // 跳过安装，结果 wake 过的会话 injectContext 恒 false（临时会话已踩过同一个坑，
-      // 见 `ephemeral.ts` 的 D11-2）。续跑/wake 时初始队列传空：那批上下文已消费过。
+      // The delivery handle must be **permanently installed**: `injectContext` must still work after wake.
+      // Earlier, `!reattached` skipped installation, so woken sessions always had injectContext false
+      // (ephemeral sessions hit the same pitfall, see D11-2 in `ephemeral.ts`). Pass an empty initial queue on resume/wake: that context was already consumed.
       if (delivery === null) {
-        // prompt 省略时首轮的具名上下文由下面的首轮分支直接发送，
-        // 再走投递器会重复一遍。
+        // When prompt is omitted, the first-turn named contexts are sent directly by the first-turn
+        // branch below; delivering them again through the delivery handle would duplicate them.
         const initialContexts = !reattached && options.prompt !== undefined ? contexts : []
         delivery = installContextDelivery(agentCtx, initialContexts)
       }
@@ -287,8 +287,8 @@ function steerImpl(message: string | string[]): boolean {
   }
 
   async function createAgent(agents: ReturnType<typeof resolveAgents>): Promise<DshAgentHandleLike> {
-    // 续跑优先沿用台账里的 preset（D15）：旧实现 `workspace.ts:452` 的设计约束是
-    // 「默认 preset 后来被改了，不该把老会话的工具集换掉」。
+    // On resume, prefer the preset from the ledger (D15): the old implementation `workspace.ts:452`
+    // constrained that "if the default preset changes later, an old session's toolset must not be swapped".
     const remembered =
       options.agentPresetId === undefined && resumed && record?.agentPresetId !== undefined
         ? (record.agentPresetId as string)
@@ -304,7 +304,7 @@ function steerImpl(message: string | string[]): boolean {
       agentOptions: {
         provider: model.provider,
         model: model.model,
-        // 公开选项不暴露 reasoningEffort，但 dsh 默认选择里的值要透传下去
+        // Public options do not expose reasoningEffort, but the value from dsh's default selection must pass through
         ...(model.reasoningEffort !== undefined
           ? { reasoningEffort: asReasoningEffortId(model.reasoningEffort) }
           : {}),
@@ -333,7 +333,7 @@ function steerImpl(message: string | string[]): boolean {
       },
       setup: makeSetup(),
     }).catch((error: unknown) => {
-      // 与临时门面一致：把 "already owned by an active write handle" 之类归一成结构化 code
+      // Same as the ephemeral facade: normalize errors like "already owned by an active write handle" into a structured code
       throw toResumeError(error, sessionId)
     })
   }
@@ -350,7 +350,7 @@ function steerImpl(message: string | string[]): boolean {
       return
     }
     if (typeof workspace.attachSession !== 'function') {
-      // 没有 attach 能力就别谎报"已挂进 GUI 列表"（l.md:292 只在成功后置位）
+      // Without attach capability, do not falsely report "attached to the GUI list" (l.md:292 sets it only on success)
       attachError = 'workspace has no attachSession()'
       return
     }
@@ -424,7 +424,7 @@ function steerImpl(message: string | string[]): boolean {
     try {
       titles?.rename?.(handle.agent.session, options.title)
     } catch {
-      // cosmetic：标题钉不住不影响任务
+      // cosmetic: failing to pin the title does not affect the task
     }
   }
 
@@ -469,7 +469,7 @@ function steerImpl(message: string | string[]): boolean {
       try {
         await (handle as DshAgentHandleLike).dispose()
       } catch {
-        // 已释放
+        // already released
       }
       return emptySettlement()
     }
@@ -527,17 +527,17 @@ function steerImpl(message: string | string[]): boolean {
       try {
         off()
       } catch {
-        // 已注销
+        // already unregistered
       }
     }
     toolCallArgs.clear()
     try {
       unsubscribe?.()
     } catch {
-      // 已注销
+      // already unregistered
     }
-    // 投递器 dispose 也要容错（D16）：它抛错会中断 runDispose 后面的
-    // unsubscribe / handle.dispose，表现为"会话关不干净"
+    // Delivery dispose must also tolerate errors (D16): a throw would interrupt the
+    // unsubscribe / handle.dispose that follow in runDispose, looking like "the session did not close cleanly"
     try {
       delivery?.dispose()
     } catch {
@@ -588,7 +588,7 @@ function steerImpl(message: string | string[]): boolean {
       try {
         await revived.dispose()
       } catch {
-        // 已释放
+        // already released
       }
       return
     }
@@ -606,9 +606,9 @@ function steerImpl(message: string | string[]): boolean {
   }
 
   /**
-   * 与 {@link followup} 相同的轮次排队/结算语义，但投递的是**具名插件上下文**
-   * （`source.kind = section`），因此 GUI 显示为上下文卡而不是用户消息。
-   * 用于验收轮这类“上下文本身就是唤醒语”的场景。
+   * Same turn queueing/settlement semantics as {@link followup}, but delivers **named plugin contexts**
+   * (`source.kind = section`), so the GUI shows context cards instead of user messages.
+   * Used for acceptance turns where "the context itself is the wake-up message".
    */
   function followupNamedContext(
     entries: PluginContextEntry | readonly PluginContextEntry[],
@@ -618,11 +618,12 @@ function steerImpl(message: string | string[]): boolean {
     return enqueueTurn(() => messages)
   }
 
-  /** 排队并跑一轮：`makeMessages` 决定这一轮以什么消息唤醒。 */
+  /** Queue and run one turn: `makeMessages` decides which messages wake it. */
   function enqueueTurn(makeMessages: () => DshUserMessageLike | readonly DshUserMessageLike[]): Promise<TurnSettlement> {
-    // 首轮必须先落定（D13）：早前 `turnDone` 初值是已 resolve 的空 Promise，
-    // firstTurn 又从不接进来 → "建会话后不 await 直接 followup" 会并发跑两个 turn。
-    // 旧实现 `workspace.ts:767` 是把 turnDone 挂在 firstTurn 之后，这里等价地先等首轮。
+    // The first turn must be settled first (D13): earlier `turnDone` started as an already-resolved
+    // empty Promise and firstTurn was never linked in, so "followup right after creating the session
+    // without awaiting" ran two turns concurrently. The old implementation `workspace.ts:767` chained
+    // turnDone after firstTurn; here we equivalently wait for the first turn first.
     const previous = turnDone.then(() => ensureFirstTurn().then(() => undefined, () => undefined))
     const mine = previous.then(async () => {
       if (disposed) throw new Error('session disposed')
@@ -659,7 +660,7 @@ function steerImpl(message: string | string[]): boolean {
 
   const firstTurn = ensureFirstTurn()
 
-  // 插件卸载（fiber inactive）时自动 dispose：否则 agent handle / observers / 投递器 / workspace 挂载全泄漏。
+  // Auto-dispose when the plugin unloads (fiber inactive): otherwise the agent handle / observers / delivery handle / workspace attachment all leak.
   effectOf(ctx, () => () => {
     void dispose()
   }, 'magica:workspace:dispose')
@@ -711,7 +712,7 @@ function steerImpl(message: string | string[]): boolean {
       try {
         handle.agent.cancel(cause, { keepInbox: true })
       } catch {
-        // 已结束
+        // already ended
       }
     },
     dispose,
@@ -719,7 +720,7 @@ function steerImpl(message: string | string[]): boolean {
   }
 }
 
-/** 供调用方在挂载前确保 workspace 存在（薄包装，便于一处 import）。 */
+/** Lets the caller ensure the workspace exists before mounting (thin wrapper for a single import site). */
 export async function ensureWorkspaceForSession(
   ctx: unknown,
   projectPath: string,

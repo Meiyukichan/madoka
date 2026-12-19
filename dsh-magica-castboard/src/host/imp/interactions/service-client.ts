@@ -1,15 +1,16 @@
 /**
- * 交互的进程内客户端：直接调 castboard 通过 Cordis 暴露的服务面。
+ * In-process client for interactions: calls the service face castboard exposes through Cordis directly.
  *
- * 为什么不走 HTTP：castboard 的 `/api/castboard/*` 走 DSH 的连接守卫（浏览器凭据），
- * 宿主插件没有凭据；而 `ctx.get('castboard')` 是同进程调用，没有 host、端口与鉴权问题。
- * 结构类型写在 imp 这边，imp 不 import castboard 的实现（§7.6）。
+ * Why not HTTP: castboard's `/api/castboard/*` goes through DSH's connection guard (browser
+ * credentials), which host plugins do not have; while `ctx.get('castboard')` is an in-process
+ * call with no host, port, or auth issues. Structural types live on the imp side; imp does not
+ * import castboard's implementation (§7.6).
  *
  * @module dsh-magica-castboard/host/imp/interactions/service-client
  */
 import type { InteractionClient, InteractionRecord } from './bridge.ts'
 
-/** castboard 暴露的待决项（扁平结构，与 spellbook 记录解耦）。 */
+/** Pending items exposed by castboard (flat structure, decoupled from spellbook records). */
 export interface CastboardInteractionItem {
   readonly id: string
   readonly kind: 'approval' | 'question'
@@ -17,11 +18,12 @@ export interface CastboardInteractionItem {
   readonly title: string
   readonly body: string
   /**
-   * 选项：**两种形态都可能出现**。
+   * Options: **either shape may appear**.
    *
-   * castboard 的 `PendingInteraction.options` 是纯 label 字符串数组，而带描述的一版在
-   * `optionDetails`。消费方不能假定是对象——曾经按对象透传，结果卡片选项渲染成空白框，
-   * 用户点了还提交不出有效答案（服务端按「答案为空」拒绝，卡片提示已过期）。
+   * castboard's `PendingInteraction.options` is a plain array of label strings, while the variant
+   * with descriptions lives in `optionDetails`. Consumers must not assume objects — it was once
+   * passed through as objects, and card options rendered as blank boxes; clicking submitted no
+   * valid answer (the server rejects an empty answer and the card shows expired).
    */
   readonly options?: readonly (string | { readonly label: string; readonly description?: string })[]
   readonly optionDetails?: readonly { readonly label: string; readonly description?: string }[]
@@ -30,10 +32,10 @@ export interface CastboardInteractionItem {
 }
 
 /**
- * 把两种选项形态归一成 `{ label, description? }[]`，丢掉空 label。
+ * Normalize both option shapes into `{ label, description? }[]`, dropping empty labels.
  *
- * @param item - 待决项。
- * @returns 可渲染的选项行。
+ * @param item - Pending item.
+ * @returns Renderable option rows.
  */
 function optionRowsOf(item: CastboardInteractionItem): { label: string; description?: string }[] {
   const rows: { label: string; description?: string }[] = []
@@ -50,7 +52,7 @@ function optionRowsOf(item: CastboardInteractionItem): { label: string; descript
   return rows
 }
 
-/** `ctx.get('castboard')` 的结构类型（castboard 提供；缺失就退回 HTTP）。 */
+/** Structural type of `ctx.get('castboard')` (provided by castboard; falls back to HTTP when missing). */
 export interface CastboardInteractionsFace {
   readonly interactions?: {
     list(): Promise<readonly CastboardInteractionItem[]>
@@ -60,10 +62,11 @@ export interface CastboardInteractionsFace {
   }
 }
 
-/** 扁平记录 → 交互桥认识的 `InteractionRecord`。 */
+/** Flat record → the `InteractionRecord` the interaction bridge knows. */
 export function toInteractionRecord(item: CastboardInteractionItem): InteractionRecord {
-  // 审批的 `body` 由接入层自行填充，出现过对象/undefined 的形态；这里统一归一成字符串。
-  // 否则 `body.trim()` 会在轮询里抛错，整份列表（含提问）一起被丢掉。
+  // The approval's `body` is filled by the integration layer and has appeared as an object/undefined;
+  // normalize it to a string here, otherwise `body.trim()` throws during polling and the whole list
+  // (including questions) is dropped.
   const body = typeof item.body === 'string' ? item.body : ''
   const title = typeof item.title === 'string' ? item.title : ''
   if (item.kind === 'approval') {
@@ -76,9 +79,9 @@ export function toInteractionRecord(item: CastboardInteractionItem): Interaction
       ...(body.trim() === '' ? {} : { reason: body }),
     }
   }
-  // 选项必须转成 `{ label, description? }`：宿主给的是纯 label 数组，
-  // 直接透传会让接入方读 `option.label` 得到 undefined（卡片渲染成空白框），
-  // 用户点了也提交不出有效的 `selected`（服务端按「答案为空」拒绝，卡片显示已过期）。
+  // Options must become `{ label, description? }`: the host gives a plain label array, and
+  // passing it through makes integrators read `option.label` as undefined (cards render blank);
+  // clicking then submits no valid `selected` (the server rejects an empty answer and the card shows expired).
   const optionRows = optionRowsOf(item)
   return {
     kind: 'question',
@@ -94,7 +97,7 @@ export function toInteractionRecord(item: CastboardInteractionItem): Interaction
   }
 }
 
-/** 用 castboard 的服务面实现交互桥的客户端。答复失败（false）按抛错处理，由桥记日志。 */
+/** Implement the interaction-bridge client with castboard's service face. Failed answers (false) are treated as throws and logged by the bridge. */
 export function createServiceInteractionClient(face: NonNullable<CastboardInteractionsFace['interactions']>): InteractionClient {
   return {
     async list() {
@@ -115,16 +118,17 @@ export function createServiceInteractionClient(face: NonNullable<CastboardIntera
 export type InteractionSource = 'service' | 'http'
 
 /**
- * 每次调用时才决定走哪条路：castboard 的服务是懒创建的（它的 runtime 要等存储租约），
- * 装配时未必已经 provide，所以不能把选择固化在 apply 阶段。
+ * Decide the route on each call: castboard's service is lazily created (its runtime waits for
+ * the storage lease), so it may not be provided at assembly time; the choice cannot be fixed
+ * during apply.
  */
 export function createPreferringInteractionClient(input: {
   readonly service: () => InteractionClient | undefined
-  /** HTTP 兜底；延迟求值（装配时 web 服务可能还没 listen）。 */
+  /** HTTP fallback; lazily evaluated (the web service may not be listening at assembly time). */
   readonly fallback?: () => InteractionClient | undefined
   readonly onChange?: (source: InteractionSource) => void
 }): InteractionClient | undefined {
-  /** `ctx.get` 在宿主未就绪时可能抛错：当成"服务还不在"。 */
+  /** `ctx.get` may throw when the host is not ready: treat it as "service not there yet". */
   const lookup = (): InteractionClient | undefined => {
     try {
       return input.service()

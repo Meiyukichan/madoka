@@ -1,5 +1,5 @@
 /**
- * 宿主设置文件：缺省 / 别名兼容 / 合并落盘 / 原子写 / 字段校验 / 路径。
+ * Host settings file: defaults / alias compatibility / merge-and-write / atomic write / field validation / paths.
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -86,7 +86,7 @@ test('非法/越界字段读回默认值；port 键存在时不回退 launchComm
     launchCommand: 'dsh web --port 3099',
   })
 
-  // 扁平形状（HTTP GET）与别名并存时按规范键优先。
+  // When the flat shape (HTTP GET) and aliases coexist, canonical keys take precedence.
   assert.deepEqual(normalizeStoredSettings({
     barHeight: 44,
     port: 5000,

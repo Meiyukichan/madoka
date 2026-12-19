@@ -4,11 +4,11 @@ import { createRequire } from 'node:module'
 import { describe, it } from 'node:test'
 
 /**
- * dsh 版本兼容守卫：**本包声明的 peer 范围必须覆盖当前安装的真实 dsh 版本**。
+ * dsh version compatibility guard: **the peer range declared by this package must cover the actually installed dsh version**.
  *
- * 为什么需要：我们已把交互/会话类型改成直接引用 `@deepseek-ai/*` 的真实类型，
- * 一旦 dsh 升级超出 peer 上界（或 install 的版本低于下限），类型能编过、但
- * profile 组合期会按 peer 语义禁用插件行。这条测试让"升级 dsh 忘改 peer"当场红。
+ * Why it is needed: the interaction/session types now reference the real `@deepseek-ai/*` types directly; once dsh is
+ * upgraded beyond the peer upper bound (or the installed version is below the lower bound), types still compile, but
+ * profile composition disables the plugin row by peer semantics. This test fails loudly on "upgraded dsh, forgot peer".
  */
 
 const require = createRequire(import.meta.url)
@@ -16,7 +16,7 @@ const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.me
   peerDependencies: Record<string, string>
 }
 
-/** 极简 semver：只支持 `>=x.y.z-<pre> <a.b.c-0` 与 `^x.y.z` 两种本仓用到的形式。 */
+/** Minimal semver: supports only the two forms used in this repo, `>=x.y.z-<pre> <a.b.c-0` and `^x.y.z`. */
 function parse(version: string): { parts: number[]; pre: string } {
   const [core, pre = ''] = version.split('-')
   const parts = (core ?? '').split('.').map((part) => Number(part))
@@ -30,7 +30,7 @@ function compare(a: string, b: string): number {
     const delta = (left.parts[index] ?? 0) - (right.parts[index] ?? 0)
     if (delta !== 0) return delta
   }
-  // 同版本号时：无 prerelease > 有 prerelease；两边都有则按字符串比（本仓够用）
+  // Same version: no prerelease > has prerelease; if both have one, compare as strings (enough for this repo)
   if (left.pre === right.pre) return 0
   if (left.pre === '') return 1
   if (right.pre === '') return -1
@@ -44,7 +44,7 @@ function satisfiesOne(version: string, range: string): boolean {
     const [, min, max] = bounded
     return compare(version, min ?? '0.0.0') >= 0 && compare(version, max ?? '0.0.0') < 0
   }
-  // `^A`（只用于 cordis 这类普通版本）
+  // `^A` (only for ordinary versions like cordis)
   const caret = /^\^(\S+)$/.exec(range.trim())
   if (caret !== null) {
     const base = caret[1] ?? '0.0.0'
@@ -59,9 +59,9 @@ function satisfiesOne(version: string, range: string): boolean {
 }
 
 /**
- * 本包 peer 用 `A || B || C` 表达三条 0.2 线：0.2.0 线、0.2.1-rc.5 起的
- * 0.2.1 线、0.2.2-rc.1 起的 0.2.2 线。标准 semver 会把 prerelease 限制在
- * 同 [major, minor, patch] 的比较器上，所以不能只写 `>=0.2.0-rc.2 <0.3.0-0`。
+ * This package's peer range uses `A || B || C` for the three 0.2 lines: 0.2.0, 0.2.1 from 0.2.1-rc.5,
+ * and 0.2.2 from 0.2.2-rc.1. Standard semver restricts prereleases to comparators with the same
+ * [major, minor, patch], so `>=0.2.0-rc.2 <0.3.0-0` alone is not enough.
  */
 function satisfies(version: string, range: string): boolean {
   return range.split('||').some((part) => satisfiesOne(version, part))
@@ -76,7 +76,7 @@ describe('dsh 版本兼容（peer 范围覆盖已安装版本）', () => {
       try {
         installed = (require(`${name}/package.json`) as { version: string }).version
       } catch {
-        // optional peer 没装：跳过（这正是 optional 的意义）
+        // Optional peer not installed: skip (that is exactly what optional means)
         continue
       }
       assert.ok(

@@ -1,5 +1,5 @@
 /**
- * teamwork 分组入口：`client.teamwork.project` / `client.teamwork.device`。
+ * teamwork group entry: `client.teamwork.project` / `client.teamwork.device`.
  */
 
 import type { CastboardTransport } from '../transport.js'

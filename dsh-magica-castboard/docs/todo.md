@@ -57,7 +57,7 @@
 {"ok": false, "degraded": true, "error": "invalid_user_id: castboardWorkspaceIndexes 解析不到 userId：没传，也没从登录会话/环境解析到账号"}
 ```
 
-补 `userId=yukino` 后同一调用成功。从 alpha.7 到 alpha.8 未变。
+补 `userId=demo-user` 后同一调用成功。从 alpha.7 到 alpha.8 未变。
 
 **影响** 只影响前置查询，不影响任何场景结果。
 
@@ -167,9 +167,9 @@ Error: invalid_transition: illegal transition in_review → in_review
 
 ```
 host/exec/engine.ts:1025  providers=${this.deps.taskContexts?.size}   → 永远是 0
-host/imp/assembly.ts:320  // 上下文注入只有一条腿：随 castboard 建会话时作为具名上下文交进去
-                          // （`castboard` 服务的 `contexts.register`，与 `castboard-task-protocol` 同路）。
-                          // 运行时再 inject/pre-step 追加是重复的，已删除。
+host/imp/assembly.ts:320  // Context injection has only one path: pass it in as a named context when castboard creates the session
+                          // (`castboard` service's `contexts.register`, the same route as `castboard-task-protocol`).
+                          // Runtime inject/pre-step appending is redundant and has been removed.
 ```
 
 注释描述的注册**在代码里不存在**：`grep -r "\.register(" src/host/imp/` 零命中。castboard 侧的面是好的（`index.ts:450` 建 `TaskContextRegistry`，`index.ts:465` 通过 `CASTBOARD_SERVICE` 暴露 `contexts.register`），只是没人来注册。
@@ -211,9 +211,9 @@ host/imp/assembly.ts:320  // 上下文注入只有一条腿：随 castboard 建�
 实测对比（本机）：
 
 ```
-CordC 198.18.0.1 / WLAN 192.168.3.7
+TUN 198.18.0.1 / WLAN 192.0.2.10
 旧实现 → 198.18.0.1   ❌
-新实现 → 192.168.3.7  ✅
+新实现 → 192.0.2.10  ✅
 ```
 
 **影响** 本地认领用的实例串与 issue 上的 `assignee_instance` 不一致（`sdk.ts:397` 是字符串全等），pending issue 永远认领不上 → 不进本地台账 → 评论被兴趣集过滤掉；teamwork 里还会留下两台「本机」设备记录。
@@ -224,19 +224,19 @@ CordC 198.18.0.1 / WLAN 192.168.3.7
 
 ### U-15 同名助手「删除后重建」，issue 仍指向旧助手的会话（未修）
 
-**现象** 哥伦比娅 被删掉后重建同名，`lark-sessions.json` 里 track 被复用，issue `6623857d` 的 `assigneeSessionId` 仍是旧助手那次的会话。新消息能投递（`deliver.pushed mode=followup`），但那是旧会话在跑旧助手的上下文，回复到不了飞书。
+**现象** 哥伦比娅 被删掉后重建同名，`chat-sessions.json` 里 track 被复用，issue `6623857d` 的 `assigneeSessionId` 仍是旧助手那次的会话。新消息能投递（`deliver.pushed mode=followup`），但那是旧会话在跑旧助手的上下文，回复到不了飞书。
 
 **为什么先放着** 属于「删除时的清理不彻底」，与 U-12 叠在一起不好判断因果。等 U-12 修完再看是否还需要单独处理。
 
-**方向** 删除助手时清掉该 track 的 issue 绑定，或让 `lark-sessions` / `imp-tracks` 在助手 id 变化时强制轮换 issue。
+**方向** 删除助手时清掉该 track 的 issue 绑定，或让 `chat-sessions` / `imp-tracks` 在助手 id 变化时强制轮换 issue。
 
 ### U-16 兴趣集丢弃评论时仍推进游标（未修，会永久丢消息）
 
 **现象** `pipeline/inbox.ts:228-231`：
 
 ```ts
-const fresh = page.items.filter(item => interest.has(item.issueId))   // 不在兴趣集 → 丢掉
-if (!ingested.failed) this.deps.cursor.advance(page.nextSinceId)       // 照样推进
+const fresh = page.items.filter(item => interest.has(item.issueId))   // not in the interest set -> drop
+if (!ingested.failed) this.deps.cursor.advance(page.nextSinceId)       // advance anyway
 ```
 
 **影响** 任何「尚未进本地台账」的 issue，它的评论被丢弃后游标仍然越过它们，之后即使 issue 进了台账也捞不回来。这是 U-14 期间「消息永久丢失」的直接机制。

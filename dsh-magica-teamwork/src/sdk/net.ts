@@ -1,22 +1,25 @@
 /**
- * 出站 fetch 门面：**直接使用发布包 `@meiyukichan/dsh-magica-spellbook`** 的 `createProxyFetch` /
- * `createLimitedFetch`（不 vendor、不 link）。
+ * Outbound fetch facade: **directly use the published `@meiyukichan/dsh-magica-spellbook`** `createProxyFetch` /
+ * `createLimitedFetch` (no vendor, no link).
  *
- * ## 为什么还要一层门面（而不是到处直接 import）
+ * ## Why another facade layer (instead of importing it everywhere)
  *
- * 1. **TLS 语义相反**：spellbook 的 `insecure` 是"放宽"、缺省 `true`（默认不校验证书），
- *    本 SDK 的 `rejectUnauthorized` 是"校验"、缺省 `true`（**默认严格**）。直接在调用点翻转容易写错。
- * 2. **最常用路径不该依赖 undici**：spellbook 的 `createProxyFetch` 构造时就要 `require('undici')`
- *    （它总要建 Agent）。而"严格 TLS + 无代理"这条路径用运行时全局 `fetch` 就够，
- *    不该让九成用户为了连 localhost 去装 undici。所以门面按模式分流：
- *      - `global`：严格 TLS + 无代理 → 原生 `fetch`（零依赖）
- *      - `undici`：放宽证书或存在代理 → **spellbook 的句柄**（这才需要 undici）
- * 3. **名称统一**：spellbook 的 `insecureFetch`（无超时 + 始终直连）在这里叫 `fetchDirect`，
- *    给 F2 下载大文件用。
+ * 1. **TLS semantics are inverted**: spellbook's `insecure` means "loosen" and defaults to `true`
+ *    (certificates not verified by default); this SDK's `rejectUnauthorized` means "verify" and defaults to `true`
+ *    (**strict by default**). Flipping it at the call site is easy to get wrong.
+ * 2. **The most common path should not depend on undici**: spellbook's `createProxyFetch` requires `undici`
+ *    at construction (it always builds an Agent). Meanwhile "strict TLS + no proxy" can use the runtime global
+ *    `fetch`, and we should not make 90% of users install undici just to reach localhost. So the facade splits
+ *    by mode:
+ *      - `global`: strict TLS + no proxy → native `fetch` (zero dependencies)
+ *      - `undici`: relaxed certificates or a proxy present → **spellbook's handle** (only then is undici needed)
+ * 3. **Unified naming**: spellbook's `insecureFetch` (no timeout + always direct) is called `fetchDirect` here,
+ *    used for F2 large-file downloads.
  *
- * 其余一切（代理分档、`AbortSignal.any` 合并、未消费 body、并发闸语义）**完全由发布包负责**。
+ * Everything else (proxy tiers, `AbortSignal.any` merging, unconsumed bodies, concurrency-gate semantics) is
+ * **entirely the published package's responsibility**.
  *
- * 文档：`docs/design/castboard-sdk-design.zh.md` §11.2
+ * Docs: `docs/design/castboard-sdk-design.zh.md` §11.2
  */
 
 import {
@@ -24,13 +27,13 @@ import {
   createProxyFetch,
 } from '@meiyukichan/dsh-magica-spellbook'
 
-/** 请求选项（undici `fetch` 的子集；不给 redirect / dispatcher / duplex） */
+/** Request options (a subset of undici `fetch`; no redirect / dispatcher / duplex) */
 export interface CastboardFetchInit {
   method?: string
   headers?: Record<string, string>
   body?: string | Uint8Array
   signal?: AbortSignal
-  /** 单次超时（毫秒）；不传用句柄默认值。`fetchDirect` 忽略它 */
+  /** Per-call timeout (ms); omitted uses the handle default. Ignored by `fetchDirect` */
   timeoutMs?: number
 }
 
@@ -42,23 +45,25 @@ export interface CastboardProxyConfig {
 }
 
 export interface CastboardFetchOptions {
-  /** 默认超时；缺省 15 000 ms */
+  /** Default timeout; 15 000 ms by default */
   defaultTimeoutMs?: number
   /**
-   * 是否校验证书。**缺省 `true`（严格）**；内网自签服务需显式 `false`。
-   * 放宽只作用于本句柄（spellbook 的 Agent），绝不改进程级 `NODE_TLS_REJECT_UNAUTHORIZED`。
+   * Whether to verify certificates. **Defaults to `true` (strict)**; self-hosted services with
+   * self-signed certificates on a private network need an explicit `false`.
+   * Relaxation applies only to this handle (spellbook's Agent), never to the process-wide
+   * `NODE_TLS_REJECT_UNAUTHORIZED`.
    */
   rejectUnauthorized?: boolean
-  /** 显式代理；`false` = 强制直连（忽略 `http_proxy`/`https_proxy`）；缺省读环境变量 */
+  /** Explicit proxy; `false` = force direct (ignore `http_proxy`/`https_proxy`); defaults to environment variables */
   proxy?: CastboardProxyConfig | false
 }
 
-/** `global` = 运行时全局 fetch（零依赖）；`undici` = spellbook 的 Agent/代理句柄 */
+/** `global` = runtime global fetch (zero dependencies); `undici` = spellbook's Agent/proxy handle */
 export type CastboardFetchMode = 'global' | 'undici'
 
 export interface CastboardFetchHandle {
   fetch: CastboardFetch
-  /** 无默认超时 + **始终直连**（大文件 / 流式响应） */
+  /** No default timeout + **always direct** (large files / streaming responses) */
   fetchDirect: CastboardFetch
   configuredProxy(): string | null
   readonly mode: CastboardFetchMode
@@ -87,7 +92,7 @@ function mergeSignals(signals: readonly (AbortSignal | undefined)[]): AbortSigna
   return AbortSignal.any(list)
 }
 
-/** 判定这条配置该走哪条路（不构造任何 Agent，纯计算） */
+/** Decide which path this config should take (pure computation; constructs no Agent) */
 export function netModeOf(options: CastboardFetchOptions = {}): CastboardFetchMode {
   const rejectUnauthorized = options.rejectUnauthorized ?? true
   const explicit = options.proxy
@@ -98,7 +103,7 @@ export function netModeOf(options: CastboardFetchOptions = {}): CastboardFetchMo
   return rejectUnauthorized && !hasProxy ? 'global' : 'undici'
 }
 
-/** 走全局 fetch 的直连实现（严格 TLS + 无代理时用；零依赖） */
+/** Direct implementation using global fetch (for strict TLS + no proxy; zero dependencies) */
 function globalHandle(options: CastboardFetchOptions): CastboardFetchHandle {
   const defaultTimeoutMs = options.defaultTimeoutMs ?? 15_000
 
@@ -125,12 +130,12 @@ function globalHandle(options: CastboardFetchOptions): CastboardFetchHandle {
     fetchDirect: (url, init) => run(url, init, false),
     configuredProxy: () => null,
     async dispose() {
-      /* 全局 fetch 无需回收 */
+      /* global fetch needs no disposal */
     },
   }
 }
 
-/** 走 spellbook 句柄（放宽 TLS 或存在代理时用；**首次调用**才加载 undici） */
+/** Use the spellbook handle (for relaxed TLS or a proxy; loads undici only on **first call**) */
 function undiciHandle(options: CastboardFetchOptions): CastboardFetchHandle {
   let handle: ReturnType<typeof createProxyFetch> | null = null
   let configuredProxy: string | null = null
@@ -140,7 +145,7 @@ function undiciHandle(options: CastboardFetchOptions): CastboardFetchHandle {
     if (handle !== null) return handle
     handle = createProxyFetch({
       defaultTimeoutMs: options.defaultTimeoutMs ?? 15_000,
-      // spellbook 的 `insecure` 是"放宽"，我们的 `rejectUnauthorized` 是"校验"，取反
+      // spellbook's `insecure` means "loosen"; our `rejectUnauthorized` means "verify" — negate it
       insecure: !(options.rejectUnauthorized ?? true),
     })
     configuredProxy = handle.configuredProxy()
@@ -196,17 +201,17 @@ function undiciHandle(options: CastboardFetchOptions): CastboardFetchHandle {
 }
 
 /**
- * 造一个出站句柄（同步、无 I/O；`global` 模式不 touch undici）。
+ * Create an outbound handle (synchronous, no I/O; `global` mode does not touch undici).
  *
- * 模式见 `netModeOf()`：严格 TLS 且无代理 → `global`；否则 → `undici`（spellbook 实现）。
+ * Mode see `netModeOf()`: strict TLS and no proxy → `global`; otherwise → `undici` (spellbook implementation).
  */
 export function createCastboardFetch(options: CastboardFetchOptions = {}): CastboardFetchHandle {
   return netModeOf(options) === 'global' ? globalHandle(options) : undiciHandle(options)
 }
 
 /**
- * 并发闸：**直接用发布包的实现**（与是否注入自定义 fetch 无关，
- * 闸在 fetch 层加，调用方 `Promise.all` 也压得住）。
+ * Concurrency gate: **use the published package's implementation directly** (regardless of whether
+ * a custom fetch is injected; the gate is applied at the fetch layer, so callers' `Promise.all` is bounded too).
  */
 export function createLimitedFetch<TInit extends CastboardFetchInit | undefined>(
   fetcher: (url: string, init?: TInit) => Promise<Response>,
@@ -215,7 +220,7 @@ export function createLimitedFetch<TInit extends CastboardFetchInit | undefined>
   return spellbookLimitedFetch(fetcher, concurrency)
 }
 
-/** 限并发映射（保序）。组合层批量读回/上传用；spellbook 无此助手，本层自己实现。 */
+/** Bounded-concurrency map (order-preserving). Used by the composite layer for batch reads/uploads; spellbook has no such helper, so this layer implements it. */
 export async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,

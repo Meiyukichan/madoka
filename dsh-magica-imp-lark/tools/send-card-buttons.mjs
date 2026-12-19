@@ -1,6 +1,6 @@
 /**
- * 发一张「选项可见 + 自定义输入」的单选卡片（按钮直接可见，避免下拉要点开）。
- * 用法：node tools/send-card-buttons.mjs [chat_id]
+ * Send a single-select card with visible options + custom input (buttons visible directly, no dropdown to open).
+ * Usage: node tools/send-card-buttons.mjs [chat_id]
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,7 +16,7 @@ if (chatId === undefined || chatId === '') {
 
 const card = {
   schema: '2.0',
-  // 共享卡片：允许应用后续 PATCH 更新（官方要求显式声明）
+  // Shared card: allow the app to PATCH it later (officially required to be declared explicitly)
   config: { update_multi: true, wide_screen_mode: true },
   header: { title: { tag: 'plain_text', content: '问题选择（单选·按钮版）' }, template: 'turquoise' },
   body: {

@@ -1,7 +1,7 @@
 /**
- * bin 入口：解析配置 → 打开/迁移数据库 → 抢单实例锁 → 监听 → 优雅停机。
+ * bin entry: resolve config → open/migrate DB → acquire the single-instance lock → listen → graceful shutdown.
  *
- * 用户侧零手工步骤：目录、数据库、表结构都在这里自动就绪。
+ * Zero manual steps for users: directories, database, and schema are all set up automatically here.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -27,13 +27,13 @@ interface LockFile {
 
 export interface StartServerOptions {
   argv?: string[]
-  /** 测试用：直接给定内存库或临时目录 */
+  /** For tests: pass an in-memory DB or temporary directory directly */
   dataDir?: string
   port?: number
   log?: (msg: string) => void
-  /** 测试用：关闭限流（生产不要传 false） */
+  /** For tests: disable rate limiting (do not pass false in production) */
   rateLimit?: boolean
-  /** 覆盖样例鉴权；企业也可部署自己的完整服务。 */
+  /** Override sample auth; organizations may deploy their own full service. */
   auth?: AuthProvider
 }
 
@@ -46,7 +46,7 @@ export interface RunningServer {
   close: () => Promise<void>
 }
 
-/** 供测试与外部集成复用：启动一个完整服务 */
+/** Reusable by tests and external integrations: start a full service */
 export async function startServer(options: StartServerOptions = {}): Promise<{
   app: ReturnType<typeof buildApp>
   ctx: AppContext
@@ -74,7 +74,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
     ...(options.port !== undefined ? { port: options.port } : {}),
   }
 
-  // 单实例锁必须**先于**开库：第二个实例即便随后退出，也不该对正在服务的数据库跑迁移。
+  // The single-instance lock must come **before** opening the DB: even if a second instance exits right after, it must not migrate a database that is in service.
   const runDir = join(finalConfig.dataDir, 'run')
   mkdirSync(runDir, { recursive: true })
   const lockPath = join(runDir, 'server.json')
@@ -82,7 +82,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
   if (existsSync(lockPath)) {
     const existing = safeReadLock(lockPath)
     if (existing && existing.pid !== process.pid) {
-      // 进程还在不代表服务还在：pid 会被复用。以「服务是否应答」为准。
+      // A live process does not mean a live service: pids get reused. Go by whether the service responds.
       const alive = pidAlive(existing.pid)
       if (alive && await instanceServing(existing)) {
         throw new Error(
@@ -90,12 +90,13 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
             `要重启请先调 POST /dsh-teamwork/v1/admin/shutdown。`,
         )
       }
-      // 锁里是死实例：删掉它。留着会让之后每次启动都退化成「锁里的服务不可达」，
-      // 单实例保护失效，而 close() 只在 pid 等于自己时才删，这个文件再也没人清理。
+      // The lock points at a dead instance: delete it. Leaving it would make every later startup
+      // fall back to "the lock's service is unreachable", breaking single-instance protection;
+      // and close() only removes the file when pid equals our own, so it would never be cleaned up.
       try {
         unlinkSync(lockPath)
       } catch {
-        /* 已被别人收走 */
+        /* already taken by someone else */
       }
       log(`[server] 接管陈旧锁：pid=${existing.pid} ${alive ? '存在但服务不可达（pid 复用或已僵死）' : '已不存在'}`)
     }
@@ -132,7 +133,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<{
     ctx.stopping = true
     try {
       const grace = setTimeout(() => {
-        // 在飞请求可能无限阻塞 close()，到点强制断开
+        // In-flight requests may block close() indefinitely; force-disconnect at the deadline
         app.server.closeAllConnections?.()
       }, finalConfig.shutdownGraceMs)
       await app.close()
@@ -241,15 +242,16 @@ function pidAlive(pid: number): boolean {
 }
 
 /**
- * 锁里那个实例是否真的还在服务。
+ * Whether the instance in the lock is actually still serving.
  *
- * `pidAlive` 只说明「这个 pid 被占着」——操作系统会复用 pid（实测见过锁里的 pid 已经被
- * 浏览器占用），于是服务每次启动都判定「已有实例在运行」然后退出，数据面永远起不来。
- * 所以存活与否以**服务是否应答**为准，并且应答里的 pid 必须与锁一致（防止端口被别人占了
- * 却把对方当成自己）。
+ * `pidAlive` only says "this pid is occupied" — the OS reuses pids (in practice we have seen a
+ * lock's pid taken over by a browser), so every startup concludes "an instance is already running"
+ * and exits, and the data plane never starts. So liveness is judged by **whether the service
+ * responds**, and the pid in the response must match the lock (to avoid treating someone else
+ * that took the port as ourselves).
  *
- * @param lock - 锁文件内容。
- * @returns true 表示那个实例仍在正常服务。
+ * @param lock - lock file contents.
+ * @returns true if that instance is still serving normally.
  */
 async function instanceServing(lock: LockFile): Promise<boolean> {
   try {
@@ -264,7 +266,7 @@ async function instanceServing(lock: LockFile): Promise<boolean> {
   }
 }
 
-/** CLI 入口 */
+/** CLI entry */
 export async function main(argv = process.argv.slice(2)): Promise<void> {
   if (argv[0] === 'serve') argv = argv.slice(1)
   const { action } = resolveConfig({ argv })
@@ -295,7 +297,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 }
 
 
-/** 作为 bin 直接执行时自动启动；被 import 时只导出 startServer / main */
+/** Auto-start when executed directly as a bin; when imported, only export startServer / main */
 const invokedDirectly = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href
 if (invokedDirectly) {
   void main().catch((err: unknown) => {

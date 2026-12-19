@@ -1,11 +1,11 @@
 /**
- * 限流验证：单独跑，避免把整个场景矩阵拖进 60s 冷却窗口。
+ * Rate-limit check: run on its own so the whole scenario matrix does not get dragged into a 60s cooldown window.
  *
  *   node scripts/rate-limit-check.mjs
  *
- * 验证两点：
- *   1. 同一账号连续失败登录，第 6 次开始返回 429 + Retry-After
- *   2. 冷却窗口过去后能恢复
+ * Verifies two things:
+ *   1. Repeated failed logins for the same account start returning 429 + Retry-After on the 6th attempt
+ *   2. Recovery after the cooldown window passes
  */
 const BASE = `${(process.argv[2] ?? 'http://127.0.0.1:3939').replace(/\/+$/, '')}/dsh-teamwork/v1`
 const ID = 'sc-ratelimit'
@@ -21,7 +21,7 @@ async function login(password) {
   return { status: res.status, retryAfter: res.headers.get('retry-after'), body: await res.text() }
 }
 
-// 保证账号存在（登录失败就先注册）
+// Make sure the account exists (register if login fails)
 let first = await login(PW)
 if (first.status !== 200) {
   const reg = await fetch(`${BASE}/auth/register`, {
@@ -33,7 +33,7 @@ if (first.status !== 200) {
     console.error('无法准备账号:', reg.status, await reg.text())
     process.exit(1)
   }
-  // 注册本身也算一次 auth 调用；若已被限流要先等窗口过去
+  // Registration itself counts as an auth call; if already rate-limited, wait for the window first
   if (reg.status === 429) {
     const wait = Number(reg.headers.get('retry-after') ?? 60)
     console.log(`准备阶段就触发了限流，等待 ${wait}s 窗口重置…`)

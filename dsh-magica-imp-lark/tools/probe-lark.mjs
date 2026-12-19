@@ -1,13 +1,13 @@
 /**
- * 飞书 / Lark 接口探针。
+ * Feishu / Lark API probe.
  *
- * 无凭据时只做「连通性与错误形状」验证（用假 app_id 打 token 接口，断言返回 JSON 而不是网络错误）。
- * 有凭据时依次验证：token → bot info → chat info → 发文本 → 回复 → 上传图片 → 下载资源。
+ * Without credentials it only verifies "connectivity and error shape" (hits the token endpoint with a fake app_id and asserts JSON rather than a network error).
+ * With credentials it verifies in order: token → bot info → chat info → send text → reply → upload image → download resource.
  *
- * 环境变量：
- *   LARK_APP_ID / LARK_APP_SECRET   应用凭据（缺省则跳过真实调用）
- *   LARK_CHAT_ID                   目标群 chat_id（缺省则跳过发消息）
- *   LARK_DOMAIN                    lark（默认，open.larksuite.com）| feishu（open.feishu.cn）
+ * Environment variables:
+ *   LARK_APP_ID / LARK_APP_SECRET   app credentials (skip real calls if absent)
+ *   LARK_CHAT_ID                    target chat_id (skip sending if absent)
+ *   LARK_DOMAIN                     lark (default, open.larksuite.com) | feishu (open.feishu.cn)
  */
 const DOMAIN = (process.env['LARK_DOMAIN'] ?? 'lark') === 'feishu'
   ? 'https://open.feishu.cn'

@@ -1,5 +1,6 @@
 /**
- * issue 路由：建/读/改/放弃/删除/评论/已读、派出去的列表与在线建 issue，全部走真实路由表。
+ * Issue routes: create/read/update/abandon/delete/comment/mark-read, dispatched lists, and
+ * online issue creation, all through the real route table.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -87,13 +88,13 @@ function makeDeps(root: string, overrides: Partial<IssueRouteDeps> = {}): IssueR
     reload: async () => {},
     version: 'test',
     workspaces: { get: id => (id === 'ws-1' ? { id, path: 'D:/repo' } : undefined) },
-    // 所有 issue 都在共享库：放弃/删除必须带云端面，缺了会 503。
+    // All issues live in the shared library: abandon/delete must include the remote face, or it returns 503.
     abandonRemote: async () => {},
     ...overrides,
   }
 }
 
-/** 本地镜像：所有 issue 都由云端同步而来，测试直接写镜像台账，不走建 issue 路由。 */
+/** Local mirror: all issues come from remote sync; tests write the mirror ledger directly and skip the issue-creation route. */
 async function seedIssue(deps: IssueRouteDeps, overrides: Partial<IssueDraft> = {}): Promise<string> {
   const record = await deps.issues.create({
     title: '需求',
@@ -154,7 +155,7 @@ test('GET /issues/:id 与 /state：本地镜像详情、评论与 404', async (t
   assert.equal((state.value as { source: string }).source, 'mirror')
   assert.deepEqual((state.value as { comments: unknown[] }).comments, [])
 
-  // 本机没有镜像时读云端；没有云端面就是诚实的 404。
+  // With no local mirror, read from remote; no remote face means an honest 404.
   await assert.rejects(
     () => call(routes, 'GET', '/issues/11111111-1111-4111-8111-111111111111/state'),
     /共享库不可用/,

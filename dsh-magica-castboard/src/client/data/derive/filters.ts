@@ -1,5 +1,5 @@
 /**
- * 看板筛选与排序（纯函数）。
+ * Board filtering and sorting (pure functions).
  *
  * @module dsh-magica-castboard/client/data/derive/filters
  */
@@ -8,7 +8,7 @@ import type { TaskSummaryView } from '../dto.ts'
 import type { BoardState } from '../state/types.ts'
 import { URGENCY_WEIGHT } from './format.ts'
 
-/** 当前视图里可见的任务（搜索 + 项目 + 紧急度 + 排序）。 */
+/** Tasks visible in the current view (search + project + urgency + sort). */
 export function visibleTasks(state: BoardState, tasks: readonly TaskSummaryView[]): TaskSummaryView[] {
   const query = state.search.trim().toLowerCase()
   const list = tasks.filter(task =>
@@ -27,10 +27,11 @@ export function visibleTasks(state: BoardState, tasks: readonly TaskSummaryView[
 
 const ISSUE_RANK: Record<string, number> = { routing: 0, accepted: 1, pending: 2 }
 
-/** 待规划列：固定按「状态 → 紧急度 → 创建时间」排序（不受顶部排序器影响）。
+/** Planning lane: always sorted by "status → urgency → creation time" (ignores the top sorter).
  *
- * 只画还没转卡的 issue（pending / accepted / routing）；一旦已有挂它的 task，
- * 说明 router 已经转换完成，就从待规划列消失，只留在任务列里。
+ * Shows only issues not yet converted to cards (pending / accepted / routing); once a task
+ * references the issue, the router has finished converting it, so it leaves the planning lane
+ * and appears only in the task lanes.
  */
 export function visibleIssues(state: BoardState, issues: readonly IssueSummary[]): IssueSummary[] {
   const query = state.search.trim().toLowerCase()

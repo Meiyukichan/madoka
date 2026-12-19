@@ -73,10 +73,11 @@ export type PermissionMode = 'workspace-write' | 'read-only' | 'danger-full-acce
 export const DEFAULT_PERMISSION: PermissionMode = 'workspace-write'
 
 /**
- * runtime issue 能申请的最高权限的出厂值。
+ * Default value for the highest permission a runtime issue can request.
  *
- * 与 `DEFAULT_PERMISSION` 同值但**含义不同**：那是新卡的默认权限，这是 runtime 通道的硬边界。
- * runtime 没有会话与审批通道，超出这条边界的命令会直接被拒。
+ * Same value as `DEFAULT_PERMISSION` but **different meaning**: that one is the default permission
+ * for new cards, this one is the hard boundary of the runtime channel. Runtime has no session or
+ * approval channel; commands beyond this boundary are rejected outright.
  */
 export const DEFAULT_RUNTIME_MAX_PERMISSION: PermissionMode = 'workspace-write'
 
@@ -88,10 +89,12 @@ export const DEFAULT_RUNTIME_MAX_PERMISSION: PermissionMode = 'workspace-write'
 export type BoardSettings = {
   defaultPermission?: PermissionMode
   /**
-   * runtime issue 能申请的最高权限（默认 `workspace-write`）。
+   * Highest permission a runtime issue can request (default `workspace-write`).
    *
-   * runtime 没有会话，也就没有审批通道，只能在「建单时申请多少权限就跑多少」之间选。
-   * 这道上限是硬边界：超出直接拒绝，并提示改派普通任务——那边可以走 ask_user_question 审批。
+   * Runtime has no session and thus no approval channel; it can only choose "run with as much
+   * permission as requested at issue creation". This cap is a hard boundary: exceeding it is
+   * rejected outright with a hint to dispatch a regular task — that side can go through
+   * ask_user_question approval.
    */
   runtimeMaxPermission?: PermissionMode
   /** Each execution is a whole agent session. */

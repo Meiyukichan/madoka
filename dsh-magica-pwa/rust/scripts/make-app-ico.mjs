@@ -1,11 +1,11 @@
-// 生成 app.ico：图案与标题栏左侧 logo 同一份 whale.svg。
+// Generate app.ico: the artwork is the same whale.svg used for the logo on the left of the title bar.
 //
-// 两个关键点（上一版就是栽在这两条上）：
-// 1. **小尺寸必须写 BMP（DIB）帧**。Windows 只保证 256×256 支持 PNG 编码，
-//    小于 256 的帧放 PNG 会被按位图解析成粉色/红色的乱码。
-// 2. 用 Chromium 栅格化 SVG（Playwright 已装），比手写 SVG 解析器可靠。
+// Two key points (the previous version failed on exactly these two):
+// 1. **Small sizes must use BMP (DIB) frames**. Windows only guarantees PNG encoding for 256×256,
+//    a PNG frame smaller than 256 is interpreted as a bitmap and becomes pink/red garbage.
+// 2. Rasterize the SVG with Chromium (Playwright is installed), more reliable than a hand-written SVG parser.
 //
-// 用法：node scripts/make-app-ico.mjs
+// Usage: node scripts/make-app-ico.mjs
 
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -18,11 +18,11 @@ const svgPath = join(root, 'icons', 'whale.svg')
 const target = join(root, 'icons', 'app.ico')
 const work = join(root, '.tmp-search', 'ico2')
 
-/** 小尺寸用 BMP，只有 256 用 PNG（体积小且被所有 Windows 支持）。 */
+/** Small sizes use BMP; only 256 uses PNG (small and supported by all Windows). */
 const SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 const PNG_FROM = 256
 
-// 鲸鱼墨色：与标题栏 logo 同一档灰。深色任务栏和浅色任务栏都看得见。
+// Whale ink: the same gray as the title bar logo. Visible on both dark and light taskbars.
 const INK = '#0f1115'
 
 mkdirSync(work, { recursive: true })
@@ -35,7 +35,7 @@ const html = `<!doctype html><meta charset="utf-8">
   svg *{fill:${INK} !important;stroke:${INK} !important}
 </style>${svg}`
 
-// 1) Chromium 逐尺寸截图（透明背景）。
+// 1) Screenshot with Chromium at each size (transparent background).
 const { chromium } = await import('file:///D:/project-tools/nodejs/node24/node_global/node_modules/playwright/index.mjs')
 const browser = await chromium.launch({ headless: true })
 const page = await browser.newPage({ viewport: { width: 256, height: 256 }, deviceScaleFactor: 1 })
@@ -47,7 +47,7 @@ for (const size of SIZES) {
 }
 await browser.close()
 
-// 2) 把 PNG 转成 DIB（32bpp BGRA，行序自下而上，附全零 AND 掩码）。
+// 2) Convert PNGs to DIB (32bpp BGRA, bottom-up row order, with an all-zero AND mask).
 const ps = `
 Add-Type -AssemblyName System.Drawing
 $dir = '${work.replaceAll("'", "''")}'
@@ -64,17 +64,17 @@ foreach ($size in @(${SIZES.filter(s => s < PNG_FROM).join(',')})) {
   [System.Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
   $bmp.UnlockBits($data)
 
-  # 头部 40 字节：biHeight 要写两倍（XOR 图 + AND 掩码）
+  # Header 40 bytes: biHeight must be twice the size (XOR image + AND mask)
   $ms = New-Object System.IO.MemoryStream
   $w = New-Object System.IO.BinaryWriter $ms
   $w.Write([int]40); $w.Write([int]$size); $w.Write([int]($size * 2))
   $w.Write([int16]1); $w.Write([int16]32); $w.Write([int]0)
   $w.Write([int]($size * $size * 4)); $w.Write([int]0); $w.Write([int]0); $w.Write([int]0); $w.Write([int]0)
-  # 像素自下而上
+  # Pixels bottom-up
   for ($y = $size - 1; $y -ge 0; $y--) {
     $w.Write($bytes, $y * $data.Stride, $size * 4)
   }
-  # AND 掩码：全 0（透明度由 alpha 通道表达），每行按 4 字节对齐
+  # AND mask: all 0 (transparency is expressed by alpha), each row padded to 4 bytes
   $maskRow = [int]([math]::Ceiling($size / 32.0) * 4)
   $w.Write((New-Object byte[] ($maskRow * $size)))
   $w.Flush()
@@ -84,7 +84,7 @@ foreach ($size in @(${SIZES.filter(s => s < PNG_FROM).join(',')})) {
 `
 execFileSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'inherit' })
 
-// 3) 组 ICO。
+// 3) Assemble the ICO.
 const frames = SIZES.map(size => ({
   size,
   data: readFileSync(join(work, size >= PNG_FROM ? `${size}.png` : `${size}.dib`)),

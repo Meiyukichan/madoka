@@ -1,4 +1,4 @@
-/** 待决交互服务：两类记录合并、按卡片过滤、应答后摘除、读取失败保留上一次。 */
+/** Pending interactions service: merges two record kinds, filters by card, removes after answered, keeps the previous snapshot when reading fails. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 

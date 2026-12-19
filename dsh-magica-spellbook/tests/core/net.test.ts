@@ -64,9 +64,9 @@ describe('createProxyFetch', () => {
   it('insecureFetch 不因为代理配置而改变直连语义（C-198 回归：dispatcher 恒为 insecureAgent）', async () => {
     withEnv({ https_proxy: 'http://proxy.internal:7890' }, () => {
       const handle = createProxyFetch()
-      // 代理存在时 configuredProxy 有值，但 insecureFetch 走 direct 分支
+      // With a proxy present configuredProxy has a value, but insecureFetch takes the direct branch
       assert.equal(handle.configuredProxy(), 'http://proxy.internal:7890')
-      // 直接验证实现契约：insecure 的请求绝不能带 EnvHttpProxyAgent
+      // Directly verify the implementation contract: insecure requests must never use EnvHttpProxyAgent
       const source = createProxyFetch.toString()
       assert.match(source, /direct/)
       void handle.dispose()

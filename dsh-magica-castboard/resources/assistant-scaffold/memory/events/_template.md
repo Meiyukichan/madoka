@@ -17,14 +17,14 @@
 
      Worked examples:
 
-     ## 10:20 · furina · 测试群 · issue c657e05f
+     ## 10:20 · furina · Test Group · issue c657e05f
 
      - **Done:** Rebuilt `lib/client.js` with the banner and footer flags, then loaded it in the harness.
      - **Outcome:** done — the bundle loads and its first line is `window.__ModuleLoader__.load(`.
      - **Key points:** esbuild needs both `--banner:js` and `--footer:js`; `lib/` must not contain maps.
      - **Follow-ups:** none.
 
-     ## 14:05 · imp · 单聊 r1001
+     ## 14:05 · imp · Direct chat r1001
 
      - **Done:** Tried to answer a private schedule question from a non-owner account.
      - **Outcome:** refused — pointed the asker to the owner, as the built-in discipline requires.

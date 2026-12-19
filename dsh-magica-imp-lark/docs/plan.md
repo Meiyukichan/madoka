@@ -69,17 +69,17 @@
 {
   "schema": "2.0",
   "header": {
-    "event_id": "…",            // 重推会变，不能当幂等键
+    "event_id": "…",            // changes on redelivery; cannot be used as an idempotency key
     "event_type": "im.message.receive_v1",
     "create_time": "…",
-    "token": "…",               // 校验用
+    "token": "…",               // for verification
     "app_id": "cli_…",
     "tenant_key": "…"
   },
   "event": {
     "sender": { "sender_id": { "union_id": "…", "user_id": "…", "open_id": "ou_…" }, "sender_type": "user" },
     "message": {
-      "message_id": "om_…",     // 幂等键：官方明确「用 message_id 去重，不要依赖 event_id」
+      "message_id": "om_…",     // idempotency key: use message_id to dedupe; do not rely on event_id
       "root_id": "om_…", "parent_id": "om_…",
       "create_time": "…", "chat_id": "oc_…",
       "chat_type": "p2p | group",
@@ -129,19 +129,19 @@
 
 ```
 dsh-magica-imp-lark/
-├── package.json          # host-only；dsh.bundle.patch
+├── package.json          # host-only; dsh.bundle.patch
 ├── cordis.patch.yml
 ├── src/
 │   ├── index.ts          # name / inject(['webServer']) / apply / Config
 │   ├── config.ts         # appId / appSecret(secret) / domain / label / path
-│   ├── sdk/client.ts     # tenant token 缓存、Client、错误重试
-│   ├── sdk/events.ts     # 解密、签名、url_verification、分发
-│   ├── sdk/normalize.ts  # 事件 → ImpInbound、附件描述、@ 处理
-│   ├── sdk/outbound.ts   # 文本/附件/卡片发送、长文本切分
-│   ├── sdk/cards.ts      # 问题卡片、审批卡片 JSON 2.0
-│   └── tracks.ts         # chat_id ↔ trackId 映射
-├── tests/                # 见 §8
-└── docs/plan.md          # 本文件
+│   ├── sdk/client.ts     # tenant token cache, Client, error retry
+│   ├── sdk/events.ts     # decrypt, verify signature, url_verification, dispatch
+│   ├── sdk/normalize.ts  # event → ImpInbound, attachment descriptions, @ handling
+│   ├── sdk/outbound.ts   # text/attachment/card sending, long-text splitting
+│   ├── sdk/cards.ts      # question cards, approval cards JSON 2.0
+│   └── tracks.ts         # chat_id ↔ trackId mapping
+├── tests/                # see §8
+└── docs/plan.md          # this file
 ```
 
 ## 6. 配置与权限

@@ -1,11 +1,11 @@
 /**
- * dsh 工作区查找 / 创建。
+ * dsh workspace lookup / creation.
  *
- * 降级 vs 抛错的刻意不对称：
- * - `ensureWorkspace` / `findWorkspace` 缺 registry → `undefined`（软降级：headless / 测试部署也能跑）；
- * - `createWorkspace` 缺 registry → 抛错（硬失败：调用方明确要"建"）。
+ * A deliberate asymmetry between degrading and throwing:
+ * - `ensureWorkspace` / `findWorkspace` with no registry → `undefined` (soft degrade: headless / test deployments still work);
+ * - `createWorkspace` with no registry → throws (hard failure: the caller explicitly wants to "create").
  *
- * 路径只做**纯字符串归一**，不自己做 realpath —— dsh 的 `create()` / `resolveByPath()` 内部才是唯一 canon。
+ * Paths only do **pure string normalization**; no realpath here—dsh's `create()` / `resolveByPath()` is the only canonical implementation.
  *
  * @module dsh-magica-agent-dsh/sessions/ensure-workspace
  */
@@ -18,22 +18,22 @@ import {
   type DshWorkspaceRegistryLike,
 } from '../shared/dsh.ts'
 
-/** 登记选项。 */
+/** Registration options. */
 export interface EnsureWorkspaceOptions {
-  /** 新建时的显示标题（默认 `basename(path)`，由 dsh 决定）。已存在时忽略。 */
+  /** Display title on creation (defaults to `basename(path)`, decided by dsh). Ignored if it already exists. */
   title?: string
-  /** 找到 / 新建后把该会话挂进成员表。 */
+  /** Attach this session to the member list after finding / creating. */
   attachSessionId?: string
 }
 
-/** 取 registry（不做形状校验，缺失返回 `undefined`）。 */
+/** Get the registry (no shape validation; `undefined` when missing). */
 export function getWorkspaceRegistry(ctx: unknown): DshWorkspaceRegistryLike | undefined {
   return serviceOf<DshWorkspaceRegistryLike>(ctx, 'workspaceRegistry')
 }
 
 /**
- * 纯字符串路径归一：`normalize` + 剥尾部分隔符（保留盘符根）。
- * @param input - 任意拼写的项目路径。
+ * Pure string path normalization: `normalize` + strip trailing separators (preserve drive roots).
+ * @param input - Project path in any spelling.
  */
 export function normalizeProjectPath(input: string): string {
   if (input === '') return input
@@ -46,7 +46,7 @@ export function normalizeProjectPath(input: string): string {
   return result
 }
 
-/** 仅查找（不创建）。 */
+/** Lookup only (does not create). */
 export async function findWorkspace(ctx: unknown, projectPath: string): Promise<DshWorkspaceLike | undefined> {
   if (projectPath === '') throw new Error('findWorkspace: projectPath must not be empty')
   const registry = getWorkspaceRegistry(ctx)
@@ -54,7 +54,7 @@ export async function findWorkspace(ctx: unknown, projectPath: string): Promise<
   return registry.resolveByPath(normalizeProjectPath(projectPath))
 }
 
-/** 查找或创建，并可选 attach 一个会话。 */
+/** Find or create, optionally attaching a session. */
 export async function ensureWorkspace(
   ctx: unknown,
   projectPath: string,
@@ -72,7 +72,7 @@ export async function ensureWorkspace(
   return workspace
 }
 
-/** 强制创建（registry 不可用时抛错）。 */
+/** Force creation (throws when the registry is unavailable). */
 export async function createWorkspace(
   ctx: unknown,
   projectPath: string,

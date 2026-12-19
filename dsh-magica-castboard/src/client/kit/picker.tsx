@@ -1,5 +1,5 @@
 /**
- * 下拉选择器：按钮 + portal 弹层（支持分组、对勾、空态）。
+ * Dropdown picker: button + portal popover (supports groups, check marks, and empty state).
  *
  * @module dsh-magica-castboard/client/kit/picker
  */
@@ -15,7 +15,7 @@ import {
 import { createPortal } from 'react-dom'
 import { Tip } from './tip.tsx'
 
-/** 选项。 */
+/** An option. */
 export interface Choice {
   value: string
   label: string
@@ -39,7 +39,7 @@ function Tick() {
   )
 }
 
-/** 选择器参数。 */
+/** Picker props. */
 export interface DropdownProps {
   value: string
   choices: readonly Choice[]
@@ -54,7 +54,7 @@ export interface DropdownProps {
 
 const POP_MIN = 240
 
-/** 下拉选择。 */
+/** Dropdown picker. */
 export function Dropdown({ value, choices, onChange, label, dataId, disabled = false, emptyLabel, triggerClass, triggerTitle }: DropdownProps) {
   const [open, setOpen] = useState(false)
   const [style, setStyle] = useState<CSSProperties | null>(null)

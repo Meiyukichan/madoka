@@ -1,5 +1,6 @@
 /**
- * router：候选优先级、失败退避、到上限放弃、孤儿复位、上下文压缩换会话、依赖门禁与直通。
+ * router: candidate priority, failure backoff, giving up at the cap, orphan reset, session
+ * rotation on context compaction, dependency gating, and pass-through.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -69,8 +70,9 @@ function routedIssues(instruction: string): string | undefined {
 }
 
 /**
- * 所有 issue 都在共享库：routing / abandoned 是必填的云端面，缺了 router 会拒绝本地改状态。
- * 这里记录调用，用例既能提供面，也能断言「云端先行」。
+ * All issues live in the shared library: routing / abandoned are required remote faces; without
+ * them the router refuses to change local state. This records calls so tests can both provide the
+ * faces and assert that the remote goes first.
  */
 function cloudFaces(): {
   routed: string[]
@@ -110,7 +112,7 @@ test('候选：accepted 优先，其次按紧急度与创建时间', async (t) =
       return fake.face
     },
   })
-  // 一轮只派一条；两轮看顺序。
+  // One dispatch per tick; two ticks show the order.
   await service.tick()
   calls.push(routedIssues(fake.runs[0]?.instruction ?? '') ?? '')
   await issues.update(acceptedRelaxed.id, draft => { draft.status = 'routing'; draft.assigneeTask = 't-1' })
@@ -251,12 +253,12 @@ test('失败退避：未转换成功回 pending 并记录重试时刻，到上�
   assert.ok((issue?.routeNextTryAt ?? 0) > clock.now)
   assert.deepEqual(cloud.abandoned, [], '没到上限不放弃云端 issue')
 
-  // 退避期内不再派
+  // No dispatch during the backoff window
   clock.now += 1_000
   await service.tick()
   assert.equal(fake.runs.length, 1)
 
-  // 退避期过后再失败一次 → 放弃
+  // Fail once more after the backoff window → abandon
   clock.now += 120_000
   await service.tick()
   issue = await issues.get(created.id)
@@ -352,11 +354,11 @@ test('依赖门禁：未 success 不派活、写退避与一次评论；满足�
   assert.ok(comments[0]?.includes(dependency.id))
   assert.equal((await issues.get(created.id))?.status, 'pending', '依赖阻塞不改状态')
 
-  // 冷却期内不重复评论
+  // No duplicate comments during the cooldown
   await service.tick()
   assert.equal(comments.length, 1)
 
-  // 依赖完成 + 退避到点 → 派活
+  // Dependency complete + backoff elapsed → dispatch
   await issues.update(dependency.id, draft => { draft.status = 'success' })
   clock.now += 31_000
   const ready = new IssueRouterService({

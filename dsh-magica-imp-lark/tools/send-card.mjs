@@ -1,6 +1,6 @@
 /**
- * 发一张「单选 + 自定义输入」的问题选择卡片。
- * 用法：node tools/send-card.mjs [chat_id]
+ * Send a question-selection card with "single-select + custom input".
+ * Usage: node tools/send-card.mjs [chat_id]
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -2,11 +2,11 @@
  * Dev driver: feed one inbound message into imp exactly the way an IM plugin does.
  *
  * Usage:
- *   node tools/drive.mjs --app <impAppId> --track <trackId> --text "你好" [--chat <chatId>] [--msg <id>]
- *   node tools/drive.mjs --list                 # 列出 imp 里的助手应用与频道
+ *   node tools/drive.mjs --app <impAppId> --track <trackId> --text "hello" [--chat <chatId>] [--msg <id>]
+ *   node tools/drive.mjs --list                 # list assistant apps and channels in imp
  *
- * 只走 imp 的公开 SDK（AppRegistry / TrackRegistry / MessageRouter + teamwork 网关），
- * 不碰 lark 的凭据，也不直接写 issue——所有库操作都由 imp 完成，和真实链路一致。
+ * Uses only imp's public SDK (AppRegistry / TrackRegistry / MessageRouter + teamwork gateway),
+ * touches no lark credentials, and never writes issues directly — all library operations go through imp, matching the real path.
  */
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -39,7 +39,7 @@ if (has('list')) {
   process.exit(0)
 }
 
-// 清掉某个助手的全部频道（测试重建 issue / 会话用）
+// Clear all channels of an assistant (used to rebuild issues / sessions in tests)
 const clearTracksOf = argOf('clear-tracks')
 if (clearTracksOf !== undefined) {
   tracks.removeApp(clearTracksOf)
@@ -47,7 +47,7 @@ if (clearTracksOf !== undefined) {
   process.exit(0)
 }
 
-// 清掉没有真实平台应用托底的助手（测试残留）
+// Remove assistants not backed by a real platform app (test leftovers)
 const removeId = argOf('remove')
 if (removeId !== undefined) {
   const removed = await apps.remove(removeId, {})
@@ -63,7 +63,7 @@ if (appId === undefined || (trackId === undefined && !has('new-track'))) {
   process.exit(2)
 }
 
-// 与 lark 首次收到消息时一致：没有频道就先建一个。
+// Match lark's first-message behavior: create a channel if there is none.
 if (has('new-track')) {
   const created = tracks.createTrack(appId, { label: argOf('label') ?? '单聊自测' })
   trackId = created.trackId
@@ -72,7 +72,7 @@ if (has('new-track')) {
 
 const gateway = imp.createTeamworkGateway({ log: write })
 const router = new imp.MessageRouter({ apps, tracks, maxAttachments: config.maxAttachments, log: write })
-// 与 ImpService.useGateway 一致：tracks（建单/查状态）与 messages（写评论）都要拿到网关。
+// Match ImpService.useGateway: both tracks (issue creation/status) and messages (comments) need the gateway.
 tracks.setGateway(gateway)
 router.setGateway(gateway)
 

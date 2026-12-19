@@ -45,12 +45,12 @@ describe('lark contexts', () => {
   it('renders a dm context with user identity', () => {
     const nodes = buildDmContext(dm)
     assert.equal(nodes[0]?.tag, 'lark_direct_message')
-    // user= 带完整「id name」；正文那句只写名字。
+    // user= carries the full "id name"; the body sentence only uses the name.
     assert.equal(nodes[0]?.attrs?.user, 'ou_u snow')
     assert.equal(nodes[0]?.text, 'You are in a direct message with snow.')
   })
 
-  it('renders a group context as WeLink-style sub-tags', () => {
+  it('renders a group context as legacy IM style sub-tags', () => {
     const nodes = buildGroupContext(group)
     assert.equal(nodes[0]?.tag, 'lark_group')
     assert.equal(nodes[0]?.attrs?.name, 'lark')
@@ -65,7 +65,7 @@ describe('lark contexts', () => {
     assert.ok(peers?.text?.includes('role=assigner'))
     const frequency = nodes[0]?.children?.find(child => child.tag === 'frequency')
     assert.ok(frequency?.attrs?.hint?.includes('come fast'))
-    // chat_id 只在属性上出现一次，正文不重复。
+    // chat_id appears only once, on the attribute; the body does not repeat it.
     const rendered = JSON.stringify(nodes)
     assert.equal(rendered.split(String(nodes[0]?.attrs?.chat_id)).length - 1, 1)
   })

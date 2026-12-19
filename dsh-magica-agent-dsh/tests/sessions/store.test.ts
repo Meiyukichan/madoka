@@ -99,7 +99,7 @@ describe('SessionRecordStore', () => {
     const store = new SessionRecordStore(dir)
     const stored = store.put({ sessionId: 's3', kind: 'workspace', createdAt: 1, title: '' })
     assert.equal(stored.title, '')
-    // 读回时 asRecord 会丢掉空串
+    // asRecord drops empty strings when reading back
     assert.equal(new SessionRecordStore(dir).get('s3')?.title, undefined)
   })
 })

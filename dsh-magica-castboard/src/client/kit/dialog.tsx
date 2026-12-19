@@ -1,5 +1,5 @@
 /**
- * 对话框骨架与告警：Sheet / Confirm / useAlert。
+ * Dialog scaffolding and alerts: Sheet / Confirm / useAlert.
  *
  * @module dsh-magica-castboard/client/kit/dialog
  */
@@ -9,10 +9,10 @@ import { useCallback, useState, type ReactNode } from 'react'
 import type { Translate } from '../labels/index.ts'
 import { ActionButton } from './button.tsx'
 
-/** 对话框宽度档。 */
+/** Dialog width steps. */
 export type SheetWidth = 'sm' | 'md' | 'lg' | 'wide'
 
-/** 对话框参数。 */
+/** Dialog props. */
 export interface SheetProps {
   open: boolean
   onClose: () => void
@@ -25,7 +25,7 @@ export interface SheetProps {
   children: ReactNode
 }
 
-/** 通用对话框外壳。 */
+/** Generic dialog shell. */
 export function Sheet({ open, onClose, title, hint, width = 'md', className, bare = false, footer, children }: SheetProps) {
   return (
     <Modal
@@ -43,7 +43,7 @@ export function Sheet({ open, onClose, title, hint, width = 'md', className, bar
   )
 }
 
-/** 确认对话框参数。 */
+/** Confirm-dialog props. */
 export interface ConfirmProps {
   title: string
   body: string
@@ -54,7 +54,7 @@ export interface ConfirmProps {
   danger?: boolean
 }
 
-/** 二次确认（取消在左且自动聚焦）。 */
+/** Second-step confirmation (cancel on the left, focused by default). */
 export function Confirm({ title, body, confirmLabel, cancelLabel, onConfirm, onCancel, danger = true }: ConfirmProps) {
   return (
     <Sheet
@@ -76,7 +76,7 @@ export function Confirm({ title, body, confirmLabel, cancelLabel, onConfirm, onC
   )
 }
 
-/** 非阻塞告警：用 DSH 的顶部 Toast，而不是一个 Modal 外壳。 */
+/** Non-blocking alert: uses DSH's top Toast rather than a Modal shell. */
 export function useAlert(_t: Translate): { alert: (message: string) => void; node: ReactNode } {
   const [message, setMessage] = useState<{ id: number; text: string } | null>(null)
   const node = message === null

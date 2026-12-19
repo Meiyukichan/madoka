@@ -1,12 +1,12 @@
 /**
- * 把 `imp-tracks.json` 里每个频道的 issue 绑定清掉，让下一条消息重新建单。
+ * Clear each channel's issue binding in `imp-tracks.json` so the next message creates a new issue.
  *
- * 用法：node tools/reset-tracks.mjs [--app <impAppId>] [--keep-dedupe] [--dry]
+ * Usage: node tools/reset-tracks.mjs [--app <impAppId>] [--keep-dedupe] [--dry]
  *
- * - 保留 `trackId` / `label`（频道本身不动，聊天映射不变）；
- * - 默认连去重游标一起清（`lastMsgId` / `lastMsgAt` / `recentMsgIds`），
- *   这样同一会话里"再发一次上次那句话"也能重新进评论；
- * - 原子写：先写 `.tmp` 再 rename。
+ * - Keep `trackId` / `label` (the channel itself and the chat mapping stay unchanged);
+ * - By default also clear dedupe cursors (`lastMsgId` / `lastMsgAt` / `recentMsgIds`),
+ *   so "send the last message again" in the same chat can re-enter comments;
+ * - Atomic write: write `.tmp` then rename.
  */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -1,10 +1,10 @@
-/** dialogs 区段的样式（由 design/index.ts 按顺序拼接）。 */
+/** Styles for the dialogs section (concatenated in order by design/index.ts). */
 export const DIALOGS_CSS = String.raw`
-/* ── 交互卡 ───────────────────────────────────────────────────────── */
+/* ── Interaction cards ────────────────────────────────────────────── */
 .lt-interaction-list { display: flex; flex-direction: column; gap: 12px; }
 .lt-conversation-interaction { display: flex; justify-content: center; padding: 6px calc(var(--dsh-composer-side-clearance, 0px) + 16px) 10px; }
 .lt-conversation-interaction .lt-ix-card { max-width: var(--dsh-chat-content-width, 760px); }
-/* 提问卡：逐条对齐 dsh QuestionComposer（ui-user-questions/QuestionComposer.module.css）。 */
+/* Question card: matches dsh QuestionComposer item by item (ui-user-questions/QuestionComposer.module.css). */
 .lt-ix-card { display: flex; flex-direction: column; width: 100%; max-width: none; max-height: min(60vh, 520px); padding: 0 0 10px; border: 0; --dsw-elevation-stroke-color: var(--dsw-alias-border-l2-darkmode-thin); border-radius: var(--dsw-radius-xl); background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-2)); box-shadow: var(--dsw-elevation-panel); color: var(--dsw-alias-label-primary); overflow: hidden; --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2); --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2); }
 .lt-ix-card, .lt-ix-card * { box-sizing: border-box; }
 .lt-ix-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-shrink: 0; padding: 20px 16px 0 24px; }
@@ -48,10 +48,10 @@ export const DIALOGS_CSS = String.raw`
 .lt-ix-pager { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .lt-ix-progress { padding: 0 4px; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 24px; font-weight: 500; white-space: nowrap; word-spacing: -2px; }
 .lt-ix-feedback { flex: 1; min-height: 16px; color: var(--dsw-alias-state-error-primary); font-size: 11px; line-height: 16px; text-align: right; }
-/* 审批卡的反馈在 apprbody 的可滚动列里，不参与 footer 的弹性分配。 */
+/* Approval-card feedback lives in the scrollable apprbody column, not in the footer's flex distribution. */
 .lt-ix-apprbody > .lt-ix-feedback { flex: none; min-height: 0; margin: 6px 0 12px; }
 .lt-ix-footerActions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
-/* dsh 的 Button 是 36px；.lt-btn 的 height:auto 会把交互按钮压到 32px 的 min-height。 */
+/* dsh's Button is 36px; .lt-btn's height:auto squeezes interaction buttons to the 32px min-height. */
 .lt-ix-footerActions .lt-btn, .lt-ix-appractions .lt-btn { height: 36px; }
 @media (max-width: 720px) { .lt-ix-card { border-radius: var(--dsw-radius-xl); } .lt-ix-header { padding: 10px 12px 0 18px; } .lt-ix-options { padding: 4px 8px; } .lt-ix-title { font-size: 15px; line-height: 21px; } .lt-ix-option, .lt-ix-customrow { padding: 8px 6px; } .lt-ix-footer { align-items: flex-end; padding: 0 10px; } .lt-ix-footerActions { flex-shrink: 0; } }
 @media (prefers-reduced-motion: reduce) { .lt-ix-option, .lt-ix-customrow { transition: none; } }
@@ -62,7 +62,7 @@ export const DIALOGS_CSS = String.raw`
 .lt-ix-command { margin: 0; color: var(--dsw-alias-label-tertiary); font-family: var(--ds-font-family-code, monospace); font-size: 13px; line-height: 20px; word-break: break-all; white-space: pre-wrap; }
 .lt-ix-appractions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 16px; }
 .lt-inbox-row .lt-ix-card, .lt-inbox-row .lt-ix-appr { border-radius: 14px; box-shadow: none; }
-/* 对话流里审批卡按聊天内容宽度封顶；总览弹窗更宽，这里要撑满整行，否则右侧留一大块空白。 */
+/* In the conversation stream, approval cards are capped at chat content width; the inbox overlay is wider, so they span the full row here or the right side is left blank. */
 .lt-inbox-row .lt-ix-appr { max-width: none; }
 .lt-inbox-row .lt-ix-card { max-height: min(38vh, 340px); }
 .lt-inbox-row .lt-ix-apprbody { max-height: min(32vh, 280px); }
@@ -90,7 +90,7 @@ export const DIALOGS_CSS = String.raw`
 .lt-inbox-kind { flex: none; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 16px; background: var(--lt-surface-3); color: var(--dsw-alias-label-secondary); }
 .lt-inbox-kind[data-kind="approval"] { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent); color: var(--dsw-alias-state-warn-primary); }
 
-/* ── 生成设置 ─────────────────────────────────────────────────────── */
+/* ── Generation settings ──────────────────────────────────────────── */
 .lt-settings-body { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 0; align-items: start; }
 .lt-settings-nav { display: flex; flex-direction: column; gap: 4px; padding-right: 12px; border-right: 0.5px solid var(--dsw-alias-border-l1); }
 .lt-settings-tab { display: flex; align-items: center; height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; cursor: pointer; text-align: left; font: inherit; font-size: 13px; color: var(--dsw-alias-label-secondary); }
@@ -129,7 +129,7 @@ export const DIALOGS_CSS = String.raw`
 .lt-diag-item span { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
 .lt-diag-item[data-bad="true"] b { color: var(--dsw-alias-state-error-primary); }
 
-/* ── 分发 / 已派发 ─────────────────────────────────────────────────── */
+/* ── Dispatch / dispatched ────────────────────────────────────────── */
 .lt-dispatch { display: flex; flex-direction: column; gap: 12px; }
 .lt-dispatch-targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .lt-dispatch-targets .lt-select { width: 100%; max-width: none; }
@@ -140,7 +140,7 @@ export const DIALOGS_CSS = String.raw`
 .lt-dispatched-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .lt-dispatched-title { flex: 1 1 auto; min-width: 0; font-size: 13px; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ── 导入 ─────────────────────────────────────────────────────────── */
+/* ── Import ───────────────────────────────────────────────────────── */
 .lt-import { display: flex; flex-direction: column; gap: 12px; }
 .lt-import-picker { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .lt-sheet-body .lt-import-picker input[type="file"] { flex: 0 1 auto; width: auto; max-width: 260px; padding: 4px 8px; font-size: 12px; }
@@ -161,7 +161,7 @@ export const DIALOGS_CSS = String.raw`
 .lt-import-status { font-size: 11px; color: var(--dsw-alias-label-tertiary); flex-shrink: 0; }
 .lt-import-result { font-size: 12px; color: var(--dsw-alias-state-success-primary); margin-top: 10px; }
 
-/* ── 模板库 ───────────────────────────────────────────────────────── */
+/* ── Template library ─────────────────────────────────────────────── */
 .lt-template-list { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .lt-template-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 8px; border: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); }
 .lt-template-row .lt-input { flex: 0 0 150px; width: 150px; min-width: 0; }
@@ -169,7 +169,7 @@ export const DIALOGS_CSS = String.raw`
 .lt-template-buttons { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .lt-template-hint { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
 
-/* ── 告警 / 侧栏入口 ──────────────────────────────────────────────── */
+/* ── Alerts / sidebar entry ───────────────────────────────────────── */
 .lt-alert { display: flex; align-items: flex-start; gap: 10px; margin: 0; font-size: 14px; line-height: 1.55; word-break: break-word; white-space: pre-wrap; color: var(--dsw-alias-label-primary); }
 .lt-alert-glyph { flex: none; margin-top: 2px; color: var(--dsw-alias-state-warn-primary); }
 .lt-glyph { display: inline-flex; align-items: center; gap: 4px; }
@@ -182,7 +182,7 @@ export const DIALOGS_CSS = String.raw`
 .lt-orb[data-status="canceled"], .lt-orb[data-status="archived"] { color: var(--dsw-alias-label-dimmed); }
 .lt-orb[data-status="trashed"] { color: var(--dsw-alias-state-error-primary); }
 
-/* 侧栏入口 glyph（shell 自带行高与颜色，插件只画图形）。 */
+/* Sidebar entry glyph (the shell supplies row height and color; the plugin only draws the glyph). */
 .lt-entry { position: relative; display: inline-flex; align-items: center; justify-content: center; }
 .lt-entry > svg { flex: none; display: block; }
 .lt-entry-badge { position: absolute; top: -4px; right: 0; min-width: 13px; height: 13px; padding: 0 2px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; font-size: 8px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-state-error-primary); pointer-events: none; }
@@ -197,13 +197,13 @@ export const DIALOGS_CSS = String.raw`
 .lt-entry-ix:hover { filter: brightness(1.06); }
 .lt-diag-item b.lt-diag-text { font-size: 11px; font-weight: 600; line-height: 1.2; word-break: break-all; text-align: center; }
 
-/* 焦点可见性 */
+/* Focus visibility */
 .lt-tile:focus-visible, .lt-filter:focus-visible, .lt-chip:focus-visible, .lt-quickbtn:focus-visible, .lt-mode:focus-visible, .lt-cron:focus-visible, .lt-menu-item:focus-visible, .lt-select:focus-visible, .lt-dashed:focus-visible, .lt-close:focus-visible, .lt-sheet-buttons button:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 2px;
 }
 
-/* 服务连接错误：比默认 380px 的 Modal 略宽，内容仍走 Modal 的 24px 左右 padding */
+/* Service connection error: slightly wider than the default 380px Modal; content keeps Modal's ~24px side padding */
 .dsh-cb-service-error.dsh-cb-service-error { width: min(520px, calc(100vw - 32px)); }
 
 `

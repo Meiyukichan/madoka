@@ -1,13 +1,14 @@
 /**
- * 模板库。
+ * Template library.
  *
  * @module dsh-magica-castboard/client/features/templates/dialog
  */
 /**
- * 五个独立弹窗：健康诊断、面板设置、我派出去的、分发、导入、模板库。
+ * Standalone dialogs: health diagnostics, panel settings, dispatched by me, dispatch,
+ * import, and the template library.
  *
- * 每个弹窗只读 store 快照、只调 store 的方法；打开时才拉它需要的那份数据，
- * 关掉即丢草稿（脏数据不跨会话延续）。
+ * Each dialog only reads store snapshots and calls store methods; it fetches the data it
+ * needs on open and discards drafts on close (dirty data does not carry across sessions).
  *
  * @module dsh-magica-castboard/client/overlays
  */
@@ -21,9 +22,9 @@ import type { BoardStore } from '../../data/state/index.ts'
 import type { Translate } from '../../labels/index.ts'
 import { stampTime, templateName } from '../../data/derive/index.ts'
 
-// ─── 模板库 ──────────────────────────────────────────────────────────
+// ─── Template library ────────────────────────────────────────────────
 
-/** 模板管理。 */
+/** Template management. */
 export function TemplateSheet({ store, t, lang }: { store: BoardStore; t: Translate; lang: 'zh' | 'en' }) {
   const state = store.getSnapshot()
   const [edits, setEdits] = useState<Record<string, string>>({})
@@ -115,7 +116,7 @@ export function TemplateSheet({ store, t, lang }: { store: BoardStore; t: Transl
   )
 }
 
-/** 模板库里的一个只读计数（供测试/外部复用）。 */
+/** A read-only count for the template library (for tests / external reuse). */
 export function templateCount(): number {
   return 0
 }

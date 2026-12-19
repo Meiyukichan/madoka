@@ -1,8 +1,8 @@
 /**
- * issue.source（C13–C16）：事件来源字典。
+ * issue.source (C13–C16): event source dictionary.
  *
- * - 对外参数名沿用 raw 的 `code`（模糊查），协议 query 名是 `q`；
- * - `register` 按 `code` upsert（同批重复由服务端去重，保留最后一条）。
+ * - The external parameter name follows raw's `code` (fuzzy lookup); the protocol query name is `q`;
+ * - `register` upserts by `code` (duplicates within a batch are deduplicated by the server, keeping the last one).
  */
 
 import type { CastboardTransport } from '../transport.js'
@@ -15,7 +15,7 @@ const SOURCE_KEYS = ['code', 'description', 'pluginName'] as const
 export class CastboardSourceApi {
   constructor(private readonly transport: CastboardTransport) {}
 
-  /** C13 `GET /issue-sources?q=`：查字典（`code` 省略 = 全部；服务端按 code/description 模糊） */
+  /** C13 `GET /issue-sources?q=`: query the dictionary (`code` omitted = all; the server matches code/description fuzzily) */
   async list(code?: string): Promise<CastboardResult<CastboardSource[]>> {
     const result = await this.transport.call<CastboardSource[] | null>('issueSourceList', {}, {
       query: code === undefined || code.trim() === '' ? {} : { q: code.trim() },
@@ -24,7 +24,7 @@ export class CastboardSourceApi {
     return castboardOk(result.status, Array.isArray(result.data) ? result.data : [])
   }
 
-  /** C14 `POST /issue-sources/batch`：批量注册 / 更新（返回写入条数） */
+  /** C14 `POST /issue-sources/batch`: batch register / update (returns the number written) */
   async register(batch: readonly CastboardSourceInput[]): Promise<CastboardResult<{ count: number }>> {
     if (batch.length === 0) return castboardOk(200, { count: 0 })
     const body: Record<string, unknown>[] = []
@@ -46,7 +46,7 @@ export class CastboardSourceApi {
     return castboardOk(result.status, { count: typeof result.data?.count === 'number' ? result.data.count : 0 })
   }
 
-  /** C15 `PUT /issue-sources/{id}`：改描述 / 插件名（administrator；`code` 不可改） */
+  /** C15 `PUT /issue-sources/{id}`: update description / plugin name (administrator; `code` cannot change) */
   async update(
     id: number | string,
     patch: { description?: string | null; pluginName?: string | null },
@@ -57,7 +57,7 @@ export class CastboardSourceApi {
     return this.transport.call<CastboardSource>('issueSourceUpdate', { id: checked.value }, { body })
   }
 
-  /** C16 `DELETE /issue-sources/{id}`：删来源（administrator；已有 issue 的 `source` 字符串不受影响） */
+  /** C16 `DELETE /issue-sources/{id}`: delete a source (administrator; the `source` string on existing issues is unaffected) */
   async remove(id: number | string): Promise<CastboardResult<void>> {
     const checked = toPositiveIntId(id, 'id', 'invalid_request', '来源主键', '')
     if (!checked.ok) return checked.fail

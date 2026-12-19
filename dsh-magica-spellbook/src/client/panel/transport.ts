@@ -1,7 +1,8 @@
 /**
- * 同源 `fetch` 传输：列表 + 三种应答，统一信封解包。
+ * Same-origin `fetch` transport: list + three answer endpoints, unified envelope unwrapping.
  *
- * 路径常量与 host 路由**同源**（都来自 `shared/interaction.ts`），不会两边各写一份而漂移。
+ * Path constants and the host route are **from the same source** (both in `shared/interaction.ts`), so the two sides
+ * never drift by each writing their own.
  *
  * @module dsh-magica-spellbook/client/panel/transport
  */
@@ -15,12 +16,12 @@ import {
 } from '../../shared/interaction.ts'
 import type { InteractionActions, InteractionResult } from './carrier.ts'
 
-/** 请求超时。 */
+/** Request timeout. */
 const TIMEOUT_MS = 10_000
 
-/** 浏览器侧传输面。 */
+/** Browser-side transport surface. */
 export interface InteractionTransport extends InteractionActions {
-  /** 拉取列表；失败**抛错**（读操作不折成 Result）。 */
+  /** Fetch the list; **throws** on failure (read operations are not folded into a Result). */
   list(): Promise<PendingInteractionRecord[]>
 }
 
@@ -33,9 +34,9 @@ function urlOf(prefix: string, path: string): string {
 }
 
 async function unwrap<T>(response: Response): Promise<T> {
-  // 一个解包函数通吃（d.md:86）：**先看信封**——4xx/5xx 也可能带完整信封
-  // （`forbidden: nope` 比 `HTTP 403` 有用得多）；只有拿不到信封时才退回状态码文案，
-  // 这样 405 / 宿主裸 400 不会变成 `Unexpected end of JSON input`
+  // One unwrap helper handles everything (d.md:86): **check the envelope first** — 4xx/5xx can carry a full envelope too
+  // (`forbidden: nope` is far more useful than `HTTP 403`); only fall back to the status text when no envelope is
+  // available, so 405 / a bare host 400 does not turn into `Unexpected end of JSON input`
   const text = await response.text()
   let envelope: InteractionEnvelope<T> | undefined
   try {
@@ -66,8 +67,8 @@ async function post<T>(url: string, body: unknown): Promise<T> {
 }
 
 /**
- * 造浏览器侧传输。
- * @param options - 前缀（必须与 host 注册路径一致）。
+ * Build the browser-side transport.
+ * @param options - Prefix (must match the host registration path).
  */
 export function createInteractionTransport(options: TransportOptions = {}): InteractionTransport {
   const prefix = options.prefix ?? INTERACTION_PREFIX
@@ -88,7 +89,7 @@ export function createInteractionTransport(options: TransportOptions = {}): Inte
         signal: AbortSignal.timeout(TIMEOUT_MS),
       })
       const value = await unwrap<{ items?: PendingInteractionRecord[] }>(response)
-      // 形状容错：老版本/降级响应可能没有 items，缺它就当空列表（不要抛进轮询循环）
+      // Shape tolerance: older/degraded responses may lack items; treat that as an empty list (do not throw into the polling loop)
       return Array.isArray(value.items) ? value.items : []
     },
     answerQuestion(view, answers: InteractionAnswerItem[]) {

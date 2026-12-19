@@ -29,7 +29,7 @@ after(() => {
 function makeCtx(dir: string, agents: unknown) {
   return fakeCtx({
     agents,
-    // 0.2 的模型默认值是拉取式服务；没有它门面会同步抛 "no model route"
+    // 0.2's default model value is a pull-based service; without it the facade throws "no model route" synchronously
     agentDefaultModel: { currentSelection: () => ({ provider: 'mock', model: 'mock-model' }) },
     dshHomePath: (...segments: string[]) => join(dir, ...segments),
   })
@@ -93,7 +93,7 @@ describe('runEphemeralSession', () => {
     assert.equal(record.version, 2)
     assert.equal(record.agent, '@meiyukichan/dsh-magica-agent-dsh')
 
-    // 上下文投递器挂在 agent scope 上；交互接管挂在插件级 ctx 上
+    // Context delivery is attached to the agent scope; interaction takeovers are attached to the plugin-level ctx
     assert.equal(bundle.agentCtx.listenerCount('agent/pre-step'), 1)
     assert.equal(ctx.listenerCount('approval/request'), 1)
     assert.equal(ctx.listenerCount('user-questions/request'), 1)
@@ -209,7 +209,7 @@ describe('runEphemeralSession', () => {
     await handle.firstTurn
     assert.equal(handle.getState().disposed, false)
 
-    // 模拟 cordis fiber 卸载
+    // Simulate cordis fiber unload
     ctx.disposeEffects()
     await new Promise((resolve) => setTimeout(resolve, 30))
     assert.equal(handle.getState().disposed, true, '门面必须挂 ctx.effect，卸载时自动 dispose')

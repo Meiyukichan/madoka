@@ -1,5 +1,5 @@
 /**
- * 设置页提交的技能参数：名字与描述要一起带到 `skills.json`。
+ * Skill arguments submitted by the settings page: name and description must travel together into `skills.json`.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'

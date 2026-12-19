@@ -1,10 +1,10 @@
 /**
- * 脱敏诊断日志：内存环形缓冲 + 周轮转 NDJSON + bug 报告导出。
+ * Redacted diagnostic log: in-memory ring buffer + weekly-rotated NDJSON + bug-report export.
  *
- * 设计要点（见 `docs/design/01-core-utils.zh.md` §1）：
- * - 写入路径**全同步、零 await**（热路径不写盘）；
- * - 落盘异步、批量、失败一次即熔断（不再重试，也不再刷屏）；
- * - 三层容量控制：周轮转（保留 4 周）/ 单周 256 KiB / 内存 200 条。
+ * Design points (see `docs/design/01-core-utils.zh.md` §1):
+ * - The write path is **fully synchronous, zero await** (no disk I/O on the hot path);
+ * - Disk writes are async and batched, and fail once then trip the breaker (no retries, no log spam);
+ * - Three layers of capacity control: weekly rotation (keep 4 weeks) / 256 KiB per week / 200 entries in memory.
  *
  * @module dsh-magica-spellbook/core/logger
  */
@@ -14,10 +14,10 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkS
 import { join } from 'node:path'
 import { dshHomePath, userHome } from './home.ts'
 
-/** 日志级别（刻意没有 `debug`：诊断日志面向用户，不面向开发）。 */
+/** Log level (deliberately no `debug`: the diagnostic log is for users, not developers). */
 export type LogLevel = 'info' | 'warn' | 'error'
 
-/** 一条内存条目。 */
+/** One in-memory entry. */
 interface LogEntry {
   at: string
   level: LogLevel
@@ -25,17 +25,17 @@ interface LogEntry {
   detail: string
 }
 
-/** 诊断日志句柄。 */
+/** Diagnostic log handle. */
 export interface EventLogger {
-  /** 写一条事件：同步推内存缓冲 + 推进待写队列（满 50 条立即异步刷盘）。 */
+  /** Record an event: push to the memory buffer and the pending queue synchronously (flush asynchronously once 50 lines are queued). */
   logEvent(level: LogLevel, event: string, detail: string): void
-  /** 拼一份纯文本 bug 报告。 */
+  /** Build a plain-text bug report. */
   exportLogs(header: Record<string, string>, snapshot?: string[], priorSessions?: string[]): string
-  /** 读本周 NDJSON 的最近 N 行，并合并尚未 flush 的待写行。 */
+  /** Read the last N lines of this week's NDJSON, including pending lines not yet flushed. */
   readPersistentLog(maxLines?: number): string[]
-  /** 强制把待写行刷盘（永不 reject）。 */
+  /** Force pending lines to disk (never rejects). */
   flush(): Promise<void>
-  /** 停定时器 + best-effort flush；环形缓冲仍可用到进程退出。 */
+  /** Stop the timer + best-effort flush; the ring buffer stays readable until the process exits. */
   dispose(): void
 }
 
@@ -50,7 +50,7 @@ const LOG_FILE_PATTERN = /^log-(\d{4})-(\d{2})-(\d{2})\.ndjson$/
 const DAY_MS = 24 * 60 * 60 * 1000
 const WEEK_MS = 7 * DAY_MS
 
-/** 通用脱敏：任何要落盘 / 落日志的字符串都应先过它。 */
+/** General redaction: any string written to disk or logs should pass through this first. */
 export function sanitize(text: string): string {
   let out = text
   const home = (() => {
@@ -66,11 +66,11 @@ export function sanitize(text: string): string {
   out = out.replace(/gh[pousr]_[A-Za-z0-9]{16,}/g, 'gh*_***')
   out = out.replace(/npm_[A-Za-z0-9]{16,}/g, 'npm_***')
   out = out.replace(/bearer\s+\S+/gi, 'Bearer ***')
-  // cookie 必须抹到**行尾**（c.md:182「余下内容」）：cookie 是 =1; b=2 这种多段串，\S+ 只会抹掉第一段，=2 会随 bug 报告外发
+  // Cookies must be redacted to **end of line** (c.md:182 "remaining content"): a cookie is a multi-part string like "a=1; b=2"; \S+ would only redact the first part, leaving "b=2" to leak into bug reports
   out = out.replace(/(cookie|set-cookie)(\s*:\s*)[^\r\n]*/gi, '$1$2***')
   out = out.replace(/eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, 'jwt.***')
-  // 身份证放在手机号之前只是"优先级意图"的表达：两条正则都带数字边界断言，
-  // 18 位串不会被 `1[3-9]\d{9}` 命中（第 12 位仍是数字，被 `(?![\d])` 挡住），所以顺序可交换。
+  // Putting the national ID before the phone number only expresses intent: both regexes assert numeric bounds,
+  // and an 18-digit string never matches `1[3-9]\d{9}` (digit 12 is still a digit, blocked by `(?![\d])`), so their order is interchangeable.
   out = out.replace(/(?<![\dXx])\d{17}[\dXx](?![\dXx])/g, '******************')
   out = out.replace(/(?<![\d])1[3-9]\d{9}(?![\d])/g, '1**********')
   out = out.replace(
@@ -80,7 +80,7 @@ export function sanitize(text: string): string {
   return out
 }
 
-/** 本周一的 `YYYY-MM-DD`（周 key：同一周内文件名不变）。 */
+/** This week's Monday as `YYYY-MM-DD` (week key: the filename stays the same within a week). */
 function weekKey(date: Date): string {
   const tmp = new Date(date.getTime())
   tmp.setHours(0, 0, 0, 0)
@@ -113,12 +113,12 @@ function timezoneNote(): string {
   }
 }
 
-/** 默认日志根目录：`$DSH_HOME/logs/<pluginName>`（`$DSH_HOME` 缺省 `os.homedir()/.dsh`）。 */
+/** Default log root: `$DSH_HOME/logs/<pluginName>` (`$DSH_HOME` defaults to `os.homedir()/.dsh`). */
 function defaultLogRoot(pluginName: string): string {
   return dshHomePath('logs', pluginName)
 }
 
-/** 目录名只能是单段：带分隔符会把 `logs/<name>` 拼成嵌套目录（真机 bug：出现过 `logs/pkg/questions/`）。 */
+/** The directory name must be a single segment: separators would turn `logs/<name>` into nested directories (real bug: `logs/pkg/questions/` once appeared). */
 function assertSingleSegment(pluginName: string): void {
   if (pluginName === '' || /[/\\]/.test(pluginName) || pluginName === '.' || pluginName === '..') {
     throw new Error(
@@ -129,9 +129,9 @@ function assertSingleSegment(pluginName: string): void {
 }
 
 /**
- * 创建一个插件专属的诊断日志实例。
- * @param pluginName - 目录名（`~/.dsh/logs/<pluginName>/`），**单段**，不含分隔符。
- * @param rootDir - 覆盖日志根目录（宿主用 `dshHomePath('logs', name)` 传；测试用）。
+ * Create a plugin-specific diagnostic log instance.
+ * @param pluginName - Directory name (`~/.dsh/logs/<pluginName>/`), **one segment**, no separators.
+ * @param rootDir - Override the log root (the host passes `dshHomePath('logs', name)`; tests use it too).
  */
 export function createEventLogger(pluginName: string, rootDir?: string): EventLogger {
   assertSingleSegment(pluginName)
@@ -180,11 +180,11 @@ export function createEventLogger(pluginName: string, rootDir?: string): EventLo
         try {
           unlinkSync(join(dir, name))
         } catch {
-          // 单个文件删不掉不影响其它文件
+          // A single file that cannot be deleted does not affect the others
         }
       }
     } catch {
-      // 清理是尽力而为
+      // Cleanup is best-effort
     }
   }
 
@@ -192,8 +192,8 @@ export function createEventLogger(pluginName: string, rootDir?: string): EventLo
     const target = Math.floor(PERSISTENT_MAX_BYTES / 2)
     const text = await readFile(currentFile, 'utf8')
     if (text.length <= PERSISTENT_MAX_BYTES) return
-    // 按**行**保留后半（c.md:211）：直接按字节切会把首行切成半行，
-    // 那份 NDJSON 从此不可解析，bug 报告里会出现坏行
+    // Keep the second half **by line** (c.md:211): slicing by bytes would cut the first line in half,
+    // making that NDJSON unparseable and leaving corrupt lines in bug reports
     const lines = text.split('\n')
     const kept: string[] = []
     let bytes = 0
@@ -219,7 +219,7 @@ export function createEventLogger(pluginName: string, rootDir?: string): EventLo
       persistentBytes += payload.length
       if (persistentBytes > PERSISTENT_MAX_BYTES) await trimAsync()
     } catch {
-      // 写失败：批次回放（不丢），并熔断（不再重试）
+      // Write failed: replay the batch (nothing lost) and trip the breaker (no retries)
       pendingLines.unshift(...batch)
       persistenceEnabled = false
     } finally {
@@ -281,7 +281,7 @@ export function createEventLogger(pluginName: string, rootDir?: string): EventLo
             if (line !== '') collected.push(line)
           }
         } catch {
-          // 文件还没建：只返回内存里的待写行
+          // The file does not exist yet: return only the pending lines in memory
         }
       }
       for (const line of pendingLines) collected.push(line)
@@ -299,8 +299,8 @@ export function createEventLogger(pluginName: string, rootDir?: string): EventLo
         clearInterval(timer)
         timer = null
       }
-      // 收尾必须是**同步**的：异步 flush 在进程/测试结束时经常来不及跑，
-      // 会把最后一批（最多 5 s / 50 条）日志丢掉（真机 bug：dispose 后文件为空）。
+      // Finalization must be **synchronous**: async flush often does not finish before the process/test exits,
+      // dropping the last batch (up to 5 s / 50 lines) (real bug: the file was empty after dispose).
       if (persistenceEnabled && pendingLines.length > 0 && currentFile !== '') {
         try {
           const batch = pendingLines.splice(0, pendingLines.length)
@@ -311,7 +311,7 @@ export function createEventLogger(pluginName: string, rootDir?: string): EventLo
           pendingLines.length = 0
         }
       }
-      // dispose 之后**不再写盘**（C-035）：否则日志实例被回收后仍会因 pendingLines 累积而落盘
+      // **No more disk writes** after dispose (C-035): otherwise a collected logger instance could still flush as pendingLines accumulates
       persistenceEnabled = false
       void flushPending()
     },

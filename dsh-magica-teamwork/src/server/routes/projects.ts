@@ -1,4 +1,4 @@
-/** B1–B10 项目与成员路由 */
+/** B1–B10 project and member routes */
 import type { FastifyInstance } from 'fastify'
 import type { AppContext } from '../context.js'
 import { authHook, userOf } from '../http/auth-hook.js'

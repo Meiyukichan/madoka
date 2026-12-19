@@ -1,8 +1,8 @@
 /**
- * host 侧 HTTP 面：1 条 GET + 3 条 POST，含请求体校验、错误码映射、跨站闸门。
+ * Host-side HTTP surface: 1 GET + 3 POST, with request body validation, error code mapping, and a cross-site gate.
  *
- * handler 顺序铁律（字段校验**先于**归属校验：坏请求拿 400 而不是 403，不泄漏会话归属）：
- * `requireString`（400）→ `allowSession`（403）→ 载荷校验（400）→ `settle`（200/404/409/400）。
+ * Handler order rule (field validation **before** ownership validation: a bad request gets 400, not 403, so session ownership does not leak):
+ * `requireString` (400) → `allowSession` (403) → payload validation (400) → `settle` (200/404/409/400).
  *
  * @module dsh-magica-agent-dsh/interactions/route
  */
@@ -25,29 +25,31 @@ import {
   type InteractionEnvelope,
 } from '../shared/interaction.ts'
 
-/** 请求体上限（一组答案或一个决定几百字节就够）。 */
+/** Request body limit (a set of answers or one decision needs only a few hundred bytes). */
 export const MAX_BODY_BYTES = 64 * 1024
 
-/** handler 选项。 */
+/** Handler options. */
 export interface InteractionHandlerOptions {
-  /** 挂载前缀，**必须与 `webServer.register` 的 `path` 一致**。 */
+  /** Mount prefix; **must match the `path` passed to `webServer.register`**. */
   prefix?: string
-  /** 台账目录覆盖（必须与门面一致）。 */
+  /** Ledger directory override (must match the facade). */
   storeDir?: string
   /**
-   * 变更类端点是否要求严格同源。
+   * Whether mutation endpoints require strict same-origin.
    *
-   * **默认 `true`**：这台机器上的本机脚本若不带 Origin 就能 POST
-   * `/interactions/approval/answer`，等于零凭证批准越权工具调用（同面 `GET` 还免费给出
-   * sessionId 与待决 id，构成完整利用链）。确实要放行无 Origin 的本机工具时显式传 `false`。
+   * **Default `true`**: if a local script on this machine could POST
+   * `/interactions/approval/answer` without an Origin, that would amount to approving
+   * privileged tool calls with zero credentials (the same surface's `GET` freely gives
+   * sessionId and pending ids, forming a complete exploit chain). Explicitly pass `false`
+   * when local tools without an Origin really must be allowed.
    */
   strictMutations?: boolean
   /**
-   * Host 头**额外**白名单（回环永远允许，见 `isTrustedHost`）。
-   * 部署在域名/反代后面时把对外 Host 加进来即可。
+   * **Additional** Host header allowlist (loopback is always allowed, see `isTrustedHost`).
+   * Add the public Host when deployed behind a domain/reverse proxy.
    */
   trustedHosts?: readonly string[]
-  /** DSH Connection 鉴权面；传了它就以 `requestRejection` 为准。 */
+  /** DSH Connection auth surface; if passed, `requestRejection` is authoritative. */
   connection?: JsonRouterConnection
 }
 
@@ -59,7 +61,7 @@ interface RouterContextLike {
 }
 
 function ok(response: ServerResponse, value: unknown, status = 200): void {
-  // 与 fail() 一致：已发头就静默返回，绝不上浮 ERR_HTTP_HEADERS_SENT（真机上会中断请求）
+  // Consistent with fail(): silently return if headers are sent; never raise ERR_HTTP_HEADERS_SENT (aborts the request in production)
   if (response.headersSent) return
   const envelope: InteractionEnvelope<unknown> = { ok: true, value }
   response.writeHead(status, { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8' })
@@ -164,8 +166,9 @@ function settle(context: RouterContextLike, result: string): void {
       )
       return
     case 'invalid-answer':
-      // 形状不对（缺 id / id 不属于本次请求 / selected 不是字符串数组）：给用户能读懂的文案，
-      // 而不是把内部结果码原样拼进消息（d.md:437-443 的消息阶梯）
+      // Wrong shape (missing id / id not in this request / selected not a string array): give the user
+      // readable text instead of splicing the internal result code verbatim into the message
+      // (the message ladder in d.md:437-443)
       fail(
         context.response,
         400,
@@ -179,9 +182,9 @@ function settle(context: RouterContextLike, result: string): void {
 }
 
 /**
- * 四行路由表（供直接组装或交给路由器）。
- * @param host - 宿主面。
- * @param options - 前缀 / 台账 / 严格同源。
+ * Four-row route table (for direct assembly or to hand to the router).
+ * @param host - Host face.
+ * @param options - Prefix / ledger / strict same-origin.
  */
 export function interactionRoutes(
   host: InteractionHostFace,
@@ -239,7 +242,7 @@ export function interactionRoutes(
       handler(context)
       return
     }
-    // 严格同源：浏览器 POST 一定带 Origin，所以打开这个开关不破坏页面
+    // Strict same-origin: browser POSTs always carry Origin, so enabling this does not break the page
     const origin = context.request.headers['origin']
     const hostHeader = context.request.headers['host']
     if (typeof origin !== 'string' || typeof hostHeader !== 'string') {
@@ -268,9 +271,9 @@ export function interactionRoutes(
 }
 
 /**
- * 造一个可交给 `webServer.register({ kind: 'prefix', path, handler })` 的处理器。
- * @param host - 宿主面。
- * @param options - 前缀 / 台账 / 严格同源。
+ * Create a handler that can be passed to `webServer.register({ kind: 'prefix', path, handler })`.
+ * @param host - Host face.
+ * @param options - Prefix / ledger / strict same-origin.
  */
 export function createInteractionHandler(
   host: InteractionHostFace,

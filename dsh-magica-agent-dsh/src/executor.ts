@@ -137,9 +137,9 @@ function interactionOf(record: unknown): AgentInteraction {
     kind: row.kind,
     title: row.kind === 'approval' ? (row.toolName ?? 'Approval') : (first?.header ?? 'Question'),
     body: row.kind === 'approval'
-      // `displayReason` 是 DSH 的本地化展示结构（对象），不能塞进 `body`：
-      // 列表消费方按字符串处理它，会在 `body.trim()` 上抛错、把整份待决列表拖空。
-      // 展示用的结构仍在 `raw.displayReason` 里，UI 照旧能取。
+      // `displayReason` is DSH's localized display structure (an object) and must not go into `body`:
+      // list consumers treat it as a string, so `body.trim()` throws and blanks the whole pending list.
+      // The display structure remains in `raw.displayReason`, so the UI can still read it.
       ? (row.reason ?? 'Waiting for approval')
       : (first?.question ?? 'Waiting for an answer'),
     createdAt: row.since,

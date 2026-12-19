@@ -1,11 +1,11 @@
 /**
- * 清理测试数据：删除/归档共享库里由 IM 桥创建的测试 issue（默认**删除**）。
+ * Clean test data: delete/archive IM-bridge-created test issues in the shared library (default **delete**).
  *
- * 用法：
- *   node tools/purge-issues.mjs [--title 测1 - ,DSH 助手 - ] [--mode delete|abandon] [--dry] [--limit 400]
+ * Usage:
+ *   node tools/purge-issues.mjs [--title "<comma-separated-title-prefixes>"] [--mode delete|abandon] [--dry] [--limit 400]
  *
- * 只按标题前缀筛选，**不会**碰共享库里别人的真实 issue；
- * 删除是 `DELETE /issues/{id}`（status 204），删除后 castboard 同步时会把对应卡片一起收掉。
+ * Filters only by title prefix and **never** touches anyone else's real issues in the shared library;
+ * deletion is `DELETE /issues/{id}` (status 204), and castboard drops the matching cards when it syncs afterwards.
  */
 const { CastboardClient } = await import('file:///D:/project-code/llm/madoka/dsh-magica-teamwork/lib/index.js')
 

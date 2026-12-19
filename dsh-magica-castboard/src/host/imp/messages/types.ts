@@ -1,7 +1,8 @@
 /**
- * 消息协议的类型：入向 / 出向 / 投递结果。
+ * Message protocol types: inbound / outbound / delivery result.
  *
- * imp 不碰平台：附件在本机给路径，没给路径就由接入插件下载后给路径。
+ * imp never touches the platform: attachments carry a local path; when none is given, the
+ * integration plugin downloads them and supplies a path.
  *
  * @module dsh-magica-castboard/host/imp/messages/types
  */
@@ -13,7 +14,7 @@ export interface ImpRemoteAttachment {
   readonly kind: ImpAttachmentKind
   readonly name?: string
   readonly url?: string
-  /** 频道已经下载好时直接给绝对路径。 */
+  /** Give the absolute path directly when the channel has already downloaded it. */
   readonly path?: string
   readonly size?: number
   readonly mime?: string
@@ -24,7 +25,7 @@ export interface ImpInboundAuthor {
   readonly displayName?: string
 }
 
-/** 接入插件下载好附件后交回的东西：本地绝对路径（其余字段只做展示）。 */
+/** What the integration plugin hands back after downloading an attachment: a local absolute path (other fields are display only). */
 export interface ImpLocalAttachment {
   readonly path: string
   readonly name?: string
@@ -32,7 +33,7 @@ export interface ImpLocalAttachment {
   readonly mime?: string
 }
 
-/** 平台能力探测（是否支持群、图片、文件、链接）；只做展示与降级判断。 */
+/** Platform capability probe (groups, images, files, links); only for display and degradation decisions. */
 export interface ImpPlatformCapabilities {
   readonly group?: boolean
   readonly image?: boolean
@@ -41,8 +42,9 @@ export interface ImpPlatformCapabilities {
 }
 
 /**
- * 入向附件的落地：频道自己下载/解密/签名 → 本地绝对路径。
- * 一个 label 一个（与 `onResponse` 同粒度）；抛错只影响这一条消息的这一个附件。
+ * Inbound attachment landing: the channel downloads/decrypts/signs → local absolute path.
+ * One per label (same granularity as `onResponse`); a throw only affects this one attachment of
+ * this one message.
  */
 export type ImpAttachmentDownloader = (attachment: ImpRemoteAttachment) => Promise<ImpLocalAttachment>
 
@@ -52,7 +54,7 @@ export interface ImpInboundMessage {
   readonly author: ImpInboundAuthor
   readonly text?: string
   readonly attachments?: readonly ImpRemoteAttachment[]
-  /** 去重键（平台消息 id）；没有就只保证"评论写成功"的至少一次。 */
+  /** Dedup key (platform message id); without it only "the comment is written at least once" is guaranteed. */
   readonly msgId?: string
   readonly at?: number
   /** Extra annotations from the integration plugin (rendered as siblings of the written comment). */
@@ -63,13 +65,13 @@ export interface ImpOutboundMessage {
   readonly text: string
   readonly attachments?: readonly string[]
   readonly silent?: boolean
-  /** 群聊里要 @ 的目标（open_id，或 `all`）；由平台适配器转成真正的 mention。 */
+  /** Target to @ in a group chat (open_id, or `all`); the platform adapter turns it into a real mention. */
   readonly at?: string
-  /** 成功送达后记住这条助手回复，上下文压缩后重新注入；默认 false。 */
+  /** Remember this assistant reply after successful delivery and re-inject it after context compaction; default false. */
   readonly remember?: boolean
 }
 
-/** 评论附注：渲染时作为该评论的同级 XML 节点（如 reminder）。 */
+/** Comment annotation: rendered as a sibling XML node of that comment (e.g. reminder). */
 export interface ImpCommentAnnotation {
   readonly tag: string
   readonly text: string
@@ -100,31 +102,33 @@ export interface SendResult {
   readonly duplicate?: boolean
   readonly issueId?: string
   readonly commentId?: string
-  /** 正文超过单条评论上限时拆成几条（>1 表示拆过）。 */
+  /** How many comments the body was split into when over the single-comment limit (>1 means split). */
   readonly commentCount?: number
   readonly warnings?: readonly string[]
   readonly error?: SendError
   readonly detail?: string
 }
 
-/** 共享库的消息面：写评论 + 挂附件。 */
+/** Shared-library message face: write comments + attach files. */
 export interface MessageGateway extends IssueGateway {
   addComment(input: {
     readonly issueId: string
     readonly body: string
-    /** 必须是 `assigner`：这样评论才会被投给 assignee 会话。 */
+    /** Must be `assigner` so the comment is delivered to the assignee session. */
     readonly role: 'assigner'
     readonly authorType: 'agent'
     /**
-     * 可选：客户端预分配的评论 id。传了必须按它写，便于在评论发布前挂结构化附注，
-     * 避免 inbox 先拉到评论时附注还没生效。
+     * Optional: a comment id preallocated by the client. When passed, the comment must be written
+     * under it, so structured annotations can be attached before publishing and the inbox does
+     * not pick up the comment before the annotation takes effect.
      */
     readonly commentId?: string
     /**
-     * 先挂到「即将写入」的评论 id 上的本地文件。
+     * Local files to attach first to the comment id that is about to be written.
      *
-     * 顺序与 castboard 的评论工具一致：附件就绪后才让评论可见，否则它的 inbox 同步不到
-     * （评论先落库、附件晚一步挂上时，<issue_comments> 里就只有正文没有附件）。
+     * Same order as castboard's comment tool: make the comment visible only after attachments are
+     * ready, otherwise its inbox cannot sync them (when the comment lands first and the attachment
+     * is attached later, <issue_comments> has only the body and no attachments).
      */
     readonly attachments?: readonly string[]
   }): Promise<{ ok: true; commentId: string } | { ok: false; error: string }>

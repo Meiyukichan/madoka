@@ -1,11 +1,11 @@
 /**
- * 安装后钩子：把包内的桌面壳 exe 复制到用户桌面（已存在则跳过）。
+ * Postinstall hook: copy the bundled desktop shell exe to the user's desktop (skip if it exists).
  *
- * - 桌面已存在同名 exe → 保留用户现有版本，不覆盖（升级后用户自己删掉旧的再装即可）。
- * - 找不到包内 exe（例如只装了源码）→ 跳过并提示，不算安装失败。
- * - 复制失败（权限/占用）→ 只警告；宿主插件加载时（src/index.ts）还会再试一次。
+ * - Same-named exe already on the desktop → keep the user's existing version without overwriting (after an upgrade, users can delete the old one and reinstall).
+ * - Bundled exe not found (e.g. source-only install) → skip with a notice; not an install failure.
+ * - Copy failed (permissions/in use) → warn only; the host plugin retries on load (src/index.ts).
  *
- * 约定：postinstall 绝不抛错退出，避免拖垮 `dsh plugin add` / `pnpm install`。
+ * Contract: postinstall never exits with an error, so it cannot break `dsh plugin add` / `pnpm install`.
  * @module dsh-magica-pwa/scripts/postinstall
  */
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
@@ -25,7 +25,7 @@ function desktopCandidates() {
 }
 
 /**
- * 把 `source` 复制到桌面（若桌面还没有同名文件）。返回结果描述，永不抛错。
+ * Copy `source` to the desktop (if no same-named file exists there yet). Returns a result description and never throws.
  * @param {{ source: string, desktopCandidates?: string[] }} options
  * @returns {{ ok: boolean, action: 'copied' | 'skipped-exists' | 'skipped-nosource' | 'failed', path?: string, message: string }}
  */
@@ -55,7 +55,7 @@ function main() {
   else console.log(`[dsh-magica-pwa] ${result.message}`)
 }
 
-// 只在被直接执行时跑（被测试 import 时不跑）。
+// Only run when executed directly (not when imported by tests).
 const invoked = process.argv[1] ? resolve(process.argv[1]) : ''
 if (invoked !== '' && invoked === resolve(fileURLToPath(import.meta.url))) {
   try {

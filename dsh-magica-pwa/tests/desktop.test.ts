@@ -1,5 +1,5 @@
 /**
- * 桌面 exe 复制：缺目标时复制、目标已存在不覆盖、源缺失返回 missing-source。
+ * Desktop exe copy: copy when the target is missing, do not overwrite an existing target, and return missing-source when the source is missing.
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -25,7 +25,7 @@ test('桌面缺 exe 时复制，并自动创建 Desktop 目录', (t) => {
   assert.deepEqual(ensureDesktopExe(source, target), { status: 'copied', targetPath: target })
   assert.equal(readFileSync(target, 'utf8'), 'fake-exe')
 
-  // 已存在后再次调用不覆盖。
+  // Calling again after it exists does not overwrite.
   writeFileSync(target, 'newer-exe', 'utf8')
   assert.deepEqual(ensureDesktopExe(source, target), { status: 'exists', targetPath: target })
   assert.equal(readFileSync(target, 'utf8'), 'newer-exe')

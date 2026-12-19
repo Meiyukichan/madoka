@@ -1,10 +1,10 @@
 /**
- * 扫码建应用：飞书官方 OAuth Device Authorization Grant。
+ * Create an app via QR scan: the official Feishu OAuth Device Authorization Grant.
  *
- * 流程：registerApp({ addons, appPreset, onQRCodeReady, onStatusChange })
- *   → 返回二维码 URL（前端渲染）→ 用户扫码确认 → client_id / client_secret。
+ * Flow: registerApp({ addons, appPreset, onQRCodeReady, onStatusChange })
+ *   → returns a QR code URL (rendered by the frontend) → user scans and confirms → client_id / client_secret.
  *
- * 这是 lark 自己的「创建 IM 助手」能力，不走 imp。
+ * This is lark's own "create IM assistant" capability and does not go through imp.
  *
  * @module dsh-magica-imp-lark/lark/register-app
  */
@@ -15,11 +15,11 @@ import QRCode from 'qrcode'
 export interface CreateAssistantInput {
   readonly name?: string
   readonly persona?: string
-  /** 名字与描述一起带：`skills.json` 需要 `{ name, description }`，描述不能等到蒸馏才补。 */
+  /** Name and description travel together: `skills.json` needs `{ name, description }`, so the description cannot wait until distillation. */
   readonly skills?: readonly { readonly name: string; readonly description: string }[]
   /**
-   * 用户在创建向导里选了「所有人可用」：空白名单即放行，等于当场确认过开放行为。
-   * 选「仅白名单」时为 false/缺省，空白名单不放行，等用户填名单。
+   * The user picked "open to everyone" in the creation wizard: an empty allowlist is allowed immediately, equivalent to acknowledging the open behavior on the spot.
+   * For "allowlist only" this is false/absent, an empty allowlist is not allowed, and the user fills in the list.
    */
   readonly openToEveryone?: boolean
 }
@@ -61,7 +61,7 @@ export interface AppRegistrarOptions {
     name?: string
     persona?: string
     skills?: readonly { name: string; description: string }[]
-    /** 创建时选定了「所有人可用」：调用方据此把空白名单记为已确认。 */
+    /** "Open to everyone" was selected at creation: the caller uses this to mark an empty allowlist as acknowledged. */
     openToEveryone?: boolean
   }) => Promise<void> | void
   readonly log?: (level: 'info' | 'warn', event: string, detail: string) => void
@@ -73,10 +73,10 @@ const ADDONS = {
     tenant: [
       'im:message.p2p_msg:readonly',
       'im:message.group_at_msg:readonly',
-      // `group_at_msg.include_bot` 只在被 @ 时推送；`group_msg.include_bot` 才能拿到
-      // 群里**其他机器人**没 @ 自己的消息——同一个群里两个助手要靠它互相看见。
-      // 飞书文档：https://open.feishu.cn/document/server-docs/im-v1/message/events/receive
-      // 「接收群聊中所有用户和其他机器人发送的消息」，不含当前机器人自己发的。
+      // `group_at_msg.include_bot` only pushes when we are @ mentioned; `group_msg.include_bot` is needed to get
+      // messages from **other bots** in the group that do not @ us — two assistants in one group rely on this to see each other.
+      // Feishu docs: https://open.feishu.cn/document/server-docs/im-v1/message/events/receive
+      // "Receive messages from all users and other bots in a group chat", excluding those sent by this bot itself.
       'im:message.group_at_msg.include_bot:readonly',
       'im:message.group_msg.include_bot:read',
       'im:message.group_msg',
@@ -103,7 +103,7 @@ export class AppRegistrar {
     this.options = options
   }
 
-  /** 开始一次扫码建应用；二维码就绪后返回快照。 */
+  /** Start one QR-scan app creation; return a snapshot once the QR code is ready. */
   async start(input: CreateAssistantInput): Promise<RegistrationSnapshot> {
     const registerApp = this.options.sdk?.registerApp ?? await this.loadRegisterApp()
     const session: Session = { id: randomUUID(), state: 'pending', input }

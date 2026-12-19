@@ -1,5 +1,6 @@
 /**
- * 产物上行（raw/host/1）：跳过规则、批上限、幂等表、挂载成功后才记水位。
+ * Artifact uplink (raw/host/1): skip rules, batch limits, idempotency table, and recording the
+ * watermark only after a successful mount.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

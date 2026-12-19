@@ -1,5 +1,5 @@
 /**
- * 数据层入口：DTO、传输基座与全部端点。
+ * Data layer entry: DTOs, transport foundation, and all endpoints.
  *
  * @module dsh-magica-castboard/client/data
  */

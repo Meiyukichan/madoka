@@ -1,5 +1,5 @@
 /**
- * 英文文案（键集由 {@link MessageKey} 约束，缺键是编译错误）。
+ * English copy (the key set is constrained by {@link MessageKey}; missing keys are compile errors).
  *
  * @module dsh-magica-castboard/client/labels/en
  */

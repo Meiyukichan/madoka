@@ -1,4 +1,4 @@
-/** 样例服务的本地 JWT 鉴权：保持旧的 HS256 双头协议，但藏在 AuthProvider 后面。 */
+/** Local JWT auth for the sample service: keeps the legacy HS256 two-header protocol, hidden behind AuthProvider. */
 import type { DatabaseSync } from 'node:sqlite'
 import { errors } from '../errors.js'
 import { signJwt } from '../crypto/jwt.js'
