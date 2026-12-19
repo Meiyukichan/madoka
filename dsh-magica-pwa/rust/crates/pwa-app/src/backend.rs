@@ -1,18 +1,34 @@
-// //! dsh web 后端：URL/token/端口解析、spawn / kill / restart / 崩溃重启、跳转列表。
-// 本文件由 main.rs 拆分而来（纯搬移）；共享类型/常量/静态状态仍在 crate 根。
+// //! dsh web backend: URL/token/port parsing, spawn / kill / restart / crash restart, jump list.
+// This file was split out of main.rs (pure move); shared types/constants/static state remain at the crate root.
 use crate::*;
 
-/// 「⋯」的原生弹出菜单。
+/// Windows 下构造不留控制台窗口的子进程：taskkill / netstat 等控制台工具若不带
+/// CREATE_NO_WINDOW，每调用一次都会闪出一个黑色 cmd 窗口（重启 dsh web 时连续闪）。
+fn silent_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command
+}
+
+/// The native popup menu for "⋯".
 ///
-/// 标题栏 WebView 只有 38px 高，HTML 下拉菜单会被这块区域裁掉；原生菜单画在窗口之外，
-/// 用系统默认程序打开 URL（浏览器）。
+/// The title bar WebView is only 38px tall, so an HTML dropdown would be clipped by that
+/// area; the native menu draws outside the window and opens URLs with the system default
+/// program (browser).
 ///
-/// 走 `explorer.exe` 而不是 `ShellExecuteW`：壳有可能以**管理员身份**运行（从提权终端启动时），
-/// 而 Edge/Chrome 的既有实例是普通权限；提权进程把 URL 交给非提权浏览器会被 Windows 拒绝，
-/// 弹出「Edge 未响应，因为现有实例正在以提升的权限运行」。交给 explorer 代理就回到用户会话。
-/// 找一个已安装的 Chromium 系浏览器：优先 Chrome，其次 Edge。
+/// Use `explorer.exe` instead of `ShellExecuteW`: the shell may run **elevated** (when
+/// launched from an elevated terminal), while existing Edge/Chrome instances are
+/// non-elevated; Windows rejects an elevated process handing a URL to a non-elevated
+/// browser, showing "Edge is not responding because an existing instance is running with
+/// elevated privileges". Proxying through explorer returns to the user session.
+/// Find an installed Chromium-based browser: prefer Chrome, then Edge.
 ///
-/// 只看常见安装路径，读注册表会更"全"但依赖更多 API；这两个位置覆盖了绝大多数安装。
+/// Only common install paths are checked; reading the registry would be more "complete" but
+/// needs more APIs; these two locations cover the vast majority of installs.
 pub(crate) fn browser_exe() -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
 
@@ -55,7 +71,8 @@ pub(crate) fn open_url(url: &str) {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         match browser_exe() {
             Some(browser) => {
-                // 直接起浏览器进程：Chrome 优先，没装才退 Edge。
+                // Launch the browser process directly: Chrome first, fall back to Edge if not
+                // installed.
                 let name = browser
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
@@ -70,7 +87,7 @@ pub(crate) fn open_url(url: &str) {
                 }
             }
             None => {
-                // 一个都没装：交给 explorer 按默认关联打开。
+                // None installed: let explorer open it by default association.
                 let launched = Command::new("explorer.exe")
                     .arg(url)
                     .creation_flags(CREATE_NO_WINDOW)
@@ -86,9 +103,9 @@ pub(crate) fn open_url(url: &str) {
     let _ = url;
 }
 
-/// 天然不受限，而且以后加条目只是多一行 `AppendMenuW`。
+/// Naturally unrestricted, and adding entries later is just one more `AppendMenuW` line.
 ///
-/// @returns 选中的命令 id；点空白关闭时返回 0。
+/// @returns the selected command id; 0 when dismissed by clicking outside.
 #[cfg(windows)]
 pub(crate) fn popup_menu(window: &Window) -> u32 {
     popup_menu_with(
@@ -129,7 +146,8 @@ pub(crate) fn popup_menu_with(window: &Window, items: &[(u32, &str)]) -> u32 {
         if menu.is_null() {
             return 0;
         }
-        // 分隔线由调用方决定的条目顺序来定：在第 4 条与第 6 条之前各插一条。
+        // Separators are determined by the caller's item order: one before item 4 and one
+        // before item 6.
         for (index, (id, label)) in items.iter().enumerate() {
             if items.len() > 4 && (index == 3 || index == 5) {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
@@ -139,7 +157,8 @@ pub(crate) fn popup_menu_with(window: &Window, items: &[(u32, &str)]) -> u32 {
         }
         let mut point = POINT { x: 0, y: 0 };
         let _ = GetCursorPos(&mut point);
-        // 弹菜单前先把窗口拉到前台，否则点外面不会消失。
+        // Bring the window to the foreground before popping the menu, otherwise clicking
+        // outside will not dismiss it.
         let _ = SetForegroundWindow(hwnd);
         let command = TrackPopupMenuEx(
             menu,
@@ -160,12 +179,14 @@ pub(crate) fn popup_menu(_window: &Window) -> u32 {
     0
 }
 
-// ── 标题栏页面的 loopback 服务 ─────────────────────────────────────────────
+// ── Loopback service for the title bar page ─────────────────────────────────
 
-/// 记录「我们拉起的那个 dsh web」：pid、端口、带 token 的地址。
+/// Record "the dsh web we launched": pid, port, URL with token.
 ///
-/// **存 url 是关键**：DSH 的 token 每进程随机生成，`token.json` 只对同一个进程有效。
-/// 下次启动若这个实例还活着、token 仍有效，就直接打开它，不必再 spawn 一次。
+/// **Storing the url is key**: DSH's token is randomly generated per process, and
+/// `token.json` is only valid for that process.
+/// On the next launch, if this instance is still alive and the token is still valid, open it
+/// directly without spawning again.
 pub(crate) fn record_runtime(pid: u32, url: &str) {
     let Some(dir) = state_dir() else { return };
     let port = port_from_url(url);
@@ -173,7 +194,7 @@ pub(crate) fn record_runtime(pid: u32, url: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_millis())
         .unwrap_or(0);
-    // url 带 token：加密后写 urlEnc（DPAPI），不落明文。
+    // url contains the token: encrypt it and write urlEnc (DPAPI); never write plaintext.
     let Some(url_enc) = encrypt_secret(url) else {
         log("runtime.json：地址加密失败，未写进程记录");
         return;
@@ -191,14 +212,14 @@ pub(crate) fn record_runtime(pid: u32, url: &str) {
     }
 }
 
-/// 读回上次登记的 url（没有就 None）。
+/// Read back the previously recorded url (None if absent).
 pub(crate) fn read_recorded_url() -> Option<String> {
     let dir = state_dir()?;
     let text = std::fs::read_to_string(dir.join("runtime.json")).ok()?;
     if let Some(enc) = json_field(&text, "urlEnc") {
         return decrypt_secret(&enc).filter(|url| !url.is_empty());
     }
-    // 旧格式兼容（明文 url）；下次记录时会迁移成 urlEnc。
+    // Legacy format compatibility (plaintext url); migrates to urlEnc on the next record.
     let url = json_field(&text, "url")?;
     if url.is_empty() {
         None
@@ -207,9 +228,10 @@ pub(crate) fn read_recorded_url() -> Option<String> {
     }
 }
 
-/// 用一次最小 HTTP 请求确认「这个带 token 的地址真的能进」。
+/// Confirm with one minimal HTTP request that "this token URL is actually accessible".
 ///
-/// 只看端口不够：端口在也可能是别的实例，或 token 已随进程重启失效。
+/// Checking the port alone is not enough: something else may be listening on it, or the
+/// token may have expired with a process restart.
 pub(crate) fn url_authenticated(url: &str) -> bool {
     use std::io::{Read, Write};
     let Some(rest) = url.strip_prefix("http://") else {
@@ -229,22 +251,23 @@ pub(crate) fn url_authenticated(url: &str) -> bool {
     let _ = write!(stream, "GET {path} HTTP/1.0\r\nHost: {authority}\r\n\r\n");
     let mut body = String::new();
     let _ = stream.take(64 * 1024).read_to_string(&mut body);
-    // 能进时返回应用 HTML；进不去时 DSH 会回一句 authentication required。
+    // If accessible it returns the app HTML; if not, DSH replies "authentication required".
     !body.is_empty()
         && !body
             .to_ascii_lowercase()
             .contains("authentication required")
 }
 
-/// 主动问一次可见标签的 DOM，读出明暗与底色。
+/// Ask the visible tab's DOM once for light/dark and background color.
 ///
-/// 为什么不靠页面 post：页面侧的观察器在真实 DSH 页面上是否触发不可控，
-/// 而 `evaluate_script` 是同步问一次、结果确定。
-/// 取 DSH 地址的「协议://主机:端口」部分，用来判断某个标签是不是 DSH 页面。
-/// 判断地址是否属于某个 origin（scheme://host:port）。
+/// Why not rely on the page posting: whether the page-side observer fires on a real DSH page
+/// is uncontrollable, whereas `evaluate_script` asks once synchronously with deterministic results.
+/// Take the "scheme://host:port" part of the DSH address to tell whether a tab is a DSH page.
+/// Whether an address belongs to an origin (scheme://host:port).
 ///
-/// 只作**初始猜测**用：真正判定「是不是 dsh web」靠页面内容上报（见 dsh:<id>:<0|1>），
-/// 因为 3082 端口上也可能是 dsh web，而 3080 也可能是别的东西。
+/// Only used as an **initial guess**: the real "is this dsh web" test relies on page content
+/// reporting (see dsh:<id>:<0|1>), because port 3082 may also run dsh web, and 3080 may be
+/// something else.
 pub(crate) fn same_origin(url: &str, base: &str) -> bool {
     if base.is_empty() || !url.starts_with(base) {
         return false;
@@ -266,7 +289,7 @@ pub(crate) fn dsh_url_base(url: &str) -> String {
     }
 }
 
-/// 刷新下拉：原生弹出菜单（刷新当前页 / 全部重载 / 重启 dsh web）。
+/// Refresh dropdown: native popup menu (refresh current page / reload all / restart dsh web).
 #[cfg(windows)]
 pub(crate) fn popup_refresh_menu(window: &Window) -> u32 {
     popup_menu_with(
@@ -284,11 +307,12 @@ pub(crate) fn popup_refresh_menu(_window: &Window) -> u32 {
     0
 }
 
-/// 在标题栏里弹出内联确认条（DSH 风格，不用系统弹窗）。
+/// Show an inline confirmation bar in the title bar (DSH style, no system dialog).
 pub(crate) fn ask_restart_confirmation(state: &Rc<RefCell<Shell>>) {
     let shell = state.borrow();
     if let Some(chrome) = shell.chrome.as_ref() {
-        // 只在页面就绪时调用；失败就退化成直接确认，不让功能卡死。
+        // Called only when the page is ready; on failure fall back to direct confirmation so
+        // the feature does not hang.
         let _ = chrome.evaluate_script(
             "window.__confirmRestart && window.__confirmRestart('重启会结束所有 dsh web 进程（不限端口，含 3080）')",
         );
@@ -296,8 +320,9 @@ pub(crate) fn ask_restart_confirmation(state: &Rc<RefCell<Shell>>) {
     }
 }
 
-/// 重启 dsh web：按命令行结束**所有** dsh web 进程（不限端口，含当前 3080/3081 与其它端口），
-/// 再重新拉起壳（新壳会按配置端口启动新的 dsh web）。
+/// Restart dsh web: kill **all** dsh web processes by command line (all ports, including the
+/// current 3080/3081 and others), then relaunch the shell (the new shell starts a new dsh web
+/// on the configured port).
 pub(crate) fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
     let _ = state;
     log(&format!(
@@ -307,7 +332,8 @@ pub(crate) fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
     let started = std::time::Instant::now();
     let killed = kill_all_dsh_web(&[dsh_port(), 3081]);
     log(&format!("停止结果：killed={killed} 用时 {:?}", started.elapsed()));
-    // 拉起新壳：带 DSH_PWA_RESTARTED，跳过「上次登记地址」的验证（刚亲手杀掉，必然失效）。
+    // Launch the new shell with DSH_PWA_RESTARTED to skip verifying the "last recorded
+    // address" (just killed it, so it is certainly invalid).
     match std::env::current_exe() {
         Ok(exe) => match Command::new(exe).env("DSH_PWA_RESTARTED", "1").spawn() {
             Ok(child) => {
@@ -320,7 +346,8 @@ pub(crate) fn restart_dsh_web(state: &Rc<RefCell<Shell>>) {
     }
 }
 
-/// 标题栏渲染器在 60 秒内连续异常两次 → 返回 true（交由调用方重建桌面壳）。
+/// The title bar renderer failed twice within 60 seconds → return true (caller rebuilds the
+/// desktop shell).
 pub(crate) fn titlebar_failed_too_often() -> bool {
     use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
     static COUNT: AtomicU32 = AtomicU32::new(0);
@@ -337,7 +364,8 @@ pub(crate) fn titlebar_failed_too_often() -> bool {
     count >= 2
 }
 
-/// 拉起一个新的桌面壳并退出当前进程（dsh web 仍在运行，新壳会复用它的地址与会话）。
+/// Launch a new desktop shell and exit the current process (dsh web keeps running; the new
+/// shell reuses its address and session).
 pub(crate) fn respawn_shell() {
     if let Ok(exe) = std::env::current_exe() {
         match Command::new(exe).env("DSH_PWA_RESTARTED", "1").spawn() {
@@ -348,9 +376,11 @@ pub(crate) fn respawn_shell() {
     std::process::exit(0);
 }
 
-/// 后台解析 `dsh web` 的地址，解析完把 URL 通过 channel 送回主线程。
+/// Resolve `dsh web`'s address in the background and send the URL back to the main thread
+/// through a channel.
 ///
-/// 这一步故意放到线程里：窗口必须立刻可见，不能等端口。
+/// Deliberately done in a thread: the window must appear immediately rather than wait for
+/// the port.
 pub(crate) fn start_dsh_loader(dir: std::path::PathBuf) -> std::sync::mpsc::Receiver<String> {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     thread::spawn(move || {
@@ -360,10 +390,10 @@ pub(crate) fn start_dsh_loader(dir: std::path::PathBuf) -> std::sync::mpsc::Rece
     rx
 }
 
-/// 解析顺序：3080 复用（读缓存 token）→ 没有就自己拉起 dsh web。
+/// Resolution order: reuse 3080 (read cached token) → if absent, launch dsh web ourselves.
 
-/// 从地址里取 ?token= 的值。
-/// 从 `dsh web` 的输出行里取出整条 http(s) 地址（要求带 token）。
+/// Extract the ?token= value from an address.
+/// Extract the whole http(s) URL from a `dsh web` output line (requires a token).
 pub(crate) fn parse_launch_url(line: &str) -> Option<String> {
     let start = line.find("http://").or_else(|| line.find("https://"))?;
     let rest = &line[start..];
@@ -378,7 +408,7 @@ pub(crate) fn parse_launch_url(line: &str) -> Option<String> {
     }
 }
 
-/// 从地址里取端口（http://host:PORT/...），拿不到就回退到 DSH_PORT。
+/// Extract the port from an address (http://host:PORT/...); fall back to DSH_PORT if absent.
 pub(crate) fn port_from_url(url: &str) -> u16 {
     let rest = url.split("://").nth(1).unwrap_or("");
     let authority = rest.split('/').next().unwrap_or("");
@@ -399,8 +429,9 @@ pub(crate) fn token_from_url(url: &str) -> Option<String> {
 }
 
 pub(crate) fn resolve_dsh_url(dir: &PathBuf) -> String {
-    // ① 上次登记的地址（含 token）仍可用 → 直接复用，不 spawn。
-    //    DSH_PWA_RESTARTED：刚被杀掉的 dsh web 地址必然失效，跳过验证直接重建。
+    // ① Last recorded address (with token) still works → reuse directly, no spawn.
+    //    DSH_PWA_RESTARTED: the just-killed dsh web address is certainly invalid; skip
+    //    verification and rebuild.
     if !RESTARTED.load(std::sync::atomic::Ordering::SeqCst) {
         if let Some(recorded) = read_recorded_url() {
             if url_authenticated(&recorded) {
@@ -411,14 +442,15 @@ pub(crate) fn resolve_dsh_url(dir: &PathBuf) -> String {
         }
     }
 
-    // ② 3080 上已有实例：有缓存 token 就用它拼地址；没 token 就重启拿一个新的。
+    // ② An instance is already on 3080: if a cached token exists, use it to build the URL;
+    // without a token, restart to get a new one.
     if port_open(dsh_port()) {
         if let Some(cached) = read_cached_token(&token_file()) {
             let token = cached.trim().to_string();
             if !token.is_empty() {
                 let url = format!("http://127.0.0.1:{}/?token={token}", dsh_port());
-                // 缓存的 token 可能已过期（dsh web 重启过），**验证过才复用**，
-                // 否则打开的就是鉴权失败页。
+                // The cached token may have expired (dsh web restarted); **only reuse after
+                // verification**, otherwise it opens an authentication-failed page.
                 if url_authenticated(&url) {
                     log(&format!("复用已在运行的 dsh web（{}），使用已缓存 token", dsh_port()));
                     return url;
@@ -433,7 +465,8 @@ pub(crate) fn resolve_dsh_url(dir: &PathBuf) -> String {
         log("启动 dsh web");
     }
 
-    // ③ 拉起并等它打印「带 token 的地址」：整条地址直接用（端口以打印的为准）。
+    // ③ Spawn and wait for it to print the "URL with token": use the whole URL as printed
+    // (the port is whatever it prints).
     match spawn_dsh_web(dir).ok().flatten() {
         Some(url) => {
             log(&format!("拿到 dsh web 地址：{}", redact_url(&url)));
@@ -447,16 +480,18 @@ pub(crate) fn resolve_dsh_url(dir: &PathBuf) -> String {
             url
         }
         None => {
-            // 超时/失败：端口可能已经起来了，退回裸地址（靠已有 cookie）
+            // Timeout/failure: the port may already be up; fall back to the bare address
+            // (relying on the existing cookie)
             log("没有等到 dsh web 打印地址：走裸地址，依赖已保存的会话 cookie");
             format!("http://127.0.0.1:{}/", dsh_port())
         }
     }
 }
 
-/// 一次性列出若干本地端口上的监听进程（`netstat -ano`，比每次起 PowerShell 快一个数量级）。
+/// List processes listening on the given local ports in one go (`netstat -ano`, an order of
+/// magnitude faster than starting PowerShell each time).
 pub(crate) fn listening_pids(ports: &[u16]) -> Vec<u32> {
-    let Ok(output) = Command::new("netstat").args(["-ano", "-p", "tcp"]).output() else {
+    let Ok(output) = silent_command("netstat").args(["-ano", "-p", "tcp"]).output() else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&output.stdout);
@@ -484,7 +519,7 @@ pub(crate) fn listening_pids(ports: &[u16]) -> Vec<u32> {
     pids
 }
 
-/// 一条进程快照（只保留识别 dsh web 需要的字段）。
+/// A process snapshot (only the fields needed to identify dsh web).
 #[derive(Debug, Clone)]
 struct ProcessRow {
     pid: u32,
@@ -516,7 +551,7 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// PowerShell 的 `-EncodedCommand` 需要 UTF-16LE 字节的 Base64。
+/// PowerShell's `-EncodedCommand` expects Base64 of UTF-16LE bytes.
 fn encode_powershell(script: &str) -> String {
     let bytes: Vec<u8> = script
         .encode_utf16()
@@ -526,9 +561,11 @@ fn encode_powershell(script: &str) -> String {
 }
 
 fn process_snapshot() -> Vec<ProcessRow> {
-    // 用 -EncodedCommand 而不是 -Command/-File：
-    // -Command 把带引号的脚本传给 Windows 命令行时会被转义规则拆坏（实测只返回部分进程）；
-    // -File 要写 .ps1 临时文件，测试/受限环境下写 %TEMP% 被拒（os error 5），也容易被安全软件盯。
+    // Use -EncodedCommand instead of -Command/-File:
+    // -Command passes scripts with quotes through the Windows command line, where escaping
+    // rules break them (measured: only some processes returned);
+    // -File requires writing a .ps1 temp file, and writing %TEMP% is rejected in
+    // test/restricted environments (os error 5), and it also attracts security software.
     const SCRIPT: &str = r#"$OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | ForEach-Object { "$($_.ProcessId)`t$($_.Name)`t$($_.CommandLine)" }
 "#;
@@ -570,11 +607,12 @@ fn parse_process_snapshot(text: &str) -> Vec<ProcessRow> {
         .collect()
 }
 
-/// 按命令行判断是不是 dsh web 进程（不限端口）。
+/// Decide by command line whether this is a dsh web process (any port).
 ///
-/// 认两种入口：node 执行 DSH 的 CLI（`@deepseek-ai/dsh/lib/bin.js web ...` 或
-/// `dsh/lib/bin.js web ...`），以及 cmd 包装器（`dsh.cmd web ...` / `dsh web ...`）。
-/// 只认独立的 `web` 子命令参数，避免误杀 teamwork 服务、web 构建脚本或 dsh 的子进程 runner。
+/// Two entry forms are recognized: node running DSH's CLI (`@deepseek-ai/dsh/lib/bin.js web ...`
+/// or `dsh/lib/bin.js web ...`), and cmd wrappers (`dsh.cmd web ...` / `dsh web ...`).
+/// Only an independent `web` subcommand argument is accepted, to avoid killing teamwork
+/// services, web build scripts, or dsh's child-process runners.
 pub(crate) fn is_dsh_web_process(name: &str, cmdline: &str) -> bool {
     let name = name.trim().to_ascii_lowercase();
     let lower = cmdline.replace('/', "\\").to_ascii_lowercase();
@@ -610,7 +648,8 @@ fn dsh_web_targets(extra_ports: &[u16]) -> Vec<(u32, String)> {
     {
         targets.push((row.pid, format!("{} {}", row.name, truncate(&row.cmdline, 150))));
     }
-    // 兜底：命令行识别不到的监听者（自定义启动包装器等）；旧行为保留。
+    // Fallback: listeners not identified by command line (custom launch wrappers, etc.);
+    // old behavior retained.
     for pid in listening_pids(extra_ports) {
         if !targets.iter().any(|(seen, _)| *seen == pid) {
             targets.push((pid, format!("端口监听进程（{extra_ports:?}）")));
@@ -631,7 +670,7 @@ fn truncate(text: &str, max: usize) -> String {
 }
 
 fn terminate_process_tree(pid: u32) -> bool {
-    match Command::new("taskkill")
+    match silent_command("taskkill")
         .args(["/F", "/T", "/PID", &pid.to_string()])
         .output()
     {
@@ -643,8 +682,10 @@ fn terminate_process_tree(pid: u32) -> bool {
     }
 }
 
-/// 结束**所有** dsh web 进程（按命令行识别，不限端口）+ 指定端口的监听者兜底。
-/// 连同子进程树一起结束；等监听端口释放，并复查是否还有残留。返回结束的进程数。
+/// Kill **all** dsh web processes (identified by command line, any port) + listeners on the
+/// given ports as fallback.
+/// Kill child process trees too; wait for the listening ports to be released and re-check
+/// for leftovers. Returns the number of processes ended.
 pub(crate) fn kill_all_dsh_web(extra_ports: &[u16]) -> usize {
     let t0 = std::time::Instant::now();
     let targets = dsh_web_targets(extra_ports);
@@ -661,14 +702,16 @@ pub(crate) fn kill_all_dsh_web(extra_ports: &[u16]) -> usize {
         }
     }
     let killed_at = t0.elapsed();
-    // 兜底端口等到没有监听者（taskkill /F 是同步的，一般 0~100ms 就释放）。
+    // Wait for the fallback ports to have no listeners (taskkill /F is synchronous; usually
+    // released in 0–100ms).
     for _ in 0..20 {
         if listening_pids(extra_ports).is_empty() {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    // 复查一次：确保不限端口的 dsh web 进程确实都没了；有残留（权限/竞态）再补杀一次。
+    // Re-check once to ensure dsh web processes on any port are truly gone; if leftovers
+    // remain (permissions/race), kill them again.
     std::thread::sleep(Duration::from_millis(80));
     let mut leftover: Vec<ProcessRow> = process_snapshot()
         .into_iter()
@@ -716,9 +759,12 @@ pub(crate) fn port_open(port: u16) -> bool {
 }
 
 ///
-/// 为什么不能只写 `cmd /C dsh`：脱离当前 shell 之后，`cmd` 只认 `.cmd/.bat/.exe`，
-/// 而 npm 同时在同目录放了无扩展名的 `dsh`、`dsh.cmd`、`dsh.ps1`；解析顺序不可控，
-/// 实测直接 `cmd /C dsh` 会静默退出（子进程立刻消失、没有输出）。
+/// Why not just write `cmd /C dsh`: after leaving the current shell, `cmd` only recognizes
+/// `.cmd/.bat/.exe`,
+/// while npm puts extensionless `dsh`, `dsh.cmd`, and `dsh.ps1` in the same directory;
+/// resolution order is uncontrollable,
+/// and measurements show that `cmd /C dsh` exits silently (the child disappears immediately
+/// with no output).
 pub(crate) fn resolve_dsh() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
@@ -733,7 +779,8 @@ pub(crate) fn resolve_dsh() -> Option<PathBuf> {
 }
 
 pub(crate) fn spawn_dsh_web(_dir: &PathBuf) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    // 日志固定写到 exe 旁边：这是唯一保证可写的位置（用户目录可能被策略/沙箱拦住）。
+    // Logs are always written next to the exe: the only location guaranteed writable (the
+    // user directory may be blocked by policy/sandbox).
     let web_log = logs_dir().join(format!("dsh-web-{}.log", local_date()));
     let dsh = resolve_dsh();
     let custom_command = settings().launch_command.clone();
@@ -776,7 +823,7 @@ pub(crate) fn spawn_dsh_web(_dir: &PathBuf) -> Result<Option<String>, Box<dyn st
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null());
-    // CREATE_NO_WINDOW：不加这一位，Windows 会闪一个黑色 cmd 窗口出来。
+    // CREATE_NO_WINDOW: without this flag, Windows flashes a black cmd window.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -784,8 +831,9 @@ pub(crate) fn spawn_dsh_web(_dir: &PathBuf) -> Result<Option<String>, Box<dyn st
     }
     let mut child = command.spawn()?;
 
-    // stderr 必须有人持续抽干：只 pipe 不读，管道缓冲一满，子进程就卡在写 stderr 上，
-    // 表现为「进程起来了、端口始终不监听、日志也没有」（实测踩过）。
+    // stderr must be drained continuously: piping without reading fills the pipe buffer and
+    // blocks the child while writing to stderr,
+    // showing as "the process started, the port never listens, and there is no log" (measured).
     if let Some(stderr) = child.stderr.take() {
         let err_log = web_log.clone();
         thread::spawn(move || {
@@ -805,10 +853,11 @@ pub(crate) fn spawn_dsh_web(_dir: &PathBuf) -> Result<Option<String>, Box<dyn st
             }
         });
     }
-    // 记下 pid：地址解析完成后由 resolve_dsh_url 与 url 一起写进 runtime.json。
+    // Record the pid: after the address is resolved, resolve_dsh_url writes it to runtime.json
+    // along with the url.
     LAST_SPAWN_PID.store(child.id(), std::sync::atomic::Ordering::SeqCst);
     log(&format!("已 spawn dsh web pid={}", child.id()));
-    // url 由调用方在导航时补记（那时才有 token）。
+    // The url is recorded by the caller during navigation (that's when the token exists).
 
     let stdout = child.stdout.take().ok_or("拿不到 dsh web 的 stdout")?;
     let found: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -826,7 +875,8 @@ pub(crate) fn spawn_dsh_web(_dir: &PathBuf) -> Result<Option<String>, Box<dyn st
             .lines()
             .map_while(Result::ok)
         {
-            // 取整条带 token 的地址：端口和 token 一起用，不再自己拼。
+            // Take the whole URL with token: use port and token together instead of assembling
+            // them ourselves.
             if let Some(url) = parse_launch_url(&line) {
                 let mut slot = sink.lock().unwrap();
                 if slot.is_none() {
@@ -841,7 +891,8 @@ pub(crate) fn spawn_dsh_web(_dir: &PathBuf) -> Result<Option<String>, Box<dyn st
 
     let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let exited_flag = Arc::clone(&exited);
-    // 进程退出 = 失败，立即结束等待；拿到地址 = 成功，也立即返回。
+    // Process exit = failure, stop waiting immediately; address received = success, return
+    // immediately.
     thread::spawn(move || {
         let _ = child.wait();
         exited_flag.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -868,14 +919,15 @@ pub(crate) fn spawn_dsh_web(_dir: &PathBuf) -> Result<Option<String>, Box<dyn st
     Ok(None)
 }
 
-// ── token 缓存 ─────────────────────────────────────────────────────────────
+// ── token cache ─────────────────────────────────────────────────────────────
 
-// ── 密钥保护（token / 带 token 的地址不能明文落盘，也不能进日志）──────────────
+// ── Secret protection (tokens / token-bearing URLs must not be written in plaintext or logged) ──
 //
-// 落盘用 Windows DPAPI（当前用户）加密后存 hex；`runtime.json` 的 urlEnc、`token.json` 的
-// tokenEnc。解密只在本机当前用户下有效，复制走文件也解不开。日志里统一走 redact_url。
+// At rest, encrypt with Windows DPAPI (current user) and store as hex; `urlEnc` in
+// runtime.json and tokenEnc in token.json. Decryption only works for the current user on this
+// machine; copying the files elsewhere fails. Use redact_url for logs.
 
-/// 注册任务栏 Jump List 的「New window」任务（系统 PWA 的那一条）。
+/// Register the taskbar Jump List "New window" task (the one a system PWA has).
 #[cfg(windows)]
 #[cfg(windows)]
 #[cfg(windows)]
@@ -962,7 +1014,8 @@ pub(crate) fn register_jump_list() {}
 #[cfg(not(windows))]
 pub(crate) fn register_jump_list() {}
 
-/// 用命名互斥量判断是否已有实例在跑（Local\ 前缀 = 当前会话内唯一）。
+/// Use a named mutex to detect an already-running instance (Local\\ prefix = unique within the
+/// current session).
 #[cfg(windows)]
 pub(crate) fn already_running() -> bool {
     use windows_sys::Win32::Foundation::GetLastError;
@@ -971,7 +1024,8 @@ pub(crate) fn already_running() -> bool {
     let name: Vec<u16> = "Local\\dsh-magica-pwa-single\0".encode_utf16().collect();
     unsafe {
         let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-        // 句柄故意不关：进程退出时系统回收；保住互斥量到进程结束。
+        // Deliberately keep the handle open: the system reclaims it on process exit; this
+        // holds the mutex until the process ends.
         if handle.is_null() {
             return false;
         }
@@ -984,7 +1038,7 @@ pub(crate) fn already_running() -> bool {
     false
 }
 
-/// 把已存在实例的窗口提到前台。
+/// Bring an existing instance's window to the foreground.
 #[cfg(windows)]
 pub(crate) fn focus_existing_window() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -1009,7 +1063,7 @@ mod tests {
 
     #[test]
     fn matches_all_dsh_web_processes() {
-        // 真实安装路径（任意端口）+ 各种写法
+        // Real install paths (any port) + various forms
         assert!(is_dsh_web_process(
             "node.exe",
             r#""node" "D:\project-tools\nodejs\node24\node_global\node_modules\@deepseek-ai\dsh\lib\bin.js" web --port 3080 --no-open"#
@@ -1035,7 +1089,8 @@ mod tests {
 
     #[test]
     fn ignores_unrelated_processes() {
-        // dsh 插件服务 / 子进程 runner / 其它 web 脚本 / 构建命令，不能误杀
+        // dsh plugin service / child-process runner / other web scripts / build commands must
+        // not be mis-killed
         assert!(!is_dsh_web_process(
             "node.exe",
             r#"D:\project-tools\nodejs\node24\node.exe D:\project-code\llm\madoka\dsh-magica-teamwork\lib\index.js --port 3939 --data-dir C:\Users\x\.dsh\storages\teamwork"#
